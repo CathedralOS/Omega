@@ -30,6 +30,7 @@ public data ExpressionError [copy] {
     case GuardTail;
     case EmptyEvidence;
     case ExplicitArguments;
+    case NonCallableDescription(span: |rel|::SyntaxSpan);
     case RetiredRootBinding(span: |rel|::SyntaxSpan);
     case InvalidOmission;
     case InclusiveRangeMissingEnd;
@@ -62,6 +63,7 @@ public machine error_message(
         ExpressionError::GuardTail -> "expected the end of the row guard",
         ExpressionError::EmptyEvidence -> "the `;` call-lane separator must be followed by an evidence term",
         ExpressionError::ExplicitArguments -> "expected explicit generic arguments followed by a call",
+        ExpressionError::NonCallableDescription { .. } -> "a declaration description is not an executable callable value",
         ExpressionError::RetiredRootBinding { .. } -> "receiver-style root binding is retired; use Build::bind(builder, slot, entry)",
         ExpressionError::InvalidOmission -> "field omission marker must be final and has no operand",
         ExpressionError::InvalidFloat -> "invalid float literal",
@@ -215,6 +217,12 @@ machine run(
                                     match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
                                         |generic|::Result::Call { items, opening } ->
                                             begin_arguments(source, stream, table, stack, depth, handle, items, opening),
+                                        |generic|::Result::Uninvoked { application, end, after } -> {
+                                            match starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
+                                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                false -> try_uninvoked_application(table, stack, depth, handle, rest, application, end, after)
+                                            }
+                                        },
                                         |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
                                         |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
                                     }
@@ -231,6 +239,43 @@ machine run(
                         _ -> result
                     }
                 }
+            }
+        }
+    }
+}
+
+// expressions/primary.rs::try_uninvoked_application. The name belongs to
+// this expression, so retain its path and extend only its expression span.
+machine try_uninvoked_application(
+    table: @mutable |values|::ExpressionTable,
+    stack: @ExpressionStack,
+    depth: u64,
+    handle: |rel|::PageHandle,
+    separator: |input|::ParserCursor,
+    selected: |values|::StaticSymbolApplication,
+    end: u64,
+    after: |input|::ParserCursor
+) -> Step {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length && index <= table.spans.length && depth < stack.starts.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Name { name, members, application } -> {
+                    transition |values|::has_application(application) || stack.starts[depth] != name.source_span.span.start {
+                        true -> refuse(ExpressionError::ExplicitArguments, separator),
+                        false -> {
+                            table.nodes[index - 1] = |values|::ExpressionNode::Name { name: name, members: members, application: selected };
+                            table.spans[index - 1].span.end = end;
+                            Step::Value {
+                                result: ExpressionResult::Parsed { handle: handle, rest: after },
+                                depth: depth
+                            }
+                        }
+                    }
+                },
+                _ -> refuse(ExpressionError::ExplicitArguments, separator)
             }
         }
     }
@@ -597,9 +642,11 @@ machine finish_arguments(
                         true -> {
                             let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], closing);
                             let handle: |rel|::PageHandle = |calls|::build_call_expression_handle(source, table, callee, items, handles, evidence, location);
-                            transition handle.arena_index == 0u32 {
-                                true -> Step::Stop { result: ExpressionResult::Incomplete },
-                                false ->
+                            transition {
+                                handle.arena_index == 0u32 && |calls|::is_applied_name(table, callee) ->
+                                    refuse(ExpressionError::NonCallableDescription { span: location.span }, closing),
+                                handle.arena_index == 0u32 -> Step::Stop { result: ExpressionResult::Incomplete },
+                                _ ->
                                     Step::Value {
                                         result: ExpressionResult::Parsed {
                                             handle: handle,
@@ -1045,7 +1092,7 @@ machine primary_identifier_head(
                     table.path_members[slot as u64] = member;
                     table.path_count = slot + 1u32;
                     let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
-                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: member, members: members };
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: member, members: members, .. };
                     Step::Value {
                         result: insert(table, generation, member.source_span, node, rest),
                         depth: depth
@@ -1075,7 +1122,7 @@ machine primary_path_head(
                 true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name),
                 false ->
                     Step::Value {
-                        result: insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members }, rest),
+                        result: insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members,.. }, rest),
                         depth: depth
                     }
             }

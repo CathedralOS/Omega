@@ -89,6 +89,88 @@ fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
 }
 
 #[test]
+fn uninvoked_names_keep_their_arguments_and_source_spans() {
+    let source = "machine f() { use_it(A::g::<'a, T, 2>, h::<'b>) }";
+    let parsed = crate::tests::parse_source(source);
+    let expressions = &parsed.expressions;
+    let mut names = expressions.iter_expressions().filter_map(|(handle, node)| {
+        let ExpressionNode::Name {
+            members,
+            application: Some(application),
+        } = node
+        else {
+            return None;
+        };
+        let span = expressions.source_span(handle).span;
+        Some((
+            &source[span.start..span.end],
+            expressions.identifier_path_members(*members),
+            application,
+        ))
+    });
+    let (text, members, application) = names.next().expect("qualified name");
+    assert_eq!(text, "A::g::<'a, T, 2>");
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[1].as_str(&parsed), "g");
+    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "a");
+    assert_eq!(application.arguments.len(), 2);
+    assert!(application.arguments[1].const_literal.is_some());
+    let (text, _, application) = names.next().expect("lifetime-only name");
+    assert_eq!(text, "h::<'b>");
+    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "b");
+    assert!(application.arguments.is_empty());
+    assert!(names.next().is_none());
+
+    let parsed = crate::tests::parse_source("machine f() { match g::<T> { _ -> x } }");
+    assert!(parsed.expressions.iter_expressions().any(|(_, node)| {
+        matches!(
+            node,
+            ExpressionNode::Name {
+                application: Some(_),
+                ..
+            }
+        )
+    }));
+}
+
+#[test]
+fn applied_array_length_keeps_its_expression() {
+    use syntax_trees::item::Item;
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+
+    let parsed = crate::tests::parse_source("data Row = [u8; Size::<T>];");
+    let Item::TypeAlias(alias) = parsed.root_items().next().unwrap() else {
+        panic!("array alias");
+    };
+    let types = &parsed.type_references;
+    let TypeReferenceNode::FixedArray {
+        length: FixedArrayLength::Expression(length),
+        ..
+    } = types.type_reference(alias.expansion)
+    else {
+        panic!("expression length");
+    };
+    let TypeReferenceNode::ConstExpression(expression) = types.type_reference(*length) else {
+        panic!("constant expression");
+    };
+    assert!(parsed.expressions.applied_name(*expression).is_some());
+}
+
+#[test]
+fn uninvoked_names_cannot_be_called_or_used_as_compound_targets() {
+    let error = crate::tests::parse_error("machine f() { (g::<T>)() }");
+    assert_eq!(
+        error.kind,
+        diagnostics::ParseRefusalKind::NonCallableDescription
+    );
+    assert_eq!(
+        (error.source_span.span.start, error.source_span.span.end),
+        (14, 24)
+    );
+    crate::tests::parse_error("machine f() { g::<T> += 1; }");
+}
+
+#[test]
 fn uninvoked_symbols_still_validate_lifetime_order() {
     let tokens = crate::frontend_fixture::Lexer::new("<T, 'late>")
         .tokenize()

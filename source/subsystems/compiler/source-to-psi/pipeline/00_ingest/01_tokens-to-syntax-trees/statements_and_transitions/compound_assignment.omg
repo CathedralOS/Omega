@@ -96,9 +96,15 @@ machine descend(
                             }
                     }
                 },
+                |values|::ExpressionNode::Name { application,.. } -> {
+                    transition |values|::has_application(application) {
+                        true -> Step::Stop { result: CopyResult::NotPlace },
+                        false -> emit(table, current, node, depth)
+                    }
+                },
                 _ -> {
                     let literal: bool = node in |values|::ExpressionNode::Integer || node in |values|::ExpressionNode::Boolean;
-                    transition node in |values|::ExpressionNode::Name || (indexing && literal) {
+                    transition indexing && literal {
                         true -> emit(table, current, node, depth),
                         false -> Step::Stop { result: CopyResult::NotPlace }
                     }
