@@ -198,7 +198,7 @@ fn run_omega_build_emit(
         .current_dir(root)
         .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
         .stdin(Stdio::null())
-        .args(["--build-dir"])
+        .args(["build", "--build-dir"])
         .arg(build_dir)
         .arg(manifest)
         .output()
@@ -218,6 +218,24 @@ fn run_omega_build_emit(
         return Err(format!("expected built executable at {}", exe.display()));
     }
     Ok((wall_s, exe))
+}
+
+fn nightly_toolchain_arg(root: &Path) -> String {
+    if let Ok(text) = fs::read_to_string(root.join("rust-toolchain.toml")) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("channel") {
+                let rest = rest.trim_start();
+                if let Some(rest) = rest.strip_prefix('=') {
+                    let channel = rest.trim().trim_matches('"');
+                    if channel.starts_with("nightly") {
+                        return format!("+{channel}");
+                    }
+                }
+            }
+        }
+    }
+    "+nightly".to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -530,14 +548,15 @@ fn run_pillar_squalr(
     }
 
     let rust_target_dir = cache.join("comparators/squalr-rust-target");
+    let nightly_arg = nightly_toolchain_arg(root);
     let t_rs = Instant::now();
     let mut rs_cmd = Command::new("cargo");
     rs_cmd
         .current_dir(&rust_repo_dir)
         .env("RUSTFLAGS", "-C target-cpu=native")
         .stdin(Stdio::null())
+        .arg(&nightly_arg)
         .args([
-            "+nightly",
             "build",
             "--release",
             "-p",
