@@ -48,6 +48,37 @@ public data DfsCursor [copy] {
     edge_off: u64;
 }
 
+machine bounded_index(
+    start: u64,
+    off: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    transition start <= limit && off < limit - start {
+        true -> start + off,
+        false -> limit
+    }
+}
+
+machine bounded_matrix_index(
+    row: u64,
+    num_machines: u64,
+    col: u64,
+    limit: u64
+) -> u64
+    requires num_machines <= 1000000u64
+    ensures result <= limit
+{
+    transition row < num_machines && col < num_machines {
+        false -> limit,
+        true -> {
+            let row_base: u64 = row * num_machines;
+            bounded_index(row_base, col, limit)
+        }
+    }
+}
+
 // Check if any dynamic call target may return without parking.
 machine any_dynamic_target_returns_loop(
     dyn_targets: @[u64],
@@ -62,7 +93,7 @@ machine any_dynamic_target_returns_loop(
     match off < len {
         false -> false,
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, dyn_targets.length);
             match idx < dyn_targets.length {
                 false -> false,
                 true -> {
@@ -92,7 +123,7 @@ machine block_stops_ops_loop(
     match off < len {
         false -> false,
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, ops.length);
             match idx < ops.length {
                 false -> false,
                 true -> {
@@ -132,9 +163,10 @@ public machine block_stops_before_terminator(
     block_stops_ops_loop(ops, dyn_targets, may_return, block.op_start, block.op_len, 0u64)
 }
 
-// Validate non-terminating boundary calls & external completions.
+// Validate non-terminating boundary calls & external completions, plus span bounds.
 machine check_ops_boundary_term_loop(
     ops: @[OpRow],
+    dyn_targets: @[u64],
     start: u64,
     len: u64,
     off: u64
@@ -145,14 +177,20 @@ machine check_ops_boundary_term_loop(
     match off < len {
         false -> STATUS_OK,
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, ops.length);
             match idx < ops.length {
-                false -> STATUS_OK,
-                true ->
-                    match ops[idx].kind == OP_NON_TERM_BOUNDARY {
+                false -> STATUS_ERR_CAPACITY,
+                true -> {
+                    let op: OpRow = ops[idx];
+                    match op.kind == OP_NON_TERM_BOUNDARY {
                         true -> STATUS_ERR_NON_TERM_BOUNDARY,
-                        false -> check_ops_boundary_term_loop(ops, start, len, off + 1u64)
+                        false ->
+                            match op.kind == OP_CALL_DYNAMIC && (op.target_or_start > dyn_targets.length || op.target_len > dyn_targets.length - op.target_or_start) {
+                                true -> STATUS_ERR_CAPACITY,
+                                false -> check_ops_boundary_term_loop(ops, dyn_targets, start, len, off + 1u64)
+                            }
                     }
+                }
             }
         }
     }
@@ -161,6 +199,8 @@ machine check_ops_boundary_term_loop(
 machine check_blocks_boundary_term_loop(
     blocks: @[BlockRow],
     ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
     start: u64,
     len: u64,
     off: u64
@@ -171,19 +211,24 @@ machine check_blocks_boundary_term_loop(
     match off < len {
         false -> STATUS_OK,
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, blocks.length);
             match idx < blocks.length {
-                false -> STATUS_OK,
+                false -> STATUS_ERR_CAPACITY,
                 true -> {
                     let blk: BlockRow = blocks[idx];
-                    let st: u64 = check_ops_boundary_term_loop(ops, blk.op_start, blk.op_len, 0u64);
-                    match st == STATUS_OK {
-                        false -> st,
-                        true ->
-                            match blk.term_kind == TERM_NON_TERM_EXTERNAL {
-                                true -> STATUS_ERR_NON_TERM_EXTERNAL,
-                                false -> check_blocks_boundary_term_loop(blocks, ops, start, len, off + 1u64)
+                    match blk.op_start > ops.length || blk.op_len > ops.length - blk.op_start || blk.succ_start > succs.length || blk.succ_len > succs.length - blk.succ_start {
+                        true -> STATUS_ERR_CAPACITY,
+                        false -> {
+                            let st: u64 = check_ops_boundary_term_loop(ops, dyn_targets, blk.op_start, blk.op_len, 0u64);
+                            match st == STATUS_OK {
+                                false -> st,
+                                true ->
+                                    match blk.term_kind == TERM_NON_TERM_EXTERNAL {
+                                        true -> STATUS_ERR_NON_TERM_EXTERNAL,
+                                        false -> check_blocks_boundary_term_loop(blocks, ops, dyn_targets, succs, start, len, off + 1u64)
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -195,6 +240,8 @@ machine check_machines_boundary_term_loop(
     machines: @[MachineRow],
     blocks: @[BlockRow],
     ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
     idx: u64,
     all_terminate: @mutable [bool]
 ) -> u64
@@ -211,10 +258,15 @@ machine check_machines_boundary_term_loop(
                 },
                 false -> {}
             };
-            let st: u64 = check_blocks_boundary_term_loop(blocks, ops, m.block_start, m.block_len, 0u64);
-            match st == STATUS_OK {
-                false -> st,
-                true -> check_machines_boundary_term_loop(machines, blocks, ops, idx + 1u64, all_terminate)
+            match m.block_start > blocks.length || m.block_len > blocks.length - m.block_start {
+                true -> STATUS_ERR_CAPACITY,
+                false -> {
+                    let st: u64 = check_blocks_boundary_term_loop(blocks, ops, dyn_targets, succs, m.block_start, m.block_len, 0u64);
+                    match st == STATUS_OK {
+                        false -> st,
+                        true -> check_machines_boundary_term_loop(machines, blocks, ops, dyn_targets, succs, idx + 1u64, all_terminate)
+                    }
+                }
             }
         }
     }
@@ -278,7 +330,7 @@ machine push_succs_loop(
     match off < len {
         false -> sp,
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, succs.length);
             match idx < succs.length && sp < stack.length {
                 false -> sp,
                 true -> {
@@ -323,7 +375,7 @@ machine may_return_dfs_loop(
                                 false -> {
                                     visited[local_blk] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let bi: u64 = block_start +% local_blk;
+                                    let bi: u64 = bounded_index(block_start, local_blk, blocks.length);
                                     match bi < blocks.length {
                                         false ->
                                             may_return_dfs_loop(
@@ -495,7 +547,7 @@ machine precompute_block_stops_loop(
     match off < block_len {
         false -> {},
         true -> {
-            let bi: u64 = block_start +% off;
+            let bi: u64 = bounded_index(block_start, off, blocks.length);
             match bi < blocks.length && off < stops.length {
                 false -> {},
                 true -> {
@@ -514,16 +566,24 @@ machine count_block_succs_loop(
     off: u64,
     acc: u64
 ) -> u64
-    requires off <= block_len
+    requires off <= block_len && acc <= 1000001u64
+    ensures result <= 1000001u64
     terminates by block_len - off
 {
     match off < block_len {
         false -> acc,
         true -> {
-            let bi: u64 = block_start +% off;
+            let bi: u64 = bounded_index(block_start, off, blocks.length);
             match bi < blocks.length {
-                false -> acc,
-                true -> count_block_succs_loop(blocks, block_start, block_len, off + 1u64, acc +% blocks[bi].succ_len)
+                false -> 1000001u64,
+                true -> {
+                    let slen: u64 = blocks[bi].succ_len;
+                    let next_acc: u64 = match slen <= 1000000u64 && acc <= 1000000u64 - slen {
+                        true -> acc + slen,
+                        false -> 1000001u64
+                    };
+                    count_block_succs_loop(blocks, block_start, block_len, off + 1u64, next_acc)
+                }
             }
         }
     }
@@ -549,13 +609,12 @@ machine cfg_cycle_dfs_loop(
         false -> {
             let top_idx: u64 = sp - 1u64;
             let cur: DfsCursor = cursor_stack[top_idx];
-            let bi: u64 = block_start +% cur.node;
+            let bi: u64 = bounded_index(block_start, cur.node, blocks.length);
             match cur.node < block_len && cur.node < stops.length && bi < blocks.length {
                 false -> cfg_cycle_dfs_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, top_idx, rem_uncolored, rem_edges),
                 true -> {
                     let blk: BlockRow = blocks[bi];
-                    let has_more_edges: bool = !stops[cur.node] && cur.edge_off < blk.succ_len;
-                    match has_more_edges {
+                    match !stops[cur.node] && cur.edge_off < blk.succ_len {
                         false -> {
                             match cur.node < color.length {
                                 true -> {
@@ -567,11 +626,11 @@ machine cfg_cycle_dfs_loop(
                         },
                         true ->
                             match rem_edges == 0u64 {
-                                true -> false,
+                                true -> true,
                                 false -> {
                                     let next_edges: u64 = rem_edges - 1u64;
-                                    cursor_stack[top_idx] = DfsCursor { node: cur.node, edge_off: cur.edge_off +% 1u64 };
-                                    let si: u64 = blk.succ_start +% cur.edge_off;
+                                    cursor_stack[top_idx] = DfsCursor { node: cur.node, edge_off: cur.edge_off + 1u64 };
+                                    let si: u64 = bounded_index(blk.succ_start, cur.edge_off, succs.length);
                                     match si < succs.length {
                                         false ->
                                             cfg_cycle_dfs_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, sp, rem_uncolored, next_edges),
@@ -695,12 +754,30 @@ machine check_unranked_cfg_cycles_loop(
             match m.terminates {
                 true -> check_unranked_cfg_cycles_loop(machines, blocks, ops, dyn_targets, succs, may_return, stops, color, cursor_stack, idx + 1u64),
                 false -> {
-                    precompute_block_stops_loop(blocks, ops, dyn_targets, may_return, m.block_start, m.block_len, 0u64, stops);
-                    clear_u64s_loop(color, m.block_len, 0u64);
                     let total_edges: u64 = count_block_succs_loop(blocks, m.block_start, m.block_len, 0u64, 0u64);
-                    match cfg_cycle_starts_loop(blocks, succs, @stops[..], m.block_start, m.block_len, total_edges, color, cursor_stack, 0u64) {
-                        true -> STATUS_ERR_CFG_CYCLE,
-                        false -> check_unranked_cfg_cycles_loop(machines, blocks, ops, dyn_targets, succs, may_return, stops, color, cursor_stack, idx + 1u64)
+                    match m.block_len > 1000000u64 || m.block_len > stops.length || m.block_len > color.length || m.block_len > cursor_stack.length
+                            || cursor_stack.length > 1000000u64 || total_edges > 1000000u64 {
+                        true -> STATUS_ERR_CAPACITY,
+                        false -> {
+                            precompute_block_stops_loop(blocks, ops, dyn_targets, may_return, m.block_start, m.block_len, 0u64, stops);
+                            clear_u64s_loop(color, m.block_len, 0u64);
+                            match cfg_cycle_starts_loop(blocks, succs, @stops[..], m.block_start, m.block_len, total_edges, color, cursor_stack, 0u64) {
+                                true -> STATUS_ERR_CFG_CYCLE,
+                                false ->
+                                    check_unranked_cfg_cycles_loop(
+                                        machines,
+                                        blocks,
+                                        ops,
+                                        dyn_targets,
+                                        succs,
+                                        may_return,
+                                        stops,
+                                        color,
+                                        cursor_stack,
+                                        idx + 1u64
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -727,14 +804,14 @@ machine mark_dyn_callees_loop(
     match off < len {
         false -> {},
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, dyn_targets.length);
             match idx < dyn_targets.length {
                 false -> {},
                 true -> {
                     let callee: u64 = dyn_targets[idx];
                     match callee < num_machines {
                         true -> {
-                            let mi: u64 = row_base +% callee;
+                            let mi: u64 = bounded_index(row_base, callee, call_matrix.length);
                             match mi < call_matrix.length {
                                 true -> {
                                     call_matrix[mi] = true;
@@ -774,7 +851,7 @@ machine scan_block_callees_loop(
     match off < len {
         false -> false,
         true -> {
-            let idx: u64 = start +% off;
+            let idx: u64 = bounded_index(start, off, ops.length);
             match idx < ops.length {
                 false -> false,
                 true -> {
@@ -787,7 +864,7 @@ machine scan_block_callees_loop(
                                     let callee: u64 = op.target_or_start;
                                     match callee < num_machines {
                                         true -> {
-                                            let mi: u64 = row_base +% callee;
+                                            let mi: u64 = bounded_index(row_base, callee, call_matrix.length);
                                             match mi < call_matrix.length {
                                                 true -> {
                                                     call_matrix[mi] = true;
@@ -912,7 +989,7 @@ machine collect_entry_callees_dfs_loop(
                                 false -> {
                                     visited[local_blk] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let bi: u64 = block_start +% local_blk;
+                                    let bi: u64 = bounded_index(block_start, local_blk, blocks.length);
                                     match bi < blocks.length {
                                         false ->
                                             collect_entry_callees_dfs_loop(
@@ -965,7 +1042,7 @@ machine collect_entry_callees_dfs_loop(
                                                 false -> {
                                                     match blk.term_kind == TERM_INVOKE_NO_NORMAL && blk.invoke_callee < num_machines {
                                                         true -> {
-                                                            let mi: u64 = row_base +% blk.invoke_callee;
+                                                            let mi: u64 = bounded_index(row_base, blk.invoke_callee, call_matrix.length);
                                                             match mi < call_matrix.length {
                                                                 true -> {
                                                                     call_matrix[mi] = true;
@@ -1020,7 +1097,7 @@ machine build_call_matrix_loop(
     stack: @mutable [u64],
     idx: u64
 )
-    requires idx <= machines.length
+    requires idx <= machines.length && machines.length <= 1000000u64
     terminates by machines.length - idx
 {
     match idx < machines.length {
@@ -1031,7 +1108,7 @@ machine build_call_matrix_loop(
                 true -> {
                     clear_bools_loop(visited, m.block_len, 0u64);
                     stack[0u64] = m.entry_block;
-                    let row_base: u64 = idx *% machines.length;
+                    let row_base: u64 = idx * machines.length;
                     collect_entry_callees_dfs_loop(
                         blocks,
                         ops,
@@ -1140,7 +1217,7 @@ machine kosaraju_fwd_dfs_loop(
                             let callee: u64 = cursor.edge_off;
                             let next_scans: u64 = rem_scans - 1u64;
                             cursor_stack[top_index] = DfsCursor { node: cursor.node, edge_off: callee + 1u64 };
-                            let matrix_index: u64 = cursor.node *% num_machines +% callee;
+                            let matrix_index: u64 = bounded_matrix_index(cursor.node, num_machines, callee, call_matrix.length);
                             transition matrix_index < call_matrix.length && call_matrix[matrix_index] && !visited[callee] && sp < num_machines
                                     && rem_unvisited > 0u64 {
                                 true -> {
@@ -1270,12 +1347,16 @@ machine kosaraju_rev_push_callers_loop(
                 has_unranked: has_unranked
             },
         true -> {
-            let matrix_index: u64 = caller_index *% num_machines +% target_node;
+            let matrix_index: u64 = bounded_matrix_index(caller_index, num_machines, target_node, call_matrix.length);
             transition matrix_index < call_matrix.length && call_matrix[matrix_index] && !visited[caller_index] && sp < num_machines && rem_unvisited > 0u64 {
                 true -> {
                     visited[caller_index] = true;
                     cursor_stack[sp] = DfsCursor { node: caller_index, edge_off: 0u64 };
                     let next_unranked: bool = has_unranked || !machines[caller_index].terminates;
+                    let next_comp_size: u64 = match comp_size < 1000000u64 {
+                        true -> comp_size + 1u64,
+                        false -> 1000000u64
+                    };
                     kosaraju_rev_push_callers_loop(
                         machines,
                         call_matrix,
@@ -1285,7 +1366,7 @@ machine kosaraju_rev_push_callers_loop(
                         visited,
                         cursor_stack,
                         sp + 1u64,
-                        comp_size +% 1u64,
+                        next_comp_size,
                         rem_unvisited - 1u64,
                         next_unranked
                     )
@@ -1403,7 +1484,7 @@ machine kosaraju_rev_scc_loop(
                     visited[root] = true;
                     cursor_stack[0u64] = DfsCursor { node: root, edge_off: 0u64 };
                     let root_unranked: bool = !machines[root].terminates;
-                    let diag_index: u64 = root *% num_machines +% root;
+                    let diag_index: u64 = bounded_matrix_index(root, num_machines, root, call_matrix.length);
                     let root_self_loop: bool = root_unranked && diag_index < call_matrix.length && call_matrix[diag_index];
                     transition root_self_loop {
                         true -> true,
@@ -1442,22 +1523,73 @@ machine kosaraju_rev_scc_loop(
 }
 
 // Single-pass O(M^2) Kosaraju SCC + self-loop check for unranked call cycles.
+// Fails closed with STATUS_ERR_CAPACITY if any scratch buffer or call_matrix is undersized.
 machine check_unranked_call_cycles_loop(
     machines: @[MachineRow],
     call_matrix: @[bool],
     visited: @mutable [bool],
     order_buf: @mutable [u64],
     cursor_stack: @mutable [DfsCursor]
-) -> bool {
+) -> u64 {
     let num_machines: u64 = machines.length;
-    transition num_machines > 0u64 && num_machines <= 1000000u64 && num_machines <= visited.length && num_machines <= order_buf.length && num_machines <= cursor_stack.length {
-        false -> false,
+    transition num_machines == 0u64 {
+        true -> STATUS_OK,
+        false -> {
+            transition num_machines <= 1000000u64 && num_machines <= visited.length && num_machines <= order_buf.length && num_machines <= cursor_stack.length {
+                false -> STATUS_ERR_CAPACITY,
+                true -> {
+                    let max_scans: u64 = num_machines * num_machines;
+                    transition call_matrix.length >= max_scans {
+                        false -> STATUS_ERR_CAPACITY,
+                        true -> {
+                            clear_bools_loop(visited, num_machines, 0u64);
+                            let order_len: u64 = kosaraju_postorder_loop(
+                                call_matrix,
+                                num_machines,
+                                visited,
+                                cursor_stack,
+                                order_buf,
+                                0u64,
+                                0u64,
+                                num_machines,
+                                max_scans
+                            );
+                            clear_bools_loop(visited, num_machines, 0u64);
+                            match kosaraju_rev_scc_loop(machines, call_matrix, num_machines, visited, cursor_stack, @order_buf[..], order_len, num_machines) {
+                                true -> STATUS_ERR_CALL_CYCLE,
+                                false -> STATUS_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_machine_scratch_loop(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    stops_len: u64,
+    visited_len: u64,
+    color_len: u64,
+    stack_len: u64,
+    cursor_stack_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx < machines.length {
+        false -> true,
         true -> {
-            clear_bools_loop(visited, num_machines, 0u64);
-            let max_scans: u64 = num_machines * num_machines;
-            let order_len: u64 = kosaraju_postorder_loop(call_matrix, num_machines, visited, cursor_stack, order_buf, 0u64, 0u64, num_machines, max_scans);
-            clear_bools_loop(visited, num_machines, 0u64);
-            kosaraju_rev_scc_loop(machines, call_matrix, num_machines, visited, cursor_stack, @order_buf[..], order_len, num_machines)
+            let m: MachineRow = machines[idx];
+            let total_edges: u64 = count_block_succs_loop(blocks, m.block_start, m.block_len, 0u64, 0u64);
+            match m.block_len <= 1000000u64 && m.block_len <= stops_len && m.block_len <= visited_len && m.block_len <= color_len && m.block_len <= cursor_stack_len
+                    && total_edges <= 1000000u64 && total_edges < stack_len {
+                false -> false,
+                true -> validate_machine_scratch_loop(machines, blocks, stops_len, visited_len, color_len, stack_len, cursor_stack_len, idx + 1u64)
+            }
         }
     }
 }
@@ -1480,35 +1612,64 @@ public machine verify_per_step_progress(
 ) -> u64 {
     let _ignored_fuel: u64 = dfs_fuel;
     mutable all_terminate: [bool; 1] = [true];
-    let term_status: u64 = check_machines_boundary_term_loop(machines, blocks, ops, 0u64, @mutable all_terminate[..]);
+    let term_status: u64 = check_machines_boundary_term_loop(machines, blocks, ops, dyn_targets, succs, 0u64, @mutable all_terminate[..]);
     match term_status == STATUS_OK {
         false -> term_status,
         true ->
             match all_terminate[0u64] {
                 true -> STATUS_OK,
                 false -> {
-                    clear_bools_loop(may_return, machines.length, 0u64);
-                    fixed_point_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, machines.length +% 1u64);
-                    let cfg_status: u64 = check_unranked_cfg_cycles_loop(
-                        machines,
-                        blocks,
-                        ops,
-                        dyn_targets,
-                        succs,
-                        @may_return[..],
-                        stops,
-                        color,
-                        cursor_stack,
-                        0u64
-                    );
-                    match cfg_status == STATUS_OK {
-                        false -> cfg_status,
+                    transition machines.length <= 1000000u64 && may_return.length >= machines.length && visited.length >= machines.length && stack.length >= machines.length
+                            && stack.length <= 1000000u64 && cursor_stack.length >= machines.length && cursor_stack.length <= 1000000u64 {
+                        false -> STATUS_ERR_CAPACITY,
                         true -> {
-                            clear_bools_loop(call_matrix, machines.length *% machines.length, 0u64);
-                            build_call_matrix_loop(machines, blocks, ops, dyn_targets, succs, @may_return[..], call_matrix, visited, stack, 0u64);
-                            match check_unranked_call_cycles_loop(machines, @call_matrix[..], visited, stack, cursor_stack) {
-                                true -> STATUS_ERR_CALL_CYCLE,
-                                false -> STATUS_OK
+                            let matrix_len: u64 = machines.length * machines.length;
+                            transition call_matrix.length >= matrix_len && validate_machine_scratch_loop(
+                                    machines,
+                                    blocks,
+                                    stops.length,
+                                    visited.length,
+                                    color.length,
+                                    stack.length,
+                                    cursor_stack.length,
+                                    0u64
+                                ) {
+                                false -> STATUS_ERR_CAPACITY,
+                                true -> {
+                                    clear_bools_loop(may_return, machines.length, 0u64);
+                                    fixed_point_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, machines.length + 1u64);
+                                    let cfg_status: u64 = check_unranked_cfg_cycles_loop(
+                                        machines,
+                                        blocks,
+                                        ops,
+                                        dyn_targets,
+                                        succs,
+                                        @may_return[..],
+                                        stops,
+                                        color,
+                                        cursor_stack,
+                                        0u64
+                                    );
+                                    match cfg_status == STATUS_OK {
+                                        false -> cfg_status,
+                                        true -> {
+                                            clear_bools_loop(call_matrix, matrix_len, 0u64);
+                                            build_call_matrix_loop(
+                                                machines,
+                                                blocks,
+                                                ops,
+                                                dyn_targets,
+                                                succs,
+                                                @may_return[..],
+                                                call_matrix,
+                                                visited,
+                                                stack,
+                                                0u64
+                                            );
+                                            check_unranked_call_cycles_loop(machines, @call_matrix[..], visited, stack, cursor_stack)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1650,174 +1811,187 @@ public machine has_unranked_call_cycle_scc(
         ensures result.next_disc <= 65u64
         terminates by remaining_steps
     {
-        transition remaining_steps > 0u64 && dfs_depth > 0u64 {
-            false -> TarjanDfsStepResult { found_cycle: false, next_disc: next_disc },
-            true -> {
-                let top_idx: u64 = dfs_depth - 1u64;
-                let current: u64 = dfs_node[top_idx];
-                let cursor: u64 = dfs_edge_cursor[top_idx];
-                match current < node_count {
-                    false ->
-                        run_tarjan_dfs(
-                            node_count,
-                            unranked,
-                            edge_offsets,
-                            edge_targets,
-                            disc,
-                            low,
-                            on_stack,
-                            tarjan_stack,
-                            dfs_node,
-                            dfs_edge_cursor,
-                            top_idx,
-                            tarjan_depth,
-                            next_disc,
-                            remaining_steps - 1u64
-                        ),
-                    true -> {
-                        let edge_start: u64 = edge_offsets[current];
-                        let edge_end: u64 = edge_offsets[current + 1u64];
-                        match cursor < edge_end && cursor < edge_targets.length {
+        transition dfs_depth == 0u64 {
+            true -> TarjanDfsStepResult { found_cycle: false, next_disc: next_disc },
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
+                    false -> {
+                        let top_idx: u64 = dfs_depth - 1u64;
+                        let current: u64 = dfs_node[top_idx];
+                        let cursor: u64 = dfs_edge_cursor[top_idx];
+                        match current < node_count {
+                            false ->
+                                run_tarjan_dfs(
+                                    node_count,
+                                    unranked,
+                                    edge_offsets,
+                                    edge_targets,
+                                    disc,
+                                    low,
+                                    on_stack,
+                                    tarjan_stack,
+                                    dfs_node,
+                                    dfs_edge_cursor,
+                                    top_idx,
+                                    tarjan_depth,
+                                    next_disc,
+                                    remaining_steps - 1u64
+                                ),
                             true -> {
-                                let target: u64 = edge_targets[cursor];
-                                dfs_edge_cursor[top_idx] = cursor + 1u64;
-                                match target < node_count && target < edge_offsets.length {
-                                    false ->
-                                        run_tarjan_dfs(
-                                            node_count,
-                                            unranked,
-                                            edge_offsets,
-                                            edge_targets,
-                                            disc,
-                                            low,
-                                            on_stack,
-                                            tarjan_stack,
-                                            dfs_node,
-                                            dfs_edge_cursor,
-                                            dfs_depth,
-                                            tarjan_depth,
-                                            next_disc,
-                                            remaining_steps - 1u64
-                                        ),
+                                let edge_start: u64 = edge_offsets[current];
+                                let edge_end: u64 = edge_offsets[current + 1u64];
+                                match edge_start <= edge_end && edge_end <= edge_targets.length {
+                                    false -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
                                     true ->
-                                        match disc[target] == 0u64 && dfs_depth < 64u64 && tarjan_depth < 64u64 && next_disc < 65u64 {
+                                        match cursor < edge_end && cursor < edge_targets.length {
                                             true -> {
-                                                disc[target] = next_disc;
-                                                low[target] = next_disc;
-                                                on_stack[target] = true;
-                                                tarjan_stack[tarjan_depth] = target;
-                                                dfs_node[dfs_depth] = target;
-                                                dfs_edge_cursor[dfs_depth] = edge_offsets[target];
-                                                run_tarjan_dfs(
-                                                    node_count,
-                                                    unranked,
-                                                    edge_offsets,
-                                                    edge_targets,
-                                                    disc,
-                                                    low,
-                                                    on_stack,
-                                                    tarjan_stack,
-                                                    dfs_node,
-                                                    dfs_edge_cursor,
-                                                    dfs_depth + 1u64,
-                                                    tarjan_depth + 1u64,
-                                                    next_disc + 1u64,
-                                                    remaining_steps - 1u64
-                                                )
+                                                let target: u64 = edge_targets[cursor];
+                                                dfs_edge_cursor[top_idx] = cursor + 1u64;
+                                                match target < node_count && target < edge_offsets.length {
+                                                    false ->
+                                                        run_tarjan_dfs(
+                                                            node_count,
+                                                            unranked,
+                                                            edge_offsets,
+                                                            edge_targets,
+                                                            disc,
+                                                            low,
+                                                            on_stack,
+                                                            tarjan_stack,
+                                                            dfs_node,
+                                                            dfs_edge_cursor,
+                                                            dfs_depth,
+                                                            tarjan_depth,
+                                                            next_disc,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    true ->
+                                                        match disc[target] == 0u64 && dfs_depth < 64u64 && tarjan_depth < 64u64 && next_disc < 65u64 {
+                                                            true -> {
+                                                                disc[target] = next_disc;
+                                                                low[target] = next_disc;
+                                                                on_stack[target] = true;
+                                                                tarjan_stack[tarjan_depth] = target;
+                                                                dfs_node[dfs_depth] = target;
+                                                                dfs_edge_cursor[dfs_depth] = edge_offsets[target];
+                                                                run_tarjan_dfs(
+                                                                    node_count,
+                                                                    unranked,
+                                                                    edge_offsets,
+                                                                    edge_targets,
+                                                                    disc,
+                                                                    low,
+                                                                    on_stack,
+                                                                    tarjan_stack,
+                                                                    dfs_node,
+                                                                    dfs_edge_cursor,
+                                                                    dfs_depth + 1u64,
+                                                                    tarjan_depth + 1u64,
+                                                                    next_disc + 1u64,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            },
+                                                            false -> {
+                                                                match on_stack[target] && disc[target] < low[current] {
+                                                                    true -> {
+                                                                        low[current] = disc[target];
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                                run_tarjan_dfs(
+                                                                    node_count,
+                                                                    unranked,
+                                                                    edge_offsets,
+                                                                    edge_targets,
+                                                                    disc,
+                                                                    low,
+                                                                    on_stack,
+                                                                    tarjan_stack,
+                                                                    dfs_node,
+                                                                    dfs_edge_cursor,
+                                                                    dfs_depth,
+                                                                    tarjan_depth,
+                                                                    next_disc,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
                                             },
                                             false -> {
-                                                match on_stack[target] && disc[target] < low[current] {
+                                                match top_idx > 0u64 {
                                                     true -> {
-                                                        low[current] = disc[target];
+                                                        let parent: u64 = dfs_node[top_idx - 1u64];
+                                                        match parent < 64u64 && low[current] < low[parent] {
+                                                            true -> {
+                                                                low[parent] = low[current];
+                                                            },
+                                                            false -> {}
+                                                        };
                                                     },
                                                     false -> {}
                                                 };
-                                                run_tarjan_dfs(
-                                                    node_count,
-                                                    unranked,
-                                                    edge_offsets,
-                                                    edge_targets,
-                                                    disc,
-                                                    low,
-                                                    on_stack,
-                                                    tarjan_stack,
-                                                    dfs_node,
-                                                    dfs_edge_cursor,
-                                                    dfs_depth,
-                                                    tarjan_depth,
-                                                    next_disc,
-                                                    remaining_steps - 1u64
-                                                )
+                                                match low[current] == disc[current] {
+                                                    false ->
+                                                        run_tarjan_dfs(
+                                                            node_count,
+                                                            unranked,
+                                                            edge_offsets,
+                                                            edge_targets,
+                                                            disc,
+                                                            low,
+                                                            on_stack,
+                                                            tarjan_stack,
+                                                            dfs_node,
+                                                            dfs_edge_cursor,
+                                                            top_idx,
+                                                            tarjan_depth,
+                                                            next_disc,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    true -> {
+                                                        let popped: TarjanPopSccResult = pop_scc_component(
+                                                            current,
+                                                            unranked,
+                                                            on_stack,
+                                                            tarjan_stack,
+                                                            tarjan_depth,
+                                                            0u64,
+                                                            false
+                                                        );
+                                                        let has_bad_cycle: bool = match popped.scc_has_unranked {
+                                                            false -> false,
+                                                            true ->
+                                                                match popped.scc_size >= 2u64 {
+                                                                    true -> true,
+                                                                    false -> row_contains_node(edge_targets, edge_start, edge_end, current)
+                                                                }
+                                                        };
+                                                        match has_bad_cycle {
+                                                            true -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
+                                                            false ->
+                                                                run_tarjan_dfs(
+                                                                    node_count,
+                                                                    unranked,
+                                                                    edge_offsets,
+                                                                    edge_targets,
+                                                                    disc,
+                                                                    low,
+                                                                    on_stack,
+                                                                    tarjan_stack,
+                                                                    dfs_node,
+                                                                    dfs_edge_cursor,
+                                                                    top_idx,
+                                                                    popped.tarjan_depth,
+                                                                    next_disc,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                }
-                            },
-                            false -> {
-                                match top_idx > 0u64 {
-                                    true -> {
-                                        let parent: u64 = dfs_node[top_idx - 1u64];
-                                        match parent < 64u64 && low[current] < low[parent] {
-                                            true -> {
-                                                low[parent] = low[current];
-                                            },
-                                            false -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                                match low[current] == disc[current] {
-                                    false ->
-                                        run_tarjan_dfs(
-                                            node_count,
-                                            unranked,
-                                            edge_offsets,
-                                            edge_targets,
-                                            disc,
-                                            low,
-                                            on_stack,
-                                            tarjan_stack,
-                                            dfs_node,
-                                            dfs_edge_cursor,
-                                            top_idx,
-                                            tarjan_depth,
-                                            next_disc,
-                                            remaining_steps - 1u64
-                                        ),
-                                    true -> {
-                                        let popped: TarjanPopSccResult = pop_scc_component(current, unranked, on_stack, tarjan_stack, tarjan_depth, 0u64, false);
-                                        let has_bad_cycle: bool = match popped.scc_has_unranked {
-                                            false -> false,
-                                            true ->
-                                                match popped.scc_size >= 2u64 {
-                                                    true -> true,
-                                                    false ->
-                                                        match edge_start <= edge_end && edge_end <= edge_targets.length {
-                                                            true -> row_contains_node(edge_targets, edge_start, edge_end, current),
-                                                            false -> false
-                                                        }
-                                                }
-                                        };
-                                        match has_bad_cycle {
-                                            true -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
-                                            false ->
-                                                run_tarjan_dfs(
-                                                    node_count,
-                                                    unranked,
-                                                    edge_offsets,
-                                                    edge_targets,
-                                                    disc,
-                                                    low,
-                                                    on_stack,
-                                                    tarjan_stack,
-                                                    dfs_node,
-                                                    dfs_edge_cursor,
-                                                    top_idx,
-                                                    popped.tarjan_depth,
-                                                    next_disc,
-                                                    remaining_steps - 1u64
-                                                )
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -1848,52 +2022,10 @@ public machine has_unranked_call_cycle_scc(
         transition start_node < node_count {
             false -> false,
             true ->
-                match disc[start_node] == 0u64 && next_disc < 65u64 {
+                match edge_targets.length > 4096u64 {
+                    true -> true,
                     false ->
-                        outer_scc_loop(
-                            node_count,
-                            unranked,
-                            edge_offsets,
-                            edge_targets,
-                            disc,
-                            low,
-                            on_stack,
-                            tarjan_stack,
-                            dfs_node,
-                            dfs_edge_cursor,
-                            start_node + 1u64,
-                            next_disc
-                        ),
-                    true -> {
-                        disc[start_node] = next_disc;
-                        low[start_node] = next_disc;
-                        on_stack[start_node] = true;
-                        tarjan_stack[0u64] = start_node;
-                        dfs_node[0u64] = start_node;
-                        dfs_edge_cursor[0u64] = edge_offsets[start_node];
-                        let edge_budget: u64 = match edge_targets.length <= 4096u64 {
-                            true -> edge_targets.length,
-                            false -> 4096u64
-                        };
-                        let step_budget: u64 = node_count * 2u64 + edge_budget + 1u64;
-                        let step: TarjanDfsStepResult = run_tarjan_dfs(
-                            node_count,
-                            unranked,
-                            edge_offsets,
-                            edge_targets,
-                            disc,
-                            low,
-                            on_stack,
-                            tarjan_stack,
-                            dfs_node,
-                            dfs_edge_cursor,
-                            1u64,
-                            1u64,
-                            next_disc + 1u64,
-                            step_budget
-                        );
-                        match step.found_cycle {
-                            true -> true,
+                        match disc[start_node] == 0u64 && next_disc < 65u64 {
                             false ->
                                 outer_scc_loop(
                                     node_count,
@@ -1907,10 +2039,52 @@ public machine has_unranked_call_cycle_scc(
                                     dfs_node,
                                     dfs_edge_cursor,
                                     start_node + 1u64,
-                                    step.next_disc
-                                )
+                                    next_disc
+                                ),
+                            true -> {
+                                disc[start_node] = next_disc;
+                                low[start_node] = next_disc;
+                                on_stack[start_node] = true;
+                                tarjan_stack[0u64] = start_node;
+                                dfs_node[0u64] = start_node;
+                                dfs_edge_cursor[0u64] = edge_offsets[start_node];
+                                let step_budget: u64 = node_count * 2u64 + edge_targets.length + 1u64;
+                                let step: TarjanDfsStepResult = run_tarjan_dfs(
+                                    node_count,
+                                    unranked,
+                                    edge_offsets,
+                                    edge_targets,
+                                    disc,
+                                    low,
+                                    on_stack,
+                                    tarjan_stack,
+                                    dfs_node,
+                                    dfs_edge_cursor,
+                                    1u64,
+                                    1u64,
+                                    next_disc + 1u64,
+                                    step_budget
+                                );
+                                match step.found_cycle {
+                                    true -> true,
+                                    false ->
+                                        outer_scc_loop(
+                                            node_count,
+                                            unranked,
+                                            edge_offsets,
+                                            edge_targets,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            tarjan_stack,
+                                            dfs_node,
+                                            dfs_edge_cursor,
+                                            start_node + 1u64,
+                                            step.next_disc
+                                        )
+                                }
+                            }
                         }
-                    }
                 }
         }
     }
