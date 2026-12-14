@@ -3028,47 +3028,6 @@ public machine resolve_base_tid(
             _ -> 0
         }
     }
-    machine resolve_alias_tid(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        adid: u64,
-        args_s: u64,
-        args_l: u64,
-        dep: u64
-    ) -> u16
-        requires adid < |arena|::MAX_DECLS, dep <= 8
-    {
-        let r: AliasTargetRes = resolve_alias_target(src, prog, adid, args_s, args_l, dep);
-        transition {
-            r.kind == 1 -> r.tid,
-            r.kind == 2 && r.did < |arena|::MAX_DECLS -> intern_call_ty(prog, r.did),
-            r.did < |arena|::MAX_DECLS -> intern_data_type(prog, r.did),
-            _ -> intern_data_type(prog, adid)
-        }
-    }
-    machine intern_call_ty(
-        prog: @mutable |pops|::ProgramArena,
-        cdid: u64
-    ) -> u16
-        requires cdid < |arena|::MAX_DECLS
-    {
-        |arena|::intern_type(
-            prog,
-            |ptab|::TypeEntry {
-                kind: |arena|::TYK_CALLABLE,
-                flags: 0,
-                layout_flags: |arena|::TYF_NO_PADDING,
-                copy_kind: |arena|::COPY_COPY,
-                lifetime_id: 0,
-                elem_ty: 0,
-                decl_id: cdid,
-                array_len: 0,
-                bit_width: 64,
-                byte_size: 8,
-                align: 8
-            }
-        )
-    }
     machine is_self_sum_ref(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -3159,10 +3118,135 @@ public machine intern_data_type(
     )
 }
 
-data AliasTargetRes [copy] {
-    kind: u8;
-    tid: u16;
-    did: u64;
+machine intern_call_ty(
+    prog: @mutable |pops|::ProgramArena,
+    cdid: u64
+) -> u16
+    requires cdid < |arena|::MAX_DECLS
+{
+    |arena|::intern_type(
+        prog,
+        |ptab|::TypeEntry {
+            kind: |arena|::TYK_CALLABLE,
+            flags: 0,
+            layout_flags: |arena|::TYF_NO_PADDING,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_id: 0,
+            elem_ty: 0,
+            decl_id: cdid,
+            array_len: 0,
+            bit_width: 64,
+            byte_size: 8,
+            align: 8
+        }
+    )
+}
+
+machine type_entry_to_base_psi(
+    prog: @|pops|::ProgramArena,
+    ety: u16
+) -> u16
+    requires (ety as u64) < |arena|::MAX_TYPES
+{
+    let et_idx: u64 = ety as u64;
+    let ete: |ptab|::TypeEntry = prog.types[et_idx];
+    let is_sf: bool = (et_idx >= 13 && et_idx <= 16) || et_idx == 25 || et_idx == 26;
+    transition ete.kind {
+        5 ->
+            match ete.decl_id > 0 && ete.decl_id < |arena|::MAX_DECLS {
+                true -> (|psi|::TY_DATA_BASE + (ete.decl_id as u16)),
+                _ -> |psi|::TY_NONE
+            },
+        6 ->
+            match ete.decl_id > 0 && ete.decl_id < |arena|::MAX_DECLS {
+                true -> (|psi|::TY_DATA_BASE + (ete.decl_id as u16)),
+                _ -> |psi|::TY_NONE
+            },
+        2 -> |psi|::TY_ARRAY,
+        3 -> |psi|::TY_SLICE,
+        19 ->
+            match ete.decl_id < 65536 {
+                true -> ete.decl_id as u16,
+                _ -> |psi|::TY_NONE
+            },
+        1 ->
+            match ete.elem_ty != 0 {
+                true -> ete.elem_ty,
+                _ ->
+                    match is_sf {
+                        true -> ety,
+                        _ ->
+                            match et_idx == (|psi|::TY_BOOL as u64) {
+                                true -> |psi|::TY_BOOL,
+                                _ -> |psi|::width_int_tid((ete.flags & |arena|::TYF_SIGNED) != 0, ete.bit_width)
+                            }
+                    }
+            },
+        _ -> |psi|::TY_NONE
+    }
+}
+public machine intern_qualified_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ety: u16,
+    dom_s: u64,
+    dom_l: u64,
+    max_did: u64
+) -> u16
+    requires (ety as u64) < |arena|::MAX_TYPES
+{
+    match prog.domain_count < 3 {
+        true -> |arena|::seed_builtin_domains(prog),
+        _ -> {}
+    };
+    let afid: u64 = match max_did > 0 && max_did < |arena|::MAX_DECLS {
+        true ->
+            match prog.decls[max_did].file_id > 0 {
+                true -> prog.decls[max_did].file_id,
+                _ -> prog.mods.active_fid
+            },
+        _ -> prog.mods.active_fid
+    };
+    let current: u16 = type_entry_to_base_psi(prog, ety);
+    let base_psi_type: u16 = |psi|::strip_domains(prog, current);
+    let added: u64 = match base_psi_type != |psi|::TY_NONE && dom_s <= 1000000000 && dom_l <= 1000000000 && dom_s <= src.length && dom_l <= src.length - dom_s {
+        true -> |psi|::resolve_domain_list_mask_in_file(src, prog, base_psi_type, dom_s, dom_s + dom_l, afid),
+        _ -> 0
+    };
+    let dm: u64 = added | |psi|::type_domain_mask(prog, current);
+    let cln: u64 = match dm != 0 {
+        true -> |psi|::resolve_mask_cleanup(prog, base_psi_type, dm),
+        _ -> 0
+    };
+    let qualified_psi_type: u16 = match dm != 0 {
+        true -> |psi|::intern_qual_type(prog, base_psi_type, dm, cln),
+        _ -> |psi|::TY_NONE
+    };
+    let te: |ptab|::TypeEntry = prog.types[ety as u64];
+    let carrier: u16 = match te.kind == |arena|::TYK_QUAL {
+        true -> te.elem_ty,
+        _ -> ety
+    };
+    transition qualified_psi_type != |psi|::TY_NONE {
+        true ->
+            |arena|::intern_type(
+                prog,
+                |ptab|::TypeEntry {
+                    kind: |arena|::TYK_QUAL,
+                    flags: te.flags,
+                    layout_flags: te.layout_flags,
+                    copy_kind: te.copy_kind,
+                    lifetime_id: 0,
+                    elem_ty: carrier,
+                    decl_id: qualified_psi_type as u64,
+                    array_len: dm,
+                    bit_width: te.bit_width,
+                    byte_size: te.byte_size,
+                    align: te.align
+                }
+            ),
+        _ -> ety
+    }
 }
 
 data AliasStepRes [copy] {
@@ -3174,16 +3258,16 @@ data AliasStepRes [copy] {
     args_l: u64;
 }
 
-// Follow transparent alias chains (`data A<T> = B<T>;`) using an immutable arena borrow so
-// `resolve_base_tid` does not merge this loop into its mutable-arena CFG.
-machine resolve_alias_target(
+// Each alias declares its own domain list in its own file. Resolve the
+// carrier first, then apply the enclosing lists as the chain unwinds.
+machine resolve_alias_tid(
     src: @[u8],
-    prog: @|pops|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     adid: u64,
     args_s: u64,
     args_l: u64,
     dep: u64
-) -> AliasTargetRes
+) -> u16
     requires adid < |arena|::MAX_DECLS, dep <= 8
     terminates by 8u64 - dep
 {
@@ -3191,12 +3275,24 @@ machine resolve_alias_target(
     let rs: u64 = ad.alias_type_start;
     let rl: u64 = ad.alias_type_len;
     transition {
-        rl == 0 || dep >= 8 -> AliasTargetRes { kind: 0, tid: 0, did: adid },
+        rl == 0 || dep >= 8 || rs > src.length || rl > src.length - rs -> intern_data_type(prog, adid),
         _ -> {
-            let st: AliasStepRes = step_once(src, prog, adid, ad.file_id, rs, rl, args_s, args_l);
-            transition st.follow && st.did < |arena|::MAX_DECLS {
-                true -> resolve_alias_target(src, prog, st.did, st.args_s, st.args_l, dep + 1),
-                _ -> AliasTargetRes { kind: st.kind, tid: st.tid, did: st.did }
+            let base_len: u64 = |icor|::strip_in_domain_len(src, rs, rl);
+            let step: AliasStepRes = step_once(src, prog, adid, ad.file_id, rs, base_len, args_s, args_l);
+            let target: u16 = match {
+                step.follow && step.did < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, step.did, step.args_s, step.args_l, dep + 1),
+                step.kind == 1 -> step.tid,
+                step.kind == 2 && step.did < |arena|::MAX_DECLS -> intern_call_ty(prog, step.did),
+                step.did < |arena|::MAX_DECLS -> intern_data_type(prog, step.did),
+                _ -> intern_data_type(prog, adid)
+            };
+            let at: u64 = match base_len < rl {
+                true -> |psi|::find_in_kw_offset(src, rs, rl),
+                _ -> 0
+            };
+            transition at > rs && at <= 1000000000 && at + 2 < rs + rl && target > 0 && (target as u64) < |arena|::MAX_TYPES {
+                true -> intern_qualified_type(src, prog, target, at + 2, rs + rl - (at + 2), adid),
+                _ -> target
             }
         }
     }
