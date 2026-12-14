@@ -1,5 +1,6 @@
 use batch_paging.omg as paging_mod;
-use import_advisories.omg as advisories_mod;
+use import_advisories.omg as imports;
+use {compiler_driver_advisories}/advisories.omg;
 
 public trait CompilerDriverParseSourceBatchTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -79,63 +79,113 @@ public machine test_batch_page_planning_precedence_and_sorted_store()
     require_true(!miss.found);
 }
 
+machine row(
+    path: u64,
+    offset: u64,
+    source: u64,
+    alias_id: u64,
+    used: bool
+) -> |advisories|::AdvisoryEntry {
+    |advisories|::AdvisoryEntry {
+        key: |advisories|::AdvisoryKey { path_rank: path, byte_offset: offset, source_rank: source },
+        alias_id: alias_id,
+        flag_satisfied: used
+    }
+}
+
 public machine test_import_advisories_queried_file_and_linear_merge()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap
 {
-    mutable stage_one: |advisories_mod|::FileImportAdvisoryTable;
-    stage_one.count = 0u64;
-    |advisories_mod|::upsert_import_advisory(
-        @mutable stage_one,
-        |advisories_mod|::ImportIdentityKey { path_id: 3u64, offset: 0u64, source_id: 30u64 },
-        300u64,
-        false
-    );
-    |advisories_mod|::upsert_import_advisory(
-        @mutable stage_one,
-        |advisories_mod|::ImportIdentityKey { path_id: 2u64, offset: 16u64, source_id: 20u64 },
-        202u64,
-        false
-    );
-    |advisories_mod|::upsert_import_advisory(
-        @mutable stage_one,
-        |advisories_mod|::ImportIdentityKey { path_id: 1u64, offset: 0u64, source_id: 10u64 },
-        100u64,
-        false
-    );
-    |advisories_mod|::upsert_import_advisory(
-        @mutable stage_one,
-        |advisories_mod|::ImportIdentityKey { path_id: 2u64, offset: 0u64, source_id: 20u64 },
-        201u64,
-        false
-    );
+    mutable stage: [|advisories|::AdvisoryEntry; 6];
+    let captured: [|advisories|::AdvisoryEntry; 5] = [
+        row(3, 0, 30, 300, false),
+        row(2, 16, 20, 202, false),
+        row(1, 0, 10, 100, false),
+        row(2, 0, 20, 201, false),
+        row(2, 16, 21, 202, false)
+    ];
+    insert(@mutable stage[..], @captured[..], 0);
+    |imports|::use_queried_file(@mutable stage[0..5], 2, 20, 202);
+    require_true(!stage[0].flag_satisfied && !stage[1].flag_satisfied);
+    require_true(stage[2].flag_satisfied && !stage[3].flag_satisfied && !stage[4].flag_satisfied);
+    let next: [|advisories|::AdvisoryEntry; 2] = [row(1, 0, 10, 100, true), row(4, 0, 40, 400, false)];
+    let merged: |advisories|::AdvisoryUpdate = |advisories|::merge_sorted_advisories(@mutable stage[..], 5, @next[..]);
+    require_true(merged.accepted && merged.next_entry_count == 6);
+    require_true(stage[0].flag_satisfied && stage[2].flag_satisfied);
+    require_true(|advisories|::count_unsatisfied_warnings(@stage[..], 6) == 4);
 
-    |advisories_mod|::use_queried_file(@mutable stage_one, 2u64, 20u64, 202u64);
-    require_true(stage_one.count == 4u64);
-    require_true(!stage_one.rows[0u64].used);
-    require_true(!stage_one.rows[1u64].used);
-    require_true(stage_one.rows[2u64].used);
-    require_true(!stage_one.rows[3u64].used);
+    machine insert(
+        stage: @mutable [|advisories|::AdvisoryEntry],
+        captured: @[|advisories|::AdvisoryEntry],
+        index: u64
+    )
+        crashes? Trap
+        requires index <= captured.length, captured.length <= stage.length
+        terminates by captured.length - index
+    {
+        transition index < captured.length {
+            false -> {},
+            true -> {
+                let entry: |advisories|::AdvisoryEntry = captured[index];
+                let update: |advisories|::AdvisoryUpdate = |advisories|::upsert_sorted_ref(stage, index, entry.key, entry.alias_id, entry.flag_satisfied);
+                require_true(update.accepted && update.next_entry_count == index + 1);
+                insert(stage, captured, index + 1)
+            }
+        }
+    }
+}
 
-    mutable stage_two: |advisories_mod|::FileImportAdvisoryTable;
-    stage_two.count = 0u64;
-    |advisories_mod|::upsert_import_advisory(
-        @mutable stage_two,
-        |advisories_mod|::ImportIdentityKey { path_id: 1u64, offset: 0u64, source_id: 10u64 },
-        100u64,
-        true
-    );
-    |advisories_mod|::upsert_import_advisory(
-        @mutable stage_two,
-        |advisories_mod|::ImportIdentityKey { path_id: 4u64, offset: 0u64, source_id: 40u64 },
-        400u64,
-        false
-    );
+public machine test_interleaved_imports_keep_late_rows_and_usage_across_stages()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable stage: [|advisories|::AdvisoryEntry; 32];
+    mutable next: [|advisories|::AdvisoryEntry; 17];
+    next[0] = row(1, 0, 1, 999, true);
+    fill(@mutable stage[..], @mutable next[..], 0);
+    let merged: |advisories|::AdvisoryUpdate = |advisories|::merge_sorted_advisories(@mutable stage[..], 16, @next[..]);
+    require_true(merged.accepted && merged.next_entry_count == 32);
+    require_true(stage[0].alias_id == 0 && stage[0].flag_satisfied);
+    require_true(|advisories|::count_unsatisfied_warnings(@stage[..], 32) == 31);
+    check_order(@stage[..], 0);
+    |imports|::use_queried_file(@mutable stage[..], 1, 1, 31);
+    require_true(stage[31].flag_satisfied);
+    require_true(|advisories|::count_unsatisfied_warnings(@stage[..], 32) == 30);
 
-    mutable merged: |advisories_mod|::FileImportAdvisoryTable;
-    |advisories_mod|::merge_import_advisories(@stage_one, @stage_two, @mutable merged);
-    require_true(merged.count == 5u64);
-    require_true(merged.rows[0u64].used);
-    require_true(merged.rows[2u64].used);
-    require_true(|advisories_mod|::count_unused_imports(@merged) == 3u64);
+    machine fill(
+        stage: @mutable [|advisories|::AdvisoryEntry],
+        next: @mutable [|advisories|::AdvisoryEntry],
+        index: u64
+    )
+        requires index <= 16, stage.length == 32, next.length == 17
+        terminates by 16 - index
+    {
+        transition index < 16 {
+            false -> {},
+            true -> {
+                let even: u64 = index * 2;
+                stage[index] = row(1, even * 11, 1, even, false);
+                next[index + 1] = row(1, (even + 1) * 11, 1, even + 1, false);
+                fill(stage, next, index + 1)
+            }
+        }
+    }
+
+    machine check_order(
+        stage: @[|advisories|::AdvisoryEntry],
+        index: u64
+    )
+        crashes? Trap
+        requires index <= stage.length, stage.length == 32
+        terminates by stage.length - index
+    {
+        transition index < stage.length {
+            false -> {},
+            true -> {
+                require_true(stage[index].key.byte_offset == index * 11);
+                check_order(stage, index + 1)
+            }
+        }
+    }
 }

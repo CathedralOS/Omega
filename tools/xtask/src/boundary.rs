@@ -1552,6 +1552,12 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         ],
         "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
     ),
+    // The parse driver shares the driver's sorted advisory table.
+    (
+        "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
+        &["omega", "compiler_driver_advisories"],
+        "the parse batch driver may only depend on omega and driver advisories",
+    ),
     // Only checked publication imports the artifact writer in source-to-psi.
     (
         "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
@@ -1739,6 +1745,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi",
         "compiler_source_to_psi",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/driver/advisories",
+        "compiler_driver_advisories",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/tokens",
@@ -3588,6 +3598,18 @@ mod tests {
         )
         .unwrap();
         let source_to_psi = dir.join("source/subsystems/compiler/source-to-psi");
+        let parse_batch = source_to_psi.join("driver/parse_source_batch");
+        fs::create_dir_all(&parse_batch).unwrap();
+        fs::write(
+            parse_batch.join("import_advisories.omg"),
+            "use {compiler_driver_advisories}/advisories.omg;\n",
+        )
+        .unwrap();
+        fs::write(
+            parse_batch.join("build.omg"),
+            "let source = Source::Path { location: \"../advisories\" };\n",
+        )
+        .unwrap();
         let representations = source_to_psi.join("representations");
         fs::create_dir_all(&representations).unwrap();
         fs::write(
@@ -3652,7 +3674,13 @@ mod tests {
             interpreter.join("build.omg"),
             "let s = Source::Path { location: \"../compiler/psi/semantics/sync-model\" };\n\
              let t = Source::Path { location: \"../compiler/source-to-psi/representations/tokens\" };\n\
-             let syntax = Source::Path { location: \"../compiler/source-to-psi/representations/syntax-trees\" };\n",
+             let syntax = Source::Path { location: \"../compiler/source-to-psi/representations/syntax-trees\" };\n\
+             let advisories = Source::Path { location: \"../compiler/source-to-psi/driver/advisories\" };\n",
+        )
+        .unwrap();
+        fs::write(
+            representations.join("bad_driver_import.omg"),
+            "use {compiler_driver_advisories}/advisories.omg;\n",
         )
         .unwrap();
         let violations = source_subsystem_violations(&dir);
@@ -3683,6 +3711,14 @@ mod tests {
             }),
             "the interpreter imported syntax trees: {violations:?}"
         );
+        for path in ["interpreter/build.omg:4", "bad_driver_import.omg:1"] {
+            assert!(
+                violations.iter().any(|violation| {
+                    violation.contains(path) && violation.contains("compiler_driver_advisories")
+                }),
+                "expected a forbidden driver advisory dependency at {path} in {violations:?}"
+            );
+        }
         assert!(
             violations
                 .iter()

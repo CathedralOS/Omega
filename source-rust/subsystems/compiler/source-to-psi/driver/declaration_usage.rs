@@ -1,5 +1,6 @@
 //! Advisory unused-declaration tracking merged across the Build and Product stages of one build.
 
+use super::advisories::{AdvisoryKey, merge_sorted_advisories};
 use crate::compile_time_invocations::from_supplied_roots;
 use crate::source_state::TypedTrees;
 use crate::source_state::machine::MachinePurpose;
@@ -11,112 +12,38 @@ use diagnostics::{Diagnostic, ResolvedSourceLocation};
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::DependencyScope;
 use std::cmp::Ordering;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use symbols::{SymbolHandle, SymbolKind};
 
-type AdvisoryIdentity = (PathBuf, usize, Arc<str>);
-
-fn compare_identity(
-    existing: &AdvisoryIdentity,
-    path: &Path,
-    offset: usize,
-    source: &str,
-) -> Ordering {
-    existing
-        .0
-        .as_path()
-        .cmp(path)
-        .then_with(|| existing.1.cmp(&offset))
-        .then_with(|| existing.2.as_ref().cmp(source))
-}
-
-fn merge_sorted_advisories<V: Clone>(
-    target: &mut Vec<(AdvisoryIdentity, V)>,
-    incoming: &[(AdvisoryIdentity, V)],
+fn merge_owned_advisories<V>(
+    target: &mut Vec<(AdvisoryKey, V)>,
+    mut incoming: Vec<(AdvisoryKey, V)>,
     mut combine: impl FnMut(&mut V, &V),
 ) {
     if incoming.is_empty() {
         return;
     }
+    incoming.sort_by(|(left, _), (right, _)| left.cmp(right));
+    incoming.dedup_by(|(key, value), (previous, retained)| {
+        if key != previous {
+            return false;
+        }
+        combine(retained, value);
+        true
+    });
     if target.is_empty() {
-        target.extend_from_slice(incoming);
+        *target = incoming;
         return;
     }
     let existing = std::mem::take(target);
     target.reserve(existing.len().saturating_add(incoming.len()));
     let mut existing_iter = existing.into_iter().peekable();
-    let mut incoming_index = 0usize;
-    while incoming_index < incoming.len() {
-        let Some(existing_front) = existing_iter.peek() else {
-            target.extend_from_slice(&incoming[incoming_index..]);
-            break;
-        };
-        let (incoming_key, incoming_value) = &incoming[incoming_index];
-        match compare_identity(
-            &existing_front.0,
-            incoming_key.0.as_path(),
-            incoming_key.1,
-            incoming_key.2.as_ref(),
-        ) {
-            Ordering::Less => {
-                target.push(existing_iter.next().expect("peeked existing entry"));
-            }
-            Ordering::Greater => {
-                target.push((incoming_key.clone(), incoming_value.clone()));
-                incoming_index += 1;
-            }
-            Ordering::Equal => {
-                let mut merged = existing_iter.next().expect("peeked existing entry");
-                combine(&mut merged.1, incoming_value);
-                target.push(merged);
-                incoming_index += 1;
-            }
-        }
-    }
-    target.extend(existing_iter);
-}
-
-fn merge_owned_advisories<V>(
-    target: &mut Vec<(AdvisoryIdentity, V)>,
-    mut incoming: Vec<(AdvisoryIdentity, V)>,
-    mut combine: impl FnMut(&mut V, V),
-) {
-    if incoming.is_empty() {
-        return;
-    }
-    incoming.sort_by(|(left, _), (right, _)| {
-        compare_identity(left, right.0.as_path(), right.1, right.2.as_ref())
-    });
-    let mut coalesced: Vec<(AdvisoryIdentity, V)> = Vec::with_capacity(incoming.len());
-    for (key, value) in incoming {
-        if let Some((prev_key, prev_value)) = coalesced.last_mut()
-            && compare_identity(prev_key, key.0.as_path(), key.1, key.2.as_ref()) == Ordering::Equal
-        {
-            combine(prev_value, value);
-        } else {
-            coalesced.push((key, value));
-        }
-    }
-    if target.is_empty() {
-        *target = coalesced;
-        return;
-    }
-    let existing = std::mem::take(target);
-    target.reserve(existing.len().saturating_add(coalesced.len()));
-    let mut existing_iter = existing.into_iter().peekable();
-    let mut incoming_iter = coalesced.into_iter().peekable();
+    let mut incoming_iter = incoming.into_iter().peekable();
     while let Some(incoming_front) = incoming_iter.peek() {
         let Some(existing_front) = existing_iter.peek() else {
             target.extend(incoming_iter);
             break;
         };
-        match compare_identity(
-            &existing_front.0,
-            incoming_front.0.0.as_path(),
-            incoming_front.0.1,
-            incoming_front.0.2.as_ref(),
-        ) {
+        match existing_front.0.cmp(&incoming_front.0) {
             Ordering::Less => {
                 target.push(existing_iter.next().expect("peeked existing entry"));
             }
@@ -126,7 +53,7 @@ fn merge_owned_advisories<V>(
             Ordering::Equal => {
                 let mut merged = existing_iter.next().expect("peeked existing entry");
                 let (_, incoming_value) = incoming_iter.next().expect("peeked incoming entry");
-                combine(&mut merged.1, incoming_value);
+                combine(&mut merged.1, &incoming_value);
                 target.push(merged);
             }
         }
@@ -134,37 +61,15 @@ fn merge_owned_advisories<V>(
     target.extend(existing_iter);
 }
 
-#[cfg(test)]
-fn upsert_sorted_ref<'a, V>(
-    entries: &'a mut Vec<(AdvisoryIdentity, V)>,
-    path: &Path,
-    offset: usize,
-    source: &Arc<str>,
-    default: impl FnOnce() -> V,
-) -> &'a mut V {
-    match entries
-        .binary_search_by(|(existing, _)| compare_identity(existing, path, offset, source.as_ref()))
-    {
-        Ok(index) => &mut entries[index].1,
-        Err(index) => {
-            entries.insert(
-                index,
-                ((path.to_path_buf(), offset, Arc::clone(source)), default()),
-            );
-            &mut entries[index].1
-        }
-    }
-}
-
 /// The same captured file may be checked under Build and Product scopes or across
 /// multiple targets. Its path, start byte and source contents identify the authored
 /// declaration across those stages, matching `FileImportAdvisories`.
 #[derive(Clone, Default)]
 pub struct DeclarationUsageAdvisories(
-    Vec<(AdvisoryIdentity, (&'static str, String, bool))>,
+    Vec<(AdvisoryKey, (&'static str, String, bool))>,
     /// Each own-package admission claim, by the same identity, and whether a
     /// root grant of some stage accepts it.
-    Vec<(AdvisoryIdentity, (String, bool))>,
+    Vec<(AdvisoryKey, (String, bool))>,
 );
 
 impl DeclarationUsageAdvisories {
@@ -268,7 +173,7 @@ impl DeclarationUsageAdvisories {
         for (symbol, kind_label, file, byte_offset) in candidates {
             let seen = used.contains(symbol);
             observed.push((
-                (file.path.clone(), byte_offset, Arc::clone(&file.source)),
+                AdvisoryKey::new(&file.path, byte_offset, &file.source),
                 (kind_label, program.symbols.name(symbol).to_owned(), seen),
             ));
         }
@@ -325,7 +230,7 @@ impl DeclarationUsageAdvisories {
             let machine_key = (machine.symbol.arena_index(), machine.symbol.generation());
             let granted = granted_machines.binary_search(&machine_key).is_ok();
             observed.push((
-                (file.path.clone(), span.span.start, Arc::clone(&file.source)),
+                AdvisoryKey::new(&file.path, span.span.start, &file.source),
                 (machine.name.as_str().to_owned(), granted),
             ));
         }
@@ -345,11 +250,11 @@ impl DeclarationUsageAdvisories {
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {
-        let located = |(path, at, source): &AdvisoryIdentity, text: String| {
-            let position = source_text::SourcePosition::of(source, *at);
+        let located = |key: &AdvisoryKey, text: String| {
+            let position = source_text::SourcePosition::of(&key.source, key.byte_offset);
             let mut warning = Diagnostic::warning(text);
             warning.resolved_location = Some(ResolvedSourceLocation {
-                path: path.clone(),
+                path: key.path.to_path_buf(),
                 package: None,
                 line: position.line as u32,
                 column: position.column as u32,
@@ -381,6 +286,9 @@ impl DeclarationUsageAdvisories {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::advisories::upsert_sorted_ref;
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
     #[test]
     fn sorted_advisory_upsert_and_extend_or_merge_usage_and_claim_flags() {
@@ -415,7 +323,7 @@ mod tests {
 
         first.extend(&second);
         assert_eq!(first.0.len(), 2);
-        assert_eq!(first.0[0].0.0, path_a);
+        assert_eq!(first.0[0].0.path.as_ref(), path_a);
         assert!(first.0[0].1.2);
         assert!(!first.0[1].1.2);
         assert!(first.1[0].1.1);
@@ -457,10 +365,10 @@ mod tests {
 
         left.extend(&right);
         assert_eq!(left.0.len(), 4);
-        assert_eq!(left.0[0].0.0, path_a);
-        assert_eq!(left.0[1].0.0, path_b);
-        assert_eq!(left.0[2].0.0, path_c);
-        assert_eq!(left.0[3].0.0, path_d);
+        assert_eq!(left.0[0].0.path.as_ref(), path_a);
+        assert_eq!(left.0[1].0.path.as_ref(), path_b);
+        assert_eq!(left.0[2].0.path.as_ref(), path_c);
+        assert_eq!(left.0[3].0.path.as_ref(), path_d);
         assert!(!left.0[0].1.2);
         assert!(!left.0[1].1.2);
         assert!(left.0[2].1.2);
@@ -473,20 +381,20 @@ mod tests {
         let path_b = PathBuf::from("b.omg");
         let src: Arc<str> = Arc::from("machine x() {}");
         let mut target = vec![(
-            (path_a.clone(), 1, Arc::clone(&src)),
+            AdvisoryKey::new(&path_a, 1, &src),
             ("machine", "a".to_owned(), false),
         )];
         let incoming = vec![
             (
-                (path_b.clone(), 2, Arc::clone(&src)),
+                AdvisoryKey::new(&path_b, 2, &src),
                 ("const", "b".to_owned(), false),
             ),
             (
-                (path_a.clone(), 1, Arc::clone(&src)),
+                AdvisoryKey::new(&path_a, 1, &src),
                 ("machine", "a".to_owned(), true),
             ),
             (
-                (path_b.clone(), 2, Arc::clone(&src)),
+                AdvisoryKey::new(&path_b, 2, &src),
                 ("const", "b".to_owned(), true),
             ),
         ];
@@ -494,9 +402,9 @@ mod tests {
             existing.2 |= next.2;
         });
         assert_eq!(target.len(), 2);
-        assert_eq!(target[0].0.0, path_a);
+        assert_eq!(target[0].0.path.as_ref(), path_a);
         assert!(target[0].1.2);
-        assert_eq!(target[1].0.0, path_b);
+        assert_eq!(target[1].0.path.as_ref(), path_b);
         assert!(target[1].1.2);
     }
 }
