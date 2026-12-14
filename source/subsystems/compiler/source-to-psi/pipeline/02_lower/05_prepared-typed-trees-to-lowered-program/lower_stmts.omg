@@ -2608,7 +2608,7 @@ machine lower_nonempty_array_field(
                     prov,
                     ts,
                     cur_i,
-                    ArrayLiteralTarget {
+                    |binding|::ArrayLiteralTarget {
                         place: pid,
                         in_field: true,
                         field_slot: leaf_slot,
@@ -3235,60 +3235,6 @@ data ArrayInit [copy] {
     next_tok: u64;
 }
 
-machine arr_elem_sz(
-    prog: @|pops|::ProgramArena,
-    ety: u16
-) -> u64
-    terminates?
-{
-    let b: u16 = |psi|::strip_domains(prog, ety);
-    transition {
-        |psi|::is_layout_storage_type(b) -> {
-            let ltid: u64 = |psi|::layout_storage_tid(b);
-            match ltid > 0 && ltid < |arena|::MAX_TYPES && prog.types[ltid].byte_size > 0 {
-                true -> prog.types[ltid].byte_size,
-                _ -> 64
-            }
-        },
-        |psi|::is_data_type(b) -> {
-            let did: u64 = |psi|::data_decl_id(b);
-            match did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].byte_size > 0 {
-                true -> prog.decls[did].byte_size,
-                _ -> 8
-            }
-        },
-        b == |psi|::TY_SLICE || |psi|::is_simd_type(b) -> 16,
-        _ -> |psi|::scalar_byte_size(b)
-    }
-}
-machine arr_elem_al(
-    prog: @|pops|::ProgramArena,
-    ety: u16
-) -> u64
-    terminates?
-{
-    let b: u16 = |psi|::strip_domains(prog, ety);
-    transition {
-        |psi|::is_layout_storage_type(b) -> {
-            let ltid: u64 = |psi|::layout_storage_tid(b);
-            match ltid > 0 && ltid < |arena|::MAX_TYPES && prog.types[ltid].align > 0 {
-                true -> prog.types[ltid].align,
-                _ -> 8
-            }
-        },
-        |psi|::is_data_type(b) -> {
-            let did: u64 = |psi|::data_decl_id(b);
-            match did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].align > 0 {
-                true -> prog.decls[did].align,
-                _ -> 8
-            }
-        },
-        b == |psi|::TY_SLICE -> 8,
-        |psi|::is_simd_type(b) -> 16,
-        _ -> |psi|::scalar_align(b)
-    }
-}
-
 machine alloc_literal_array(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -3308,39 +3254,17 @@ machine alloc_literal_array(
     requires arr_len <= 511
     terminates?
 {
-    let ack: u8 = |lcor|::type_copy_kind(prog, ety);
-    let esz: u64 = arr_elem_sz(prog, ety);
-    let eal: u64 = arr_elem_al(prog, ety);
-    let bsz: u64 = match esz <= 16777216 {
-        true -> esz * arr_len,
-        _ -> 0
+    let local: |binding|::Local = |binding|::Local {
+        name: n_pos,
+        length: n_len,
+        mutable_flag: mut_flag,
+        type_info: |lcor|::ParamTypeInfo { type_id: |psi|::TY_ARRAY, elem_type: ety, is_mut: 0 },
+        extent: arr_len,
+        inner_type: referent,
+        ..
     };
-    let pid: u64 = |lcor|::push_named_place_sized(
-        src,
-        ir,
-        |psi|::Place {
-            kind: |psi|::PLACE_LOCAL,
-            mutable_flag: mut_flag,
-            copy_kind: ack,
-            lifetime_origin: 0,
-            type_id: |psi|::TY_ARRAY,
-            elem_type: ety,
-            name_start: n_pos,
-            name_len: n_len,
-            byte_offset: 0,
-            check_slot: 0,
-            field_count: arr_len
-        },
-        bsz,
-        eal,
-        n_pos
-    );
-    match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_borrow_type(ety) {
-        true -> {
-            ir.place_inner_elem_ty[pid] = referent;
-        },
-        _ -> {}
-    };
+    let esz: u64 = |binding|::arr_elem_sz(prog, ety);
+    let pid: u64 = |binding|::array_place(src, prog, local, ir);
     let after: u64 = match pid > 0 && esz <= 16777216 {
         true ->
             lower_array_elements(
@@ -3350,7 +3274,7 @@ machine alloc_literal_array(
                 prov,
                 ts,
                 cur,
-                ArrayLiteralTarget { place: pid, in_field: false, field_slot: 0, byte_offset: 0 },
+                |binding|::ArrayLiteralTarget { place: pid, in_field: false, field_slot: 0, byte_offset: 0 },
                 ety,
                 arr_len,
                 esz,
@@ -3553,64 +3477,6 @@ machine find_arr_extent_end(
         k == |lex|::TOK_RBRACKET && depth > 0 -> find_arr_extent_end(ts, cur + 1, depth - 1),
         k == |lex|::TOK_SEMI && depth == 0 -> 0,
         _ -> find_arr_extent_end(ts, cur + 1, depth)
-    }
-}
-
-// TY_ARRAY alone does not identify a direct call's result extent. Recover it
-// in the callee's specialization and declaration scope before copying storage.
-machine direct_array_result_matches(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @|psi|::TerminalMachine,
-    value: u64,
-    elem: u16,
-    extent: u64
-) -> bool
-    terminates?
-{
-    let shape: |ptab|::FixedArrayShape = |psi|::array_value_shape(prog, ir, value);
-    transition shape.element != |psi|::TY_NONE {
-        true -> |psi|::array_shape_matches(shape, elem, extent),
-        _ -> {
-            // A template result cannot be resolved until substitution.
-            let index: u64 = |psi|::domain_source_inst(prog, ir, value, |psi|::MAX_INSTS);
-            transition index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS {
-                true -> {
-                    let definition: |psi|::Inst = ir.insts[index];
-                    let callee: u64 = definition.arg0;
-                    transition {
-                        definition.op == |psi|::OP_CALL && callee > 0 && callee <= prog.decl_count && callee < |arena|::MAX_DECLS ->
-                            resolve_result(src, prog, mono, callee, elem, extent),
-                        _ -> definition.op != |psi|::OP_CALL && definition.op != |psi|::OP_READ
-                    }
-                },
-                _ -> false
-            }
-        }
-    }
-    machine resolve_result(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        callee: u64,
-        elem: u16,
-        extent: u64
-    ) -> bool
-        requires callee < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[callee];
-        let sub: |mcor|::TypeSubst = match d.mono_id > 0 {
-            true -> |mono|::load_subst(mono, d.mono_id),
-            _ -> |mono|::empty_subst()
-        };
-        let saved_fid: u64 = prog.mods.active_fid;
-        let depth: u64 = mono.cur_depth;
-        prog.mods.active_fid = d.file_id;
-        let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, d.ret_type_start, d.ret_type_len, @sub, depth);
-        prog.mods.active_fid = saved_fid;
-        rt.ok && |psi|::strip_domains(prog, rt.type_id) == |psi|::TY_ARRAY && rt.elem_type == elem && rt.array_len == extent
     }
 }
 
@@ -3891,76 +3757,19 @@ machine lower_let_array(
         requires arr_len <= 16777216
         terminates?
     {
-        let is_2d: bool = ety == |psi|::TY_ARRAY && in_ety != |psi|::TY_NONE && in_len > 0;
-        let sz_ty: u16 = match is_2d {
-            true -> in_ety,
-            _ -> ety
+        let local: |binding|::Local = |binding|::Local {
+            name: n_pos,
+            length: n_len,
+            mutable_flag: mut_flag,
+            type_info: |lcor|::ParamTypeInfo { type_id: arr_ty, elem_type: ety, is_mut: 0 },
+            extent: arr_len,
+            inner_type: in_ety,
+            inner_length: in_len,
+            initializer: expr_i,
+            ..
         };
-        let ack: u8 = |lcor|::type_copy_kind(prog, sz_ty);
-        let esz0: u64 = arr_elem_sz(prog, sz_ty);
-        let esz: u64 = match is_2d && esz0 <= 16777216 && in_len <= 16777216 {
-            true -> esz0 * in_len,
-            _ -> esz0
-        };
-        let eal: u64 = arr_elem_al(prog, sz_ty);
-        let bsz: u64 = match esz <= 16777216 && arr_len <= 16777216 {
-            true -> esz * arr_len,
-            _ -> 16777216
-        };
-        let pid: u64 = |lcor|::push_named_place_sized(
-            src,
-            ir,
-            |psi|::Place {
-                kind: |psi|::PLACE_LOCAL,
-                mutable_flag: mut_flag,
-                copy_kind: ack,
-                lifetime_origin: 0,
-                type_id: arr_ty,
-                elem_type: ety,
-                name_start: n_pos,
-                name_len: n_len,
-                byte_offset: 0,
-                check_slot: 0,
-                field_count: arr_len
-            },
-            bsz,
-            eal,
-            n_pos
-        );
-        match pid > 0 && pid < |psi|::MAX_PLACES && is_2d {
-            true -> {
-                ir.place_inner_arr_len[pid] = in_len;
-                ir.place_inner_elem_ty[pid] = in_ety;
-            },
-            _ -> {}
-        };
-        let rhs: |lcor|::ExprResult = match pid > 0 {
-            true -> lower_expr_top(src, prog, mono, prov, ts, expr_i, base, arr_ty, ir),
-            _ -> |lcor|::err_expr_d(ir, 186, n_pos)
-        };
-        let dom_ok: bool = rhs.val_id > 0 && |psi|::type_domain_mask(prog, rhs.type_id) == |psi|::type_domain_mask(prog, arr_ty);
-        let shape_ok: bool = dom_ok && direct_array_result_matches(src, prog, mono, ir, rhs.val_id, ety, arr_len);
-        let ok: bool = shape_ok && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |psi|::push_inst(
-            ir,
-            |psi|::Inst {
-                op: |psi|::OP_STORE,
-                type_id: arr_ty,
-                dst: pid,
-                arg0: rhs.val_id,
-                arg1: 0,
-                imm: 0,
-                src_tok: n_pos
-            },
-            n_pos
-        ) > 0;
-        transition {
-            rhs.val_id > 0 && !dom_ok -> {
-                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
-                0
-            },
-            ok && rhs.next_tok < |lex|::TOK_LAST -> (rhs.next_tok + 1),
-            _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
-        }
+        let rhs: |lcor|::ExprResult = lower_expr_top(src, prog, mono, prov, ts, expr_i, base, arr_ty, ir);
+        |binding|::store(src, prog, mono, ts, local, rhs, ir)
     }
     machine alloc_const_arr(
         src: @[u8],
@@ -4257,49 +4066,22 @@ machine lower_let_array(
             _ -> ety
         };
         let ack: u8 = |lcor|::type_copy_kind(prog, sz_ty);
-        let esz0: u64 = arr_elem_sz(prog, sz_ty);
-        let esz: u64 = match is_2d && esz0 <= 16777216 && in_len <= 16777216 {
-            true -> esz0 * in_len,
-            _ -> esz0
-        };
-        let eal: u64 = arr_elem_al(prog, sz_ty);
-        let bsz: u64 = match esz <= 16777216 && arr_len <= 16777216 {
-            true -> esz * arr_len,
-            _ -> 16777216
+        let local: |binding|::Local = |binding|::Local {
+            name: n_pos,
+            length: n_len,
+            mutable_flag: mut_flag,
+            type_info: |lcor|::ParamTypeInfo { type_id: arr_ty, elem_type: ety, is_mut: 0 },
+            extent: arr_len,
+            inner_type: in_ety,
+            inner_length: in_len,
+            ..
         };
         let pid: u64 = match arr_len == 0 || |zero|::supplies_descriptors(prog, sz_ty) {
-            true ->
-                |lcor|::push_named_place_sized(
-                    src,
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: mut_flag,
-                        copy_kind: ack,
-                        lifetime_origin: 0,
-                        type_id: arr_ty,
-                        elem_type: ety,
-                        name_start: n_pos,
-                        name_len: n_len,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: arr_len
-                    },
-                    bsz,
-                    eal,
-                    n_pos
-                ),
+            true -> |binding|::array_place(src, prog, local, ir),
             _ -> {
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_UNESTABLISHED, n_pos);
                 0
             }
-        };
-        match pid > 0 && pid < |psi|::MAX_PLACES && is_2d {
-            true -> {
-                ir.place_inner_arr_len[pid] = in_len;
-                ir.place_inner_elem_ty[pid] = in_ety;
-            },
-            _ -> {}
         };
         let zii_ok: bool = pid > 0 && emit_arr_zii(src, prog, pid, arr_ty, sz_ty, ack, n_pos, ir);
         transition zii_ok {
@@ -7828,15 +7610,6 @@ public machine lower_index_assign(
     }
 }
 
-// A record field has one initialization slot for the entire array.
-// A standalone array keeps a distinct slot for each element.
-data ArrayLiteralTarget [copy] {
-    place: u64;
-    in_field: bool;
-    field_slot: u64;
-    byte_offset: u64;
-}
-
 // Evaluate each element in order against the destination type. Return the
 // first token after the closing bracket. The caller owns its delimiter.
 machine lower_array_elements(
@@ -7846,7 +7619,7 @@ machine lower_array_elements(
     prov: @|ptab|::ProviderTable,
     tokens: @|lex|::TokenStream,
     cursor: u64,
-    target: ArrayLiteralTarget,
+    target: |binding|::ArrayLiteralTarget,
     element_type: u16,
     length: u64,
     stride: u64,
@@ -7862,70 +7635,10 @@ machine lower_array_elements(
         index == length && cursor < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, cursor) == |lex|::TOK_RBRACKET -> (cursor + 1),
         index < length && cursor < 4093 -> {
             let element: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, tokens, cursor, base, element_type, ir);
-            let referent: u16 = match !target.in_field && |psi|::is_borrow_type(element_type) && target.place < |psi|::MAX_PLACES {
-                true -> ir.place_inner_elem_ty[target.place],
-                _ -> |psi|::TY_NONE
-            };
-            let valid: bool = element.val_id > 0 && element.val_id < |psi|::MAX_VALS && element.next_tok > cursor && element.next_tok < |lex|::TOK_LAST
-                && (!(scalar_element(element_type) || |psi|::is_data_type(element_type)) || element.type_id == element_type) && (referent == |psi|::TY_NONE
-                || (element.type_id == element_type && ir.val_elem_types[element.val_id] == referent));
-            let last: bool = index + 1 == length;
-            let delimiter: u16 = match last {
-                true -> |lex|::TOK_RBRACKET,
-                _ -> |lex|::TOK_COMMA
-            };
-            let at: u64 = |lcor|::tok_abs_start(tokens, cursor, base);
-            transition valid && stride <= 1048576 && target.byte_offset <= 4194304 && element.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
-                    tokens,
-                    element.next_tok
-                ) == delimiter {
-                true -> {
-                    let slot: u64 = match target.in_field {
-                        true -> target.field_slot,
-                        _ -> index
-                    };
-                    let write: u64 = |psi|::push_inst(
-                        ir,
-                        |psi|::Inst {
-                            op: |psi|::OP_FIELD_WRITE,
-                            type_id: element_type,
-                            dst: target.place,
-                            arg0: element.val_id,
-                            arg1: slot,
-                            imm: target.byte_offset + index * stride,
-                            src_tok: at
-                        },
-                        at
-                    );
-                    match target.in_field && !last && write > 0 && write < |psi|::MAX_INSTS {
-                        true -> {
-                            ir.inst_flags[write] = ir.inst_flags[write] | |psi|::INST_ARR_FIELD_INIT;
-                        },
-                        _ -> {}
-                    };
-                    transition {
-                        write == 0 -> 0,
-                        last -> (element.next_tok + 1),
-                        _ ->
-                            lower_array_elements(
-                                src,
-                                prog,
-                                mono,
-                                prov,
-                                tokens,
-                                element.next_tok + 1,
-                                target,
-                                element_type,
-                                length,
-                                stride,
-                                index + 1,
-                                position,
-                                base,
-                                ir
-                            )
-                    }
-                },
-                _ -> |lcor|::fail_zero_d(ir, 186, at)
+            let next: u64 = |binding|::write_element(prog, tokens, cursor, target, element_type, length, stride, index, base, element, ir);
+            transition {
+                next == 0 || index + 1 == length -> next,
+                _ -> lower_array_elements(src, prog, mono, prov, tokens, next, target, element_type, length, stride, index + 1, position, base, ir)
             }
         },
         _ -> |lcor|::fail_zero_d(ir, 186, position)
@@ -7939,13 +7652,7 @@ machine copy_element(
 ) -> bool
     terminates?
 {
-    scalar_element(ety) || (|psi|::is_data_type(ety) && |lcor|::type_copy_kind(prog, ety) == |arena|::COPY_COPY)
-}
-
-machine scalar_element(
-    ety: u16
-) -> bool {
-    (|psi|::int_bit_width(ety) > 0 || |psi|::is_float_type(ety) || ety == |psi|::TY_BOOL) && |psi|::scalar_byte_size(ety) <= 8
+    |binding|::scalar_element(ety) || (|psi|::is_data_type(ety) && |lcor|::type_copy_kind(prog, ety) == |arena|::COPY_COPY)
 }
 
 public machine lower_assign(

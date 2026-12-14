@@ -5997,6 +5997,29 @@ machine check_record_array_literals(
     require_true(!compile_and_check_mono(short, tokens, program, mono, ir, state));
 }
 
+machine check_array_block_bindings(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let call: @[u8] = "machine caller(x:u8,b:bool,c:bool) -> u8 { match b { true -> { let a:[u8; 2]=pair(x); a[1] }, _ -> 0 } } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(compile_and_check_mono(call, tokens, program, mono, ir, state));
+    let nested: @[u8] = "machine caller(x:u8,b:bool,c:bool) -> u8 { match b { false -> 0, _ -> match c { true -> { let a:[u8; 2]=pair(x); let copy:[u8; 2]=a; copy[1] }, _ -> 0 } } } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(compile_and_check_mono(nested, tokens, program, mono, ir, state));
+    let bad_count: @[u8] = "machine caller(x:u8,b:bool,c:bool) -> u8 { match b { true -> { let a:[u8; 3]=pair(x); a[1] }, _ -> 0 } } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(bad_count, tokens, program, mono, ir, state));
+    let bad_sign: @[u8] = "machine caller(x:u8,b:bool,c:bool) -> i8 { match b { true -> { let a:[i8; 2]=pair(x); a[1] }, _ -> 0 } } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(bad_sign, tokens, program, mono, ir, state));
+    let bad_copy: @[u8] = "machine caller(x:u8,b:bool,c:bool) -> u8 { let a:[u8; 2]=pair(x); match b { false -> 0, _ -> match c { true -> { let other:[u8; 3]=a; other[1] }, _ -> 0 } } } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(bad_copy, tokens, program, mono, ir, state));
+}
+
 machine check_array_call_results(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

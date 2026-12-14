@@ -4,7 +4,9 @@
 
 The [signature reader](../../00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.
 
-[Array bindings](lower_stmts.omg) and [call arguments](lower_leaf_path.omg) use [the value's producer](../../../../psi/psi.omg) to recover that shape. A read or move takes its shape from the source place. A call takes it from the callee's result. Domain changes preserve the underlying shape. A generic binding can need substitution before its result type is known.
+[Array bindings](block_bindings.omg) and [call arguments](lower_leaf_path.omg) use [the value's producer](../../../../psi/psi.omg) to recover that shape. A read or move takes its shape from the source place. A call takes it from the callee's result. Domain changes preserve the underlying shape. A generic binding can need substitution before its result type is known.
+
+[Machine bodies](lower_stmts.omg) and [match arms](lower_match_block.omg) evaluate initializers with their own expression cursors. Both pass the result to the same binding code before publishing the name. For a literal, the binding code checks each element and its delimiter and writes the element at the destination stride.
 
 ## Projected writes
 
