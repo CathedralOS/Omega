@@ -111,7 +111,11 @@ mod tests {
         );
         for candidate in [
             site("other.omg", "Never", crate::bytes(BundledFile::CoreNever)),
-            site("types/never.omg", "Other", crate::bytes(BundledFile::CoreNever)),
+            site(
+                "types/never.omg",
+                "Other",
+                crate::bytes(BundledFile::CoreNever),
+            ),
             site("types/never.omg", "Never", b"public data Never {}"),
         ] {
             assert_eq!(CoreVocabularyCatalog::classify(candidate), None);
@@ -148,7 +152,11 @@ mod tests {
             None
         );
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("hardware/assembly.omg", "MachineControl", b"edited")),
+            CoreVocabularyCatalog::classify(site(
+                "hardware/assembly.omg",
+                "MachineControl",
+                b"edited"
+            )),
             None
         );
         assert_eq!(
@@ -266,11 +274,7 @@ mod tests {
             );
         }
         assert_eq!(
-            CoreVocabularyCatalog::classify(site(
-                "numeric/integer.omg",
-                "carrier",
-                b"edited"
-            )),
+            CoreVocabularyCatalog::classify(site("numeric/integer.omg", "carrier", b"edited")),
             None
         );
         assert_eq!(
@@ -294,7 +298,11 @@ mod tests {
             None
         );
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("types/never.omg", "Never", b"public data Never {}")),
+            CoreVocabularyCatalog::classify(site(
+                "types/never.omg",
+                "Never",
+                b"public data Never {}"
+            )),
             None
         );
     }

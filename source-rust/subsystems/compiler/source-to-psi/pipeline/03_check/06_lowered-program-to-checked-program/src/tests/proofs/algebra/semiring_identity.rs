@@ -174,7 +174,8 @@ fn semiring_identity_starts_from_the_forms_identity_table() {
     let [(_, Ok(Discharged::Identity(judgment)))] = guarantees.as_slice() else {
         panic!("{guarantees:?}")
     };
-    let checked = terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
+    let checked =
+        terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
     // Every declaration past the table is one of the machine's two inputs.
     let declared = checked.proof_evidence.signature.len();
     let table_declarations = declared - 2;

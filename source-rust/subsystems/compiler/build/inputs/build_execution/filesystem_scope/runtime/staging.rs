@@ -141,11 +141,12 @@ impl BuildFilesystemRuntime {
         let (sponsor, bound) = self.staging_entry(path)?;
         let prepared = match sponsor.prepare_create_directory(&bound) {
             Ok(prepared) => prepared,
-            Err(build_consent::filesystem_authority::FilesystemSponsorError::EntryAlreadyExists(_))
-                if self
-                    .staging
-                    .is_directory(path)
-                    .map_err(|error| error.to_string())? =>
+            Err(
+                build_consent::filesystem_authority::FilesystemSponsorError::EntryAlreadyExists(_),
+            ) if self
+                .staging
+                .is_directory(path)
+                .map_err(|error| error.to_string())? =>
             {
                 self.complete_attempt(ordinal, 0, 0);
                 return Ok(Ok(()));

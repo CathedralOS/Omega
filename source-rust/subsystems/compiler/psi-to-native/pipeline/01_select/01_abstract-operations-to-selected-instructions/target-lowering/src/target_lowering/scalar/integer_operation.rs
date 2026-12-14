@@ -108,14 +108,14 @@ pub(crate) fn try_lower_integer_operation(
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
-                KnownInteger::Immediate(value) => KnownInteger::Immediate(
-                    scalar_type
-                        .bitwise_not(value)
-                        .ok_or(LoweringError::IntegerOperandTypeMismatch {
-                        operation: IntegerOperandMismatchKind::Bitwise,
-                        value: *result,
-                    })?,
-                ),
+                KnownInteger::Immediate(value) => {
+                    KnownInteger::Immediate(scalar_type.bitwise_not(value).ok_or(
+                        LoweringError::IntegerOperandTypeMismatch {
+                            operation: IntegerOperandMismatchKind::Bitwise,
+                            value: *result,
+                        },
+                    )?)
+                }
                 KnownInteger::Runtime(expression) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
                         psi_operation: *psi_operation,
@@ -211,10 +211,12 @@ pub(crate) fn try_lower_integer_operation(
                 {
                     value
                 }
-                Some(_) => return Err(LoweringError::IntegerOperandTypeMismatch {
-                    operation: IntegerOperandMismatchKind::ExactCast,
-                    value: *result,
-                }),
+                Some(_) => {
+                    return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::ExactCast,
+                        value: *result,
+                    });
+                }
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = KnownInteger::Runtime(TargetIntegerExpression::IntegerExactCast {

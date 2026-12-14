@@ -118,11 +118,12 @@ fn read_all_observes_captured_bytes_and_leaves_the_remaining_buffer_alone() {
     let source = temp.path().join("source");
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("asset"), b"hello").unwrap();
-    let captured = build_consent::source_acquisition::local::operations::capture_local_source_input(
-        &source,
-        build_consent::source_acquisition::LocalSourceLimits::default(),
-    )
-    .unwrap();
+    let captured =
+        build_consent::source_acquisition::local::operations::capture_local_source_input(
+            &source,
+            build_consent::source_acquisition::LocalSourceLimits::default(),
+        )
+        .unwrap();
     let input = crate::source::source_snapshot::retained_source_input(captured.tree()).unwrap();
     let scope = scope_with_input(temp.path(), "session", input);
     std::fs::write(source.join("asset"), b"later").unwrap();

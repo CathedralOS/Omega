@@ -45,7 +45,11 @@ pub fn hosted_process_exit_sources() -> [(&'static str, &'static str, &'static [
             "ProcessExit",
             crate::bytes(BundledFile::CoreProcessExit),
         ),
-        ("types/never.omg", "Never", crate::bytes(BundledFile::CoreNever)),
+        (
+            "types/never.omg",
+            "Never",
+            crate::bytes(BundledFile::CoreNever),
+        ),
     ]
 }
 
@@ -236,7 +240,11 @@ mod tests {
             None
         );
         assert_eq!(
-            SealedIntrinsicCatalog::classify(site("concurrency/task.omg", "TaskRuntime::start", b"edited")),
+            SealedIntrinsicCatalog::classify(site(
+                "concurrency/task.omg",
+                "TaskRuntime::start",
+                b"edited"
+            )),
             None
         );
         assert_eq!(

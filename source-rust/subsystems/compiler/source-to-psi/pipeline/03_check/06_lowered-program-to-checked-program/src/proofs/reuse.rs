@@ -38,12 +38,12 @@ use transport::{Cited, Moved, Transport};
 use arena::IdTable;
 #[cfg(any(test, feature = "test-support"))]
 use proof_admission::{
-    AcceptedFact, ProofEvidenceEnvelope, EvidenceRoute, IntegerAffineWitness, Obligation,
-    ObligationClass, ProofNode, ProofRule, ProofSystemMarker, verify_obligation,
+    AcceptedFact, EvidenceRoute, IntegerAffineWitness, Obligation, ObligationClass,
+    ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker, verify_obligation,
 };
 #[cfg(not(any(test, feature = "test-support")))]
 use proof_admission::{
-    ProofEvidenceEnvelope, IntegerAffineWitness, ProofNode, ProofRule, ProofSystemMarker,
+    IntegerAffineWitness, ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker,
 };
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerMathTerm, MachineId, ObligationId, Proposition, PropositionContext,

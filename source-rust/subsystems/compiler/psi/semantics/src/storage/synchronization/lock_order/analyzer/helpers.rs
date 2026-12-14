@@ -17,7 +17,10 @@ pub(super) fn insert_resource(list: &mut Vec<LockResource>, resource: LockResour
     }
 }
 
-pub(super) fn intersect_resources(slot: &mut Option<Vec<LockResource>>, incoming: &[LockResource]) -> bool {
+pub(super) fn intersect_resources(
+    slot: &mut Option<Vec<LockResource>>,
+    incoming: &[LockResource],
+) -> bool {
     match slot {
         None => {
             *slot = Some(incoming.to_vec());

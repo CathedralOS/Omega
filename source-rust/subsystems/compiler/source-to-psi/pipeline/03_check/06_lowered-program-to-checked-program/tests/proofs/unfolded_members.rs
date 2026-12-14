@@ -14,8 +14,10 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
+const CONVERSION: &str =
+    include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 /// An encoder that stores both fields after a tag, a decoder that checks
 /// the tag, and the five agreement laws stated through the two calls.

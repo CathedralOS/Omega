@@ -131,7 +131,8 @@ fn judged_theorem(source: &str, machine: &str) {
     // The theorem rests on nothing: the families, their constructors, the
     // machines and the induction are definitions.
     assert_eq!(receipt.assumption_closure, 0, "{receipt:?}");
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,
@@ -222,7 +223,8 @@ fn a_published_proof_over_a_derivation_with_a_forged_recursor_is_refused() {
         .iter()
         .find(|law| law.machine == "lookup_extended")
         .expect("the theorem is judged");
-    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut decoded =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     let signature = &mut decoded.proof_evidence.signature;
     // The family's recursor: the last recursor of the signature, which
     // declares the family after the data it is indexed by.

@@ -168,7 +168,10 @@ Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 fn raw_windows_filesystem_methods_publish_the_shared_path_domain() {
     let project = Project::new("windows-path-signatures");
     let library = support::repository_root().join("source/library/system");
-    for file in ["filesystem_host.omg", "families/windows/filesystem_host.omg"] {
+    for file in [
+        "filesystem_host.omg",
+        "families/windows/filesystem_host.omg",
+    ] {
         project.write(file, &std::fs::read_to_string(library.join(file)).unwrap());
     }
     project.write("main.omg", "");
@@ -212,7 +215,8 @@ fn windows_directory_names_retain_unsigned_counts_and_the_first_error() {
     let project = Project::new("windows-directory-names");
     let system_library = support::repository_root().join("source/library/system");
     let library = system_library.join("families/windows/filesystem/raw");
-    let host = std::fs::read_to_string(system_library.join("families/windows/filesystem_host.omg")).unwrap();
+    let host = std::fs::read_to_string(system_library.join("families/windows/filesystem_host.omg"))
+        .unwrap();
     project.write(
         "families/windows/filesystem_host.omg",
         &declaration(&host, "public data WindowsDirectoryCountResult "),

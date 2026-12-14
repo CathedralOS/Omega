@@ -36,8 +36,8 @@ pub struct ProductQueryDependency {
 mod tests {
     use super::*;
     use crate::{BuildDeclarationKind, PackageDependencyBinding, PackageSourceBinding};
-    use semantic_vocabulary::PackageKeyIdentity;
     use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+    use semantic_vocabulary::PackageKeyIdentity;
     use std::sync::Arc;
 
     fn package(number: u8, name: &str, text: &str) -> PackageSourceBinding {
@@ -85,7 +85,9 @@ mod tests {
 
     #[test]
     fn joining_shared_package_sources_rejects_different_commits_of_the_same_tree() {
-        use build_consent::source_acquisition::{GitCommitId, GitTreeId, ImmutableSourceResolution};
+        use build_consent::source_acquisition::{
+            GitCommitId, GitTreeId, ImmutableSourceResolution,
+        };
         let tree = GitTreeId::parse_hex(&"2".repeat(40)).unwrap();
         let package = package(1, "meter", "public machine read() {}");
         let at = |digit: char| {
@@ -238,7 +240,9 @@ impl ProductQueryInputs {
             {
                 return Err("Product query dependency aliases must be nonempty and unique".into());
             }
-            if dependency.inputs.root_role() != crate::build_declarations::BuildDeclarationKind::Package {
+            if dependency.inputs.root_role()
+                != crate::build_declarations::BuildDeclarationKind::Package
+            {
                 return Err("Product query dependency must declare a package".into());
             }
             if let Some(original) = &original
@@ -309,7 +313,9 @@ impl ProductQueryInputs {
             {
                 return Err("prepared build dependency aliases must be nonempty and unique".into());
             }
-            if dependency.inputs.root_role() != crate::build_declarations::BuildDeclarationKind::Package {
+            if dependency.inputs.root_role()
+                != crate::build_declarations::BuildDeclarationKind::Package
+            {
                 return Err("prepared build dependency must declare a package".into());
             }
             if let Some(original) = original

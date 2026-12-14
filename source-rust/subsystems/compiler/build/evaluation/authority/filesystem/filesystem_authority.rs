@@ -8,12 +8,12 @@ mod metadata;
 pub mod observation_codec;
 mod staging;
 
-pub use grants::*;
-pub use metadata::*;
 pub use crate::source_acquisition::selection::{
     FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT, canonical_filesystem_metadata_path_is_canonical,
     source_snapshot_path_is_canonical,
 };
+pub use grants::*;
+pub use metadata::*;
 pub use staging::*;
 
 pub const FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION: u32 = 20;

@@ -300,19 +300,19 @@ pub(crate) fn calibrate_host_cost_table(config: CalibrationConfig) -> HostCalibr
 
     let (madd_min_ns, madd_avg_ns) = run_trials(config, 16, bench_madd_dep);
     let (madd_tput_ns, _) = run_trials(config, 32, bench_madd_tput);
-    let madd = make_measurement("madd", madd_min_ns, madd_avg_ns, madd_tput_ns, cycle_ns, 0.0);
+    let madd = make_measurement(
+        "madd",
+        madd_min_ns,
+        madd_avg_ns,
+        madd_tput_ns,
+        cycle_ns,
+        0.0,
+    );
 
     // Each select step executes `cmp` (1 cyc) + `csel`/`cmov` + `add` (1 cyc) in series.
     let (sel_min_ns, sel_avg_ns) = run_trials(config, 16, bench_select_dep);
     let (sel_tput_ns, _) = run_trials(config, 32, bench_select_tput);
-    let select = make_measurement(
-        "select",
-        sel_min_ns,
-        sel_avg_ns,
-        sel_tput_ns,
-        cycle_ns,
-        2.0,
-    );
+    let select = make_measurement("select", sel_min_ns, sel_avg_ns, sel_tput_ns, cycle_ns, 2.0);
 
     let (v_alu_min_ns, v_alu_avg_ns) = run_trials(config, 16, bench_simd_i16x8_add_dep);
     let (v_alu_tput_ns, _) = run_trials(config, 32, bench_simd_i16x8_add_tput);

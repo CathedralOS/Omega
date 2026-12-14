@@ -179,8 +179,9 @@ fn tag_tables() -> Vec<TagTable> {
     };
     use crate::term_wire::{
         content_wire, contract_wire, integer_math_term_wire,
-        mathematical_proof_evidence_wire as proof_evidence, proof_declaration_wire as proof_declaration,
-        proof_term_wire, proposition_wire, scalar_term_wire, scalar_wire,
+        mathematical_proof_evidence_wire as proof_evidence,
+        proof_declaration_wire as proof_declaration, proof_term_wire, proposition_wire,
+        scalar_term_wire, scalar_wire,
     };
     use crate::wire_fields;
     use psi_declaration_encoding::content_projections;
@@ -580,15 +581,21 @@ fn tag_tables() -> Vec<TagTable> {
             &["declaration kind"],
             read::<_, proof_evidence::DeclKind>,
         ),
-        table("proof-evidence-term-tags", &["MathematicalTerm"], |reader| {
-            refusal(proof_evidence::decode_term(reader, &[]))
-        }),
-        table("proof-evidence-sort-tags", &["MathematicalSort"], |reader| {
-            refusal(proof_evidence::decode_sort(reader))
-        }),
-        table("proof-evidence-level-tags", &["MathematicalLevel"], |reader| {
-            refusal(proof_evidence::decode_level(reader))
-        }),
+        table(
+            "proof-evidence-term-tags",
+            &["MathematicalTerm"],
+            |reader| refusal(proof_evidence::decode_term(reader, &[])),
+        ),
+        table(
+            "proof-evidence-sort-tags",
+            &["MathematicalSort"],
+            |reader| refusal(proof_evidence::decode_sort(reader)),
+        ),
+        table(
+            "proof-evidence-level-tags",
+            &["MathematicalLevel"],
+            |reader| refusal(proof_evidence::decode_level(reader)),
+        ),
         table(
             "observation-row-group-tags",
             &["ObservationRowGroup"],

@@ -9,7 +9,9 @@
 //! and conjunction elimination yields the goal. Each negative removes one
 //! condition the ratified text imposes.
 
-use proof_admission::{ProofError, ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence};
+use proof_admission::{
+    ProofError, ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence,
+};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,

@@ -22,8 +22,10 @@ use std::sync::Arc;
 pub struct BuildSourceCustody {
     pub source_file_count: usize,
     pub build_execution_profile: Option<target::TargetProfile>,
-    pub generated_source_custody:
-        Vec<(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)>,
+    pub generated_source_custody: Vec<(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )>,
     pub base_source_consumption_commitment: Option<PackageSourceConsumptionCommitment>,
 }
 

@@ -11,9 +11,9 @@ use super::bindings::{ImportOccurrence, PendingPackageImport, ResolvedSourceImpo
 use super::package_selection::ReconciledPackageImportRequest;
 use crate::PackageCompilationInputs;
 use crate::build_declarations::DependencyPurpose;
+use build_consent::source_acquisition::capture::SourceFileSystem;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
-use build_consent::source_acquisition::capture::SourceFileSystem;
 use source_compiler::{ParsedSourceSummary, SourceImport};
 use source_provenance::DependencyScope;
 use std::path::{Path, PathBuf};

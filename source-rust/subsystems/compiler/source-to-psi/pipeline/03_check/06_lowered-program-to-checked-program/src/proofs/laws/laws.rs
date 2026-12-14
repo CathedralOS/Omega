@@ -29,7 +29,7 @@ use proving::{Frame, Proving, Split};
 
 use proof_admission::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,
-    MathematicalProofEvidence, MathematicalCoreDecision, MathematicalJudgmentReceipt, Signature,
+    MathematicalCoreDecision, MathematicalJudgmentReceipt, MathematicalProofEvidence, Signature,
     Sort, Term, TermArena, TermHandle, check_signature_with_attribution, convertible, instantiate,
     shift,
 };

@@ -217,7 +217,9 @@ impl DependencySourceRequest {
         purpose: DependencyPurpose,
         max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
     ) -> Result<BuildRequest, String> {
-        use package_compilation::build_declarations::{BuildDependencySource, BuildRequest, ProjectName};
+        use package_compilation::build_declarations::{
+            BuildDependencySource, BuildRequest, ProjectName,
+        };
         let alias = self
             .explicit_alias()
             .map(|name| ProjectName::parse(name.as_str()))

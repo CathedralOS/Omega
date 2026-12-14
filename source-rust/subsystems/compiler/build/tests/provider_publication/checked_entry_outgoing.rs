@@ -658,4 +658,3 @@ machine main() reaches |leaf|::LeafOp + |leaf|::LeafService {
         "expected reach ceiling diagnostic mentioning LeafService, got: {rendered}"
     );
 }
-

@@ -13,7 +13,8 @@ mod program;
 
 use program::Program;
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 const MODEL: &str = r#"
 use {omega}/language/core/proof/foundation.omg as proof;

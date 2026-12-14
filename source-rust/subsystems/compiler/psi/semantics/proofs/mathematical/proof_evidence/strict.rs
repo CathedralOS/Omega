@@ -3,12 +3,14 @@
 //! relevant value from a Strict premise.
 
 use crate::proof_evidence::{
-    verify_proof_evidence_judgment_with_signature, verify_mathematical_proof_evidence_returning_signature,
+    verify_mathematical_proof_evidence_returning_signature,
+    verify_proof_evidence_judgment_with_signature,
 };
 use crate::typing::InferredTypes;
 use crate::{
-    AbstractedProofEvidence, Budget, ProofEvidenceAbstractionError, CoreError, MathematicalProofEvidence,
-    Signature, Term, TermArena, TermHandle, verify_mathematical_proof_evidence,
+    AbstractedProofEvidence, Budget, CoreError, MathematicalProofEvidence,
+    ProofEvidenceAbstractionError, Signature, Term, TermArena, TermHandle,
+    verify_mathematical_proof_evidence,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,8 +130,9 @@ pub fn strict_and_abstract_proof_evidence(
     selected: &[u32],
     budget: &mut Budget,
 ) -> Result<AbstractedProofEvidence, StrictAndAbstractError> {
-    let (mut strict, checked) = strict_proof_evidence_context_checked(arena, proof_evidence, budget)
-        .map_err(StrictAndAbstractError::Strict)?;
+    let (mut strict, checked) =
+        strict_proof_evidence_context_checked(arena, proof_evidence, budget)
+            .map_err(StrictAndAbstractError::Strict)?;
     if !hypotheses.is_empty() {
         strict.context.splice(0..0, hypotheses.iter().copied());
     }
@@ -143,7 +146,13 @@ fn strict_proof_evidence_context_checked(
     arena: &mut TermArena,
     proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
-) -> Result<(MathematicalProofEvidence, Option<(Signature, InferredTypes)>), StrictProofEvidenceError> {
+) -> Result<
+    (
+        MathematicalProofEvidence,
+        Option<(Signature, InferredTypes)>,
+    ),
+    StrictProofEvidenceError,
+> {
     let mut checked =
         verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget)?;
     let mut free_variables = Vec::new();

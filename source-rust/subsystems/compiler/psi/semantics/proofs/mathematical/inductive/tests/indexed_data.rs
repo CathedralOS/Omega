@@ -507,7 +507,10 @@ fn source_case_abstraction_preserves_bound_proof_variables_and_dependency_closur
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap();
-    let (proof, ty) = (abstracted.proof_evidence.term, abstracted.proof_evidence.expected);
+    let (proof, ty) = (
+        abstracted.proof_evidence.term,
+        abstracted.proof_evidence.expected,
+    );
     let signature = Signature::from_declarations(abstracted.proof_evidence.signature);
     assert!(judgment_assumption_closure(&arena, &signature, &[proof, ty]).is_empty());
     check_type(

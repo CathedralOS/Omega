@@ -84,17 +84,17 @@ pub use crate::machines::{
     TerminalRankedScc, Terminator, TrappingIntegerOperation, TrappingIntegerPrimitive,
     structural_parameter_position,
 };
-pub use crate::proofs::proof_evidence::{
-    AdmissionEvidence, AdmissionKind, ProofEvidenceEnvelope, CorrelatedAffineBranchWitness,
-    CorrelatedAffineStepWitness, EvidenceRoute, IntegerAffineWitness, IntegerCastChainWitness,
-    IntegerCorrelatedForbiddenRootWitness, PrimitiveJudgment, ProofNode, ProofRule,
-    ProofSystemMarker,
-};
 pub use crate::proofs::evidence::*;
 pub use crate::proofs::proof_application_scope::{
     DeclaredSynchronousBoundaryTarget, ProofApplicationScope, ProofCallableAssociation,
     ProofCallableHeader, ProofCheckedRecursiveCall, ProofCheckedRecursiveComponent,
     ProofDeclarationId, ProofScopeDeclaration,
+};
+pub use crate::proofs::proof_evidence::{
+    AdmissionEvidence, AdmissionKind, CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness,
+    EvidenceRoute, IntegerAffineWitness, IntegerCastChainWitness,
+    IntegerCorrelatedForbiddenRootWitness, PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode,
+    ProofRule, ProofSystemMarker,
 };
 pub use crate::proofs::theorem_parameters::*;
 pub use crate::proofs::theorems::*;

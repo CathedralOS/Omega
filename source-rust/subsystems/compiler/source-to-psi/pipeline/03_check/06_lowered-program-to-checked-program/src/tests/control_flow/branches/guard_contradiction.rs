@@ -235,8 +235,14 @@ fn a_closed_arithmetic_disequality_has_a_kernel_checked_contradiction() {
         let proof = crate::prove::Prover::new(&context, &assumptions, &[], &values, &mut activity)
             .prove(&goal);
         if endpoint == 15 {
-            proof_admission::check_proof_evidence(&context, &goal, &assumptions, &[], &proof.unwrap())
-                .unwrap();
+            proof_admission::check_proof_evidence(
+                &context,
+                &goal,
+                &assumptions,
+                &[],
+                &proof.unwrap(),
+            )
+            .unwrap();
         } else {
             assert!(
                 proof.is_err(),

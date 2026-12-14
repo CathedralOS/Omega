@@ -18,8 +18,8 @@
 use crate::common::*;
 use proof_admission::{
     Budget, Context, CoreError, Declaration, Level, MathematicalProofEvidence, Signature, Sort,
-    TermArena, TermHandle, proof_evidence_assumption_closure, check_signature, check_type,
-    declare_inductive_family, infer_sort, infer_type, verify_mathematical_proof_evidence,
+    TermArena, TermHandle, check_signature, check_type, declare_inductive_family, infer_sort,
+    infer_type, proof_evidence_assumption_closure, verify_mathematical_proof_evidence,
     weak_head_normalize,
 };
 

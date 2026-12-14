@@ -1,7 +1,7 @@
 //! Acquire one requested source frontier before source settlement parses it.
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
-use diagnostics::Diagnostic;
 use build_consent::source_acquisition::capture::SourceFileSystem;
+use diagnostics::Diagnostic;
 use source_admission::SourceContents;
 use source_provenance::DependencyScope;
 use std::path::PathBuf;

@@ -261,7 +261,8 @@ fn verify_forged(
         .iter()
         .find(|law| law.machine == "rebuild_id")
         .expect("the law is judged");
-    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut decoded =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     // A recursor of the two-member block.
     let signature = &mut decoded.proof_evidence.signature;
     let recursor = signature

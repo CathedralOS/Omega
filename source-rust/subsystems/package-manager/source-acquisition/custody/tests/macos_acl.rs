@@ -2,7 +2,7 @@
 // roots, nodes, locks, or reused snapshots are rejected.
 
 use super::{
-    StorageCustodyKind, LocalSourceLimits, OpenOptions, SourceResolveError, change_macos_acl,
+    LocalSourceLimits, OpenOptions, SourceResolveError, StorageCustodyKind, change_macos_acl,
     git_cache_entry_root, open_absolute_directory_nofollow, primed_git_cache,
     resolve_git_source_from_hardened_base, resolve_local_source_snapshot_from_hardened_base,
     temp_root, verify_cache_custody, verify_cache_custody_root,

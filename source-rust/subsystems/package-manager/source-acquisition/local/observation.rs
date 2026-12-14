@@ -57,15 +57,24 @@ pub(super) fn issue_local_source_resolution_observation(
     }
 }
 
-fn hash_field(hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder, value: &[u8]) {
+fn hash_field(
+    hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder,
+    value: &[u8],
+) {
     hasher.bytes(value);
 }
 
-fn hash_u64(hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder, value: u64) {
+fn hash_u64(
+    hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder,
+    value: u64,
+) {
     hasher.bytes(&value.to_le_bytes());
 }
 
-fn hash_path(hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder, path: &Path) {
+fn hash_path(
+    hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder,
+    path: &Path,
+) {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

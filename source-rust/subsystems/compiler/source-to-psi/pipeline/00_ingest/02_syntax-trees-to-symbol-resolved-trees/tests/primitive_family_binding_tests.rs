@@ -137,8 +137,18 @@ fn satisfaction_selects_a_requirement_from_the_authored_file_alias() {
     let check = |source: &str| {
         scoped_sources_with_imports(
             &[
-                ("app/group.omg", traits, DependencyScope::Product, SourceOrigin::User),
-                ("app/main.omg", source, DependencyScope::Product, SourceOrigin::User),
+                (
+                    "app/group.omg",
+                    traits,
+                    DependencyScope::Product,
+                    SourceOrigin::User,
+                ),
+                (
+                    "app/main.omg",
+                    source,
+                    DependencyScope::Product,
+                    SourceOrigin::User,
+                ),
             ],
             &[("app/main.omg", "app/group.omg", "group")],
         )
@@ -151,11 +161,16 @@ fn satisfaction_selects_a_requirement_from_the_authored_file_alias() {
         .iter()
         .find(|error| {
             error.refusal_kind
-                == Some(RefusalKind::Resolution(ResolutionRefusalKind::InvalidSatisfactionTarget))
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::InvalidSatisfactionTarget,
+                ))
                 && error.message.contains("Group::absent")
         })
         .unwrap_or_else(|| panic!("expected a missing satisfaction target, got {errors:?}"));
-    let span = diagnostic.source_span.expect("the authored member token").span;
+    let span = diagnostic
+        .source_span
+        .expect("the authored member token")
+        .span;
     assert_eq!(&missing[span.start..span.end], "absent");
 }
 

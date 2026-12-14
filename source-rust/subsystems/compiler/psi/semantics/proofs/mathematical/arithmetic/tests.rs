@@ -1284,7 +1284,8 @@ fn checked_integer_prefix_verifies_valid_extensions_and_rejects_tampering() {
         declaration: def_pos,
         levels: Vec::new(),
     });
-    let evidence = crate::MathematicalProofEvidence::with_signature(decls, Vec::new(), def_ref, expected);
+    let evidence =
+        crate::MathematicalProofEvidence::with_signature(decls, Vec::new(), def_ref, expected);
 
     let mut fast_budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     prefix
@@ -1448,7 +1449,11 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
         expected_zero,
     );
     let fast_zero = prefix
-        .verify_proof_evidence_with_assumption_count(&mut arena, &zero_evidence, &mut Budget::default())
+        .verify_proof_evidence_with_assumption_count(
+            &mut arena,
+            &zero_evidence,
+            &mut Budget::default(),
+        )
         .expect("zero-assumption tail verifies");
     assert_eq!(fast_zero, 0);
     assert_eq!(
@@ -1474,7 +1479,11 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
     let one_evidence =
         crate::MathematicalProofEvidence::with_signature(decls, Vec::new(), def_ref, expected_x);
     let fast_one = prefix
-        .verify_proof_evidence_with_assumption_count(&mut arena, &one_evidence, &mut Budget::default())
+        .verify_proof_evidence_with_assumption_count(
+            &mut arena,
+            &one_evidence,
+            &mut Budget::default(),
+        )
         .expect("one-assumption tail verifies");
     assert_eq!(fast_one, 1);
     assert_eq!(
@@ -1549,10 +1558,18 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
     }
     let expected = arena.apply_binary(le, cur, cur);
     let proof = arena.apply_arguments(refl, &[cur]);
-    let valid_evidence =
-        crate::MathematicalProofEvidence::with_signature(decls.clone(), Vec::new(), proof, expected);
+    let valid_evidence = crate::MathematicalProofEvidence::with_signature(
+        decls.clone(),
+        Vec::new(),
+        proof,
+        expected,
+    );
     let assumptions = prefix
-        .verify_proof_evidence_with_assumption_count(&mut arena, &valid_evidence, &mut Budget::default())
+        .verify_proof_evidence_with_assumption_count(
+            &mut arena,
+            &valid_evidence,
+            &mut Budget::default(),
+        )
         .expect("valid delta tail verifies on Standard prefix");
     assert_eq!(assumptions, 0);
 
@@ -1560,8 +1577,12 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
     let mut bad_def_decls = decls.clone();
     let two_zero = arena.insert(Term::TwoZero);
     bad_def_decls.push(Declaration::definition(0, int_ty, two_zero));
-    let bad_def_evidence =
-        crate::MathematicalProofEvidence::with_signature(bad_def_decls, Vec::new(), proof, expected);
+    let bad_def_evidence = crate::MathematicalProofEvidence::with_signature(
+        bad_def_decls,
+        Vec::new(),
+        proof,
+        expected,
+    );
     assert!(
         prefix
             .verify_proof_evidence_with_assumption_count(

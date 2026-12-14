@@ -242,10 +242,9 @@ impl<'a> Rewriter<'a> {
                                 }
                             }
                             Binding::Bound(ordinal) => {
-                                let relative = scope
-                                    .available
-                                    .checked_sub(ordinal + 1)
-                                    .ok_or(ProofEvidenceAbstractionError::LaterBinder(declaration))?;
+                                let relative = scope.available.checked_sub(ordinal + 1).ok_or(
+                                    ProofEvidenceAbstractionError::LaterBinder(declaration),
+                                )?;
                                 Term::Variable(
                                     scope
                                         .depth
@@ -438,11 +437,12 @@ pub fn abstract_definition_parameters(
         }
         dependent.push(depends);
         if depends && !matches!(bindings[index], Binding::Bound(_)) {
-            let body = declaration
-                .body
-                .ok_or(ProofEvidenceAbstractionError::DependentAssumption(
-                    index as u32,
-                ))?;
+            let body =
+                declaration
+                    .body
+                    .ok_or(ProofEvidenceAbstractionError::DependentAssumption(
+                        index as u32,
+                    ))?;
             bindings[index] = Binding::Definition(body, declaration.level_arity);
         }
     }
@@ -482,7 +482,13 @@ pub fn abstract_proof_evidence_assumptions(
     selected: &[u32],
     budget: &mut Budget,
 ) -> Result<AbstractedProofEvidence, ProofEvidenceAbstractionError> {
-    abstract_proof_evidence_assumptions_with_signature(arena, proof_evidence, None, selected, budget)
+    abstract_proof_evidence_assumptions_with_signature(
+        arena,
+        proof_evidence,
+        None,
+        selected,
+        budget,
+    )
 }
 
 pub(crate) fn abstract_proof_evidence_assumptions_with_signature(
@@ -536,14 +542,17 @@ pub(crate) fn abstract_proof_evidence_assumptions_with_signature(
             bindings.push(Binding::Bound(ordinal));
             retained_declarations.push(None);
         } else if depends {
-            let body = declaration
-                .body
-                .ok_or(ProofEvidenceAbstractionError::DependentAssumption(
-                    u32::try_from(index).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
-                ))?;
+            let body =
+                declaration
+                    .body
+                    .ok_or(ProofEvidenceAbstractionError::DependentAssumption(
+                        u32::try_from(index)
+                            .map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
+                    ))?;
             if declaration.level_arity != 0 {
                 return Err(ProofEvidenceAbstractionError::PolymorphicAssumption(
-                    u32::try_from(index).map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
+                    u32::try_from(index)
+                        .map_err(|_| ProofEvidenceAbstractionError::DepthOverflow)?,
                 ));
             }
             bindings.push(Binding::Definition(body, declaration.level_arity));

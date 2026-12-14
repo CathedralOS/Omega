@@ -171,7 +171,8 @@ ensures |proof|::Identity::<N>(sample(state, n), n) {}",
             _ => None,
         })
         .unwrap();
-    let mut received = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut received =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut received.arena,
         &received.proof_evidence,
@@ -334,7 +335,8 @@ ensures |proof|::Identity::<N>(sample(pack(f), n), apply(f, n)) {}",
         .unwrap();
     let MathematicalCoreDecision::Judged(receipt) = law.decision;
     assert_eq!((receipt.context_depth, receipt.assumption_closure), (0, 0));
-    let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut proof =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     let check = |arena: &mut _, proof_evidence: &_| {
         proof_admission::verify_mathematical_proof_evidence(
             arena,
@@ -489,7 +491,8 @@ machine stored(p: OnlyZero) ensures |proof|::Squash::<|proof|::Identity::<N>(p.v
                 _ => None,
             })
             .unwrap();
-        let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+        let mut proof =
+            terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
         proof_admission::verify_mathematical_proof_evidence(
             &mut proof.arena,
             &proof.proof_evidence,

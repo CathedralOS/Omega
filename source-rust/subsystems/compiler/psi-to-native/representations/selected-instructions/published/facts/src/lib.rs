@@ -63,10 +63,7 @@ pub struct SelectedFacts {
     parts: SelectedFactsParts,
 }
 impl SelectedFacts {
-    pub fn new(
-        _issuer: crate::issuer::SelectedBodyIssuer,
-        parts: SelectedFactsParts,
-    ) -> Self {
+    pub fn new(_issuer: crate::issuer::SelectedBodyIssuer, parts: SelectedFactsParts) -> Self {
         Self { parts }
     }
     pub const fn parts(&self) -> &SelectedFactsParts {

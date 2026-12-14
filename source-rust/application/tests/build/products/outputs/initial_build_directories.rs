@@ -1,8 +1,10 @@
 //! The invoker supplies the package, its reach ceiling and its live directory independently.
 use super::{project, support};
 
-use package_compilation::build_declarations::{BuildDeclaration, BuildDependencySource, ProjectName};
 use package_compilation::BuildSnapshotRequest;
+use package_compilation::build_declarations::{
+    BuildDeclaration, BuildDependencySource, ProjectName,
+};
 use package_manager::project::{BuildLibraryRequest, ProjectInput, RootBuildInputs, open_products};
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
 use semantic_vocabulary::dependency_reach::DependencyReach;

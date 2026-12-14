@@ -23,7 +23,8 @@ pub(crate) struct NativeCompileRequest<'request> {
     pub accepted_package_terminal_authority_permission_policy: TerminalAuthorityPermissionPolicy,
     pub terminal_authority_permission_policy: Option<TerminalAuthorityPermissionPolicy>,
     pub image_request: ExecutableImageEmissionRequest,
-    pub scalar_receipts: &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
+    pub scalar_receipts:
+        &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
 }
 
 pub(crate) fn image_request(

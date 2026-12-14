@@ -24,8 +24,10 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
+const CONVERSION: &str =
+    include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 const DECODERS: &str = r#"
 use {omega}/language/core/types/conversion.omg;

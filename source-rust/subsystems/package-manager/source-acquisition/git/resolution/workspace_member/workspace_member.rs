@@ -13,9 +13,13 @@ use super::GitMaterializedSource;
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
-use crate::source_acquisition::git::objects::{AuthenticatedGitTreeInspection, GitTreeProjectionRequest};
+use crate::source_acquisition::git::objects::{
+    AuthenticatedGitTreeInspection, GitTreeProjectionRequest,
+};
 use crate::source_acquisition::git::snapshot::publish_git_member_snapshot;
-use crate::source_acquisition::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceProjectionCustody};
+use crate::source_acquisition::git::workspace::{
+    GitWorkspaceDeclaration, GitWorkspaceProjectionCustody,
+};
 use crate::source_acquisition::limits::LocalSourceLimits;
 use crate::source_acquisition::storage::RetainedStorageLane;
 

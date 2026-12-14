@@ -451,8 +451,10 @@ pub(super) fn apply_exact_add_inverse<'a>(
     )
 }
 
-pub(super) type DefinitionStep<'a> =
-    Result<(&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>;
+pub(super) type DefinitionStep<'a> = Result<
+    (&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep),
+    IntegerAffineWitnessError,
+>;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn match_definition_equality<'a>(
@@ -467,21 +469,23 @@ pub(super) fn match_definition_equality<'a>(
 ) -> Result<(&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>
 {
     let mut matched: Option<DefinitionStep<'a>> = None;
-    let mut record = |candidate: Option<DefinitionStep<'a>>| -> Result<(), IntegerAffineWitnessError> {
-        if let Some(step) = candidate {
-            if matched.is_some() {
-                return Err(IntegerAffineWitnessError::AmbiguousDefinition(index));
+    let mut record =
+        |candidate: Option<DefinitionStep<'a>>| -> Result<(), IntegerAffineWitnessError> {
+            if let Some(step) = candidate {
+                if matched.is_some() {
+                    return Err(IntegerAffineWitnessError::AmbiguousDefinition(index));
+                }
+                matched = Some(step);
             }
-            matched = Some(step);
-        }
-        Ok(())
-    };
+            Ok(())
+        };
     for (first, second) in [(left, right), (right, left)] {
         if !matches!(first, ScalarTerm::Value { .. }) {
             continue;
         }
         match second {
-            ScalarTerm::ExactIntegerShiftLeft { .. } | ScalarTerm::ExactIntegerShiftRight { .. } => {
+            ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. } => {
                 record(apply_shift_definition(
                     first,
                     second,

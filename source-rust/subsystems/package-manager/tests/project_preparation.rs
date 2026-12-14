@@ -1,8 +1,10 @@
 //! Exercise package and provider selection through the public project API.
-use package_compilation::build_declarations::{BuildDependencySource, DependencyPurpose, ProjectName};
-use project_build::build_evaluation_result::BuildSubjectValidation;
+use package_compilation::build_declarations::{
+    BuildDependencySource, DependencyPurpose, ProjectName,
+};
 use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
 use platform_custody::temporary_directory::TemporaryDirectory;
+use project_build::build_evaluation_result::BuildSubjectValidation;
 use std::fs;
 use std::path::Path;
 use target::TargetProfile;

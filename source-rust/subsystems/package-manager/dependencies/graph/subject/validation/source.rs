@@ -13,7 +13,8 @@ pub(super) fn git_request(
     locator: &str,
     revision: &str,
     budget: &mut Budget,
-) -> Result<build_consent::source_acquisition::GitSourceRequest, CanonicalSourceClosureSubjectError> {
+) -> Result<build_consent::source_acquisition::GitSourceRequest, CanonicalSourceClosureSubjectError>
+{
     use build_consent::source_acquisition::GitSourceRequest;
     budget.charge(
         GitSourceRequest::recovery_owned_bytes(locator).ok_or_else(|| {

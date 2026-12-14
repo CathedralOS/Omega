@@ -72,7 +72,9 @@ fn modules(
     (judged, before, program.elaboration().module.clone())
 }
 
-fn law_proof_evidence(verdicts: &[RouteVerdict]) -> terminal_codec::DecodedMathematicalProofEvidence {
+fn law_proof_evidence(
+    verdicts: &[RouteVerdict],
+) -> terminal_codec::DecodedMathematicalProofEvidence {
     let Some(RouteVerdict::Laws(judgment)) = verdicts
         .iter()
         .find(|verdict| matches!(verdict, RouteVerdict::Laws(_)))
@@ -175,7 +177,8 @@ fn a_carrier_key_that_claims_another_type_does_not_decode() {
     )));
     let mut forged = module.clone();
     forged.types.mathematical_carriers[0].carrier_key =
-        terminal_codec::encode_mathematical_proof_evidence(&key.arena, &key.proof_evidence).unwrap();
+        terminal_codec::encode_mathematical_proof_evidence(&key.arena, &key.proof_evidence)
+            .unwrap();
     let refused = terminal_codec::encode_module(&forged)
         .and_then(|bytes| terminal_codec::decode_module(&bytes))
         .expect_err("a carrier key must claim the type it names");

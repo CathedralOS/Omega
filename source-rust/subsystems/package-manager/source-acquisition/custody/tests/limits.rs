@@ -3,7 +3,7 @@
 
 #[cfg(unix)]
 use super::read_bounded_cache_record;
-use super::{StorageCustodyKind, SourceResolveError, temp_root, verify_cache_custody};
+use super::{SourceResolveError, StorageCustodyKind, temp_root, verify_cache_custody};
 #[cfg(unix)]
 use std::path::Path;
 

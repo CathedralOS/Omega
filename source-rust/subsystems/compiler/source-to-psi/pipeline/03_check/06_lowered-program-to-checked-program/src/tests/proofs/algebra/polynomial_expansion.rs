@@ -151,7 +151,8 @@ fn assumed_laws(
         .find(|law| law.machine == machine)
         .unwrap_or_else(|| panic!("the law `{machine}`: {judgment:?}"));
     let MathematicalCoreDecision::Judged(receipt) = law.decision;
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,

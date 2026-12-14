@@ -2,7 +2,7 @@
 // directory identity replacements and externally writable local snapshot lanes.
 
 use super::{
-    StorageCustodyKind, LocalSourceLimits, SourceResolveError, SourceResolver,
+    LocalSourceLimits, SourceResolveError, SourceResolver, StorageCustodyKind,
     external_local_storage_lane, open_absolute_directory_nofollow, open_cache_custody_directory,
     resolve_local_source_snapshot, temp_root,
 };
