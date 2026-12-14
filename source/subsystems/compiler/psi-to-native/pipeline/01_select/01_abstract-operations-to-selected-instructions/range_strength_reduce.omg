@@ -95,6 +95,38 @@ public machine strength_reduce_from_proved_ranges(
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
 ) -> StrengthReduceCounts {
+    mutable unused_selected: |vr|::SelectedValueRanges;
+    strength_reduce_from_proved_ranges_with_selected_ranges(hdr, ir, ranges, @mutable unused_selected, disable_opt)
+}
+
+machine project_scoped_to_selected(
+    scoped: @|sr|::ScopedValueRanges,
+    selected_out: @mutable |vr|::SelectedValueRanges,
+    vid: u64
+)
+    requires vid <= |sr|::SR_MAX_VALS
+    terminates by |sr|::SR_MAX_VALS - vid
+{
+    transition vid < |sr|::SR_MAX_VALS && vid <= scoped.val_count && selected_out.count < |vr|::SEL_VR_MAX_ENTRIES {
+        true -> {
+            match scoped.def_has[vid] {
+                true -> |vr|::selected_value_ranges_set(selected_out, vid, scoped.def_ranges[vid]),
+                _ -> {}
+            };
+            project_scoped_to_selected(scoped, selected_out, vid + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine strength_reduce_from_proved_ranges_with_selected_ranges(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |psi|::TerminalMachine,
+    ranges: @|vr|::MachineValueRanges,
+    selected_out: @mutable |vr|::SelectedValueRanges,
+    disable_opt: bool
+) -> StrengthReduceCounts {
+    |vr|::selected_value_ranges_clear(selected_out);
     let zero_c: StrengthReduceCounts = StrengthReduceCounts {
         div_rem_reduced: 0u32,
         static_cmp_folded: 0u32,
@@ -102,17 +134,31 @@ public machine strength_reduce_from_proved_ranges(
     };
     transition disable_opt || !hdr.ok || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |psi|::MAX_INSTS || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
         true -> zero_c,
-        _ -> run_with_scoped(ir, ranges, zero_c)
+        _ -> run_with_scoped(ir, ranges, selected_out, zero_c)
     }
 
     machine run_with_scoped(
         ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
+        selected_out: @mutable |vr|::SelectedValueRanges,
         zero_c: StrengthReduceCounts
     ) -> StrengthReduceCounts {
         mutable scoped: |sr|::ScopedValueRanges;
         |sr|::analyze_scoped_ranges(ir, ranges, @mutable scoped);
-        walk_blocks(ir, @scoped, 1u64, zero_c)
+        match scoped.ok {
+            true -> {
+                selected_out.ok = true;
+                project_scoped_to_selected(@scoped, selected_out, 1u64);
+            },
+            _ -> {}
+        };
+        let counts: StrengthReduceCounts = walk_blocks(ir, @scoped, 1u64, zero_c);
+        // Fail closed: any in-place IR mutation invalidates pre-rewrite value-keyed ranges.
+        match counts.div_rem_reduced > 0u32 || counts.static_cmp_folded > 0u32 || counts.dead_branch_folded > 0u32 {
+            true -> |vr|::selected_value_ranges_invalidate_all(selected_out),
+            _ -> {}
+        };
+        counts
     }
 
     machine walk_blocks(

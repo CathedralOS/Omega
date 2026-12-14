@@ -31,6 +31,16 @@ public trait SelectParityTests {
         crashes? Trap;
 }
 
+public trait SelectedValueRangesTests {
+    machine run(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        ae: @mutable |aedp|::AeGraph
+    )
+        crashes? Trap;
+}
+
 public data SelectParityTestFn = machine(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -1337,4 +1347,69 @@ machine t8b_verify_plan_and_install_soundness(
     let ok_d: bool = r_inst_ok.ok && !r_inst_oob.ok && r_inst_oob.reason == |vinst|::INST_REASON_SIM_ASYMMETRIC;
 
     require_true(c_pos_ok && ok_c1 && ok_c2 && ok_c3 && ok_c4 && ok_d);
+}
+
+public machine selected_value_ranges_propagate_and_invalidate_on_mutation(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    ae: @mutable |aedp|::AeGraph
+)
+    satisfies SelectedValueRangesTests::run
+    crashes? Trap
+{
+    mutable selected: |vr|::SelectedValueRanges;
+    |vr|::selected_value_ranges_clear(@mutable selected);
+    selected.ok = true;
+    let bounded: |vr|::ValueRange = |vr|::ValueRange {
+        min: |vr|::i128_from_u64(0u64),
+        max: |vr|::i128_from_u64(200u64)
+    };
+    let sibling: |vr|::ValueRange = |vr|::ValueRange {
+        min: |vr|::i128_from_u64(1u64),
+        max: |vr|::i128_from_u64(50u64)
+    };
+    |vr|::selected_value_ranges_set(@mutable selected, 1u64, bounded);
+    |vr|::selected_value_ranges_set(@mutable selected, 2u64, sibling);
+
+    // 1. Positive lookup & per-ValId invalidation preserves sibling.
+    let hit1: |vr|::OptValueRange = |vr|::selected_value_ranges_lookup(@selected, 1u64);
+    let hit2: |vr|::OptValueRange = |vr|::selected_value_ranges_lookup(@selected, 2u64);
+    require_true(hit1.some && |vr|::i128_eq(hit1.value.min, bounded.min) && |vr|::i128_eq(hit1.value.max, bounded.max));
+    require_true(hit2.some && |vr|::i128_eq(hit2.value.min, sibling.min) && |vr|::i128_eq(hit2.value.max, sibling.max));
+
+    |vr|::selected_value_ranges_invalidate_val(@mutable selected, 1u64);
+    require_true(!|vr|::selected_value_ranges_lookup(@selected, 1u64).some);
+    require_true(|vr|::selected_value_ranges_lookup(@selected, 2u64).some);
+
+    // 2. aegraph_dp seeds val_ranges from SelectedValueRanges with empty MachineValueRanges.
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p1: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let p2: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let v1: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, p1, 0, 0, 0u8);
+    let _v2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, p2, 0, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    mutable empty_mvr: |vr|::MachineValueRanges;
+    |vr|::machine_ranges_init(@mutable empty_mvr);
+    let caps: |tp|::SelectTargetCaps = |tp|::SelectTargetCaps {
+        arch: |tp|::ARCH_X86_64,
+        has_madd: false,
+        has_msub: false,
+        has_shifted_add: true,
+        gp_reg_budget: 12u8
+    };
+
+    _ = |aedp|::optimize_aegraph_dp_with_selected_ranges(ir, caps, @empty_mvr, @selected, ae, false);
+    require_true(!ae.val_ranges[1].valid);
+    require_true(ae.val_ranges[2].valid && ae.val_ranges[2].min == 1i64 && ae.val_ranges[2].max == 50i64);
+
+    // 3. Negative twin: invalidate_all prevents aegraph_dp from seeding stale SelectedValueRanges.
+    |vr|::selected_value_ranges_invalidate_all(@mutable selected);
+    require_true(!|vr|::selected_value_ranges_lookup(@selected, 2u64).some);
+    _ = |aedp|::optimize_aegraph_dp_with_selected_ranges(ir, caps, @empty_mvr, @selected, ae, false);
+    require_true(!ae.val_ranges[2].valid);
 }

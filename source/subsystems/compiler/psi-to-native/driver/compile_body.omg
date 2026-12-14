@@ -16,14 +16,29 @@ public machine optimize_target_ir(
     disable_opt: bool
 ) -> |target_program|::SelectOptStats {
     mutable stats: |target_program|::SelectOptStats = |target_program|::SelectOptStats { .. };
+    mutable selected_ranges: |evidence|::SelectedValueRanges;
+    |evidence|::selected_value_ranges_clear(@mutable selected_ranges);
     match !disable_opt && header.ok && body.ok {
         true -> {
-            let reductions: |reduction|::StrengthReduceCounts = |selection|::strength_reduce_from_proved_ranges(header, body, ranges, false);
+            let reductions: |reduction|::StrengthReduceCounts = |selection|::strength_reduce_from_proved_ranges_with_selected_ranges(
+                header,
+                body,
+                ranges,
+                @mutable selected_ranges,
+                false
+            );
             stats.div_rem_reduced = reductions.div_rem_reduced;
             stats.static_cmp_folded = reductions.static_cmp_folded;
             stats.dead_branch_folded = reductions.dead_branch_folded;
             let capabilities: |target_program|::SelectTargetCaps = |selection|::select_target_caps(header);
-            |selected_rewrites|::optimize_selected_instructions(body, capabilities, ranges, graph, @mutable stats);
+            |selected_rewrites|::optimize_selected_instructions_with_selected_ranges(
+                body,
+                capabilities,
+                ranges,
+                @mutable selected_ranges,
+                graph,
+                @mutable stats
+            );
         },
         _ -> {}
     };
