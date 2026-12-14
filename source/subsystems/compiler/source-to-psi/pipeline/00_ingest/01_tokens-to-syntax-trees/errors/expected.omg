@@ -64,6 +64,7 @@ data Reason [copy] {
     case RetiredBoundaryOperator;
     case RetiredCapabilityEntry;
     case PublicUnsupported;
+    case UntypedAnonymousConstant;
 }
 
 public data ParseError [copy] {
@@ -95,7 +96,18 @@ public machine token(
     here(stream, cursor, Reason::Token { code: code })
 }
 
-machine expression_error(
+public machine anonymous_constant(
+    region: |input|::SourceSpan
+) -> ParseError {
+    ParseError {
+        start: region.start as u64,
+        end: region.end as u64,
+        found: |tokens|::TAG_INVALID,
+        reason: Reason::UntypedAnonymousConstant
+    }
+}
+
+public machine expression_error(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     issue: |expressions|::ExpressionError
@@ -637,6 +649,8 @@ public machine error_message(
                 _ -> |src|::append_bytes(out, 0, |expressions|::error_message(issue))
             }
         },
+        Reason::UntypedAnonymousConstant ->
+            |src|::append_bytes(out, 0, "constant needs a type annotation (e.g. `const LIMIT: u8 = 5;`) or a typed literal suffix (e.g. `5u8`)"),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);

@@ -16,12 +16,14 @@ use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/constants.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/traits_and_capabilities.omg as tc;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
+    case Constant(declaration: |declarations|::ConstSyntax);
     case Trait(declaration: |tc|::TraitDeclaration);
     case Capability(declaration: |tc|::CapabilityDeclaration);
     case Package(declaration: |declarations|::PackageDeclaration);
@@ -180,6 +182,44 @@ machine skip_public(
     }
 }
 
+data DefinitionResult [copy] {
+    case Parsed(root: Root, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+machine parse_definition(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    visible: bool,
+    word: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> DefinitionResult
+    crashes? Trap
+{
+    transition word == |items|::ITEM_WORD_CONST {
+        true -> {
+            transition |constants|::parse_const_definition(source, stream, cursor, generation, visible, tables) {
+                |constants|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed {
+                        root: Root::Constant { declaration: declaration },
+                        rest: rest
+                    },
+                |constants|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
+                |constants|::Result::Incomplete -> DefinitionResult::Incomplete
+            }
+        },
+        false -> {
+            transition |records|::parse_data_definition(source, stream, cursor, generation, visible, tables) {
+                |records|::DataResult::Parsed { item, rest } -> DefinitionResult::Parsed { root: Root::Data { item: item }, rest: rest },
+                |records|::DataResult::Refused { error } -> DefinitionResult::Refused { error: error },
+                |records|::DataResult::Incomplete -> DefinitionResult::Incomplete
+            }
+        }
+    }
+}
+
 machine parse_input_items(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -271,11 +311,11 @@ machine parse_input_items(
                         |machines|::MachineResult::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_DATA -> {
+                word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    let parsed: |records|::DataResult = |records|::parse_data_definition(source, stream, after, generation, visible, @mutable roots.tables);
+                    let parsed: DefinitionResult = parse_definition(source, stream, after, generation, visible, word, @mutable roots.tables);
                     transition parsed {
-                        |records|::DataResult::Parsed { item, rest } -> {
+                        DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
                             transition |qualifiers|::close_declaration(
@@ -289,14 +329,14 @@ machine parse_input_items(
                                 ) {
                                 false -> ParseResult::Incomplete,
                                 true -> {
-                                    roots.items[slot] = Root::Data { item: item };
+                                    roots.items[slot] = root;
                                     roots.count = slot + 1;
                                     parse_input_items(source, stream, rest, generation, roots, pending)
                                 }
                             }
                         },
-                        |records|::DataResult::Refused { error } -> ParseResult::Refused { error: error },
-                        |records|::DataResult::Incomplete -> ParseResult::Incomplete
+                        DefinitionResult::Refused { error } -> ParseResult::Refused { error: error },
+                        DefinitionResult::Incomplete -> ParseResult::Incomplete
                     }
                 },
                 word == |items|::ITEM_WORD_PACKAGE -> {

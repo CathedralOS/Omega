@@ -1,0 +1,135 @@
+// declarations/constants.rs. Read one optional scope and annotation
+// before the initializer. Typing resolves constants that name other values.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/parse.omg as expressions;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/declarations.omg as decl;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/constant_types.omg as shown;
+
+public data Result [copy] {
+    case Parsed(declaration: |decl|::ConstSyntax, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+public machine parse_const_definition(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    visible: bool,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
+                false -> annotation(source, stream, rest, generation, |decl|::ConstSyntax { is_public: visible, name: member,.. }, tables),
+                true -> {
+                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
+                        |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+                        |input|::IdentifierResult::Taken { member as name, rest as after } ->
+                            annotation(source, stream, after, generation, |decl|::ConstSyntax { is_public: visible, scope: member, name: name,.. }, tables)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine annotation(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    definition: |decl|::ConstSyntax,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
+        false -> initializer(source, stream, cursor, generation, definition, tables),
+        true -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables) {
+                |refs|::TypeResult::Incomplete -> Result::Incomplete,
+                |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                |refs|::TypeResult::Parsed { handle, rest } -> {
+                    mutable annotated: |decl|::ConstSyntax = definition;
+                    annotated.type_reference = handle;
+                    initializer(source, stream, rest, generation, annotated, tables)
+                }
+            }
+        }
+    }
+}
+
+machine initializer(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    definition: |decl|::ConstSyntax,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let equal: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
+    transition |input|::cursor_code(stream, cursor) == equal {
+        false -> Result::Refused { error: |expected|::token(stream, cursor, equal) },
+        true -> {
+            let first: u64 = tables.expressions.count;
+            mutable start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            start.constant_position = true;
+            transition |expressions|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, @mutable tables.expressions) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    mutable next: |input|::ParserCursor = rest;
+                    next.constant_position = cursor.constant_position;
+                    mutable item: |decl|::ConstSyntax = definition;
+                    item.initializer = handle;
+                    transition item.type_reference.arena_index != 0 {
+                        true -> finish(stream, next, item),
+                        false -> {
+                            let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
+                            transition |shown|::initializer_shown_type(source, tables, handle, region, first) {
+                                |shown|::Result::Incomplete -> Result::Incomplete,
+                                |shown|::Result::Anonymous -> Result::Refused { error: |expected|::anonymous_constant(region) },
+                                |shown|::Result::Parsed { value } -> {
+                                    item.type_reference = value;
+                                    finish(stream, next, item)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    item: |decl|::ConstSyntax
+) -> Result
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_SEMICOLON {
+        false -> Result::Refused {
+                error: |expected|::token(stream, cursor, |input|::PUNCT_SEMICOLON)
+            },
+        true -> Result::Parsed {
+                declaration: item,
+                rest: |input|::cursor_advance(stream, cursor)
+            }
+    }
+}

@@ -34,6 +34,7 @@ public data TypeReferenceNode [copy] {
 }
 
 public data TypeReferenceTable {
+    generated_names: |ids|::IdentifierTextArena;
     nodes: [TypeReferenceNode; 128];
     count: u64;
     names: [|ids|::Identifier; 128];
