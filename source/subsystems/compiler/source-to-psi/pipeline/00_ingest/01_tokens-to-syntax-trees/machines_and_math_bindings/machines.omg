@@ -218,8 +218,13 @@ machine parse_contracts(
 ) -> MachineResult
     crashes? Trap
 {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page) {
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page, @mutable table.expressions) {
         |clauses|::Result::Parsed { declaration, rest } -> parse_body(source, table, stream, start, rest, declaration),
+        |clauses|::Result::Expected { site, code } -> MachineResult::Expected { site: site, code: code },
+        |clauses|::Result::Expression { site, error } -> MachineResult::Statement {
+                issue: |body|::Issue::Expression { error: error },
+                site: site
+            },
         |clauses|::Result::Identifier { refusal } -> MachineResult::Refused { refusal: refusal },
         |clauses|::Result::Invalid { issue, site } -> MachineResult::InvalidClause { issue: issue, site: site },
         |clauses|::Result::Incomplete -> MachineResult::Incomplete

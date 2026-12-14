@@ -698,6 +698,8 @@ machine clause_message(
     ensures result <= out.length
 {
     transition issue {
+        |clauses|::Issue::NamedRequires -> |src|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
+        |clauses|::Issue::MissingFactTerminator -> |src|::append_bytes(out, 0, "expected proof fact terminator"),
         |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
         |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
         |clauses|::Issue::DuplicateSuspend -> |src|::append_bytes(out, 0, "duplicate `suspends` operational clause"),

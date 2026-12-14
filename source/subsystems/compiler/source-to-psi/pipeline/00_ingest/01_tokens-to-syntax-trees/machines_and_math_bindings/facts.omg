@@ -1,0 +1,161 @@
+// contracts/facts.rs::parse_fact_list for machine headers. The body and
+// the final semicolon belong to the machine. Only commas separate facts.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/parse.omg as expressions;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {stage01_contracts}/effects_and_clauses.omg as effects;
+use {syntax_trees_text}/machine_declarations.omg as syntax;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Result [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case Expected(site: |input|::ParserCursor, code: u8);
+    case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
+    case NamedRequires;
+    case MissingTerminator;
+    case Incomplete;
+}
+
+machine clause_word_is_an_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    word: u32
+) -> bool {
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let code: u8 = |input|::cursor_code(stream, after);
+    transition {
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS -> true,
+        code == |tokens|::KIND_IDENTIFIER -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "in"),
+        code < |tokens|::PUNCT_BASE -> false,
+        _ -> {
+            transition code - |tokens|::PUNCT_BASE {
+                |punct|::PUNCT_LESS_EQUAL -> word != |effects|::CLAUSE_WORD_REACHES,
+                |punct|::PUNCT_DOT -> true,
+                |punct|::PUNCT_LEFT_BRACKET -> true,
+                |punct|::PUNCT_COMMA -> true,
+                |punct|::PUNCT_EQUAL_EQUAL -> true,
+                |punct|::PUNCT_EXCLAMATION_EQUAL -> true,
+                |punct|::PUNCT_LESS -> true,
+                |punct|::PUNCT_GREATER -> true,
+                |punct|::PUNCT_GREATER_EQUAL -> true,
+                |punct|::PUNCT_PLUS -> true,
+                |punct|::PUNCT_MINUS -> true,
+                |punct|::PUNCT_ASTERISK -> true,
+                |punct|::PUNCT_SLASH -> true,
+                |punct|::PUNCT_PERCENT -> true,
+                |punct|::PUNCT_AND_AND -> true,
+                |punct|::PUNCT_PIPE_PIPE -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine boundary_at(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        cursor.pos >= cursor.end || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> true,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA || code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE ->
+            true,
+        !|tokens|::compact_is_identifier_for_parser(code) -> false,
+        _ -> {
+            let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
+            transition {
+                word == |effects|::CLAUSE_WORD_REQUIRES || word == |effects|::CLAUSE_WORD_ENSURES || word == |effects|::CLAUSE_WORD_SATISFIES -> true,
+                word == |effects|::CLAUSE_WORD_STACK -> {
+                    let size: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                    let number: u8 = |input|::cursor_code(stream, size);
+                    let unit: |input|::ParserCursor = |input|::cursor_advance(stream, size);
+                    number >= |tokens|::INT_BASE && number < |tokens|::FLOAT_BASE && |keywords|::lexeme_equals(
+                        |text|::spelling(source, |tokens|::stream_span(stream, unit.pos)),
+                        "bytes"
+                    )
+                },
+                word == |effects|::CLAUSE_WORD_OTHER || word == |effects|::CLAUSE_WORD_RETIRED_INCREASES -> false,
+                _ -> !clause_word_is_an_operand(source, stream, cursor, word)
+            }
+        }
+    }
+}
+
+public machine parse_machine_facts(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    kind: |syntax|::ClauseKind,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |values|::ExpressionTable
+) -> Result
+    crashes? Trap
+{
+    let first: u32 = page.fact_count;
+    let required: bool = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        !required && !(kind in |syntax|::ClauseKind::Crashes) -> Result::Parsed { rest: cursor },
+        required && cursor.pos >= cursor.end -> Result::MissingTerminator,
+        required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
+        required && |tokens|::compact_is_identifier_for_parser(code) && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> {
+            transition kind in |syntax|::ClauseKind::Requires {
+                true -> Result::NamedRequires,
+                false -> Result::Incomplete
+            }
+        },
+        !required && boundary_at(source, stream, cursor) -> Result::Parsed { rest: cursor },
+        _ -> parse_fact_list(source, stream, cursor, generation, page, table, first)
+    }
+}
+
+machine parse_fact_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |values|::ExpressionTable,
+    index: u32
+) -> Result
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    transition (index as u64) < page.facts.length && index < 4294967295u32 {
+        false -> Result::Incomplete,
+        true -> {
+            transition |expressions|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact, table) {
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
+                    page.facts[index as u64] = |syntax|::ProofFact::Expression { value: handle };
+                    page.fact_spans[index as u64] = |spans|::SyntaxSourceSpan {
+                        source_id: span.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                    };
+                    page.fact_count = index + 1u32;
+                    transition {
+                        boundary_at(source, stream, rest) -> Result::Parsed { rest: rest },
+                        |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA -> {
+                            let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                            transition boundary_at(source, stream, next) {
+                                true -> Result::Parsed { rest: next },
+                                false -> parse_fact_list(source, stream, next, generation, page, table, index + 1u32)
+                            }
+                        },
+                        _ -> Result::Incomplete
+                    }
+                }
+            }
+        }
+    }
+}

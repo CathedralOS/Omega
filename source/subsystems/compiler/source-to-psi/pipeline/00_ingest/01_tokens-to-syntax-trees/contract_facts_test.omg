@@ -1,0 +1,75 @@
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/machine_declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg;
+
+public trait ContractFactTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_contract_lists_keep_order_and_source()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() requires x, y > 2 ensures ok crashes? Trap flag { x }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 4);
+    check(file.roots.clauses.items[0].kind in |decl|::ClauseKind::Requires);
+    check(file.roots.clauses.items[1].kind in |decl|::ClauseKind::Ensures);
+    check(file.roots.clauses.items[2].kind in |decl|::ClauseKind::Crashes);
+    check(file.roots.clauses.items[0].facts.start.arena_index == 1 && file.roots.clauses.items[0].facts.count == 2);
+    check(file.roots.clauses.items[1].facts.start.arena_index == 3 && file.roots.clauses.items[2].facts.start.arena_index == 4);
+    check(file.roots.clauses.fact_spans[1].span.start == 24 && file.roots.clauses.fact_spans[1].span.end == 29);
+    match file.roots.clauses.facts[1] {
+        |decl|::ProofFact::Expression { value } -> {
+            check(value.generation == 1 && value.arena_index == 4);
+            check(file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::Binary);
+        }
+    };
+}
+
+public machine test_clause_words_as_operands_and_conditional_routes()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() crashes? Trap blocks == false blocks? requires x, {} machine g() crashes? Trap;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.used == 4 && file.roots.clauses.fact_count == 2);
+    check(file.roots.clauses.items[0].facts.count == 1 && file.roots.clauses.items[1].facts.count == 0);
+    check(file.roots.clauses.items[2].facts.count == 1 && file.roots.clauses.items[3].facts.count == 0);
+    let route: @[u8] = "machine f() crashes? Trap |cpu|::enabled(|cpu|::Feature::Avx) {} use cpu.omg;";
+    check(|syntax|::parse_text(route, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 1 && file.roots.imports[0].qualifiers.count == 2);
+}
+
+public machine test_fact_commas_and_machine_terminators()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() requires foo(a, b) && ready, x ensures true; machine g() requires z {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.fact_count == 4);
+    check(file.roots.clauses.items[0].facts.count == 2 && file.roots.clauses.items[2].facts.start.arena_index == 4);
+    check(|syntax|::parse_text("machine f() requires x, y ensures {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 0);
+    check(file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine f() requires ok: true {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x, y {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 2);
+}

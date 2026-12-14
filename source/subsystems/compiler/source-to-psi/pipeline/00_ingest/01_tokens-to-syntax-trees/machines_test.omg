@@ -158,8 +158,10 @@ public machine test_operational_clause_refusal_and_reset()
         }
     };
     check(|syntax|::parse_text("machine f() reaches none + Foo {}", @mutable text) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() suspends? requires x {}", @mutable text) in |syntax|::ParseResult::Incomplete);
-    check(text.roots.clauses.used == 0);
+    check(|syntax|::parse_text("machine f() suspends? requires x {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.clauses.used == 2 && text.roots.clauses.fact_count == 1);
+    check(text.roots.clauses.items[0].facts.count == 0 && text.roots.clauses.items[1].facts.count == 1);
+    check(text.roots.clauses.fact_spans[0].span.start == 31 && text.roots.clauses.fact_spans[0].span.end == 32);
     check(|syntax|::parse_text("machine f() reaches none reaches none {}", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.clauses.used == 2);
 }
