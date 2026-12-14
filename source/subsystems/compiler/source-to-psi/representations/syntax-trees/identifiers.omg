@@ -137,21 +137,19 @@ public machine ident_is_source_backed(
     identifier.source_span.span.start != identifier.source_span.span.end
 }
 
+// A rewritten name can be longer than its authored spelling.
+// Keep the suffix within the original source range.
 public machine ident_trailing_span(
     identifier: Identifier,
-    length: u64
+    byte_count: u64
 ) -> |rel|::SyntaxSourceSpan {
-    let source_span: |rel|::SyntaxSourceSpan = identifier.source_span;
-    match source_span.span.end >= length {
-        true ->
-            |rel|::SyntaxSourceSpan {
-                source_id: source_span.source_id,
-                span: |rel|::SyntaxSpan {
-                    start: source_span.span.end - length,
-                    end: source_span.span.end
-                }
+    let span: |rel|::SyntaxSpan = identifier.source_span.span;
+    match span.start < span.end && byte_count < span.end - span.start {
+        true -> |rel|::SyntaxSourceSpan {
+                source_id: identifier.source_span.source_id,
+                span: |rel|::SyntaxSpan { start: span.end - byte_count, end: span.end }
             },
-        _ -> source_span
+        _ -> identifier.source_span
     }
 }
 

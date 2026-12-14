@@ -108,12 +108,14 @@ impl Identifier {
         self.source_span
     }
 
-    pub fn trailing_span(&self, length: usize) -> SourceSpan {
-        let mut span = self.source_span();
-        if span.span.end >= length {
-            span.span.start = span.span.end - length;
+    /// A rewritten name can be longer than its authored spelling.
+    /// Keep the suffix within the original source range.
+    pub fn trailing_span(&self, byte_count: usize) -> SourceSpan {
+        let mut location = self.source_span();
+        if byte_count < location.span.len() {
+            location.span.start = location.span.end - byte_count;
         }
-        span
+        location
     }
 
     pub fn is_self_receiver(&self, context: &impl SyntaxTextContext) -> bool {
@@ -241,6 +243,28 @@ mod tests {
             matches!(joined.text, IdentifierText::SourceBacked { source: retained } if retained == source)
         );
         assert_eq!(joined.as_str(&owner), "catalog::Batch::encode");
+    }
+
+    #[test]
+    fn trailing_span_stays_within_the_authored_identifier() {
+        let authored = SourceSpan::new(SourceId(1), Span::new(14, 18));
+        let replacement = Identifier::new("Completed", authored);
+        assert_eq!(replacement.trailing_span("Completed".len()), authored);
+        assert_eq!(replacement.trailing_span(4), authored);
+        assert_eq!(
+            replacement.trailing_span(2),
+            SourceSpan::new(SourceId(1), Span::new(16, 18))
+        );
+        assert_eq!(
+            replacement.trailing_span(0),
+            SourceSpan::new(SourceId(1), Span::new(18, 18))
+        );
+
+        let insertion = SourceSpan::new(SourceId(1), Span::new(14, 14));
+        assert_eq!(
+            Identifier::new("Done", insertion).trailing_span(4),
+            insertion
+        );
     }
 
     #[test]
