@@ -1828,3 +1828,80 @@ public machine soundness_saved_recast_shared_and_moved(
         }
     );
 }
+
+machine soundness_remaining_length(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let swapped: bool = |drv|::check_source(
+        "machine write(out:@mutable [u8], pos:u64, count:u64) -> u64 requires count <= out.length && pos <= out.length - count ensures result == pos + count reaches none { walk(out, pos, 0u64, count); pos + count machine walk(out:@mutable [u8], base:u64, i:u64, count:u64) requires base <= out.length && count <= out.length - base && i <= count reaches none terminates by count - i { transition i < count { true -> { out[base + i] = 0u8; walk(out, base, i + 1u64, count) }, _ -> {} } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match swapped {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+    let constant: bool = |drv|::check_source(
+        "machine need(s:@mutable [u8],p:u64,n:u64) requires p<=s.length && n<=s.length-p reaches none {} machine f(s:@mutable [u8],p:u64) requires 16<=s.length && p<=s.length-16 reaches none { need(s,p,16); }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match constant {
+            true -> 0u64,
+            _ -> 2u64
+        }
+    );
+    let other: bool = !|drv|::check_source(
+        "machine need(s:@mutable [u8],p:u64,n:u64) requires p<=s.length && n<=s.length-p reaches none {} machine f(s:@mutable [u8],t:@mutable [u8],p:u64,n:u64) requires n<=t.length && p<=t.length-n, p<=s.length reaches none { need(s,p,n); }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+    require_zero(
+        match other {
+            true -> 0u64,
+            _ -> 3u64
+        }
+    );
+    let extra: bool = !|drv|::check_source(
+        "machine need(s:@mutable [u8],p:u64,n:u64) requires p<=s.length && n<=s.length-p reaches none {} machine f(s:@mutable [u8],p:u64,n:u64) requires n<=s.length && p<=s.length-n, n<32 reaches none { need(s,p,n+1); }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+    require_zero(
+        match extra {
+            true -> 0u64,
+            _ -> 4u64
+        }
+    );
+    let changed: bool = !|drv|::check_source(
+        "machine need(s:@mutable [u8],p:u64,n:u64) requires p<=s.length && n<=s.length-p reaches none {} machine f(s:@mutable [u8],p:u64,n:u64) requires n<=s.length && p<=s.length-n { mutable a:u64=p; a=s.length; need(s,a,n); }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+    require_zero(
+        match changed {
+            true -> 0u64,
+            _ -> 5u64
+        }
+    );
+}
