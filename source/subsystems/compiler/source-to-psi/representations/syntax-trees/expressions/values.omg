@@ -14,6 +14,7 @@ public data ExpressionNode [copy] {
     // separately includes the quotes and any escape sequences.
     case String(byte_start: u32, byte_end: u32);
     case Name(name: |identifiers|::Identifier);
+    case Member(value: TableMemberExpression);
     case Boolean(value: bool);
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
 }
@@ -273,4 +274,13 @@ public machine insert_transition_subjects(
             false -> {}
         }
     }
+}
+
+// The access spans the dot through the final name. The expression itself
+// points at the member name, even when a qualifier was written.
+public data TableMemberExpression [copy] {
+    receiver: |rel|::PageHandle;
+    access_source_span: |rel|::SyntaxSourceSpan;
+    qualifier: |identifiers|::Identifier;
+    member: |identifiers|::Identifier;
 }
