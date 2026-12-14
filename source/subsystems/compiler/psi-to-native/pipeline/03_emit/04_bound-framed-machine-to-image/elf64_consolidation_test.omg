@@ -555,3 +555,52 @@ public machine test_linked_elf64_import_versions(
         layout.dynstr_off <= 16384 && offset < layout.dynstr_len && bytes_eq_at(bytes, layout.dynstr_off + offset, expected)
     }
 }
+
+public machine test_linked_elf64_split_image(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    |elf64|::elf_link_spec_init(false, false, @mutable bufs.spec);
+    require_ok(|elf64|::elf_link_add_versioned_import(@mutable bufs.spec, "libc.so.6", "abs", "GLIBC_2.2.5"));
+    let code: [u8; 6] = [232u8, 0u8, 0u8, 0u8, 0u8, 195u8];
+    require_ok(|elf64|::elf_link_add_call_patch(@mutable bufs.spec, 0, 0));
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384, 0);
+    let full: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@bufs.spec, @code[..], 6, 0, @mutable view, @mutable bufs.slab_bytes[..]);
+    mutable parts: [u8; 16384];
+    mutable output: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384, 0);
+    require_ok(full.ok && |elf64|::write_elf64_x64_segments(@bufs.spec, full, 0, full.user_code_off, @mutable output, @mutable parts[..]));
+    require_ok(same(@bufs.slab_bytes[..], @parts[..], full));
+    let delta: |cb|::OptU32 = |elf64|::import_displacement(full, 1, 0);
+    require_ok(delta.some && rd_u32_at(@bufs.slab_bytes[..], full.user_code_off, 1) == delta.value);
+    require_ok(!|elf64|::import_displacement(full, 1, 1).some && !|elf64|::import_displacement(full, 3, 0).some);
+
+    // No allocation is proportional to the length of the code file.
+    let large: |elf64|::Elf64LinkedLayout = |elf64|::compute_elf64_linked_layout(@bufs.spec, |elf64|::ELF64_LINKED_CODE_CAP);
+    require_ok(large.ok && large.data_file_off > |elf64|::ELF64_LINKED_CODE_CAP && |elf64|::write_elf64_x64_segments(
+        @bufs.spec,
+        large,
+        1048576,
+        large.user_code_off,
+        @mutable output,
+        @mutable parts[..]
+    ));
+    require_ok(rd_u64_at(@parts[..], 232, 8) == large.data_file_off && rd_u64_at(@parts[..], large.user_code_off, 0) == |dt|::DT_NEEDED);
+    require_ok(rd_u64_at(@parts[..], large.user_code_off, large.dynamic_size) == large.dynamic_vaddr);
+    require_ok(|elf64|::import_displacement(large, 16777212, 0).some && !|elf64|::compute_elf64_linked_layout(@bufs.spec, 16777217).ok);
+
+    machine same(
+        image: @[u8],
+        chunks: @[u8],
+        layout: |elf64|::Elf64LinkedLayout
+    ) -> bool {
+        let prefix: u64 = layout.user_code_off;
+        let tail: u64 = layout.data_file_off;
+        let size: u64 = layout.data_seg_size;
+        transition prefix <= chunks.length && size <= chunks.length - prefix && tail <= image.length && size <= image.length - tail {
+            true -> bytes_eq_at(image, 0, @chunks[0..prefix]) && bytes_eq_at(image, tail, @chunks[prefix..prefix + size]),
+            _ -> false
+        }
+    }
+}
