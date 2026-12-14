@@ -387,11 +387,13 @@ fn a_nested_declaration_retains_enclosing_static_parameters_even_when_unused() {
 #[test]
 fn large_scopes_only_hide_binders_in_the_same_namespace() {
     let syntax = crate::tests::parse_source(
-        "data Scope<'T, TT, A, B, C, D, E, F, G, H, I, J, T> {
-            data Pair<T> { value: T; }
+        "data Scope<TT, A, B, C, D, E, F, G, H, I, J, T> {
+            data Middle<'T> {
+                data Pair<T> { value: T; }
+            }
         }",
     );
-    let pair = data(&syntax, "Scope::Pair");
+    let pair = data(&syntax, "Scope::Middle::Pair");
     assert_eq!(pair.lifetime_parameters[0].as_str(&syntax), "T");
     let parameters = syntax.items.type_parameters(pair.type_parameters);
     assert_eq!(parameters.len(), 13);
