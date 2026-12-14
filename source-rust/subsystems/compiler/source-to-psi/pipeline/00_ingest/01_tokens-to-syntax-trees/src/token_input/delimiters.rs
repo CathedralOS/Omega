@@ -20,6 +20,22 @@ pub(crate) fn find_top_level_punctuation(
     scan_top_level(input.compact_kinds(), delimiter, ScanScope::Input)
 }
 
+/// A contextual word followed by a single argument list can be the callee
+/// itself. An acknowledged parenthesized callee needs a second opening paren.
+pub(crate) fn starts_parenthesized_call(kinds: &[u8]) -> bool {
+    let [LEFT_PAREN, body @ ..] = kinds else {
+        return false;
+    };
+    let Some(close) = scan_top_level(body, PunctuationKind::RightParen, ScanScope::Input) else {
+        return false;
+    };
+    body[close + 1..]
+        .iter()
+        .copied()
+        .find(|&code| !CompactTokenKind(code).is_trivia())
+        == Some(LEFT_PAREN)
+}
+
 /// Only the first group can be a tuple. A comma in a later call such as
 /// `ready(a, b)` belongs to the expression being parsed.
 pub(crate) fn leading_paren_group_has_top_level_comma(kinds: &[u8]) -> bool {
@@ -136,6 +152,31 @@ mod tests {
                 .slice_before(input)
                 .leading_paren_group_has_top_level_comma()
         );
+    }
+    #[test]
+    fn parenthesized_call_uses_the_first_top_level_close_and_next_semantic_token() {
+        for (source, expected) in [
+            ("", false),
+            ("()", false),
+            ("(next) /* gap */ (args)", true),
+            ("(pick(items[0], { make() })) // gap\n (args)", true),
+            ("(next) + (later)(args)", false),
+            ("([next)(args)", false),
+            ("({next)(args)", false),
+            ("((next)(args)", false),
+        ] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            assert_eq!(
+                starts_parenthesized_call(tokens.kinds_raw()),
+                expected,
+                "{source}"
+            );
+        }
+        let tokens = Lexer::new("(next) /* gap */ (args)").tokenize().unwrap();
+        let kinds = tokens.kinds_raw();
+        let second = kinds.iter().rposition(|&code| code == LEFT_PAREN).unwrap();
+        assert!(!starts_parenthesized_call(&kinds[..second]));
+        assert!(starts_parenthesized_call(&kinds[..=second]));
     }
 
     #[test]

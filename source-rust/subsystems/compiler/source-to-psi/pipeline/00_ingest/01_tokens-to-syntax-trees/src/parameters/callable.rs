@@ -65,7 +65,7 @@ pub(crate) fn parse_parameter<'tokens, 'source>(
 
     let (receiver_access, input) = if input.at_punctuation(PunctuationKind::At) {
         let input = input.take_punctuation(PunctuationKind::At, "@")?;
-        let (access, input) = input.take_reference_access()?;
+        let (access, input) = input.take_reference_access();
         (Some(access), input)
     } else {
         (None, input)

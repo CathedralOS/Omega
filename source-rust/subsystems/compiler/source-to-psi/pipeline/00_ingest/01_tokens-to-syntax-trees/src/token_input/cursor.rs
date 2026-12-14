@@ -825,14 +825,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
-    pub(crate) fn take_reference_access(self) -> Result<(ReferenceAccess, Self), ParseError> {
-        if self.at_contextual("mutable") {
-            Ok((ReferenceAccess::Mutable, self.take_contextual("mutable")?))
-        } else if self.at_contextual("write") {
-            Ok((ReferenceAccess::WriteOnly, self.take_contextual("write")?))
-        } else {
-            Ok((ReferenceAccess::Shared, self))
-        }
+    pub(crate) fn take_reference_access(self) -> (ReferenceAccess, Self) {
+        let access = match self.current_word_spelling() {
+            Some("mutable") => ReferenceAccess::Mutable,
+            Some("write") => ReferenceAccess::WriteOnly,
+            _ => return (ReferenceAccess::Shared, self),
+        };
+        (access, self.advanced_range(self.start + 1, self.end))
     }
 
     pub(crate) fn at_contextual_then_string(&self, name: &str) -> bool {

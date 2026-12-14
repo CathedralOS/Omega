@@ -154,21 +154,6 @@ pub(crate) enum UnaryPrefix<'tokens, 'source> {
     Move,
 }
 
-fn starts_parenthesized_call(input: Input<'_, '_>) -> bool {
-    let Ok(after_open) = input.take_punctuation(PunctuationKind::LeftParen, "(") else {
-        return false;
-    };
-    let Some(close) = crate::token_input::delimiters::find_top_level_punctuation(
-        after_open,
-        PunctuationKind::RightParen,
-    ) else {
-        return false;
-    };
-    after_open
-        .restarted_from(close + 1)
-        .at_punctuation(PunctuationKind::LeftParen)
-}
-
 pub(crate) fn take_unary_prefix<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     context: ExpressionContext,
@@ -186,7 +171,7 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
                 }
                 let borrow_span = input.source_span(token);
                 let input = input.take_punctuation(PunctuationKind::At, "@")?;
-                let (access, input) = input.take_reference_access()?;
+                let (access, input) = input.take_reference_access();
                 Ok(Some((UnaryPrefix::Borrow(access, borrow_span), input)))
             }
             PunctuationKind::Exclamation => Ok(Some((
@@ -248,7 +233,7 @@ fn starts_non_clause_call_target(rest: Input<'_, '_>) -> bool {
     };
     match token.kind {
         tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-            starts_parenthesized_call(rest)
+            crate::token_input::delimiters::starts_parenthesized_call(rest.compact_kinds())
         }
         tokens::TokenKind::NumericLiteral(_)
         | tokens::TokenKind::StringLiteral

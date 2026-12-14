@@ -1,0 +1,75 @@
+// Balanced punctuation queries on a borrowed range of compact token kinds.
+// Positions include trivia. The slice length is the end-of-range sentinel.
+use compact.omg as tokens;
+use punctuation.omg;
+
+const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+const LEFT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+const RIGHT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
+const LEFT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
+const RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+
+public data ScanScope [copy] {
+    case Input;
+    case LeadingGroup;
+}
+
+public machine scan_top_level(
+    kinds: @[u8],
+    delimiter: u8,
+    scope: ScanScope
+) -> u64
+    ensures result <= kinds.length
+{
+    scan(kinds, 0u64, delimiter, scope, 0u64, 0u64, 0u64)
+
+    machine scan(
+        kinds: @[u8],
+        index: u64,
+        delimiter: u8,
+        scope: ScanScope,
+        paren_depth: u64,
+        bracket_depth: u64,
+        brace_depth: u64
+    ) -> u64
+        requires index <= kinds.length
+        ensures result <= kinds.length
+        terminates by kinds.length - index
+    {
+        transition index < kinds.length {
+            false -> kinds.length,
+            true -> {
+                let code: u8 = kinds[index];
+                transition {
+                    !|tokens|::compact_is_punctuation(code) -> scan(kinds, index + 1u64, delimiter, scope, paren_depth, bracket_depth, brace_depth),
+                    code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
+                    code == RIGHT_PAREN && paren_depth == 0u64 && (scope in ScanScope::LeadingGroup) -> kinds.length,
+                    _ ->
+                        scan(
+                            kinds,
+                            index + 1u64,
+                            delimiter,
+                            scope,
+                            next_depth(paren_depth, code, LEFT_PAREN, RIGHT_PAREN),
+                            next_depth(bracket_depth, code, LEFT_BRACKET, RIGHT_BRACKET),
+                            next_depth(brace_depth, code, LEFT_BRACE, RIGHT_BRACE)
+                        )
+                }
+            }
+        }
+    }
+
+    machine next_depth(
+        depth: u64,
+        code: u8,
+        opening: u8,
+        closing: u8
+    ) -> u64 {
+        match {
+            code == opening -> depth +| 1u64,
+            code == closing -> depth -| 1u64,
+            _ -> depth
+        }
+    }
+}
