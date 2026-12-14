@@ -207,6 +207,48 @@ public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
     assert_eq_u32(func.blocks[0u64].instructions[0u64].instruction_id, 2u32);
     assert_eq_u64(func.blocks[0u64].terminator_provenance_ops_mask, 4u64);
     assert_eq_u64(func.blocks[0u64].terminator_provenance_work_units, 2u64);
+
+    // 1. Live store to bytes >= 64 (untracked) must NEVER be deleted even though byte_range_mask returns 0.
+    mutable hi_func: |dls|::StoreCleanFunction;
+    hi_func.slot_count = 1u64;
+    hi_func.slots[0u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
+    hi_func.block_count = 1u64;
+    hi_func.blocks[0u64].instruction_count = 1u64;
+    hi_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    hi_func.blocks[0u64].instructions[0u64].instruction_id = 10u32;
+    hi_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    hi_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    hi_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    hi_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    let hi_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable hi_func);
+    assert_eq_bool(hi_res.any_removed, false);
+    assert_eq_u64(hi_res.removed_count, 0u64);
+    assert_eq_u64(hi_func.blocks[0u64].instruction_count, 1u64);
+
+    // 2. Unknown instruction kind_tag conservatively keeps preceding stores live.
+    mutable unk_func: |dls|::StoreCleanFunction;
+    unk_func.slot_count = 1u64;
+    unk_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    unk_func.block_count = 1u64;
+    unk_func.blocks[0u64].instruction_count = 2u64;
+    unk_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    unk_func.blocks[0u64].instructions[0u64].instruction_id = 11u32;
+    unk_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    unk_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    unk_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    unk_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    unk_func.blocks[0u64].instructions[1u64].instruction_id = 12u32;
+    unk_func.blocks[0u64].instructions[1u64].kind_tag = 99u8;
+    let unk_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable unk_func);
+    assert_eq_bool(unk_res.any_removed, false);
+    assert_eq_u64(unk_func.blocks[0u64].instruction_count, 2u64);
+
+    // 3. Block with instruction_count > MAX_BLOCK_INSTRUCTIONS bails out without truncating or deleting.
+    unk_func.blocks[0u64].instruction_count = 9u64;
+    unk_func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_PURE_OTHER;
+    let big_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable unk_func);
+    assert_eq_bool(big_res.any_removed, false);
+    assert_eq_u64(unk_func.blocks[0u64].instruction_count, 9u64);
 }
 
 public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()

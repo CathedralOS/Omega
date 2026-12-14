@@ -838,8 +838,54 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
         make_generous_budget()
     );
     require_ok(run_cap.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED && run_cap.error_instruction_id == 17u32);
-    // 17th instruction (block 2, index 4) must remain at baseline variant 0 (not silently mutated).
+    // Atomic rollback: neither block 0 (earlier instructions) nor block 2 (17th instruction) may be mutated on error.
+    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
     require_ok(plan.functions[0u64].blocks[2u64].instructions[4u64].alternative_variant == 0u32);
+
+    // 3. Unvalidated later block with instruction_count > MAX_INSTRUCTIONS fails closed without mutating block 0.
+    plan.functions[0u64].blocks[2u64].instruction_count = 9u64;
+    effects.functions[0u64].blocks[2u64].instruction_count = 9u64;
+    let run_oob_blk: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @rules,
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_oob_blk.status == |opt|::OPT_ERR_ROSTER_MISMATCH && run_oob_blk.error_block_index == 2u64);
+    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
+
+    // 4. alternative_count > MAX_ALTERNATIVES fails closed with OPT_ERR_CAPACITY_EXCEEDED without mutating plan.
+    plan.functions[0u64].block_count = 1u64;
+    plan.functions[0u64].successor_block_count = 1u64;
+    effects.functions[0u64].block_count = 1u64;
+    plan.functions[0u64].blocks[0u64].instruction_count = 1u64;
+    effects.functions[0u64].blocks[0u64].instruction_count = 1u64;
+    effects.functions[0u64].blocks[0u64].instructions[0u64].alternative_count = |opt|::MAX_ALTERNATIVES + 1u64;
+    let run_alt_cap: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @rules,
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_alt_cap.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED);
+    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
+
+    // 5. Budget exhaustion after rewrite rolls back mutations atomically.
+    effects.functions[0u64].blocks[0u64].instructions[0u64].alternative_count = 2u64;
+    mutable zero_commit_budget: |opt|::OptimizationWorkBudget = make_generous_budget();
+    zero_commit_budget.max_commits_per_instruction = 0u64;
+    zero_commit_budget.min_commits = 0u64;
+    let run_budget_rb: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @rules,
+        1u64,
+        zero_commit_budget
+    );
+    require_ok(run_budget_rb.status == |opt|::OPT_ERR_BUDGET_EXHAUSTED);
+    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
 
     machine fill_zero_mat_block(
         blk: @mutable |opt|::PostAllocationBlock,
