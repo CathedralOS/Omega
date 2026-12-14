@@ -11,7 +11,6 @@ use {system}/simd/simd.omg;
 use {system}/simd/mask.omg;
 use {system}/simd/u8x16.omg;
 use {system}/simd/u16x8.omg;
-use {source_lexer_simd_masks}/simd_masks.omg as smasks;
 
 public data ChunkMasks [copy] {
     ws: u64;
@@ -925,18 +924,4 @@ public machine find_blk_cmt_stop_simd(
             _ -> end
         }
     }
-}
-
-// Branchless 64-byte string/escape classification wired from `{source_lexer_simd_masks}`.
-public machine classify_string_chunk_masks(
-    quote_mask: u64,
-    backslash_mask: u64,
-    prev_escaped: u64,
-    prev_in_string: u64
-) -> |smasks|::StringChunkMasks
-    requires prev_escaped <= 1u64
-    ensures result.next_prev_escaped <= 1u64
-    reaches none
-{
-    |smasks|::classify_string_chunk(quote_mask, backslash_mask, prev_escaped, prev_in_string)
 }

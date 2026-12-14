@@ -33,12 +33,16 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../math-kernel" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_reflection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_schema" }));
-    // Live Stage 00/01 ported packages wired into simd_scan, cursor, parallel_lex, and index_types
+    // Live Stage 00/01 ported packages executed by cursor, index_core, and index_types
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/tokens" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/bitmask_index" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/literals" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/simd_masks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly_and_signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters_and_properties" })
+    );
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
