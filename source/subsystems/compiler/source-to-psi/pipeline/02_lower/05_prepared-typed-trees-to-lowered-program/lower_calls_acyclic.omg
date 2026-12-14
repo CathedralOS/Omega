@@ -110,7 +110,7 @@ machine lower_slice_call_arg(
             i + 2
         )) {
         true -> lower_slice_field_arg(src, prog, mono, ts, i, param, base, ir),
-        _ -> |lidx|::lower_slice_arg(src, prog, ts, i, param.elem_type, param.is_mut == 1, base, ir)
+        _ -> |lidx|::lower_call_slice(src, prog, ts, i, param.elem_type, param.is_mut == 1, base, ir)
     }
 }
 

@@ -6288,6 +6288,29 @@ machine check_stripped_parameter_shape(
     require_true(!compile_and_check_mono(wrong_signedness, tokens, program, mono, ir, state));
 }
 
+machine check_constant_slice_lifetimes(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let immediate: @[u8] = "const WORD:[u8;3]=\"abc\"; machine id<'a>(v:@'a [u8])->@'a [u8] { v } machine size(x:@[u8])->u64{x.length} machine test()->u64{size(id(@WORD[..]))}";
+    require_true(compile_and_check_mono(immediate, tokens, program, mono, ir, state) && state.ok);
+    let literal: @[u8] = "const WORD:[u8;3]=\"abc\"; machine id<'a>(v:@'a [u8])->@'a [u8] { v } machine size(x:@[u8])->u64{x.length} machine test()->@[u8]{id(@\"abc\"[..])}";
+    require_true(compile_and_check_mono(literal, tokens, program, mono, ir, state) && state.ok);
+    let escape: @[u8] = "const WORD:[u8;3]=\"abc\"; machine id<'a>(v:@'a [u8])->@'a [u8] { v } machine size(x:@[u8])->u64{x.length} machine test()->@[u8]{id(@WORD[..])}";
+    require_true(!compile_and_check_mono(escape, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_ESCAPE_LOCAL);
+    let stored: @[u8] = "const WORD:[u8;3]=\"abc\"; machine id<'a>(v:@'a [u8])->@'a [u8] { v } machine size(x:@[u8])->u64{x.length} machine test()->u64{let q:@[u8]=id(@WORD[..]);size(q)}";
+    require_true(!compile_and_check_mono(stored, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let elements: @[u8] = "const WORD:[u8;3]=[1u8,2u8,3u8]; machine id<'a>(v:@'a [u8])->@'a [u8] { v } machine size(x:@[u8])->u64{x.length} machine test()->u64{let q:@[u8]=id(@WORD[..]);size(q)}";
+    require_true(!compile_and_check_mono(elements, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+}
+
 machine check_returned_subslice(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

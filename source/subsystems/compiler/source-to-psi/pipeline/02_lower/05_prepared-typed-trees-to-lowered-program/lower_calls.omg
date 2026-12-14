@@ -3958,7 +3958,7 @@ public machine lower_one_simple_arg(
                                                                 base,
                                                                 ir
                                                             ),
-                                                        _ -> |lidx|::lower_slice_arg(src, prog, ts, i, pti.elem_type, pti.is_mut == 1, base, ir)
+                                                        _ -> |lidx|::lower_call_slice(src, prog, ts, i, pti.elem_type, pti.is_mut == 1, base, ir)
                                                     }
                                             }
                                     }

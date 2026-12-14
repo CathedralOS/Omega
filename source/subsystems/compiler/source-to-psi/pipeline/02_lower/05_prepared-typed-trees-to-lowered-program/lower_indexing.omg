@@ -4199,13 +4199,46 @@ public machine lower_slice_arg(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    lower_slice_operand(src, prog, ts, i, want_elem, want_mut, false, base, ir)
+}
+
+// An immediate argument may borrow a materialized constant for the call.
+// A stored or returned view must have backing that survives its use.
+public machine lower_call_slice(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    want_elem: u16,
+    want_mut: bool,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    lower_slice_operand(src, prog, ts, i, want_elem, want_mut, true, base, ir)
+}
+
+machine lower_slice_operand(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    want_elem: u16,
+    want_mut: bool,
+    temporary: bool,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     transition {
-        i < 4088 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT -> parse_at_slice(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
+        i < 4088 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT -> parse_at_slice(src, prog, ts, i, want_elem, want_mut, temporary, pos, base, ir),
         !want_mut && i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_RBRACKET ->
             make_empty_slice(i, want_elem, pos, ir),
         !want_mut && i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && slice_bracket_has_dot2(ts, i + 2, 1) ->
-            pass_or_slice_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
+            pass_or_slice_range(src, prog, ts, i, want_elem, want_mut, temporary, pos, base, ir),
         !want_mut && i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET ->
             lower_index_read(src, prog, ts, i, base, |psi|::TY_SLICE, ir),
         i < |lex|::TOK_LAST && !want_mut && (want_elem == |psi|::TY_U8 || want_elem == |psi|::TY_NONE) && |lcor|::tok_kind(ts, i) == |lex|::TOK_STRING ->
@@ -4283,6 +4316,7 @@ public machine lower_slice_arg(
         i: u64,
         want_elem: u16,
         want_mut: bool,
+        temporary: bool,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
@@ -4290,7 +4324,10 @@ public machine lower_slice_arg(
         requires i < 4090
         terminates?
     {
-        let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
+        let pid: u64 = match temporary {
+            true -> index_place(src, prog, pos, |lcor|::tok_len(ts, i), ir),
+            _ -> |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i))
+        };
         // A range on a readable fixed-array parameter forms the same shared
         // view as an explicit borrow. Keep the original backing place for
         // range and loan checks. A qualified array needs explicit removal.
@@ -4298,7 +4335,7 @@ public machine lower_slice_arg(
             && (ir.places[pid].type_id == |psi|::TY_BORROW || ir.places[pid].type_id == |psi|::TY_BORROW_MUT);
         transition pid > 0 && pid < |psi|::MAX_PLACES && (ir.places[pid].type_id == |psi|::TY_SLICE || ir.places[pid].type_id == |psi|::TY_ARRAY
                 || borrowed_array) {
-            true -> dispatch_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
+            true -> dispatch_range(src, prog, ts, i, pid, want_elem, want_mut, pos, base, ir),
             _ -> pass_through_slice(src, prog, ts, i, want_mut, pos, base, ir)
         }
     }
@@ -4348,6 +4385,7 @@ public machine lower_slice_arg(
         i: u64,
         want_elem: u16,
         want_mut: bool,
+        temporary: bool,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
@@ -4360,8 +4398,21 @@ public machine lower_slice_arg(
             true -> i + 2,
             _ -> i + 1
         };
-        transition has_mut == want_mut && arr_i < 4090 && |lcor|::tok_kind(ts, arr_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arr_i + 1) == |lex|::TOK_LBRACKET {
-            true -> dispatch_range(src, prog, ts, arr_i, want_elem, want_mut, pos, base, ir),
+        transition has_mut == want_mut && arr_i < 4090 && |lcor|::tok_kind(ts, arr_i + 1) == |lex|::TOK_LBRACKET {
+            true -> {
+                let kind: u16 = |lcor|::tok_kind(ts, arr_i);
+                let start: u64 = |lcor|::tok_abs_start(ts, arr_i, base);
+                let len: u64 = |lcor|::tok_len(ts, arr_i);
+                // Shared ranges use the same backing as an indexed read. A mutable
+                // borrow must refer to storage the caller already owns.
+                let pid: u64 = match {
+                    kind == |lex|::TOK_IDENT && (want_mut || !temporary) -> |lcor|::lookup_place(src, ir, start, len),
+                    kind == |lex|::TOK_IDENT -> index_place(src, prog, start, len, ir),
+                    kind == |lex|::TOK_STRING && temporary && !want_mut -> |llfp|::literal_byte_array(src, start, len, ir),
+                    _ -> 0
+                };
+                dispatch_range(src, prog, ts, arr_i, pid, want_elem, want_mut, pos, base, ir)
+            },
             _ -> |lcor|::err_expr_d(ir, 127, pos)
         }
     }
@@ -4370,6 +4421,7 @@ public machine lower_slice_arg(
         prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         arr_i: u64,
+        arr_pid: u64,
         want_elem: u16,
         want_mut: bool,
         pos: u64,
@@ -4379,11 +4431,8 @@ public machine lower_slice_arg(
         requires arr_i < 4090
         terminates?
     {
-        let v_pos: u64 = |lcor|::tok_abs_start(ts, arr_i, base);
-        let v_len: u64 = |lcor|::tok_len(ts, arr_i);
-        let arr_pid: u64 = |lcor|::lookup_place(src, ir, v_pos, v_len);
         transition {
-            arr_pid == 0 || arr_pid >= 128 -> |lcor|::err_expr_d(ir, 127, pos),
+            arr_pid == 0 || arr_pid >= |psi|::MAX_PLACES -> |lcor|::err_expr_d(ir, 127, pos),
             |lcor|::tok_kind(ts, arr_i + 2) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, arr_i + 3) == |lex|::TOK_RBRACKET ->
                 check_full_arr(arr_i + 4, arr_pid, want_elem, want_mut, pos, ir),
             _ -> make_subslice(src, prog, ts, arr_i + 2, arr_pid, 0, want_elem, want_mut, pos, base, ir)
@@ -6346,7 +6395,19 @@ public machine index_place(
     };
     transition {
         local != 0 -> local,
-        cid > 0 && cid < |arena|::MAX_DECLS -> mat_const_arr(src, prog, cid, a_pos, a_len, ir),
+        cid > 0 && cid < |arena|::MAX_DECLS -> {
+            // A constant read produces fresh storage. It must neither shadow
+            // the declaration nor inherit the static lifetime of a literal.
+            let backing: u64 = mat_const_arr(src, prog, cid, a_pos, ir);
+            match backing > 0 && backing < |psi|::MAX_PLACES {
+                true -> {
+                    ir.places[backing].lifetime_origin = 0;
+                    ir.place_flags[backing] = ir.place_flags[backing] | |psi|::PLACE_TEMPORARY_ARRAY;
+                },
+                _ -> {}
+            };
+            backing
+        },
         _ -> 0
     }
     machine mat_const_arr(
@@ -6354,7 +6415,6 @@ public machine index_place(
         prog: @|pops|::ProgramArena,
         cid: u64,
         a_pos: u64,
-        a_len: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
         requires cid < |arena|::MAX_DECLS
@@ -6377,7 +6437,7 @@ public machine index_place(
         let rs: u64 = d.ret_type_start;
         let rl: u64 = d.ret_type_len;
         transition el >= 2 && es <= src.length && el <= src.length - es && rl >= 4 && rs <= src.length && rl <= src.length - rs {
-            true -> parse_carr_ty(src, prog, rs, rs + rl, es, es + el, a_pos, a_len, ir),
+            true -> parse_carr_ty(src, prog, rs, rs + rl, es, es + el, a_pos, ir),
             _ -> 0
         }
     }
@@ -6389,14 +6449,13 @@ public machine index_place(
         es: u64,
         ee: u64,
         a_pos: u64,
-        a_len: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
         requires rs < re, re <= src.length, es < ee, ee <= src.length
         terminates?
     {
         transition src[rs] == 91 {
-            true -> scan_ty_s(src, prog, rs + 1, re, es, ee, a_pos, a_len, ir),
+            true -> scan_ty_s(src, prog, rs + 1, re, es, ee, a_pos, ir),
             _ -> 0
         }
         machine scan_ty_s(
@@ -6407,14 +6466,13 @@ public machine index_place(
             initializer_start: u64,
             ee: u64,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires re <= src.length, ee <= src.length
             terminates?
         {
             transition p < re {
-                true -> chk_ty_s(src, prog, p, re, initializer_start, ee, a_pos, a_len, ir),
+                true -> chk_ty_s(src, prog, p, re, initializer_start, ee, a_pos, ir),
                 _ -> 0
             }
         }
@@ -6426,7 +6484,6 @@ public machine index_place(
             initializer_start: u64,
             ee: u64,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires p < re, re <= src.length, ee <= src.length
@@ -6434,8 +6491,8 @@ public machine index_place(
         {
             let b: u8 = src[p];
             transition b == 32 || b == 9 {
-                true -> scan_ty_s(src, prog, p + 1, re, initializer_start, ee, a_pos, a_len, ir),
-                _ -> scan_ty_e(src, prog, p, p, re, initializer_start, ee, a_pos, a_len, ir)
+                true -> scan_ty_s(src, prog, p + 1, re, initializer_start, ee, a_pos, ir),
+                _ -> scan_ty_e(src, prog, p, p, re, initializer_start, ee, a_pos, ir)
             }
         }
         machine scan_ty_e(
@@ -6447,14 +6504,13 @@ public machine index_place(
             initializer_start: u64,
             ee: u64,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires ts_s <= p, re <= src.length, ee <= src.length
             terminates?
         {
             transition p < re {
-                true -> chk_ty_e(src, prog, ts_s, p, re, initializer_start, ee, a_pos, a_len, ir),
+                true -> chk_ty_e(src, prog, ts_s, p, re, initializer_start, ee, a_pos, ir),
                 _ -> 0
             }
         }
@@ -6467,7 +6523,6 @@ public machine index_place(
             initializer_start: u64,
             ee: u64,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires ts_s <= p, p < re, re <= src.length, ee <= src.length
@@ -6478,11 +6533,11 @@ public machine index_place(
                 true -> {
                     let ety: u16 = |lcor|::resolve_builtin_type(src, ts_s, p - ts_s);
                     match ety != |psi|::TY_NONE {
-                        true -> scan_len_s(src, prog, p, re, initializer_start, ee, ety, a_pos, a_len, ir),
+                        true -> scan_len_s(src, prog, p, re, initializer_start, ee, ety, a_pos, ir),
                         _ -> 0
                     }
                 },
-                _ -> scan_ty_e(src, prog, ts_s, p + 1, re, initializer_start, ee, a_pos, a_len, ir)
+                _ -> scan_ty_e(src, prog, ts_s, p + 1, re, initializer_start, ee, a_pos, ir)
             }
         }
         machine scan_len_s(
@@ -6494,14 +6549,13 @@ public machine index_place(
             ee: u64,
             ety: u16,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires re <= src.length, ee <= src.length
             terminates?
         {
             transition p < re {
-                true -> chk_len_s(src, prog, p, re, initializer_start, ee, ety, a_pos, a_len, ir),
+                true -> chk_len_s(src, prog, p, re, initializer_start, ee, ety, a_pos, ir),
                 _ -> 0
             }
         }
@@ -6514,7 +6568,6 @@ public machine index_place(
             ee: u64,
             ety: u16,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires p < re, re <= src.length, ee <= src.length
@@ -6522,52 +6575,9 @@ public machine index_place(
         {
             let b: u8 = src[p];
             transition {
-                b == 59 || b == 32 || b == 9 -> scan_len_s(src, prog, p + 1, re, initializer_start, ee, ety, a_pos, a_len, ir),
-                b >= 48 && b <= 57 -> scan_len_e(src, prog, p, p + 1, re, initializer_start, ee, ety, a_pos, a_len, ir),
+                b == 59 || b == 32 || b == 9 -> scan_len_s(src, prog, p + 1, re, initializer_start, ee, ety, a_pos, ir),
+                re > p && re > 0 && src[re - 1] == 93 -> alloc_carr(src, prog, p, re - 1, initializer_start, ee, ety, a_pos, ir),
                 _ -> 0
-            }
-        }
-        machine scan_len_e(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ls: u64,
-            p: u64,
-            re: u64,
-            initializer_start: u64,
-            ee: u64,
-            ety: u16,
-            a_pos: u64,
-            a_len: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires ls <= p, re <= src.length, ee <= src.length
-            terminates?
-        {
-            transition p < re {
-                true -> chk_len_e(src, prog, ls, p, re, initializer_start, ee, ety, a_pos, a_len, ir),
-                _ -> alloc_carr(src, prog, ls, p, initializer_start, ee, ety, a_pos, a_len, ir)
-            }
-        }
-        machine chk_len_e(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ls: u64,
-            p: u64,
-            re: u64,
-            initializer_start: u64,
-            ee: u64,
-            ety: u16,
-            a_pos: u64,
-            a_len: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires ls <= p, p < re, re <= src.length, ee <= src.length
-            terminates?
-        {
-            let b: u8 = src[p];
-            transition b >= 48 && b <= 57 {
-                true -> scan_len_e(src, prog, ls, p + 1, re, initializer_start, ee, ety, a_pos, a_len, ir),
-                _ -> alloc_carr(src, prog, ls, p, initializer_start, ee, ety, a_pos, a_len, ir)
             }
         }
         machine alloc_carr(
@@ -6579,18 +6589,18 @@ public machine index_place(
             ee: u64,
             ety: u16,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires ls <= le, ee <= src.length
             terminates?
         {
-            let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, ls, le - ls);
+            let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+            let pi: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, ls, le - ls, @empty);
             transition {
                 pi.ok && initializer_start < ee && src[initializer_start] == 34 && ety == |psi|::TY_U8 ->
                     read_quoted_array(src, initializer_start, ee, pi.val, ir),
                 pi.ok && pi.val > 0 && pi.val <= 128 && initializer_start < ee && src[initializer_start] == 91 ->
-                    do_alloc_c(src, prog, initializer_start + 1, ee, ety, pi.val, a_pos, a_len, ir),
+                    do_alloc_c(src, prog, initializer_start + 1, ee, ety, pi.val, a_pos, ir),
                 _ -> 0
             }
         }
@@ -6618,7 +6628,6 @@ public machine index_place(
             ety: u16,
             arr_len: u64,
             a_pos: u64,
-            a_len: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires ee <= src.length, arr_len <= 128
@@ -6635,8 +6644,8 @@ public machine index_place(
                     lifetime_origin: 0,
                     type_id: |psi|::TY_ARRAY,
                     elem_type: ety,
-                    name_start: a_pos,
-                    name_len: a_len,
+                    name_start: 0,
+                    name_len: 0,
                     byte_offset: 0,
                     check_slot: 0,
                     field_count: arr_len
@@ -6779,7 +6788,9 @@ public machine index_place(
                 true -> |lex|::parse_int_span(src, p_rhs, p_re - p_rhs),
                 _ -> |lex|::ParsedInt { ok: false, val: 0, suf_kind: 0 }
             };
-            let ok_fold: bool = pi.ok && (!(has_add || has_sub) || (pi2.ok && ((has_add && pi.val <= 1000000000000 && pi2.val <= 1000000000000)
+            let types_ok: bool = (pi.suf_kind == |lex|::INT_SUF_NONE || |lcor|::suffix_to_type(pi.suf_kind) == ety) && (!(has_add || has_sub)
+                || pi2.suf_kind == |lex|::INT_SUF_NONE || |lcor|::suffix_to_type(pi2.suf_kind) == ety);
+            let ok_fold: bool = types_ok && pi.ok && (!(has_add || has_sub) || (pi2.ok && ((has_add && pi.val <= 1000000000000 && pi2.val <= 1000000000000)
                 || (has_sub && pi.val >= pi2.val))));
             let fval: u64 = match {
                 has_add && pi2.ok && pi.val <= 1000000000000 && pi2.val <= 1000000000000 -> pi.val + pi2.val,

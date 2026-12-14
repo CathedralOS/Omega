@@ -1776,6 +1776,48 @@ machine lower_scalar_array_results(
     )));
 }
 
+machine lower_constant_slice_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let case_full: @[u8] = "const WORD:[u8; 3] = \"abc\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@WORD[..]) }";
+    require_true(accepts_last_machine(case_full, ts, prog, mono, ir));
+    let case_middle: @[u8] = "const WORD:[u8; 3] = \"abc\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@WORD[1u64..2u64]) }";
+    require_true(accepts_last_machine(case_middle, ts, prog, mono, ir));
+    let case_escaped: @[u8] = "const WORD:[u8;3]=\"a\\nb\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@WORD[..]) }";
+    require_true(accepts_last_machine(case_escaped, ts, prog, mono, ir));
+    let case_literal: @[u8] = "const WORD:[u8; 3] = \"abc\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@\"abc\"[..]) }";
+    require_true(accepts_last_machine(case_literal, ts, prog, mono, ir));
+    let case_array: @[u8] = "const WORD:[u8;3]=[1u8,2u8,3u8]; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@WORD[..]) }";
+    require_true(accepts_last_machine(case_array, ts, prog, mono, ir));
+    let case_alias: @[u8] = "const WORD:[u8; 3] = \"abc\"; const ALSO:[u8;3] = WORD; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@ALSO[..]) }";
+    require_true(accepts_last_machine(case_alias, ts, prog, mono, ir));
+    let case_shadow: @[u8] = "const WORD:[u8; 3] = \"abc\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { let WORD:[u8;2]=\"xy\"; size(@WORD[..]) }";
+    require_true(accepts_last_machine(case_shadow, ts, prog, mono, ir));
+    let case_mutparam: @[u8] = "const WORD:[u8; 3] = \"abc\"; machine size(x:@mutable [u8])->u64 {x.length} machine test()->u64 { size(@mutable WORD[..]) }";
+    require_true(!accepts_last_machine(case_mutparam, ts, prog, mono, ir));
+    let case_wrong: @[u8] = "const WORD:[u8;4]=\"abc\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@WORD[..]) }";
+    require_true(!accepts_last_machine(case_wrong, ts, prog, mono, ir));
+    let case_wrongparam: @[u8] = "const WORD:[u8; 3] = \"abc\"; machine size(x:@[u16])->u64 { x.length } machine test()->u64 { size(@WORD[..]) }";
+    require_true(!accepts_last_machine(case_wrongparam, ts, prog, mono, ir));
+    let case_typo: @[u8] = "const WORDS:[u8;3]=\"abc\"; machine size(x:@[u8])->u64 { x.length } machine test()->u64 { size(@WORD[..]) }";
+    require_true(!accepts_last_machine(case_typo, ts, prog, mono, ir));
+    let case_expr: @[u8] = "const WORD:[u8;3+1]=\"abc\"; machine size(x:@[u8])->u64{x.length} machine test()->u64{size(@WORD[..])}";
+    require_true(!accepts_last_machine(case_expr, ts, prog, mono, ir));
+    let case_suffix: @[u8] = "const WORD:[u8;2]=[1u16,2u8]; machine size(x:@[u8])->u64{x.length} machine test()->u64{size(@WORD[..])}";
+    require_true(!accepts_last_machine(case_suffix, ts, prog, mono, ir));
+    let case_escape: @[u8] = "const WORD:[u8;3]=\"abc\"; machine test()->@[u8]{ @WORD[..] }";
+    require_true(!accepts_last_machine(case_escape, ts, prog, mono, ir));
+    let case_return: @[u8] = "const WORD:[u8;3]=\"abc\"; machine test()->@[u8]{ let x:@[u8]=@WORD[..]; x }";
+    require_true(!accepts_last_machine(case_return, ts, prog, mono, ir));
+}
+
 machine lower_quoted_constant_array_index(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
