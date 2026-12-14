@@ -184,6 +184,7 @@ machine path_members(
                                             stream,
                                             after_header,
                                             initial,
+                                            generation,
                                             trait_name.kind != |ids|::IDENT_KIND_MISSING,
                                             parameters,
                                             table

@@ -185,13 +185,15 @@ machine parse_definition(
     generation: u32,
     visible: bool,
     word: u32,
+    parameters: @mutable |machine_declarations|::ParameterPage,
+    clauses: @mutable |machine_declarations|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> DefinitionResult
     crashes? Trap
 {
     transition {
         word == |items|::ITEM_WORD_CAPABILITY -> {
-            transition |tc|::parse_capability(source, stream, cursor, generation, tables) {
+            transition |tc|::parse_capability(source, stream, cursor, generation, parameters, clauses, tables) {
                 |tc|::CapabilityResult::Parsed { declaration, rest } ->
                     DefinitionResult::Parsed {
                         root: Root::Capability { declaration: declaration },
@@ -283,7 +285,17 @@ machine parse_input_items(
                 },
                 word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    let parsed: DefinitionResult = parse_definition(source, stream, after, generation, visible, word, @mutable roots.tables);
+                    let parsed: DefinitionResult = parse_definition(
+                        source,
+                        stream,
+                        after,
+                        generation,
+                        visible,
+                        word,
+                        @mutable roots.parameters,
+                        @mutable roots.clauses,
+                        @mutable roots.tables
+                    );
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);

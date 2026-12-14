@@ -75,6 +75,7 @@ public data CapabilityDefinition [copy] {
 }
 
 public data CapabilityMember [copy] {
+    case State(name: |ids|::Identifier, parameters: |spans|::PageHandleSpan, return_type: |spans|::PageHandle, contracts: |spans|::PageHandleSpan);
     case Field(name: |ids|::Identifier, type_reference: |spans|::PageHandle);
 }
 

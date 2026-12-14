@@ -41,6 +41,7 @@ public machine parse_signature(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
+    generation: u32,
     trait_requirement: bool,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
@@ -48,13 +49,13 @@ public machine parse_signature(
     crashes? Trap
 {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
-        false -> parse_optional_return_type(source, stream, cursor, declaration, table),
+        false -> parse_optional_return_type(source, stream, cursor, declaration, generation, table),
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let first: u32 = parameters.used;
             transition |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN {
-                true -> parse_optional_return_type(source, stream, |input|::cursor_advance(stream, next), declaration, table),
-                false -> parse_parameters(source, stream, next, declaration, trait_requirement, parameters, table, first, first)
+                true -> parse_optional_return_type(source, stream, |input|::cursor_advance(stream, next), declaration, generation, table),
+                false -> parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, first, first)
             }
         }
     }
@@ -65,13 +66,14 @@ machine parse_optional_return_type(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
+    generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result {
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
         false -> Result::Parsed { declaration: declaration, after_signature: cursor },
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle(source, stream, next, declaration.path.start.generation, |refs|::TypePosition::Ordinary, table) {
+            transition |refs|::parse_type_reference_handle(source, stream, next, generation, |refs|::TypePosition::Ordinary, table) {
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     mutable item: |syntax|::Machine = declaration;
                     item.return_type = handle;
@@ -94,6 +96,7 @@ machine parse_parameters(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
+    generation: u32,
     trait_requirement: bool,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
@@ -104,7 +107,6 @@ machine parse_parameters(
     terminates by 4294967295u32 - index
     crashes? Trap
 {
-    let generation: u32 = declaration.path.start.generation;
     transition index < 4294967295u32 && (index as u64) < parameters.items.length {
         false -> Result::Incomplete,
         true -> {
@@ -120,7 +122,7 @@ machine parse_parameters(
                     let trailing: bool = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
                     transition {
                         code == |input|::PUNCT_COMMA && !trailing ->
-                            parse_parameters(source, stream, next, declaration, trait_requirement, parameters, table, first, index + 1u32),
+                            parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, first, index + 1u32),
                         code == |input|::PUNCT_RIGHT_PAREN || trailing -> {
                             mutable item: |syntax|::Machine = declaration;
                             item.parameters = |spans|::PageHandleSpan {
@@ -132,7 +134,7 @@ machine parse_parameters(
                                 true -> |input|::cursor_advance(stream, next),
                                 false -> next
                             };
-                            parse_optional_return_type(source, stream, after, item, table)
+                            parse_optional_return_type(source, stream, after, item, generation, table)
                         },
                         _ -> expected(rest, |input|::PUNCT_RIGHT_PAREN)
                     }
