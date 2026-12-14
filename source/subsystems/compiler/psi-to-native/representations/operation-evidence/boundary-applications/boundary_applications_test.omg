@@ -158,6 +158,30 @@ public machine test_opaque_applications_canonicalize_and_conflict(
     };
     let bad_in: [|oa|::BoundaryOpaqueRepresentationApplication; 1] = [bad];
     require_true(|oa|::opaque_apps_canonicalize(@mutable bufs.opaque, @bad_in[..]) == |oa|::OPAQUE_ERR_INVALID_ABI);
+
+    // Out-of-bounds ABI spans (past pool_len or past OPAQUE_MAX_POOL) fail closed with OPAQUE_ERR_INVALID_ABI.
+    let oob_span_row: |oa|::BoundaryOpaqueRepresentationApplication = |oa|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: |oa|::TextSpan { start: 500u32, len: 4u32 },
+        abi_declaring_app: app,
+        requirement_identity: 5u32,
+        shape_root: 4u16,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill32(5u8)
+    };
+    let oob_in: [|oa|::BoundaryOpaqueRepresentationApplication; 2] = [first, oob_span_row];
+    require_true(|oa|::opaque_apps_canonicalize(@mutable bufs.opaque, @oob_in[..]) == |oa|::OPAQUE_ERR_INVALID_ABI);
+    require_true(bufs.opaque.count == 0u64);
+
+    let past_max_row: |oa|::BoundaryOpaqueRepresentationApplication = |oa|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: req,
+        abi_declaring_app: |oa|::TextSpan { start: 2048u32, len: 4u32 },
+        requirement_identity: 6u32,
+        shape_root: 4u16,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill32(6u8)
+    };
+    let past_max_in: [|oa|::BoundaryOpaqueRepresentationApplication; 1] = [past_max_row];
+    require_true(|oa|::opaque_apps_canonicalize(@mutable bufs.opaque, @past_max_in[..]) == |oa|::OPAQUE_ERR_INVALID_ABI);
 }
 
 // Mirrors `realization::tests::checked_roles_require_strong_plan_and_contract_commitments`.
