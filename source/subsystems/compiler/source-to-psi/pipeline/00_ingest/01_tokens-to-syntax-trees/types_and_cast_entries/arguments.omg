@@ -3,11 +3,22 @@
 // completed range is contiguous in the syntax tables.
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {source_parser_token_input}/token_input.omg as input;
 use casts.omg;
 use {source_parser_expressions}/membership.omg;
 
+// types/references.rs::NamedPostCheck. Keep the cursor and append
+// positions in the pending application so nested generics still use
+// one stack frame per open argument list.
+public data NamedPostCheck [copy] {
+    authored: |input|::ParserCursor;
+    types_before: |types|::TypeCheckpoint;
+    values_before: |values|::ExpressionCheckpoint;
+}
+
 public data Target [copy] {
-    case Generic(lifetimes: |spans|::PageHandleSpan);
+    case Generic(lifetimes: |spans|::PageHandleSpan, post_check: NamedPostCheck);
     case Domain(base: |spans|::PageHandle, first: u64);
     case Membership(test: |membership|::Test);
     case Cast(site: |casts|::Site);

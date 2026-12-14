@@ -7,6 +7,72 @@ use syntax_trees::item::ProofFact;
 use syntax_trees::types::TypeReferenceNode;
 
 #[test]
+fn selected_types_keep_applications_on_their_own_names() {
+    use syntax_trees::item::Item;
+    let parsed = crate::tests::parse_source(
+        "data Row = Pair<L, |p|::Visitor<'a, Context>::Group<U>::visit in D, R>; use p.omg;",
+    );
+    let Item::TypeAlias(alias) = parsed.root_items().next().unwrap() else {
+        panic!("type alias");
+    };
+    let types = &parsed.type_references;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(alias.expansion) else {
+        panic!("pair");
+    };
+    let [left, selected, right] = types.type_reference_handles(*arguments) else {
+        panic!("three arguments");
+    };
+    assert_eq!(
+        types
+            .type_reference(*left)
+            .as_named()
+            .unwrap()
+            .as_str(&parsed),
+        "L"
+    );
+    assert_eq!(
+        types
+            .type_reference(*right)
+            .as_named()
+            .unwrap()
+            .as_str(&parsed),
+        "R"
+    );
+    let TypeReferenceNode::Constrained { base_type, .. } = types.type_reference(*selected) else {
+        panic!("domain suffix");
+    };
+    let TypeReferenceNode::StaticSelection(owner) = types.type_reference(*base_type) else {
+        panic!("selected type");
+    };
+    assert_eq!(owner.path[0].as_str(&parsed), "|p|::Visitor");
+    let visitor = owner.application.as_ref().unwrap();
+    assert_eq!(visitor.lifetime_arguments[0].as_str(&parsed), "a");
+    assert_eq!(visitor.arguments[0].path[0].as_str(&parsed), "Context");
+    let group = parsed.expressions.static_member(visitor.member).unwrap();
+    assert_eq!(group.path[0].as_str(&parsed), "Group");
+    let application = group.application.as_ref().unwrap();
+    assert_eq!(application.arguments[0].path[0].as_str(&parsed), "U");
+    let terminal = parsed
+        .expressions
+        .static_member(application.member)
+        .unwrap();
+    assert_eq!(terminal.path[0].as_str(&parsed), "visit");
+    assert!(terminal.application.is_none());
+
+    let parsed = crate::tests::parse_source("data Step = Visitor::visit<Context>;");
+    let Item::TypeAlias(alias) = parsed.root_items().next().unwrap() else {
+        panic!("type alias");
+    };
+    let TypeReferenceNode::Generic { base_name, .. } =
+        parsed.type_references.type_reference(alias.expansion)
+    else {
+        panic!("generic member");
+    };
+    assert_eq!(base_name.as_str(&parsed), "Visitor::visit");
+    crate::tests::parse_error("data Step = Visitor<Context>::;");
+}
+
+#[test]
 fn nested_domains_and_generics_keep_their_own_arguments() {
     use syntax_trees::item::Item;
     use syntax_trees::types::TypeConstraintNode::Domain;

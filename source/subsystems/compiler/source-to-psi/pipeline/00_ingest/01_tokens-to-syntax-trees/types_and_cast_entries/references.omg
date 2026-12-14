@@ -78,7 +78,7 @@ data Probe [copy] {
 data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
-    case SelectedReceiver(receiver: |input|::ParserCursor, types_before: |types|::TypeCheckpoint, values_before: |values|::ExpressionCheckpoint);
+    case SelectedReceiver(post_check: |args|::NamedPostCheck);
     case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
     case Application(call: |args|::Application);
@@ -93,6 +93,7 @@ data Step [copy] {
     case Cast(action: |casts|::Action);
     case Domain(base: |spans|::PageHandle, first: u64, rest: |input|::ParserCursor);
     case Enter(frame: TypeFrame, rest: |input|::ParserCursor);
+    case Selection(post_check: |args|::NamedPostCheck, position: |generic|::SelectionPosition);
     case Emit(node: |types|::TypeReferenceNode, rest: |input|::ParserCursor);
     case Stop(result: TypeResult);
 }
@@ -112,8 +113,8 @@ machine at_domain_suffix(
     node: |types|::TypeReferenceNode,
     cursor: |input|::ParserCursor
 ) -> bool {
-    let eligible: bool = node in |types|::TypeReferenceNode::Named || node in |types|::TypeReferenceNode::Generic || node in |types|::TypeReferenceNode::Slice
-        || node in |types|::TypeReferenceNode::FixedArray;
+    let eligible: bool = node in |types|::TypeReferenceNode::Named || node in |types|::TypeReferenceNode::Generic || node in |types|::TypeReferenceNode::StaticSelection
+        || node in |types|::TypeReferenceNode::Slice || node in |types|::TypeReferenceNode::FixedArray;
     eligible && cursor.pos < cursor.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "in")
 }
 
@@ -190,6 +191,7 @@ machine begin_generic(
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
     allows_some: bool,
+    post_check: |args|::NamedPostCheck,
     remaining: u64
 ) -> Step
     terminates by remaining
@@ -210,7 +212,18 @@ machine begin_generic(
                             table.lifetime_count = slot + 1;
                             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
                                 true ->
-                                    begin_generic(source, stream, |input|::cursor_advance(stream, rest), name, first, start, table, allows_some, remaining - 1),
+                                    begin_generic(
+                                        source,
+                                        stream,
+                                        |input|::cursor_advance(stream, rest),
+                                        name,
+                                        first,
+                                        start,
+                                        table,
+                                        allows_some,
+                                        post_check,
+                                        remaining - 1
+                                    ),
                                 false ->
                                     finish_generic(
                                         source,
@@ -219,6 +232,7 @@ machine begin_generic(
                                         name,
                                         |args|::span(first, slot + 1 - first, generation),
                                         |spans|::PageHandleSpan { .. },
+                                        post_check,
                                         table
                                     )
                             }
@@ -228,7 +242,10 @@ machine begin_generic(
             }
         },
         _ -> {
-            let target: |args|::Target = |args|::Target::Generic { lifetimes: |args|::span(first, slot - first, generation) };
+            let target: |args|::Target = |args|::Target::Generic {
+                lifetimes: |args|::span(first, slot - first, generation),
+                post_check: post_check
+            };
             let call: |args|::Application = |args|::Application {
                 name: name,
                 target: target,
@@ -247,6 +264,7 @@ machine finish_generic(
     name: |types|::StaticName,
     lifetimes: |spans|::PageHandleSpan,
     arguments: |spans|::PageHandleSpan,
+    post_check: |args|::NamedPostCheck,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     let index: u64 = name.path.start.arena_index as u64;
@@ -277,7 +295,12 @@ machine finish_generic(
                             site: rest
                         }
                     },
-                next == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON -> Step::Stop { result: TypeResult::Incomplete },
+                // A bounded expression receiver has its own selection frame.
+                post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) ->
+                    Step::Selection {
+                        post_check: post_check,
+                        position: |generic|::SelectionPosition::Type
+                    },
                 kind == |dispatch|::GENERIC_COMPLETION_SLICE && first > 0 && first == table.argument_count && first <= table.arguments.length -> {
                     let element: |spans|::PageHandle = table.arguments[first - 1];
                     table.argument_count = first - 1;
@@ -356,7 +379,7 @@ machine enter_argument(
                 request: Embedded::Argument { required: false, first: start },
                 cursor: cursor
             },
-        _ -> enter_type(source, stream, cursor, generation, @mutable tables.type_references, start, false)
+        _ -> enter_type(source, stream, cursor, generation, tables, start, false)
     }
 }
 
@@ -401,7 +424,7 @@ machine argument_fallback(
     generation: u32,
     start: u64,
     required: bool,
-    table: @mutable |types|::TypeReferenceTable
+    tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
     transition required {
         true ->
@@ -411,7 +434,7 @@ machine argument_fallback(
                     site: cursor
                 }
             },
-        false -> enter_type(source, stream, cursor, generation, table, start, false)
+        false -> enter_type(source, stream, cursor, generation, tables, start, false)
     }
 }
 
@@ -438,7 +461,8 @@ machine finish_argument(
                 true -> Step::Stop { result: TypeResult::Incomplete },
                 false -> {
                     transition call.target {
-                        |args|::Target::Generic { lifetimes } -> finish_generic(source, stream, cursor, call.name, lifetimes, range, table),
+                        |args|::Target::Generic { lifetimes, post_check } ->
+                            finish_generic(source, stream, cursor, call.name, lifetimes, range, post_check, table),
                         |args|::Target::Membership { test } -> {
                             mutable complete: |membership|::Test = test;
                             complete.node.domain_arguments = range;
@@ -517,7 +541,7 @@ machine enter_type(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |types|::TypeReferenceTable,
+    tables: @mutable |trees|::SyntaxTreeTables,
     start: u64,
     allows_some: bool
 ) -> Step {
@@ -547,7 +571,8 @@ machine enter_type(
                 result: TypeResult::Refused { error: inline_callable_error(), site: cursor }
             },
         _ -> {
-            transition |names|::parse_static_name(stream, cursor, generation, table) {
+            let names_before: u64 = tables.type_references.used;
+            transition |names|::parse_static_name(stream, cursor, generation, @mutable tables.type_references) {
                 |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
                 |names|::NameResult::Expected { site, code } -> expected(site, code),
                 |names|::NameResult::Parsed { name, rest } -> {
@@ -561,7 +586,14 @@ machine enter_type(
                                 }
                             },
                         |dispatch|::requires_named_post_check(next) -> {
-                            let first: u64 = table.lifetime_count;
+                            mutable types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
+                            types_before.used = names_before;
+                            let post_check: |args|::NamedPostCheck = |args|::NamedPostCheck {
+                                authored: cursor,
+                                types_before: types_before,
+                                values_before: |values|::checkpoint(@tables.expressions)
+                            };
+                            let first: u64 = tables.type_references.lifetime_count;
                             begin_generic(
                                 source,
                                 stream,
@@ -569,8 +601,9 @@ machine enter_type(
                                 name,
                                 first,
                                 start,
-                                table,
+                                @mutable tables.type_references,
                                 allows_some,
+                                post_check,
                                 |tokens|::COMPACT_MAX_TOKENS
                             )
                         },
@@ -597,33 +630,14 @@ machine unwind(
 ) -> Step {
     transition frame {
         TypeFrame::Constant { .. } -> Step::Stop { result: TypeResult::Incomplete },
-        TypeFrame::SelectedReceiver { receiver, types_before, values_before } -> {
+        TypeFrame::SelectedReceiver { post_check } -> {
             let index: u64 = current.arena_index as u64;
             transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
                 false -> Step::Stop { result: TypeResult::Incomplete },
-                true -> {
-                    |types|::rewind(@mutable tables.type_references, types_before);
-                    |values|::rewind(@mutable tables.expressions, values_before);
-                    expressions.field_lists.page_used = tables.expressions.field_count;
-                    transition |generic|::parse_static_receiver(source, stream, receiver, current.generation, @mutable tables.expressions) {
-                        |generic|::StaticReceiver::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-                        |generic|::StaticReceiver::Invalid { site } ->
-                            Step::Stop {
-                                result: TypeResult::Refused {
-                                    error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
-                                    site: site
-                                }
-                            },
-                        |generic|::StaticReceiver::Parsed { selection } -> {
-                            mutable after: |input|::ParserCursor = receiver;
-                            after.pos = receiver.end;
-                            Step::Emit {
-                                node: |types|::TypeReferenceNode::StaticSelection { selection: selection },
-                                rest: after
-                            }
-                        }
+                true -> Step::Selection {
+                        post_check: post_check,
+                        position: |generic|::SelectionPosition::Expression
                     }
-                }
             }
         },
         TypeFrame::AppliedRequirement { base, level, target, after_member,.. } -> {
@@ -907,8 +921,7 @@ machine parse(
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
     let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
     let first: Step = match start {
-        Start::Type { position } ->
-            enter_type(source, stream, cursor, generation, @mutable tables.type_references, 0, position in TypePosition::BindingAnnotation),
+        Start::Type { position } -> enter_type(source, stream, cursor, generation, tables, 0, position in TypePosition::BindingAnnotation),
         Start::Expression { goal } -> {
             stack.expressions.goal = goal;
             Step::Expression {
@@ -1012,7 +1025,7 @@ machine finish_expression(
                                             stack.expressions.matches.used = probe.matches;
                                             stack.expressions.matches.bound = probe.bound;
                                             stack.expressions.lists = probe.lists;
-                                            argument_fallback(source, stream, probe.cursor, generation, first, required, @mutable tables.type_references)
+                                            argument_fallback(source, stream, probe.cursor, generation, first, required, tables)
                                         }
                                     }
                                 }
@@ -1092,7 +1105,18 @@ machine begin_requirement_type(
         |names|::NameResult::Parsed { name, rest as separator } -> {
             let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
             let first: u64 = table.lifetime_count;
-            begin_generic(source, stream, |input|::cursor_advance(stream, less), name, first, start, table, false, |tokens|::COMPACT_MAX_TOKENS)
+            begin_generic(
+                source,
+                stream,
+                |input|::cursor_advance(stream, less),
+                name,
+                first,
+                start,
+                table,
+                false,
+                |args|::NamedPostCheck { .. },
+                |tokens|::COMPACT_MAX_TOKENS
+            )
         },
         _ -> Step::Stop { result: TypeResult::Incomplete }
     }
@@ -1218,9 +1242,11 @@ machine advance_type(
                                     head.end = head_end;
                                     Step::Enter {
                                         frame: TypeFrame::SelectedReceiver {
-                                            receiver: rest,
-                                            types_before: |types|::checkpoint(@tables.type_references),
-                                            values_before: |values|::checkpoint(@tables.expressions)
+                                            post_check: |args|::NamedPostCheck {
+                                                authored: rest,
+                                                types_before: |types|::checkpoint(@tables.type_references),
+                                                values_before: |values|::checkpoint(@tables.expressions)
+                                            }
                                         },
                                         rest: head
                                     }
@@ -1230,11 +1256,43 @@ machine advance_type(
                         },
                         TypeFrame::SelectedReceiver { .. } -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
                         TypeFrame::Application { call } -> enter_argument(source, stream, rest, generation, call, start, tables),
-                        TypeFrame::Borrow { allows_some,.. } ->
-                            enter_type(source, stream, rest, generation, @mutable tables.type_references, start, allows_some),
-                        _ -> enter_type(source, stream, rest, generation, @mutable tables.type_references, start, false)
+                        TypeFrame::Borrow { allows_some,.. } -> enter_type(source, stream, rest, generation, tables, start, allows_some),
+                        _ -> enter_type(source, stream, rest, generation, tables, start, false)
                     }
                 }
+            }
+        },
+        Step::Selection { post_check, position } -> {
+            // The provisional generic validated the head. Keep only the
+            // selection and its arguments, including the original qualifier.
+            |types|::rewind(@mutable tables.type_references, post_check.types_before);
+            |values|::rewind(@mutable tables.expressions, post_check.values_before);
+            stack.expressions.field_lists.page_used = tables.expressions.field_count;
+            transition |generic|::parse_static_name_selection(source, stream, post_check.authored, generation, @mutable tables.expressions, position) {
+                |generic|::StaticSelectionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+                |generic|::StaticSelectionResult::Invalid { site } -> {
+                    transition position in |generic|::SelectionPosition::Type {
+                        true ->
+                            Step::Stop {
+                                result: TypeResult::Refused {
+                                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::ExpectedScopedTypeSelection },
+                                    site: post_check.authored
+                                }
+                            },
+                        false ->
+                            Step::Stop {
+                                result: TypeResult::Refused {
+                                    error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
+                                    site: site
+                                }
+                            }
+                    }
+                },
+                |generic|::StaticSelectionResult::Parsed { selection, rest } ->
+                    Step::Emit {
+                        node: |types|::TypeReferenceNode::StaticSelection { selection: selection },
+                        rest: rest
+                    }
             }
         },
         Step::Emit { node, rest } -> {
