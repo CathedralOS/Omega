@@ -1,0 +1,58 @@
+// Both branches return a reference into the supplied record. A read
+// through that reference must be valid for each possible field.
+data Entry {
+    count: u64;
+}
+
+data Store {
+    entries: [Entry; 2];
+}
+
+machine lookup(
+    table: @Store,
+    index: u64
+) -> @Entry {
+    transition index < 2 {
+        true -> (@table.entries[index]),
+        false -> (@table.entries[0])
+    }
+}
+
+machine count(
+    table: @Store,
+    index: u64
+) -> u64 {
+    let selected: @Entry = lookup(table, index);
+    selected.count
+}
+
+machine element(
+    table: @Store,
+    index: u64
+) -> @Entry
+    requires index < 2
+{
+    @table.entries[index]
+}
+
+machine indexed_count(
+    table: @Store,
+    index: u64
+) -> u64
+    requires index < 2
+{
+    let selected: @Entry = element(table, index);
+    selected.count
+}
+
+machine main()
+    crashes? Trap
+{
+    let table: Store = Store { entries: [Entry { count: 17 }, Entry { count: 42 }] };
+    transition count(@table, 1) == 42 && count(@table, 2) == 17 && indexed_count(@table, 1) == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
