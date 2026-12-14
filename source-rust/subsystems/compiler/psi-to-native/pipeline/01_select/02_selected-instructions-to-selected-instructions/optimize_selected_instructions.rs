@@ -78,6 +78,8 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+    invalidate_selected_value_ranges_since(&mut program.plan, &initial_plan);
+    let post_baseline_plan = std::sync::Arc::clone(&program.plan);
     let mut record = SelectedOptimizationRecord::default();
     if let Some(plan) =
         run_structural_rewrites(&program, custody, &register_environment, &selections)
@@ -88,32 +90,7 @@ pub fn optimize_selected_instructions(
         );
         program.plan = plan;
     }
-    if !program
-        .plan
-        .contracts
-        .all_selected_value_ranges()
-        .is_empty()
-    {
-        let mut changed_machines = Vec::new();
-        let _ = program.plan.functions.try_for_each_changed_since(
-            &initial_plan.functions,
-            |function| -> Result<(), ()> {
-                changed_machines.push(function.machine);
-                Ok(())
-            },
-        );
-        if !changed_machines.is_empty() {
-            changed_machines.sort_unstable();
-            changed_machines.dedup();
-            let updated_contracts = std::sync::Arc::new(
-                program
-                    .plan
-                    .contracts
-                    .without_selected_value_ranges_for(&changed_machines),
-            );
-            std::sync::Arc::make_mut(&mut program.plan).contracts = updated_contracts;
-        }
-    }
+    invalidate_selected_value_ranges_since(&mut program.plan, &post_baseline_plan);
     selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     let verified_input_plan = std::sync::Arc::clone(&program.plan);
@@ -229,6 +206,33 @@ impl RewrittenProgram<'_> {
         )
         .map_err(SelectedInstructionOptimizationError::Legality)
     }
+}
+
+fn invalidate_selected_value_ranges_since(
+    plan: &mut std::sync::Arc<selected_instructions::SelectedInstructionPlan>,
+    baseline: &selected_instructions::SelectedInstructionPlan,
+) {
+    if plan.contracts.all_selected_value_ranges().is_empty() {
+        return;
+    }
+    let mut changed_machines = Vec::new();
+    let _ = plan.functions.try_for_each_changed_since(
+        &baseline.functions,
+        |function| -> Result<(), ()> {
+            changed_machines.push(function.machine);
+            Ok(())
+        },
+    );
+    if changed_machines.is_empty() {
+        return;
+    }
+    changed_machines.sort_unstable();
+    changed_machines.dedup();
+    let updated_contracts = std::sync::Arc::new(
+        plan.contracts
+            .without_selected_value_ranges_for(&changed_machines),
+    );
+    std::sync::Arc::make_mut(plan).contracts = updated_contracts;
 }
 
 fn slice_executes_at_stage(rows: SelectedStageRuleRows) -> bool {

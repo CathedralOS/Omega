@@ -167,8 +167,22 @@ fn execute(
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
+    let mut contracts = Arc::clone(&input.contracts);
+    if !contracts.all_selected_value_ranges().is_empty() {
+        let mut changed_machines = Vec::new();
+        for function in &functions {
+            if input.function(function.machine) != Some(function) {
+                changed_machines.push(function.machine);
+            }
+        }
+        if !changed_machines.is_empty() {
+            changed_machines.sort_unstable();
+            changed_machines.dedup();
+            contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed_machines));
+        }
+    }
     Ok(SelectedInstructionPlan {
-        contracts: Arc::clone(&input.contracts),
+        contracts,
         psi: input.psi,
         work_schedule: input.work_schedule,
         target: input.target,
