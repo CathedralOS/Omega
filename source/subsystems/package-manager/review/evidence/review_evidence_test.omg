@@ -193,9 +193,13 @@ public machine test_runtime_consent_matches_across_lock_order(
     );
 
     // Lock order: [perm2, comp, perm1].
-    bufs.accepted[0] = |pa|::policy_row_accepted_entry(perm2, @bufs.key_pool[..]);
-    bufs.accepted[1] = |pa|::policy_row_accepted_entry(comp, @bufs.key_pool[..]);
-    bufs.accepted[2] = |pa|::policy_row_accepted_entry(perm1, @bufs.key_pool[..]);
+    let acc0: |pa|::AcceptedEntryResult = |pa|::policy_row_accepted_entry(perm2, @bufs.key_pool[..]);
+    let acc1: |pa|::AcceptedEntryResult = |pa|::policy_row_accepted_entry(comp, @bufs.key_pool[..]);
+    let acc2: |pa|::AcceptedEntryResult = |pa|::policy_row_accepted_entry(perm1, @bufs.key_pool[..]);
+    assert_true(acc0.valid && acc1.valid && acc2.valid);
+    bufs.accepted[0] = acc0.entry;
+    bufs.accepted[1] = acc1.entry;
+    bufs.accepted[2] = acc2.entry;
 
     // Candidate order: [comp, perm1, perm2] -> matches!
     bufs.candidates[0] = comp;
@@ -284,6 +288,55 @@ public machine test_runtime_consent_matches_across_lock_order(
         @mutable bufs.scratch_acc[..]
     );
     assert_true(r5.status == |pa|::ACCEPT_ERR_UNACCEPTED_COMPONENT && r5.unaccepted_component_count == 1u64);
+
+    // Negative twin: OOB key_bytes fails closed in policy_row_accepted_entry and compare_permission_rows.
+    mutable bad_key_row: |pr|::PackagePolicyRow = perm1;
+    bad_key_row.key_bytes = |pr|::TextRange { start: 200u64, len: 100u64 };
+    assert_true(!|pa|::policy_row_accepted_entry(bad_key_row, @bufs.key_pool[..]).valid);
+    bufs.candidates[0] = comp;
+    bufs.candidates[1] = bad_key_row;
+    bufs.candidates[2] = perm2;
+    let r6: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..3],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r6.status == |pa|::ACCEPT_ERR_INVALID_SPAN);
+
+    // Negative twin: unknown candidate row kind fails closed instead of silently skipping runtime consent.
+    mutable bad_kind_row: |pr|::PackagePolicyRow = callable;
+    bad_kind_row.kind = 99u8;
+    bufs.candidates[0] = comp;
+    bufs.candidates[1] = perm1;
+    bufs.candidates[2] = perm2;
+    bufs.candidates[3] = bad_kind_row;
+    let r7: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..4],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r7.status == |pa|::ACCEPT_ERR_INVALID_SPAN);
+
+    // Negative twin: OOB accepted canonical_text fails closed before sorting/comparing.
+    bufs.accepted[0].canonical_text = |pr|::TextRange { start: 400u64, len: 200u64 };
+    let r8: |pa|::CompareRowsResult = |pa|::compare_permission_rows(
+        @bufs.accepted[0..3],
+        @bufs.text_pool[..],
+        @bufs.candidates[0..3],
+        @bufs.key_pool[..],
+        @bufs.text_pool[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    assert_true(r8.status == |pa|::ACCEPT_ERR_INVALID_SPAN);
 }
 
 public machine test_baseline_validation_external_and_capabilities(

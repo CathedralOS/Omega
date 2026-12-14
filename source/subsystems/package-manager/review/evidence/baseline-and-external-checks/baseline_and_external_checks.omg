@@ -21,6 +21,7 @@ public const BASELINE_ERROR_CARRIED_TYPE_CONFLICT: u8 = 14u8;
 public const BASELINE_ERROR_MISSING_OWNER_OPERATOR: u8 = 15u8;
 public const BASELINE_ERROR_OPERATOR_TELESCOPE_MISMATCH: u8 = 16u8;
 public const BASELINE_ERROR_BINDER_NOT_TYPE_PARAMETER: u8 = 17u8;
+public const BASELINE_ERROR_INVALID_AUTHORITY_CLASS: u8 = 18u8;
 
 public const ROLE_PUBLIC: u8 = 0u8;
 public const ROLE_PRIVATE_EXTERNAL: u8 = 1u8;
@@ -200,16 +201,14 @@ public machine validate_external_supply_associations(
                                         match callable.target_context_digest != supply.target_context_digest || callable.signature_digest != supply.signature_digest {
                                             true -> BASELINE_ERROR_EXTERNAL_SIGNATURE_MISMATCH,
                                             _ -> {
-                                                let requirement_ok: bool = match supply.requirement_kind == EXTERNAL_REQUIREMENT_TRAIT {
-                                                    true ->
+                                                let requirement_ok: bool = match supply.requirement_kind {
+                                                    0u8 ->
                                                         callable.conformance_count == 1u16 && callable.conformance_digest == supply.requirement_digest
                                                             && callable.operator_count == 0u16,
-                                                    _ ->
-                                                        match supply.requirement_kind == EXTERNAL_REQUIREMENT_OPERATOR {
-                                                            true ->
-                                                                callable.conformance_count == 0u16 && callable.operator_count == 1u16 && callable.operator_digest == supply.requirement_digest,
-                                                            _ -> callable.conformance_count == 0u16 && callable.operator_count == 0u16
-                                                        }
+                                                    1u8 ->
+                                                        callable.conformance_count == 0u16 && callable.operator_count == 1u16 && callable.operator_digest == supply.requirement_digest,
+                                                    2u8 -> callable.conformance_count == 0u16 && callable.operator_count == 0u16,
+                                                    _ -> false
                                                 };
                                                 match !requirement_ok {
                                                     true -> BASELINE_ERROR_EXTERNAL_REQUIREMENT_MISMATCH,
@@ -403,27 +402,38 @@ public machine validate_dangerous_capabilities_and_slack(
         transition capability_index < dangerous_capabilities.length {
             true -> {
                 let row: DangerousCapabilityRow = dangerous_capabilities[capability_index];
-                let next_audit_cursor: u64 = match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT {
-                    true -> advance_audit_cursor(service_audits, row.service_identity, audit_cursor),
-                    _ -> audit_cursor
-                };
-                let missing_audit: bool = row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && (next_audit_cursor >= service_audits.length
-                    || service_audits[next_audit_cursor] != row.service_identity);
-                match missing_audit {
-                    true -> BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT,
-                    _ ->
-                        match !contains_sorted_u64(exposed_services, row.service_identity) {
-                            true -> BASELINE_ERROR_UNEXPOSED_DANGEROUS_CAPABILITY,
-                            _ -> {
-                                let advanced_audit_cursor: u64 = match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && next_audit_cursor < service_audits.length {
-                                    true -> {
-                                        next_audit_cursor + 1u64
-                                    },
-                                    _ -> next_audit_cursor
-                                };
-                                check_capabilities(service_audits, exposed_services, dangerous_capabilities, capability_index + 1u64, advanced_audit_cursor)
-                            }
+                match row.authority_class != DANGEROUS_CLASS_PHYSICAL && row.authority_class != DANGEROUS_CLASS_CONSUMER_AUDIT {
+                    true -> BASELINE_ERROR_INVALID_AUTHORITY_CLASS,
+                    _ -> {
+                        let next_audit_cursor: u64 = match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT {
+                            true -> advance_audit_cursor(service_audits, row.service_identity, audit_cursor),
+                            _ -> audit_cursor
+                        };
+                        let missing_audit: bool = row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && (next_audit_cursor >= service_audits.length
+                            || service_audits[next_audit_cursor] != row.service_identity);
+                        match missing_audit {
+                            true -> BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT,
+                            _ ->
+                                match !contains_sorted_u64(exposed_services, row.service_identity) {
+                                    true -> BASELINE_ERROR_UNEXPOSED_DANGEROUS_CAPABILITY,
+                                    _ -> {
+                                        let advanced_audit_cursor: u64 = match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && next_audit_cursor < service_audits.length {
+                                            true -> {
+                                                next_audit_cursor + 1u64
+                                            },
+                                            _ -> next_audit_cursor
+                                        };
+                                        check_capabilities(
+                                            service_audits,
+                                            exposed_services,
+                                            dangerous_capabilities,
+                                            capability_index + 1u64,
+                                            advanced_audit_cursor
+                                        )
+                                    }
+                                }
                         }
+                    }
                 }
             },
             _ -> BASELINE_OK
@@ -441,12 +451,16 @@ public machine validate_dangerous_capabilities_and_slack(
         transition slack_index < slack_uses.length {
             true -> {
                 let row: AuthoritySlackRow = slack_uses[slack_index];
-                match !row.declared_contains_service || row.realized_contains_service {
-                    true -> BASELINE_ERROR_SLACK_REACH_MISMATCH,
+                match row.authority_class != DANGEROUS_CLASS_PHYSICAL && row.authority_class != DANGEROUS_CLASS_CONSUMER_AUDIT {
+                    true -> BASELINE_ERROR_INVALID_AUTHORITY_CLASS,
                     _ ->
-                        match !contains_sorted_dangerous_capability(dangerous_capabilities, row.authority_class, row.service_identity) {
-                            true -> BASELINE_ERROR_SLACK_MISSING_CAPABILITY,
-                            _ -> check_slack(dangerous_capabilities, slack_uses, slack_index + 1u64)
+                        match !row.declared_contains_service || row.realized_contains_service {
+                            true -> BASELINE_ERROR_SLACK_REACH_MISMATCH,
+                            _ ->
+                                match !contains_sorted_dangerous_capability(dangerous_capabilities, row.authority_class, row.service_identity) {
+                                    true -> BASELINE_ERROR_SLACK_MISSING_CAPABILITY,
+                                    _ -> check_slack(dangerous_capabilities, slack_uses, slack_index + 1u64)
+                                }
                         }
                 }
             },

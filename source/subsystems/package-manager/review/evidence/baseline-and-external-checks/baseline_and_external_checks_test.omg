@@ -108,6 +108,12 @@ public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
     require_true(|checks|::validate_external_supply_associations(@callables[..], @valid_supplies[..]) == |checks|::BASELINE_OK);
     // Negative twin: omitting the second external supply is rejected by two-pointer sweep.
     require_true(|checks|::validate_external_supply_associations(@callables[..], @valid_supplies[0u64..1u64]) == |checks|::BASELINE_ERROR_OMITTED_EXTERNAL_SUPPLY);
+    // Negative twin: unknown requirement_kind is rejected instead of falling through to top-level.
+    let top_callable: [|checks|::BaselineCallableRow; 1] = [|checks|::BaselineCallableRow { callable_identity: 40u64, role: |checks|::ROLE_PUBLIC, supply: |checks|::SUPPLY_EXTERNAL_REALIZATION, target_context_digest: 500u64, signature_digest: 603u64, conformance_count: 0u16, conformance_digest: 0u64, operator_count: 0u16, operator_digest: 0u64 }];
+    let top_supply_ok: [|checks|::ExternalSupplyRow; 1] = [|checks|::ExternalSupplyRow { callable_identity: 40u64, target_context_digest: 500u64, signature_digest: 603u64, requirement_kind: |checks|::EXTERNAL_REQUIREMENT_TOP_LEVEL, requirement_digest: 0u64 }];
+    let top_supply_bad: [|checks|::ExternalSupplyRow; 1] = [|checks|::ExternalSupplyRow { callable_identity: 40u64, target_context_digest: 500u64, signature_digest: 603u64, requirement_kind: 99u8, requirement_digest: 0u64 }];
+    require_true(|checks|::validate_external_supply_associations(@top_callable[..], @top_supply_ok[..]) == |checks|::BASELINE_OK);
+    require_true(|checks|::validate_external_supply_associations(@top_callable[..], @top_supply_bad[..]) == |checks|::BASELINE_ERROR_EXTERNAL_REQUIREMENT_MISMATCH);
 }
 
 public machine test_dangerous_capabilities_slack_and_carried_types()
@@ -137,6 +143,12 @@ public machine test_dangerous_capabilities_slack_and_carried_types()
 
     let slack_bad: [|checks|::AuthoritySlackRow; 1] = [|checks|::AuthoritySlackRow { authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL, service_identity: 300u64, declared_contains_service: true, realized_contains_service: true }];
     require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @capabilities[..], @slack_bad[..]) == |checks|::BASELINE_ERROR_SLACK_REACH_MISMATCH);
+
+    // Negative twin: unknown authority_class is rejected in capabilities and slack.
+    let cap_bad_class: [|checks|::DangerousCapabilityRow; 1] = [|checks|::DangerousCapabilityRow { authority_class: 99u8, service_identity: 300u64 }];
+    require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @cap_bad_class[..], @slack_ok[0u64..0u64]) == |checks|::BASELINE_ERROR_INVALID_AUTHORITY_CLASS);
+    let slack_bad_class: [|checks|::AuthoritySlackRow; 1] = [|checks|::AuthoritySlackRow { authority_class: 99u8, service_identity: 300u64, declared_contains_service: true, realized_contains_service: false }];
+    require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @capabilities[..], @slack_bad_class[..]) == |checks|::BASELINE_ERROR_INVALID_AUTHORITY_CLASS);
 
     let carried_ok: [|checks|::CarriedTypeRow; 2] = [
         |checks|::CarriedTypeRow {
