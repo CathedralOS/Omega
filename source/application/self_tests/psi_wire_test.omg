@@ -1993,6 +1993,26 @@ machine m14_g10_arm64_atomics(
     |fix|::require_true(test_group10_arm64_atomics(prog, ir, cs, out));
 }
 
+machine check_selected_address_width(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "machine bits(x:address)->u32 { x as u32 } machine main() {}";
+    mutable prov: |ptab|::ProviderTable;
+    // Reuse the same machine so neither check can inherit the last width.
+    |psi|::set_machine_address_bytes(ir, 8);
+    |arena|::reset_providers(@mutable prov, |cli|::TGT_WASM32_WASI_P2);
+    |fix|::require_true(|index|::scan_file(src, ts, prog) && |cli|::cli_check_loaded_prog_prov(src, ts, prog, @prov, ir, cs));
+    |arena|::reset_providers(@mutable prov, |cli|::TGT_LINUX_X86_64);
+    |fix|::require_true(|index|::scan_file(src, ts, prog) && !|cli|::cli_check_loaded_prog_prov(src, ts, prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+}
+
 machine m14_g11_e2e_sources(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
