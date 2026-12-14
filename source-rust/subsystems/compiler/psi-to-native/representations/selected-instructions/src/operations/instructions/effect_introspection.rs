@@ -646,7 +646,7 @@ impl SelectedInstructionKind {
             },
             Self::PackedLoad128 { .. } | Self::PackedLoad256 { .. } => InstructionEffect {
                 memory: MemoryEffect::Read,
-                may_trap: true,
+                may_trap: false,
                 touches_flags: false,
                 pure_scalar_dce: false,
                 pure_packed_dce: false,
@@ -1874,6 +1874,20 @@ mod tests {
         assert!(SelectedInstructionKind::CompareI64.is_pure_flag_setter());
         assert!(SelectedInstructionKind::CompareI64.clobbers_flags());
         assert!(SelectedInstructionKind::CompareI64.preserves_external_loads());
+
+        for packed_load in [
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+        ] {
+            assert_eq!(packed_load.memory_effect(), MemoryEffect::Read);
+            assert!(!packed_load.may_trap());
+            assert!(!packed_load.may_write_memory());
+            assert!(packed_load.preserves_external_loads());
+            assert_eq!(
+                packed_load.effect().rematerialization,
+                RematerializationClass::ReadOnlyPackedLoad
+            );
+        }
     }
 
     #[test]
