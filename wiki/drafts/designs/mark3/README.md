@@ -6,7 +6,7 @@ The language specification in [wiki/spec/](../../../spec/) is fixed; compiler
 layout and bootstrap construction are open under
 [MINIMIZATION.md](../../../../bootstrap/MINIMIZATION.md).
 
-**Status:** Design and ideas reference. The governing architecture for both
+**Status:** Retired design archive (Mark3 monolith implementation moved out of `source/` to `__recycling/mark3/`). The sole governing architecture for both
 `source-rust/` and `source/` is
 [compiler_pipeline_architecture.md](../compiler_pipeline_architecture.md): keep
 numbered `NN_x-to-y` / `NN_x-to-x` pipeline stages with additive zero-copy
