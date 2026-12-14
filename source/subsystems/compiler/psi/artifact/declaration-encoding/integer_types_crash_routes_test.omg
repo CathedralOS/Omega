@@ -4,6 +4,8 @@ use error.omg as err;
 use wire.omg as w;
 use integer_types.omg as it;
 use crash_routes.omg as cr;
+use places.omg as pl;
+use integer_values.omg as iv;
 
 public data IntCrashTestBufs {
     ints_a: |it|::EncodedIntegerTypesTable;
@@ -36,8 +38,7 @@ machine assert_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -209,4 +210,70 @@ public machine test_crash_routes_canonical_and_wire_roundtrip(
     bufs.routes.buckets[0].cause = |cr|::CRASH_CAUSE_ABORT;
     bufs.routes.buckets[1].cause = |cr|::CRASH_CAUSE_TRAP;
     assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
+}
+
+public machine test_integer_values_admits_and_valid_endpoints(
+    bufs: @mutable IntCrashTestBufs
+)
+    satisfies IntCrashTests::run
+    crashes? Trap
+{
+    let u32_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
+        tag: |pl|::SCALAR_INTEGER,
+        sub_tag: |pl|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    let i8_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
+        tag: |pl|::SCALAR_INTEGER,
+        sub_tag: |pl|::INT_WIRE_SIGNED,
+        width_bits: 8u16,
+        contract_id: 0u64
+    };
+    let bad_tag_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
+        tag: |pl|::SCALAR_BOOLEAN,
+        sub_tag: |pl|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    let bad_sub_low_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
+        tag: |pl|::SCALAR_INTEGER,
+        sub_tag: 0u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    let bad_sub_high_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
+        tag: |pl|::SCALAR_INTEGER,
+        sub_tag: 6u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+
+    let u_zero: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 2u8, low: 0u64, high: 0u64 };
+    let u_ten: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 2u8, low: 10u64, high: 0u64 };
+    let s_neg_one: |iv|::IntegerValue = |iv|::IntegerValue {
+        sign_tag: 1u8,
+        low: 18446744073709551615u64,
+        high: 18446744073709551615u64
+    };
+    let s_pos_five: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 1u8, low: 5u64, high: 0u64 };
+    let bad_sign_zero: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 0u8, low: 0u64, high: 0u64 };
+    let bad_sign_high: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 99u8, low: 1u64, high: 0u64 };
+
+    // Positive: valid unsigned and signed values and ordered ranges.
+    assert_ok(|iv|::admits(u32_t, u_zero));
+    assert_ok(|iv|::admits(u32_t, u_ten));
+    assert_ok(|iv|::admits(i8_t, s_neg_one));
+    assert_ok(|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: u32_t, minimum: u_zero, maximum: u_ten }));
+    assert_ok(|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: i8_t, minimum: s_neg_one, maximum: s_pos_five }));
+
+    // Negative: invalid scalar tag, sub_tag, or sign_tag must fail closed.
+    assert_ok(!|iv|::admits(bad_tag_t, u_zero));
+    assert_ok(!|iv|::admits(bad_sub_low_t, u_zero));
+    assert_ok(!|iv|::admits(bad_sub_high_t, u_zero));
+    assert_ok(!|iv|::admits(u32_t, bad_sign_zero));
+    assert_ok(!|iv|::admits(u32_t, bad_sign_high));
+    assert_ok(!|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: u32_t, minimum: bad_sign_zero, maximum: bad_sign_zero }));
+    assert_ok(!|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: bad_tag_t, minimum: u_zero, maximum: u_ten }));
+    assert_ok(!|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: bad_sub_high_t, minimum: u_zero, maximum: u_ten }));
 }

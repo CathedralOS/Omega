@@ -88,8 +88,12 @@ public machine admits(
     let is_signed_value: bool = value.sign_tag == 1u8;
     let width_bits: u16 = integer_type.width_bits;
     transition {
-        is_signed_value != (integer_type.sub_tag == 1u8 || integer_type.sub_tag == 4u8) -> false,
-        integer_type.sub_tag == 4u8 || integer_type.sub_tag == 5u8 || width_bits >= 128u16 -> true,
+        integer_type.tag != |places|::SCALAR_INTEGER -> false,
+        integer_type.sub_tag < |places|::INT_WIRE_SIGNED || integer_type.sub_tag > |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> false,
+        value.sign_tag != 1u8 && value.sign_tag != 2u8 -> false,
+        is_signed_value != (integer_type.sub_tag == |places|::INT_WIRE_SIGNED || integer_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED) -> false,
+        integer_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED || integer_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED || width_bits >= 128u16 ->
+            true,
         width_bits == 0u16 -> false,
         _ -> {
             let magnitude_bits: u16 = match is_signed_value {
@@ -119,6 +123,7 @@ machine less_or_equal(
 ) -> bool {
     transition {
         left.sign_tag != right.sign_tag -> false,
+        left.sign_tag != 1u8 && left.sign_tag != 2u8 -> false,
         left.sign_tag == 1u8 -> {
             let left_key: u64 = left.high ^ SIGN_BIT_U64;
             let right_key: u64 = right.high ^ SIGN_BIT_U64;

@@ -126,6 +126,40 @@ public machine test_primitive_schema_revision_and_image(
         _ -> require_true(false)
     };
     require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_CARRY_POLICY);
+
+    // Unknown node kind and non-sentinel NODE_INVALID must fail closed instead of encoding as PARAM_REF / ok.
+    let saved_kind: u8 = bufs.graph.nodes[1].kind;
+    bufs.graph.nodes[1].kind = 99u8;
+    let enc_bad_kind: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(!enc_bad_kind.ok && enc_bad_kind.len == 0u64);
+    bufs.graph.nodes[1].kind = |n|::NODE_INVALID;
+    let enc_non_sentinel_invalid: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(!enc_non_sentinel_invalid.ok && enc_non_sentinel_invalid.len == 0u64);
+    bufs.graph.nodes[1].kind = saved_kind;
+
+    // Oversized node_count, oversized bytes_len, and out-of-live-pool source_revision must fail closed.
+    let saved_nc: u64 = bufs.graph.node_count;
+    bufs.graph.node_count = |n|::SCHEMA_MAX_NODES + 1u64;
+    let enc_big_nc: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(!enc_big_nc.ok && enc_big_nc.len == 0u64);
+    bufs.graph.node_count = saved_nc;
+
+    let saved_bl: u64 = bufs.graph.bytes_len;
+    bufs.graph.bytes_len = |n|::SCHEMA_MAX_BYTES + 1u64;
+    let enc_big_bl: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(!enc_big_bl.ok && enc_big_bl.len == 0u64);
+    bufs.graph.bytes_len = saved_bl;
+
+    let saved_sr: |n|::TextSpan = bufs.graph.source_revision;
+    match saved_bl <= |n|::SCHEMA_MAX_BYTES {
+        true -> {
+            bufs.graph.source_revision = |n|::TextSpan { start: saved_bl as u32, len: 1u32, some: true };
+            let enc_oob_sr: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+            require_true(!enc_oob_sr.ok && enc_oob_sr.len == 0u64);
+        },
+        _ -> require_true(false)
+    };
+    bufs.graph.source_revision = saved_sr;
 }
 
 public machine test_governed_fields_and_parameter_binders(
@@ -242,9 +276,22 @@ public machine test_governed_fields_and_parameter_binders(
     require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_PARAM_BINDER);
     bufs.graph.nodes[2].text_d = saved_text_d;
 
-    // Oversized node_count > SCHEMA_MAX_NODES must fail closed with SCHEMA_ERR_BAD_ROOT.
+    // Oversized node_count > SCHEMA_MAX_NODES must fail closed in both validate and governed_fields.
     let saved_node_count: u64 = bufs.graph.node_count;
     bufs.graph.node_count = |n|::SCHEMA_MAX_NODES + 1u64;
     require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_ROOT);
+    require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_BAD_ROOT);
     bufs.graph.node_count = saved_node_count;
+
+    // Out-of-live-pool member handle span must fail closed with SCHEMA_ERR_BAD_MEMBER.
+    let saved_hl: u64 = bufs.graph.handles_len;
+    let saved_root_mems: |n|::RangeSpan = bufs.graph.nodes[1].handles_a;
+    match saved_hl <= |n|::SCHEMA_MAX_HANDLES {
+        true -> {
+            bufs.graph.nodes[1].handles_a = |n|::RangeSpan { start: saved_hl as u32, len: 1u32 };
+            require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_BAD_MEMBER);
+        },
+        _ -> require_true(false)
+    };
+    bufs.graph.nodes[1].handles_a = saved_root_mems;
 }
