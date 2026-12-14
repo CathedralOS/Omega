@@ -1,4 +1,4 @@
-use layout_scopes_and_unit_table.omg as driver_tables;
+use layout_scopes_and_unit_table.omg as layout;
 
 public trait CompilerDriverLayoutScopesAndUnitTableTests {
     machine run()
@@ -9,78 +9,122 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
 {
     match condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine provider(
+    target_id: u64,
+    selection_id: u64
+) -> |layout|::LayoutProvider {
+    |layout|::LayoutProvider { target_id: target_id, selection_id: selection_id }
 }
 
 public machine test_layout_target_profile_collection_and_entry_dedup()
     satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
     crashes? Trap
 {
-    let binding_targets: [u64; 2] = [10u64, 20u64];
-    let provider_targets: [u64; 1] = [20u64];
-    let default_targets: [u64; 1] = [30u64];
-    let claimed_targets: [u64; 1] = [10u64];
-    let all_targets: [u64; 3] = [10u64, 20u64, 40u64];
-    let all_has_layout: [bool; 3] = [true, false, true];
-    let checked_targets: [u64; 2] = [30u64, 40u64];
-
-    mutable profiles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let profile_count: u64 = |driver_tables|::collect_layout_target_profiles(
-        @binding_targets[..],
-        @provider_targets[..],
-        @default_targets[..],
-        @claimed_targets[..],
-        @all_targets[..],
-        @all_has_layout[..],
-        @checked_targets[..],
+    let bindings: [|layout|::RootBinding; 3] = [
+        |layout|::RootBinding { target_id: 1, implementation_symbol: 101, schema_symbol: 201 },
+        |layout|::RootBinding { target_id: 2, implementation_symbol: 102, schema_symbol: 202 },
+        |layout|::RootBinding { target_id: 1, implementation_symbol: 101, .. }
+    ];
+    let claimed: [|layout|::NativeBindingSelection; 2] = [
+        |layout|::NativeBindingSelection { target_id: 1, subject: 101, requirement: 301 },
+        |layout|::NativeBindingSelection { target_id: 4, subject: 103, requirement: 303 }
+    ];
+    let providers: [|layout|::LayoutProvider; 1] = [provider(2, 51)];
+    let defaults: [|layout|::LayoutProvider; 1] = [provider(3, 52)];
+    let facts: [bool; 5] = [true, false, false, true, true];
+    let checked: [u64; 2] = [3, 4];
+    mutable profiles: [u64; 4];
+    let collected: |layout|::LayoutList = |layout|::layout_target_scopes(
+        @bindings[..],
+        @providers[..],
+        @defaults[..],
+        @claimed[..],
+        @facts[..],
+        @checked[..],
         @mutable profiles[..]
     );
-    require_true(profile_count == 4u64);
-    require_true(profiles[0u64] == 10u64 && profiles[1u64] == 20u64 && profiles[2u64] == 30u64 && profiles[3u64] == 40u64);
-
-    // Fallback when no explicit bindings/providers/defaults/claims selects layout-bearing targets + checked targets.
-    let empty_targets: [u64; 0] = [];
-    mutable fallback_profiles: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let fallback_count: u64 = |driver_tables|::collect_layout_target_profiles(
-        @empty_targets[..],
-        @empty_targets[..],
-        @empty_targets[..],
-        @empty_targets[..],
-        @all_targets[..],
-        @all_has_layout[..],
-        @checked_targets[..],
-        @mutable fallback_profiles[..]
+    require_true(collected.status in |layout|::LayoutStatus::Complete && collected.count == 4);
+    require_true(profiles[0] == 1 && profiles[1] == 2 && profiles[2] == 3 && profiles[3] == 4);
+    let short: |layout|::LayoutList = |layout|::layout_target_scopes(
+        @bindings[..],
+        @providers[..],
+        @defaults[..],
+        @claimed[..],
+        @facts[..],
+        @checked[..],
+        @mutable profiles[0..2]
     );
-    require_true(fallback_count == 3u64);
-    require_true(fallback_profiles[0u64] == 10u64 && fallback_profiles[1u64] == 40u64 && fallback_profiles[2u64] == 30u64);
+    require_true(short.status in |layout|::LayoutStatus::InsufficientStorage && short.count == 0);
+    mutable symbols: [u64; 3];
+    let roots: |layout|::LayoutList = |layout|::collect_profile_entry_declarations(1, true, @bindings[..], @claimed[..], @mutable symbols[..]);
+    require_true(roots.status in |layout|::LayoutStatus::Complete && roots.count == 3);
+    require_true(symbols[0] == 101 && symbols[1] == 201 && symbols[2] == 301);
+    let unchecked: |layout|::LayoutList = |layout|::collect_profile_entry_declarations(1, false, @bindings[..], @claimed[..], @mutable symbols[0..2]);
+    require_true(unchecked.status in |layout|::LayoutStatus::Complete && unchecked.count == 2);
+    require_true(symbols[0] == 101 && symbols[1] == 301);
+    let overflow: |layout|::LayoutList = |layout|::collect_profile_entry_declarations(1, true, @bindings[..], @claimed[..], @mutable symbols[0..2]);
+    require_true(overflow.status in |layout|::LayoutStatus::InsufficientStorage && overflow.count == 0);
+}
 
-    // Per-profile entry + schema + claimed native declaration deduplication.
-    let binding_symbols: [u64; 2] = [101u64, 102u64];
-    let binding_has_schema: [bool; 2] = [true, true];
-    let binding_schemas: [u64; 2] = [201u64, 202u64];
-    let claimed_subjects: [u64; 1] = [101u64];
-    let claimed_requirements: [u64; 1] = [301u64];
-    mutable output_symbols: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-
-    let symbol_count: u64 = |driver_tables|::collect_profile_entry_declarations(
-        10u64,
-        true,
-        @binding_targets[..],
-        @binding_symbols[..],
-        @binding_has_schema[..],
-        @binding_schemas[..],
-        @claimed_targets[..],
-        @claimed_subjects[..],
-        @claimed_requirements[..],
-        @mutable output_symbols[..]
+public machine test_untargeted_providers_preserve_fallback_and_chosen_default_order()
+    satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
+    crashes? Trap
+{
+    let bindings: [|layout|::RootBinding; 0] = [];
+    let claimed: [|layout|::NativeBindingSelection; 0] = [];
+    let providers: [|layout|::LayoutProvider; 3] = [provider(0, 41), provider(2, 42), provider(0, 41)];
+    let defaults: [|layout|::LayoutProvider; 3] = [provider(1, 41), provider(1, 43), provider(1, 43)];
+    let facts: [bool; 2] = [true, false];
+    let checked: [u64; 1] = [2];
+    mutable profiles: [u64; 2];
+    let fallback: |layout|::LayoutList = |layout|::layout_target_scopes(
+        @bindings[..],
+        @providers[0..1],
+        @defaults[0..0],
+        @claimed[..],
+        @facts[..],
+        @checked[..],
+        @mutable profiles[..]
     );
-    require_true(symbol_count == 3u64);
-    require_true(output_symbols[0u64] == 101u64 && output_symbols[1u64] == 201u64 && output_symbols[2u64] == 301u64);
+    require_true(fallback.status in |layout|::LayoutStatus::Complete && fallback.count == 2);
+    require_true(profiles[0] == 1 && profiles[1] == 2);
+    let explicit: |layout|::LayoutList = |layout|::layout_target_scopes(
+        @bindings[..],
+        @providers[..],
+        @defaults[..],
+        @claimed[..],
+        @facts[..],
+        @checked[..],
+        @mutable profiles[..]
+    );
+    require_true(explicit.status in |layout|::LayoutStatus::Complete && explicit.count == 2);
+    require_true(profiles[0] == 2 && profiles[1] == 1);
+    let unknown: |layout|::LayoutList = |layout|::layout_target_scopes(
+        @bindings[..],
+        @providers[..],
+        @defaults[..],
+        @claimed[..],
+        @facts[0..1],
+        @checked[..],
+        @mutable profiles[..]
+    );
+    require_true(unknown.status in |layout|::LayoutStatus::UnknownTargetProfile && unknown.count == 0);
+    mutable selected: [u64; 3];
+    let windows: |layout|::LayoutList = |layout|::collect_profile_provider_declarations(2, @providers[..], @defaults[..], @mutable selected[..]);
+    require_true(windows.status in |layout|::LayoutStatus::Complete && windows.count == 3);
+    require_true(selected[0] == 41 && selected[1] == 42 && selected[2] == 41);
+    let linux: |layout|::LayoutList = |layout|::collect_profile_provider_declarations(1, @providers[..], @defaults[..], @mutable selected[..]);
+    require_true(linux.status in |layout|::LayoutStatus::Complete && linux.count == 3);
+    require_true(selected[0] == 41 && selected[1] == 41 && selected[2] == 43);
+    let short: |layout|::LayoutList = |layout|::collect_profile_provider_declarations(1, @providers[..], @defaults[..], @mutable selected[0..2]);
+    require_true(short.status in |layout|::LayoutStatus::InsufficientStorage && short.count == 0);
 }

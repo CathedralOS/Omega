@@ -1,4 +1,5 @@
 use super::super::bindings::native_binding_declarations::NativeBindingSelection;
+use super::super::entries::entry_contracts::selected_program_entry_schema_symbol;
 use super::super::entries::source_targets::{SourceTarget, target_named, target_owner};
 use super::super::providers::provider_settlement::ChosenDefaultLayout;
 use crate::RootBinding;
@@ -27,8 +28,9 @@ pub fn layout_target_scopes(
     targets: &[SourceTarget],
     checked_targets: &[&str],
 ) -> Result<Vec<FixedLayoutTargetScope>, Vec<Diagnostic>> {
-    let mut profiles = Vec::new();
-    let mut binding_target_names = Vec::with_capacity(root_bindings.len());
+    // Fill each scope as its roots are resolved. The same target can be
+    // requested by several kinds of root, in first-demand order.
+    let mut scopes = Vec::with_capacity(targets.len());
     for binding in root_bindings {
         let (owner, _) = binding.slot.rsplit_once("::").ok_or_else(|| {
             vec![
@@ -37,94 +39,96 @@ pub fn layout_target_scopes(
             ]
         })?;
         let profile = target_owner(targets, owner).map_err(|error| vec![error])?;
-        binding_target_names.push(profile.name);
-        include_profile(&mut profiles, profile);
+        let scope = include_profile(&mut scopes, profile, checked_targets);
+        include_entry(scope, binding.implementation_symbol);
+        if scope.checks_subject {
+            let boundary_schema = profile
+                .entry_slot_for_binding(&binding.slot)
+                .and_then(|slot| slot.boundary_schema);
+            if let Some(schema) =
+                selected_program_entry_schema_symbol(typed, profile, boundary_schema)
+            {
+                include_entry(scope, schema);
+            }
+        }
     }
     for choice in provider_selections {
         if let Some(target) = choice.target {
             let profile =
                 target_named(targets, target.canonical_name()).map_err(|error| vec![error])?;
-            include_profile(&mut profiles, profile);
+            include_profile(&mut scopes, profile, checked_targets);
         }
     }
     for chosen in chosen_defaults {
         let profile = target_named(targets, &chosen.target).map_err(|error| vec![error])?;
-        include_profile(&mut profiles, profile);
+        include_profile(&mut scopes, profile, checked_targets);
     }
     for selection in claimed {
         let profile = target_named(targets, selection.target.canonical_name())
             .map_err(|error| vec![error])?;
-        include_profile(&mut profiles, profile);
+        let scope = include_profile(&mut scopes, profile, checked_targets);
+        include_entry(scope, selection.subject);
+        include_entry(scope, selection.requirement);
     }
-    if profiles.is_empty() {
-        profiles.extend(targets.iter().filter(|profile| profile.layout.is_some()));
+    if scopes.is_empty() {
+        scopes.extend(
+            targets
+                .iter()
+                .filter(|profile| profile.layout.is_some())
+                .map(|profile| new_scope(profile, checked_targets)),
+        );
     }
     for target in checked_targets {
         let profile = target_named(targets, target).map_err(|error| vec![error])?;
-        include_profile(&mut profiles, profile);
+        include_profile(&mut scopes, profile, checked_targets);
     }
-    let mut scopes = Vec::with_capacity(profiles.len());
-    for profile in profiles {
-        let checks_subject = checked_targets.contains(&profile.name);
-        let mut entries = Vec::new();
-        for (binding, &declared_target_name) in root_bindings.iter().zip(&binding_target_names) {
-            if declared_target_name == profile.name {
-                if !entries.contains(&binding.implementation_symbol) {
-                    entries.push(binding.implementation_symbol);
-                }
-                let boundary_schema = profile
-                    .entry_slot_for_binding(&binding.slot)
-                    .and_then(|slot| slot.boundary_schema);
-                if checks_subject
-                    && let Some(schema) =
-                        super::super::entries::entry_contracts::selected_program_entry_schema_symbol(
-                            typed,
-                            profile,
-                            boundary_schema,
-                        )
-                    && !entries.contains(&schema)
-                {
-                    entries.push(schema);
-                }
-            }
-        }
-        for selection in claimed {
-            if selection.target.canonical_name() != profile.name {
-                continue;
-            }
-            for symbol in [selection.subject, selection.requirement] {
-                if !entries.contains(&symbol) {
-                    entries.push(symbol);
-                }
-            }
-        }
-        let mut providers = provider_selections
-            .iter()
-            .filter(|choice| {
-                choice
-                    .target
-                    .is_none_or(|target| target.canonical_name() == profile.name)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+    // Untargeted Build choices apply to each selected profile, without
+    // demanding a profile of their own. Only defaults are deduplicated.
+    for scope in &mut scopes {
+        let providers = &mut scope.provider_declarations;
+        providers.extend(
+            provider_selections
+                .iter()
+                .filter(|choice| {
+                    choice
+                        .target
+                        .is_none_or(|target| target.canonical_name() == scope.target)
+                })
+                .cloned(),
+        );
         for chosen in chosen_defaults {
-            if chosen.target == profile.name && !providers.contains(&chosen.selection) {
+            if chosen.target == scope.target && !providers.contains(&chosen.selection) {
                 providers.push(chosen.selection.clone());
             }
         }
-        scopes.push(FixedLayoutTargetScope {
-            target: profile.name.to_owned(),
-            facts: profile.layout.clone(),
-            checks_subject,
-            entry_declarations: entries,
-            provider_declarations: providers,
-        });
     }
     Ok(scopes)
 }
 
-fn include_profile<'a>(profiles: &mut Vec<&'a SourceTarget>, profile: &'a SourceTarget) {
-    if !profiles.iter().any(|known| known.name == profile.name) {
-        profiles.push(profile);
+fn include_entry(scope: &mut FixedLayoutTargetScope, symbol: symbols::SymbolHandle) {
+    if !scope.entry_declarations.contains(&symbol) {
+        scope.entry_declarations.push(symbol);
     }
+}
+
+fn new_scope(profile: &SourceTarget, checked_targets: &[&str]) -> FixedLayoutTargetScope {
+    FixedLayoutTargetScope {
+        target: profile.name.to_owned(),
+        facts: profile.layout.clone(),
+        checks_subject: checked_targets.contains(&profile.name),
+        entry_declarations: Vec::new(),
+        provider_declarations: Vec::new(),
+    }
+}
+
+fn include_profile<'scopes>(
+    scopes: &'scopes mut Vec<FixedLayoutTargetScope>,
+    profile: &SourceTarget,
+    checked_targets: &[&str],
+) -> &'scopes mut FixedLayoutTargetScope {
+    if let Some(index) = scopes.iter().position(|scope| scope.target == profile.name) {
+        return &mut scopes[index];
+    }
+    scopes.push(new_scope(profile, checked_targets));
+    scopes.last_mut().expect("just added the target scope")
 }
