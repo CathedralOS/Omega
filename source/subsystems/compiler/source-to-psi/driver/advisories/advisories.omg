@@ -1,24 +1,15 @@
-/*
-source-to-psi/driver/advisories/advisories.omg:
-1:1 Omega port of staged declaration-usage and file-import advisory tracking from
-`source-rust/subsystems/compiler/source-to-psi/driver/declaration_usage.rs` and
-`source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/import_advisories.rs`:
-- Sorted advisory upsert with OR-merged satisfaction flags (`upsert_sorted_advisory`),
-- Stage advisory merge (`merge_advisories`),
-- Partition-point range scan for queried-file import usage (`mark_queried_file_imports`),
-- Single-pass declaration root vs private-candidate classification (`classify_declaration_usage_role`),
-- Deferred-vs-complete generic span filtering (`filter_uncompiled_deferred_spans`),
-- Unsatisfied warning count (`count_unsatisfied_warnings`).
-*/
+// Shared sorted advisory storage for the Build and Product stages.
+// Path and source ranks compare the complete path and captured text across
+// stages. Equal ranks denote equal values, independent of stage-local IDs.
 
 public const DECLARATION_ROLE_SKIP: u8 = 0u8;
 public const DECLARATION_ROLE_ROOT: u8 = 1u8;
 public const DECLARATION_ROLE_PRIVATE_CANDIDATE: u8 = 2u8;
 
 public data AdvisoryKey [copy] {
-    path_id: u64;
+    path_rank: u64;
     byte_offset: u64;
-    source_digest: u64;
+    source_rank: u64;
 }
 
 public data AdvisoryEntry [copy] {
@@ -27,8 +18,8 @@ public data AdvisoryEntry [copy] {
     flag_satisfied: bool;
 }
 
-public data AdvisoryUpsertOutcome [copy] {
-    inserted: bool;
+public data AdvisoryUpdate [copy] {
+    accepted: bool;
     next_entry_count: u64;
 }
 
@@ -38,7 +29,7 @@ public machine advisory_key_equal(
 ) -> bool
     reaches none
 {
-    left.path_id == right.path_id && left.byte_offset == right.byte_offset && left.source_digest == right.source_digest
+    left.path_rank == right.path_rank && left.byte_offset == right.byte_offset && left.source_rank == right.source_rank
 }
 
 public machine advisory_key_less(
@@ -47,17 +38,17 @@ public machine advisory_key_less(
 ) -> bool
     reaches none
 {
-    match left.path_id != right.path_id {
-        true -> left.path_id < right.path_id,
+    match left.path_rank != right.path_rank {
+        true -> left.path_rank < right.path_rank,
         _ ->
             match left.byte_offset != right.byte_offset {
                 true -> left.byte_offset < right.byte_offset,
-                _ -> left.source_digest < right.source_digest
+                _ -> left.source_rank < right.source_rank
             }
     }
 }
 
-machine find_insert_slot(
+public machine find_insert_slot(
     entries: @[AdvisoryEntry],
     entry_count: u64,
     target_key: AdvisoryKey
@@ -116,8 +107,7 @@ machine shift_entries_right(
     terminates by write_index - insert_index
 {
     transition write_index > insert_index {
-        false -> {
-        },
+        false -> {},
         true -> {
             entries[write_index] = entries[write_index - 1u64];
             shift_entries_right(entries, insert_index, write_index - 1u64)
@@ -125,136 +115,136 @@ machine shift_entries_right(
     }
 }
 
-// Sorted binary-search upsert OR-merging `flag_satisfied` on hits (1:1 port of
-// `upsert_sorted_ref` and `upsert_import_ref`).
-public machine upsert_sorted_advisory(
+// An existing key can still acquire a use when all slots are occupied.
+public machine upsert_sorted_ref(
     entries: @mutable [AdvisoryEntry],
     entry_count: u64,
     key: AdvisoryKey,
     alias_id: u64,
     flag_value: bool
-) -> AdvisoryUpsertOutcome
+) -> AdvisoryUpdate
     reaches none
     requires entry_count <= entries.length
     ensures result.next_entry_count <= entries.length
 {
-    let slot_index: u64 = find_insert_slot(@entries[..], entry_count, key);
+    let slot_index: u64 = match entry_count == 0 || advisory_key_less(entries[entry_count - 1].key, key) {
+        true -> entry_count,
+        false -> find_insert_slot(@entries[..], entry_count, key)
+    };
     let hit_existing: bool = match slot_index < entry_count {
         true -> advisory_key_equal(entries[slot_index].key, key),
         _ -> false
     };
     match hit_existing {
         true -> {
-            let current: AdvisoryEntry = entries[slot_index];
-            entries[slot_index] = AdvisoryEntry {
-                key: current.key,
-                alias_id: current.alias_id,
-                flag_satisfied: current.flag_satisfied || flag_value
-            };
-            AdvisoryUpsertOutcome { inserted: false, next_entry_count: entry_count }
+            entries[slot_index].flag_satisfied = entries[slot_index].flag_satisfied || flag_value;
+            AdvisoryUpdate { accepted: true, next_entry_count: entry_count }
         },
         _ ->
             match entry_count < entries.length {
-                false -> AdvisoryUpsertOutcome { inserted: false, next_entry_count: entry_count },
+                false -> AdvisoryUpdate { accepted: false, next_entry_count: entry_count },
                 _ -> {
                     shift_entries_right(entries, slot_index, entry_count);
                     entries[slot_index] = AdvisoryEntry { key: key, alias_id: alias_id, flag_satisfied: flag_value };
-                    AdvisoryUpsertOutcome { inserted: true, next_entry_count: entry_count + 1u64 }
+                    AdvisoryUpdate { accepted: true, next_entry_count: entry_count + 1u64 }
                 }
             }
     }
 }
 
-// Merge another stage's advisories into `destination`, OR-combining usage/grant flags
-// (1:1 port of `DeclarationUsageAdvisories::extend` and `FileImportAdvisories::extend`).
-public machine merge_advisories(
+// The destination prefix and incoming rows are sorted and unique. Count
+// new keys first so a short slice cannot publish a partial stage.
+public machine merge_sorted_advisories(
     destination: @mutable [AdvisoryEntry],
-    destination_count: u64,
+    count: u64,
     incoming: @[AdvisoryEntry]
-) -> u64
+) -> AdvisoryUpdate
     reaches none
-    requires destination_count <= destination.length
-    ensures result <= destination.length
+    requires count <= destination.length
+    ensures result.next_entry_count <= destination.length
 {
-    walk(destination, destination_count, incoming, 0u64)
+    let plan: AdvisoryUpdate = measure(@destination[0..count], 0, incoming, 0, count, destination.length);
+    transition !plan.accepted || plan.next_entry_count > destination.length {
+        true -> AdvisoryUpdate { next_entry_count: count, .. },
+        false -> {
+            merge_back(destination, count, incoming, incoming.length, plan.next_entry_count);
+            plan
+        }
+    }
 
-    machine walk(
-        destination: @mutable [AdvisoryEntry],
-        current_count: u64,
+    machine measure(
+        existing: @[AdvisoryEntry],
+        start: u64,
         incoming: @[AdvisoryEntry],
-        incoming_index: u64
-    ) -> u64
-        reaches none
-        requires current_count <= destination.length
-        requires incoming_index <= incoming.length
-        ensures result <= destination.length
-        terminates by incoming.length - incoming_index
+        index: u64,
+        count: u64,
+        capacity: u64
+    ) -> AdvisoryUpdate
+        requires start <= existing.length, index <= incoming.length, count <= capacity
+        terminates by incoming.length - index
     {
-        transition incoming_index < incoming.length {
-            false -> current_count,
-            true -> {
-                let entry: AdvisoryEntry = incoming[incoming_index];
-                let outcome: AdvisoryUpsertOutcome = upsert_sorted_advisory(destination, current_count, entry.key, entry.alias_id, entry.flag_satisfied);
-                walk(destination, outcome.next_entry_count, incoming, incoming_index + 1u64)
+        transition {
+            index == incoming.length -> AdvisoryUpdate { accepted: true, next_entry_count: count },
+            index > 0 && !advisory_key_less(incoming[index - 1].key, incoming[index].key) -> AdvisoryUpdate { .. },
+            _ -> {
+                let key: AdvisoryKey = incoming[index].key;
+                let slot: u64 = advance(existing, start, key);
+                transition {
+                    slot < existing.length && advisory_key_equal(existing[slot].key, key) -> measure(existing, slot + 1, incoming, index + 1, count, capacity),
+                    count == capacity -> AdvisoryUpdate { .. },
+                    _ -> measure(existing, slot, incoming, index + 1, count + 1, capacity)
+                }
             }
         }
     }
-}
 
-// Jump to `issuer_path_id` via binary search and mark matching `(alias_id, source_digest)`
-// file imports as used (1:1 port of `FileImportAdvisories::use_queried_file`).
-public machine mark_queried_file_imports(
-    entries: @mutable [AdvisoryEntry],
-    entry_count: u64,
-    issuer_path_id: u64,
-    issuer_digest: u64,
-    target_alias_id: u64
-)
-    reaches none
-    requires entry_count <= entries.length
-{
-    let start_key: AdvisoryKey = AdvisoryKey {
-        path_id: issuer_path_id,
-        byte_offset: 0u64,
-        source_digest: 0u64
-    };
-    let start_index: u64 = find_insert_slot(@entries[..], entry_count, start_key);
-    scan_path_range(entries, entry_count, start_index, issuer_path_id, issuer_digest, target_alias_id)
-
-    machine scan_path_range(
-        entries: @mutable [AdvisoryEntry],
-        entry_count: u64,
-        entry_index: u64,
-        issuer_path_id: u64,
-        issuer_digest: u64,
-        target_alias_id: u64
-    )
-        reaches none
-        requires entry_count <= entries.length
-        requires entry_index <= entry_count
-        terminates by entry_count - entry_index
+    machine advance(
+        existing: @[AdvisoryEntry],
+        index: u64,
+        key: AdvisoryKey
+    ) -> u64
+        requires index <= existing.length
+        ensures result <= existing.length
+        terminates by existing.length - index
     {
-        transition entry_index < entry_count {
-            false -> {
-            },
-            true -> {
-                let entry: AdvisoryEntry = entries[entry_index];
-                match entry.key.path_id != issuer_path_id {
-                    true -> {
+        transition index < existing.length && advisory_key_less(existing[index].key, key) {
+            true -> advance(existing, index + 1, key),
+            false -> index
+        }
+    }
+
+    machine merge_back(
+        destination: @mutable [AdvisoryEntry],
+        left: u64,
+        incoming: @[AdvisoryEntry],
+        right: u64,
+        write: u64
+    )
+        requires left <= destination.length, right <= incoming.length, write <= destination.length
+        terminates by write
+    {
+        transition {
+            right == 0 || write == 0 -> {},
+            _ -> {
+                let row: AdvisoryEntry = incoming[right - 1];
+                let slot: u64 = write - 1;
+                transition {
+                    left == 0 || advisory_key_less(destination[left - 1].key, row.key) -> {
+                        destination[slot] = row;
+                        merge_back(destination, left, incoming, right - 1, slot)
+                    },
+                    advisory_key_less(row.key, destination[left - 1].key) -> {
+                        destination[slot] = destination[left - 1];
+                        merge_back(destination, left - 1, incoming, right, slot)
                     },
                     _ -> {
-                        match entry.alias_id == target_alias_id && entry.key.source_digest == issuer_digest {
-                            true -> {
-                                entries[entry_index] = AdvisoryEntry {
-                                    key: entry.key,
-                                    alias_id: entry.alias_id,
-                                    flag_satisfied: true
-                                };
-                            },
-                            _ -> {
-                            }
+                        let retained: AdvisoryEntry = destination[left - 1];
+                        destination[slot] = AdvisoryEntry {
+                            key: retained.key,
+                            alias_id: retained.alias_id,
+                            flag_satisfied: retained.flag_satisfied || row.flag_satisfied
                         };
-                        scan_path_range(entries, entry_count, entry_index + 1u64, issuer_path_id, issuer_digest, target_alias_id)
+                        merge_back(destination, left - 1, incoming, right - 1, slot)
                     }
                 }
             }

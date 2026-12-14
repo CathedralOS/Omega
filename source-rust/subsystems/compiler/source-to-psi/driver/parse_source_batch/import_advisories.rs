@@ -1,81 +1,42 @@
 //! Advisory uses collected across the staged compilations of one build.
 use crate::ParsedStageSources;
+use crate::driver::advisories::{AdvisoryKey, merge_sorted_advisories, upsert_sorted_ref};
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
 use source_provenance::DependencyScope;
-use std::cmp::Ordering;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use syntax_trees::item::{Item, UseItem};
 
-type ImportIdentity = (PathBuf, usize, Arc<str>);
+#[derive(Clone, Default)]
+struct ImportUsage {
+    alias: Arc<str>,
+    used: bool,
+}
 
 fn span_key(span: source_text::SourceSpan) -> (usize, usize, usize) {
     (span.source_id.0, span.span.start, span.span.end)
 }
 
-fn compare_import_identity(
-    existing: &ImportIdentity,
-    path: &Path,
-    offset: usize,
-    source: &str,
-) -> Ordering {
-    existing
-        .0
-        .as_path()
-        .cmp(path)
-        .then_with(|| existing.1.cmp(&offset))
-        .then_with(|| existing.2.as_ref().cmp(source))
-}
-
-fn upsert_import_ref<'a>(
-    entries: &'a mut Vec<(ImportIdentity, (String, bool))>,
-    path: &Path,
-    offset: usize,
-    source: &Arc<str>,
-    alias: impl FnOnce() -> String,
-) -> &'a mut (String, bool) {
-    let index = if let Some((last, _)) = entries.last() {
-        match compare_import_identity(last, path, offset, source.as_ref()) {
-            Ordering::Less => {
-                entries.push((
-                    (path.to_path_buf(), offset, Arc::clone(source)),
-                    (alias(), false),
-                ));
-                let last_index = entries.len() - 1;
-                return &mut entries[last_index].1;
-            }
-            Ordering::Equal => {
-                let last_index = entries.len() - 1;
-                return &mut entries[last_index].1;
-            }
-            Ordering::Greater => entries[..entries.len() - 1].binary_search_by(|(existing, _)| {
-                compare_import_identity(existing, path, offset, source.as_ref())
-            }),
-        }
-    } else {
-        Err(0)
-    };
-    match index {
-        Ok(index) => &mut entries[index].1,
-        Err(index) => {
-            entries.insert(
-                index,
-                (
-                    (path.to_path_buf(), offset, Arc::clone(source)),
-                    (alias(), false),
-                ),
-            );
-            &mut entries[index].1
-        }
-    }
-}
-
 /// The same captured file may be parsed under distinct Build and Product owners.
 /// Its path, contents and occurrence identify the authored import across those stages.
 #[derive(Clone, Default)]
-pub struct FileImportAdvisories(Vec<(ImportIdentity, (String, bool))>);
+pub struct FileImportAdvisories(Vec<(AdvisoryKey, ImportUsage)>);
 
 impl FileImportAdvisories {
+    fn upsert_import_ref(
+        &mut self,
+        path: &std::path::Path,
+        offset: usize,
+        source: &Arc<str>,
+        alias: &str,
+        used: bool,
+    ) {
+        let usage = upsert_sorted_ref(&mut self.0, path, offset, source, || ImportUsage {
+            alias: Arc::from(alias),
+            used: false,
+        });
+        usage.used |= used;
+    }
+
     pub fn observe_build(
         &mut self,
         stage: &ParsedStageSources,
@@ -177,14 +138,13 @@ impl FileImportAdvisories {
                         usage.declaration,
                     ))
                 });
-            upsert_import_ref(
-                &mut self.0,
+            self.upsert_import_ref(
                 &file.path,
                 span.span.start,
                 &file.source,
-                || alias.as_str(syntax).to_owned(),
-            )
-            .1 |= seen;
+                alias.as_str(syntax),
+                seen,
+            );
         }
         for deferred in &stage.syntax.deferred {
             let Some(file) = stage.files.get(deferred.id) else {
@@ -201,14 +161,13 @@ impl FileImportAdvisories {
                             usage.declaration,
                         ))
                     });
-                    upsert_import_ref(
-                        &mut self.0,
+                    self.upsert_import_ref(
                         &file.path,
                         import.span.start,
                         &file.source,
-                        || import.target.alias.clone(),
-                    )
-                    .1 |= seen;
+                        &import.target.alias,
+                        seen,
+                    );
                 }
             } else if let Ok(parsed) = deferred.unit.parsed_unit() {
                 let unit_syntax = &parsed.syntax;
@@ -232,14 +191,13 @@ impl FileImportAdvisories {
                                 usage.declaration,
                             ))
                         });
-                    upsert_import_ref(
-                        &mut self.0,
+                    self.upsert_import_ref(
                         &file.path,
                         span.span.start,
                         &file.source,
-                        || alias.as_str(unit_syntax).to_owned(),
-                    )
-                    .1 |= seen;
+                        alias.as_str(unit_syntax),
+                        seen,
+                    );
                 }
             }
         }
@@ -249,60 +207,33 @@ impl FileImportAdvisories {
     pub fn use_queried_file(&mut self, issuer: &source_admission::SourceFile, name: &str) {
         let start = self
             .0
-            .partition_point(|((path, _, _), _)| path.as_path() < issuer.path.as_path());
-        for ((path, _, source), (alias, used)) in &mut self.0[start..] {
-            if path != &issuer.path {
+            .partition_point(|(key, _)| key.path.as_ref() < issuer.path.as_path());
+        for (key, usage) in &mut self.0[start..] {
+            if key.path.as_ref() != issuer.path {
                 break;
             }
-            if alias == name && source == &issuer.source {
-                *used = true;
+            if usage.alias.as_ref() == name && key.source == issuer.source {
+                usage.used = true;
             }
         }
     }
 
     pub fn extend(&mut self, other: &Self) {
-        if other.0.is_empty() {
-            return;
-        }
-        if self.0.is_empty() {
-            self.0.clone_from(&other.0);
-            return;
-        }
-        let left = std::mem::take(&mut self.0);
-        let mut merged = Vec::with_capacity(left.len() + other.0.len());
-        let mut left_iter = left.into_iter().peekable();
-        let mut right_iter = other.0.iter().peekable();
-        while let (Some(left_entry), Some(right_entry)) = (left_iter.peek(), right_iter.peek()) {
-            match compare_import_identity(
-                &left_entry.0,
-                &right_entry.0.0,
-                right_entry.0.1,
-                right_entry.0.2.as_ref(),
-            ) {
-                Ordering::Less => merged.push(left_iter.next().expect("peeked")),
-                Ordering::Greater => merged.push(right_iter.next().expect("peeked").clone()),
-                Ordering::Equal => {
-                    let mut combined = left_iter.next().expect("peeked");
-                    let right_row = right_iter.next().expect("peeked");
-                    combined.1.1 |= right_row.1.1;
-                    merged.push(combined);
-                }
-            }
-        }
-        merged.extend(left_iter);
-        merged.extend(right_iter.cloned());
-        self.0 = merged;
+        merge_sorted_advisories(&mut self.0, &other.0, |existing, incoming| {
+            existing.used |= incoming.used;
+        });
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {
         self.0
             .iter()
-            .filter(|(_, (_, used))| !used)
-            .map(|((path, at, source), (alias, _))| {
-                let position = source_text::SourcePosition::of(source, *at);
+            .filter(|(_, usage)| !usage.used)
+            .map(|(key, usage)| {
+                let alias = &usage.alias;
+                let position = source_text::SourcePosition::of(&key.source, key.byte_offset);
                 let mut warning = Diagnostic::warning(format!("unused file import `{alias}`"));
                 warning.resolved_location = Some(ResolvedSourceLocation {
-                    path: path.clone(),
+                    path: key.path.to_path_buf(),
                     package: None,
                     line: position.line as u32,
                     column: position.column as u32,
@@ -318,9 +249,10 @@ mod tests {
     use super::*;
     use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
     use source_text::SourceId;
+    use std::path::PathBuf;
 
     #[test]
-    fn queried_file_marks_only_matching_path_digest_and_alias_via_partition_point() {
+    fn queried_file_marks_only_matching_path_contents_and_alias() {
         let path_a = PathBuf::from("a.omg");
         let path_b = PathBuf::from("b.omg");
         let path_c = PathBuf::from("c.omg");
@@ -329,10 +261,10 @@ mod tests {
         let src_c: Arc<str> = Arc::from("use w.omg as w;");
 
         let mut advisories = FileImportAdvisories::default();
-        upsert_import_ref(&mut advisories.0, &path_c, 0, &src_c, || "w".to_owned());
-        upsert_import_ref(&mut advisories.0, &path_b, 16, &src_b, || "z".to_owned());
-        upsert_import_ref(&mut advisories.0, &path_a, 0, &src_a, || "x".to_owned());
-        upsert_import_ref(&mut advisories.0, &path_b, 0, &src_b, || "y".to_owned());
+        advisories.upsert_import_ref(&path_c, 0, &src_c, "w", false);
+        advisories.upsert_import_ref(&path_b, 16, &src_b, "z", false);
+        advisories.upsert_import_ref(&path_a, 0, &src_a, "x", false);
+        advisories.upsert_import_ref(&path_b, 0, &src_b, "y", false);
 
         let issuer = SourceFile {
             source_id: SourceId(1),
@@ -347,15 +279,82 @@ mod tests {
         advisories.use_queried_file(&issuer, "z");
 
         assert_eq!(advisories.0.len(), 4);
-        assert!(!advisories.0[0].1.1);
-        assert!(!advisories.0[1].1.1);
-        assert!(advisories.0[2].1.1);
-        assert!(!advisories.0[3].1.1);
+        assert!(!advisories.0[0].1.used);
+        assert!(!advisories.0[1].1.used);
+        assert!(advisories.0[2].1.used);
+        assert!(!advisories.0[3].1.used);
 
         let mut stage_two = FileImportAdvisories::default();
-        upsert_import_ref(&mut stage_two.0, &path_a, 0, &src_a, || "x".to_owned()).1 |= true;
+        stage_two.upsert_import_ref(&path_a, 0, &src_a, "x", true);
         advisories.extend(&stage_two);
-        assert!(advisories.0[0].1.1);
+        assert!(advisories.0[0].1.used);
         assert_eq!(advisories.warnings().len(), 2);
+    }
+
+    #[test]
+    fn same_path_and_offset_with_different_contents_remain_distinct() {
+        let path = PathBuf::from("a.omg");
+        let first: Arc<str> = Arc::from("use x.omg as x;");
+        let second: Arc<str> = Arc::from("use y.omg as x;");
+        let mut imports = FileImportAdvisories::default();
+        imports.upsert_import_ref(&path, 0, &second, "x", false);
+        imports.upsert_import_ref(&path, 0, &first, "x", false);
+        let issuer = SourceFile {
+            source_id: SourceId(9),
+            path,
+            package_root: PathBuf::from("."),
+            source: first,
+            origin: SourceOrigin::User,
+            package_identity: None,
+            resolution_stratum: SourceResolutionStratum::Base,
+            dependency_scope: DependencyScope::Build,
+        };
+        imports.use_queried_file(&issuer, "x");
+        assert_eq!(imports.0.len(), 2);
+        assert!(imports.0[0].1.used);
+        assert!(!imports.0[1].1.used);
+    }
+
+    #[test]
+    fn interleaved_imports_share_paths_and_merge_usage_without_losing_late_rows() {
+        let path = std::path::Path::new("library.omg");
+        let source: Arc<str> = Arc::from("use a.omg;\n".repeat(32));
+        let mut left = FileImportAdvisories::default();
+        let mut right = FileImportAdvisories::default();
+        for index in 0..32 {
+            let table = if index % 2 == 0 {
+                &mut left
+            } else {
+                &mut right
+            };
+            table.upsert_import_ref(path, index * 11, &source, "a", false);
+        }
+        right.upsert_import_ref(path, 0, &source, "other", true);
+        assert!(Arc::ptr_eq(&left.0[0].0.path, &left.0[15].0.path));
+        left.extend(&right);
+        assert_eq!(left.0.len(), 32);
+        assert_eq!(left.0[0].1.alias.as_ref(), "a");
+        assert!(left.0[0].1.used);
+        assert!(
+            left.0
+                .iter()
+                .enumerate()
+                .all(|(index, (key, _))| key.byte_offset == index * 11)
+        );
+        let storage = left.0.as_ptr();
+        left.extend(&right);
+        assert_eq!(left.0.as_ptr(), storage);
+        let warnings = left.warnings();
+        assert_eq!(warnings.len(), 31);
+        assert_eq!(
+            warnings
+                .last()
+                .unwrap()
+                .resolved_location
+                .as_ref()
+                .unwrap()
+                .line,
+            32
+        );
     }
 }

@@ -46,6 +46,7 @@ Lifecycle (one deployment vs. shared multi-target judgment):
   //    reuse the same `PublishedPsi` artifact and differ only in provider demand.
 */
 
+mod advisories;
 #[path = "compile_build/compile_build.rs"]
 pub(crate) mod compile_build;
 #[path = "compile_product/compile_product.rs"]
