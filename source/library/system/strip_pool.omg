@@ -31,6 +31,9 @@ public data StripPool [linear] {
     max_workers: u64;
 }
 
+public const STRIP_ERR_INPUT_BOUNDS: u64 = 1001u64;
+public const STRIP_ERR_OUTPUT_BOUNDS: u64 = 1002u64;
+
 // Metadata returned by `dispatch_strips`: per-strip output offsets and written
 // byte counts plus aggregate length and first non-zero status code.
 public data StripBatchSummary {
@@ -39,6 +42,11 @@ public data StripBatchSummary {
     strip_count: u64;
     total_result_len: u64;
     status: u64;
+}
+
+data CheckedProduct [copy] {
+    ok: bool;
+    value: u64;
 }
 
 // Allocates a reusable 8-slot strip pool in OS virtual memory.
@@ -334,6 +342,23 @@ public machine dispatch_strips(
         }
     }
 
+    machine checked_mul_u64(
+        a: u64,
+        b: u64
+    ) -> CheckedProduct
+        reaches none
+    {
+        transition a == 0u64 || b == 0u64 {
+            true -> CheckedProduct { ok: true, value: 0u64 },
+            false -> {
+                transition a <= 18446744073709551615u64 / b {
+                    true -> CheckedProduct { ok: true, value: a *% b },
+                    false -> CheckedProduct { ok: false, value: 0u64 }
+                }
+            }
+        }
+    }
+
     machine prepare_slot(
         slot: @mutable |strip_state|::StripWorkerSlot,
         wid: u64,
@@ -345,22 +370,9 @@ public machine dispatch_strips(
         out_stride: u64,
         job_kind: u64,
         params: [u64; 16]
-    )
+    ) -> bool
         reaches none
     {
-        let in_off: u64 = strip_start *% in_stride;
-        let in_bytes: u64 = strip_count *% in_stride;
-        let out_bytes: u64 = strip_count *% out_stride;
-        let safe_in: u64 = match in_bytes <= 1048576u64 && in_off <= input.length && in_bytes <= input.length - in_off {
-            true -> in_bytes,
-            false -> 0u64
-        };
-        let safe_out: u64 = match out_bytes <= 1048576u64 {
-            true -> out_bytes,
-            false -> 1048576u64
-        };
-        slot.in_len = safe_in;
-        slot.out_cap = safe_out;
         slot.worker_id = wid;
         slot.worker_count = workers;
         slot.strip_start = strip_start;
@@ -368,10 +380,46 @@ public machine dispatch_strips(
         slot.job_kind = job_kind;
         slot.params = params;
         slot.result_len = 0u64;
-        slot.status = 0u64;
-        transition safe_in <= 1048576u64 && in_off <= input.length && safe_in <= input.length - in_off {
-            true -> copy_bytes_in(@mutable slot.in_buf, input, in_off, safe_in, 0u64),
-            false -> noop()
+        let off_prod: CheckedProduct = checked_mul_u64(strip_start, in_stride);
+        let in_prod: CheckedProduct = checked_mul_u64(strip_count, in_stride);
+        let out_prod: CheckedProduct = checked_mul_u64(strip_count, out_stride);
+        transition !off_prod.ok || !in_prod.ok || off_prod.value > input.length || in_prod.value > 1048576u64 || in_prod.value > input.length - off_prod.value {
+            true -> fail_prepare(slot, STRIP_ERR_INPUT_BOUNDS),
+            false -> {
+                transition !out_prod.ok || out_prod.value > 1048576u64 {
+                    true -> fail_prepare(slot, STRIP_ERR_OUTPUT_BOUNDS),
+                    false -> finish_prepare(slot, input, off_prod.value, in_prod.value, out_prod.value)
+                }
+            }
+        }
+
+        machine fail_prepare(
+            slot: @mutable |strip_state|::StripWorkerSlot,
+            err: u64
+        ) -> bool
+            reaches none
+        {
+            slot.in_len = 0u64;
+            slot.out_cap = 0u64;
+            slot.status = err;
+            false
+        }
+
+        machine finish_prepare(
+            slot: @mutable |strip_state|::StripWorkerSlot,
+            input: @[u8],
+            in_off: u64,
+            in_bytes: u64,
+            out_bytes: u64
+        ) -> bool
+            requires in_bytes <= 1048576u64, in_off <= input.length, in_bytes <= input.length - in_off
+            reaches none
+        {
+            slot.in_len = in_bytes;
+            slot.out_cap = out_bytes;
+            slot.status = 0u64;
+            copy_bytes_in(@mutable slot.in_buf, input, in_off, in_bytes, 0u64);
+            true
         }
     }
 
@@ -414,11 +462,15 @@ public machine dispatch_strips(
             crashes? Trap
             crashes? Abort
         {
-            prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params);
-            let h: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
-            transition h == 0u64 {
-                true -> run_fallback(slot),
-                false -> h
+            transition prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params) {
+                false -> 0u64,
+                true -> {
+                    let h: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
+                    transition h == 0u64 {
+                        true -> run_fallback(slot),
+                        false -> h
+                    }
+                }
             }
         }
 
@@ -468,8 +520,10 @@ public machine dispatch_strips(
             reaches none
             terminates?
         {
-            prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params);
-            |strip_state|::run_strip_worker(slot);
+            transition prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params) {
+                false -> noop(),
+                true -> |strip_state|::run_strip_worker(slot)
+            }
         }
     }
 
@@ -509,27 +563,73 @@ public machine dispatch_strips(
             requires wid < 8u64
             reaches none
         {
-            let rlen: u64 = match slot.result_len <= 1048576u64 {
-                true -> slot.result_len,
-                false -> 1048576u64
-            };
-            let cur: u64 = $cursor;
-            let dst_off: u64 = match pack_output {
-                true -> cur,
-                false -> strip_start *% out_stride
-            };
-            lens[wid] = rlen;
-            offs[wid] = dst_off;
-            $cursor = cur +% rlen;
             let prev_st: u64 = $status;
-            let next_st: u64 = match prev_st != 0u64 {
+            let base_st: u64 = match prev_st != 0u64 {
                 true -> prev_st,
                 false -> slot.status
             };
-            $status = next_st;
-            transition rlen <= 1048576u64 && dst_off <= output.length && rlen <= output.length - dst_off {
-                true -> copy_bytes_out(output, dst_off, @slot.out_buf, rlen, 0u64),
-                false -> noop()
+            let cur: u64 = $cursor;
+            transition slot.result_len > 1048576u64 {
+                true -> fail_gather(wid, base_st, lens, offs, status),
+                false -> {
+                    let rlen: u64 = slot.result_len;
+                    transition pack_output {
+                        true -> copy_gathered(slot, wid, cur, rlen, cur, base_st, output, lens, offs, cursor, status),
+                        false -> {
+                            let dst_prod: CheckedProduct = checked_mul_u64(strip_start, out_stride);
+                            transition dst_prod.ok {
+                                true -> copy_gathered(slot, wid, dst_prod.value, rlen, cur, base_st, output, lens, offs, cursor, status),
+                                false -> fail_gather(wid, base_st, lens, offs, status)
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine fail_gather(
+                wid: u64,
+                base_st: u64,
+                lens: @mutable [u64; 8],
+                offs: @mutable [u64; 8],
+                status: @mutable u64
+            )
+                requires wid < 8u64
+                reaches none
+            {
+                lens[wid] = 0u64;
+                offs[wid] = 0u64;
+                $status = match base_st != 0u64 {
+                    true -> base_st,
+                    false -> STRIP_ERR_OUTPUT_BOUNDS
+                };
+            }
+
+            machine copy_gathered(
+                slot: @|strip_state|::StripWorkerSlot,
+                wid: u64,
+                dst_off: u64,
+                rlen: u64,
+                cur: u64,
+                base_st: u64,
+                output: @mutable [u8],
+                lens: @mutable [u64; 8],
+                offs: @mutable [u64; 8],
+                cursor: @mutable u64,
+                status: @mutable u64
+            )
+                requires wid < 8u64, rlen <= 1048576u64
+                reaches none
+            {
+                transition dst_off <= output.length && rlen <= output.length - dst_off && rlen <= 18446744073709551615u64 - cur {
+                    true -> {
+                        lens[wid] = rlen;
+                        offs[wid] = dst_off;
+                        $cursor = cur + rlen;
+                        $status = base_st;
+                        copy_bytes_out(output, dst_off, @slot.out_buf, rlen, 0u64)
+                    },
+                    false -> fail_gather(wid, base_st, lens, offs, status)
+                }
             }
         }
     }

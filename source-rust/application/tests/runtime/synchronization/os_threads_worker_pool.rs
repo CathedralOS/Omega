@@ -285,9 +285,22 @@ crashes? Trap crashes? Abort {
     let ok8: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 60u8)
         && r8.total_result_len == bytes && r8.status == 0u64 && r8.strip_count == 8u64;
 
+    let bad_in: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
+        @mutable pool, @in_arr[0..32], @mutable out_arr[..],
+        total_units, stride, stride, 4u64, false, 60u64, params
+    );
+    let ok_bad_in: bool = bad_in.status == |strip_pool|::STRIP_ERR_INPUT_BOUNDS
+        && bad_in.total_result_len == 0u64;
+
+    let bad_out: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
+        @mutable pool, @in_arr[..], @mutable out_arr[0..32],
+        total_units, stride, stride, 4u64, true, 60u64, params
+    );
+    let ok_bad_out: bool = bad_out.status == |strip_pool|::STRIP_ERR_OUTPUT_BOUNDS;
+
     |strip_pool|::destroy_pool(move pool);
 
-    transition ok1 && ok4 && ok8 {
+    transition ok1 && ok4 && ok8 && ok_bad_in && ok_bad_out {
         true -> ok(),
         false -> fail()
     }

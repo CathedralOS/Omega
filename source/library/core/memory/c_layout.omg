@@ -22,7 +22,7 @@ public CAbiPolicy<T> satisfies |layout|::FixedLayout<T> {
             size_is_dynamic: false,
             align: 1
         };
-        match schema.case_count == 0 && schema.field_count > 0 {
+        match schema.case_count == 0 && schema.field_count > 0 && schema.field_count <= 64 {
             true -> c_abi_fields(schema.field_count, schema.fields, initial, 0, 0, 1, 65),
             _ -> c_abi_unsupported(initial)
         }
@@ -90,7 +90,7 @@ machine c_abi_fields(
     {
         let field_align: u64 = fields[index].align;
         let field_size: u64 = fields[index].size;
-        transition field_align >= 1 && field_align <= 16 {
+        transition field_align >= 1 && field_align <= 16 && (field_align == 1 || field_align == 2 || field_align == 4 || field_align == 8 || field_align == 16) {
             true -> {
                 let padding: u64 = c_abi_padding(offset, field_align);
                 let next_align: u64 = match field_align > alignment {
