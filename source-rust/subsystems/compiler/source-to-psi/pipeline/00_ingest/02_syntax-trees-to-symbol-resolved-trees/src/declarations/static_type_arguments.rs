@@ -6,7 +6,7 @@ use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionNode, StaticMachineArgument};
-use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
+use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
 pub(super) fn joined_name(
@@ -30,7 +30,7 @@ pub(super) fn joined_name(
         }
         span.span.end = member.source_span().span.end;
     }
-    Ok(Identifier::new(path.joined_path_in(syntax), span))
+    Ok(Identifier::from_path(syntax, path))
 }
 
 pub(super) fn argument_type(
@@ -165,4 +165,34 @@ fn without_case(
         path.path = carrier.into();
     }
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Identifier, SyntaxTrees, joined_name};
+    use source_text::{SourceId, SourceSpan, Span};
+    use std::sync::Arc;
+
+    #[test]
+    fn static_paths_borrow_exact_spelling_and_keep_normalized_ranges() {
+        let mut syntax = SyntaxTrees::new(SourceId(17));
+        let text: Arc<str> = Arc::from("Map<catalog::Entry, catalog :: Entry>");
+        let source = syntax.text.retain(text.clone());
+        let member = |start, end| {
+            Identifier::source_backed(source, SourceSpan::new(SourceId(17), Span::new(start, end)))
+        };
+        let exact = [member(4, 11), member(13, 18)];
+        let name = joined_name(&syntax, &exact).unwrap();
+        assert!(std::ptr::eq(name.as_str(&syntax), &text[4..18]));
+        let normalized = joined_name(&syntax, &[member(20, 27), member(31, 36)]).unwrap();
+        assert_eq!(normalized.as_str(&syntax), "catalog::Entry");
+        assert_eq!(
+            normalized.source_span(),
+            SourceSpan::new(SourceId(17), Span::new(20, 36))
+        );
+
+        let foreign = Identifier::new("Entry", SourceSpan::new(SourceId(18), Span::new(0, 5)));
+        let error = joined_name(&syntax, &[exact[0].clone(), foreign]).unwrap_err();
+        assert_eq!(error.source_span, Some(exact[0].source_span()));
+    }
 }
