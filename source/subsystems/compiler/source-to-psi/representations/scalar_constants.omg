@@ -1,0 +1,154 @@
+// Shared by declaration indexing and constant argument specialization.
+// The readers retain their own name lookup, spelling and precedence state.
+use {compiler_psi}/psi.omg;
+use {omega_bignum}/bignum.omg as bn;
+use {typed_trees_const_eval_and_canonical}/const_integer_eval.omg as integers;
+use {stage04_const_value_substitution}/const_value_substitution.omg as substitution;
+use {stage05_typing_types}/literals.omg;
+
+// Operator bytes come directly from specialization's source spans.
+public const ADD: u8 = 43;
+public const SUBTRACT: u8 = 45;
+public const MULTIPLY: u8 = 42;
+public const DIVIDE: u8 = 47;
+public const REMAINDER: u8 = 37;
+
+public data Operand [copy] {
+    ok: bool;
+    val: u64;
+    carrier: u16;
+    // Valid from the first anonymous fractional division until an explicit
+    // landing, even if the reduced denominator has since returned to one.
+    exact: |bn|::BigRational;
+}
+
+machine maximum_value(
+    carrier: u16
+) -> u64 {
+    let width: u64 = |psi|::int_bit_width(carrier);
+    let bits: u64 = match width > 0 && |psi|::is_signed_type(carrier) {
+        true -> width - 1,
+        _ -> width
+    };
+    match {
+        carrier == 0 || bits == 64 -> 18446744073709551615u64,
+        bits > 0 && bits < 64 -> 18446744073709551615u64 >>(64u64 - bits),
+        _ -> 0
+    }
+}
+
+public machine fits(
+    value: u64,
+    carrier: u16
+) -> bool {
+    let width: u64 = |psi|::int_bit_width(carrier);
+    carrier == 0 || (width > 0 && width <= 64 && value <= maximum_value(carrier))
+}
+
+public machine land(
+    operand: Operand,
+    target: u16,
+    landing: u8
+) -> Operand {
+    transition {
+        !operand.ok || (landing == |literals|::LANDING_EXPLICIT_AS && target == 0) -> Operand { .. },
+        target == |psi|::TY_BOOL && operand.carrier != |psi|::TY_BOOL -> Operand { .. },
+        landing == |literals|::LANDING_IMPLICIT && target != 0 && operand.carrier != 0 && operand.carrier != target -> Operand { .. },
+        operand.exact.valid != 0 -> {
+            let status: u64 = |literals|::check_anonymous_integer_landing(|literals|::SCALAR_INTEGER, |bn|::br_is_integer(operand.exact), true, landing);
+            mutable value: u64 = 0;
+            let converted: bool = |bn|::bi_to_u64(operand.exact.num, @mutable value);
+            match status == |literals|::LAND_OK && converted && fits(value, target) {
+                true -> Operand { ok: true, val: value, carrier: target, .. },
+                _ -> Operand { .. }
+            }
+        },
+        fits(operand.val, target) -> Operand { ok: true, val: operand.val, carrier: target, .. },
+        _ -> Operand { .. }
+    }
+}
+
+machine rational(
+    operand: Operand
+) -> |bn|::BigRational {
+    match operand.exact.valid != 0 {
+        true -> operand.exact,
+        _ -> |bn|::br_from_bigint(|bn|::bi_from_u64(operand.val))
+    }
+}
+
+machine exact_binary(
+    operator: u8,
+    left: Operand,
+    right: Operand
+) -> Operand {
+    let first: |bn|::BigRational = rational(left);
+    let second: |bn|::BigRational = rational(right);
+    let result: |bn|::BigRational = match {
+        operator == ADD -> |bn|::br_add(first, second),
+        operator == SUBTRACT -> |bn|::br_sub(first, second),
+        operator == MULTIPLY -> |bn|::br_mul(first, second),
+        operator == DIVIDE -> |bn|::br_div(first, second),
+        _ -> |bn|::br_invalid()
+    };
+    Operand { ok: result.valid != 0, exact: result, .. }
+}
+
+// Only a suffix, a bound value or a cast can select integer operations.
+// A typed peer forces implicit landing before the operation, so a later
+// cast cannot acknowledge an earlier fractional intermediate.
+
+public machine apply_binary(
+    operator: u8,
+    left: Operand,
+    right: Operand
+) -> Operand {
+    let carrier: u16 = match left.carrier != 0 {
+        true -> left.carrier,
+        _ -> right.carrier
+    };
+    transition {
+        !right.ok || !fits(right.val, right.carrier) -> Operand { .. },
+        operator == 0 -> right,
+        !left.ok || !fits(left.val, left.carrier) -> Operand { .. },
+        carrier == |psi|::TY_BOOL || (right.carrier != 0 && right.carrier != carrier) -> Operand { .. },
+        left.exact.valid != 0 || right.exact.valid != 0 ->
+            match carrier == 0 {
+                true -> exact_binary(operator, left, right),
+                _ -> Operand { .. }
+            },
+        operator == ADD || operator == SUBTRACT || operator == MULTIPLY -> {
+            let operation: u8 = match {
+                operator == ADD -> |substitution|::BINOP_ADD,
+                operator == SUBTRACT -> |substitution|::BINOP_SUB,
+                _ -> |substitution|::BINOP_MUL
+            };
+            let result: |substitution|::ConstIntEvalOutcome = |substitution|::evaluate_exact_const_binary_u64(
+                operation,
+                left.val,
+                right.val,
+                maximum_value(carrier)
+            );
+            Operand {
+                ok: result.status == |substitution|::EVAL_VALUE,
+                val: result.value,
+                carrier: carrier,
+                ..
+            }
+        },
+        !fits(left.val, carrier) || !fits(right.val, carrier) -> Operand { .. },
+        operator == DIVIDE || operator == REMAINDER -> {
+            let operation: |integers|::BinaryOp = match operator == DIVIDE {
+                true -> |integers|::BinaryOp::Div,
+                _ -> |integers|::BinaryOp::Mod
+            };
+            let result: |integers|::UnsignedDivision = |integers|::unsigned_division(operation, left.val, right.val, carrier != 0);
+            match result.status {
+                |integers|::ExactIntStatus::Value -> Operand { ok: true, val: result.value, carrier: carrier, .. },
+                |integers|::ExactIntStatus::Undecided -> exact_binary(operator, left, right),
+                _ -> Operand { .. }
+            }
+        },
+        _ -> Operand { .. }
+    }
+}
