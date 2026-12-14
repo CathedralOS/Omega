@@ -1,6 +1,7 @@
 // declarations/machines.rs and machine_bodies.rs. The caller consumes
 // visibility and the machine keyword. Only commit the path once a whole
 // declaration has been parsed.
+use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
@@ -20,6 +21,7 @@ public data MachineResult [copy] {
     case Refused(refusal: |input|::ParseRefusal);
     case Expected(site: |input|::ParserCursor, code: u8);
     case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool);
+    case Generic(error: |generics|::Error, site: |input|::ParserCursor);
     case Signature(error: |callable|::Error, site: |input|::ParserCursor);
     case Statement(issue: |body|::Issue, site: |input|::ParserCursor);
     case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
@@ -168,19 +170,40 @@ machine path_members(
                             };
                             mutable initial: |declarations|::Machine = header;
                             initial.path = path;
-                            transition |callable|::parse_signature(
-                                    source,
-                                    stream,
-                                    rest,
-                                    initial,
-                                    trait_name.kind != |ids|::IDENT_KIND_MISSING,
-                                    parameters,
-                                    table
-                                ) {
-                                |callable|::Result::Parsed { declaration, after_signature } ->
-                                    parse_contracts(source, page, table, stream, start, after_signature, declaration, trait_name, member.source_span.span),
-                                |callable|::Result::Refused { error, site } -> MachineResult::Signature { error: error, site: site },
-                                |callable|::Result::Incomplete -> MachineResult::Incomplete
+                            let syntax: |generics|::Syntax = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
+                                true -> |generics|::Syntax::MachineDeclaration,
+                                false -> |generics|::Syntax::RequirementSignature
+                            };
+                            transition |generics|::parse_generic_parameters(source, stream, rest, generation, syntax, table) {
+                                |generics|::Result::Incomplete -> MachineResult::Incomplete,
+                                |generics|::Result::Refused { error, site } -> MachineResult::Generic { error: error, site: site },
+                                |generics|::Result::Parsed { binders, after_header } -> {
+                                    initial.generics = binders;
+                                    transition |callable|::parse_signature(
+                                            source,
+                                            stream,
+                                            after_header,
+                                            initial,
+                                            trait_name.kind != |ids|::IDENT_KIND_MISSING,
+                                            parameters,
+                                            table
+                                        ) {
+                                        |callable|::Result::Parsed { declaration, after_signature } ->
+                                            parse_contracts(
+                                                source,
+                                                page,
+                                                table,
+                                                stream,
+                                                start,
+                                                after_signature,
+                                                declaration,
+                                                trait_name,
+                                                member.source_span.span
+                                            ),
+                                        |callable|::Result::Refused { error, site } -> MachineResult::Signature { error: error, site: site },
+                                        |callable|::Result::Incomplete -> MachineResult::Incomplete
+                                    }
+                                }
                             }
                         }
                     }

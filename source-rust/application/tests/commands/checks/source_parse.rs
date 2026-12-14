@@ -227,22 +227,21 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
 // Set OMEGA_HOSTED_CLI to the native build of source/application/build.omg.
 // Give both parsers the same file name so locations and diagnostics compare
 // byte for byte. The Rust CLI must satisfy the expected outcome independently.
-#[test]
-fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
-    let dir = TemporaryDirectory::create("source-parse-expressions", false).unwrap();
-    let path = dir.path().join("expressions.omg");
+fn parser_comparison() -> impl Fn(&str, Option<&str>) {
+    let dir = TemporaryDirectory::create("source-parse-comparison", false).unwrap();
     let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
         .map(fs::canonicalize)
         .transpose()
         .expect("resolve OMEGA_HOSTED_CLI");
-    let run = |compiler: &std::path::Path| {
-        Command::new(compiler)
-            .args(["source", "parse"])
-            .arg(&path)
-            .output()
-            .unwrap()
-    };
-    let compare = |source: &str, diagnostic: Option<&str>| {
+    move |source, diagnostic| {
+        let path = dir.path().join("input.omg");
+        let run = |compiler: &std::path::Path| {
+            Command::new(compiler)
+                .args(["source", "parse"])
+                .arg(&path)
+                .output()
+                .unwrap()
+        };
         fs::write(&path, source).unwrap();
         let reference = run(std::path::Path::new(env!("CARGO_BIN_EXE_omega")));
         assert_eq!(
@@ -262,7 +261,45 @@ fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
             let actual = run(compiler);
             assert_eq!(actual, reference, "{source}");
         }
-    };
+    }
+}
+
+#[test]
+fn generic_declarations_and_diagnostics_match_the_hosted_cli() {
+    let compare = parser_comparison();
+    for source in [
+        "data A<'a, T [copy], const N: u64, some U> { value: T; } data B<T> = T;",
+        "machine f<'a, T, N: u32, const F: machine>(v: T) -> T { v }",
+        "trait T<A> { machine run<B>(x: B,) -> B { x } machine read() -> A; }",
+        "boundary trait T<A> { machine write(x: A) reaches none; }",
+        "use x.omg; trait T<const P: |x|::Key> { machine f<'a, U>(); }",
+        "data A<T> = Vec<T>; data B<T> = A<T>;",
+    ] {
+        compare(source, None);
+    }
+    for (source, message) in [
+        ("data D<'a, a> {}", "duplicate generic parameter `a`"),
+        (
+            "trait T { machine f<T,'a>(); }",
+            "lifetime parameters precede",
+        ),
+        ("machine f<T,>() {}", "expected identifier"),
+        ("machine f<some T>() {}", "belongs to a data declaration"),
+        ("data A<some T> = T;", "cannot introduce a `some` binder"),
+        ("machine f<proposition R>() {}", "is retired"),
+        ("trait T<machine F> {}", "typed static parameter"),
+        ("data A<T [copy, linear]> {}", "mutually exclusive"),
+        ("machine f<const F: machine()>() {}", "callable signature"),
+        ("machine f<T satisfies Ord<T>>() {}", "was removed"),
+        ("machine f<T: U satisfies Ord>() {}", "no data subject"),
+    ] {
+        compare(source, Some(message));
+    }
+}
+
+#[test]
+fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
+    let compare = parser_comparison();
 
     for source in [
         "machine f() { (a < b) == c || d && e }",

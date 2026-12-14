@@ -17,6 +17,7 @@ use source-syntax/locals_test.omg;
 use source-syntax/float_test.omg;
 use source-syntax/domain_suffix_test.omg;
 use source-syntax/generic_types_test.omg;
+use source-syntax/generic_parameters_test.omg;
 use source-syntax/constants_test.omg;
 use source-syntax/data_test.omg;
 use source-syntax/namespaces_test.omg;
@@ -92,7 +93,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/destructuring_and_local_data" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/generic_parameters" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/nested_data_and_bodies" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns" }));
     _ = Build::dependency(
@@ -128,6 +128,7 @@ machine build(
     _ = builder.tests.group::<|float_test|::FloatTests::run>();
     _ = builder.tests.group::<|domain_suffix_test|::DomainSuffixTests::run>();
     _ = builder.tests.group::<|generic_types_test|::GenericTypeTests::run>();
+    _ = builder.tests.group::<|generic_parameters_test|::GenericParameterTests::run>();
     _ = builder.tests.group::<|constants_test|::ConstantTests::run>();
     _ = builder.tests.group::<|data_test|::DataTests::run>();
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();

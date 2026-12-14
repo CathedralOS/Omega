@@ -32,6 +32,11 @@ public data TypeError [copy] {
     case Expression(issue: |expressions|::ExpressionError);
 }
 
+public machine inline_callable_error(
+) -> TypeError {
+    TypeError::Invalid { issue: |expressions|::TypeIssue::InlineCallable }
+}
+
 public machine error_message(
     problem: TypeError
 ) -> @[u8] {
@@ -519,12 +524,8 @@ machine enter_type(
                     site: cursor
                 }
             },
-        kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE ->
-            Step::Stop {
-                result: TypeResult::Refused {
-                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::InlineCallable },
-                    site: cursor
-                }
+        kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
+                result: TypeResult::Refused { error: inline_callable_error(), site: cursor }
             },
         _ -> {
             transition |names|::parse_static_name(stream, cursor, generation, table) {

@@ -1,0 +1,123 @@
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/declarations.omg as decl;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+
+public trait GenericParameterTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_generic_declarations_own_distinct_ranges()
+    satisfies GenericParameterTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "public data Row<'a, T [copy], const N: u64, some U> { value: T; } data Other<T> = T;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.generics.type_count == 4 && file.roots.tables.generics.lifetime_count == 1);
+    check(file.roots.tables.generics.lifetimes[0].source_span.span.start == 17);
+    check(file.roots.tables.generics.types[0].kind in |decl|::TypeParameterKind::Type);
+    check(file.roots.tables.generics.types[0].bounds.multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED);
+    match file.roots.tables.generics.types[1].kind {
+        |decl|::TypeParameterKind::Const { type_reference } -> check(type_reference.arena_index == 1 && type_reference.generation == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.generics.types[2].kind in |decl|::TypeParameterKind::SomeType);
+    match file.roots.items[0] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.generics.lifetime_parameters.count == 1 && definition.generics.lifetime_parameters.start.arena_index == 1);
+                    check(definition.generics.type_parameters.count == 3 && definition.generics.type_parameters.start.arena_index == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.items[1] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Alias { definition } -> {
+                    check(definition.generics.type_parameters.count == 1 && definition.generics.type_parameters.start.arena_index == 4);
+                    check(definition.generics.lifetime_parameters.count == 0);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_trait_and_machine_parameter_kinds()
+    satisfies GenericParameterTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use p.omg; trait T<const K: |p|::Key> { machine f<'a, T, const F: machine>(x: T); } machine g<T, N: u64>() {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.generics.type_count == 5 && file.roots.tables.generics.lifetime_count == 1);
+    check(file.roots.qualifiers.used == 1 && file.roots.signatures.used == 1);
+    check(file.roots.signatures.items[0].generics.type_parameters.start.arena_index == 2);
+    check(file.roots.signatures.items[0].generics.type_parameters.count == 2);
+    check(file.roots.signatures.items[0].generics.lifetime_parameters.count == 1);
+    check(file.roots.tables.generics.types[2].kind in |decl|::TypeParameterKind::InferredMachine);
+    check(file.roots.tables.generics.types[4].kind in |decl|::TypeParameterKind::Value);
+    match file.roots.items[1] {
+        |parser|::Root::Trait { declaration } -> check(declaration.generics.type_parameters.count == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.items[2] {
+        |parser|::Root::Machine { declaration } -> check(declaration.generics.type_parameters.start.arena_index == 4),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_generic_errors_rewind_every_declaration()
+    satisfies GenericParameterTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine g<'a, T, const N: u64>() {} data D<T, T> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.generics.lifetime_count == 0 && file.roots.tables.generics.type_count == 0);
+    check(|syntax|::parse_text("data D<'a, a> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T { machine f<T,'a>(); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<some T>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Alias<some U> = T;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<const F: machine [copy]>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<proposition R>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T<machine F> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<T,>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data D<T [linear]> {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.generics.type_count == 1 && file.roots.tables.generics.types[0].bounds.multiplicity == |semantics|::MULTIPLICITY_LINEAR);
+}

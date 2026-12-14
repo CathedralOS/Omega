@@ -54,6 +54,7 @@ public machine parse(
                 }
             }
         },
+        |machines|::MachineResult::Generic { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
         |machines|::MachineResult::QualifiedRequirement { site } ->
             Result::Refused {
                 error: |expected|::trait_error(stream, site, |expected|::TraitError::QualifiedRequirement)

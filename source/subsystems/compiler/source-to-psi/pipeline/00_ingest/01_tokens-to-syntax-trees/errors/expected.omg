@@ -1,4 +1,5 @@
 // Source-backed ParseError. Keep the spelling in the input until rendering.
+use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/properties.omg as props;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/token_stream.omg as text;
@@ -19,6 +20,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 
 public data DataError [copy] {
     case ReservedSlice;
+    case AliasSome;
     case Property(property_error: |props|::PropertyError);
     case LinearQuotient;
     case MissingColon(field: |spans|::SyntaxSpan);
@@ -39,6 +41,7 @@ public data TraitError [copy] {
 }
 
 data Reason [copy] {
+    case Generic(issue: |generics|::Issue);
     case Trait(issue: TraitError);
     case MutableInput;
     case RetiredSelf;
@@ -100,6 +103,19 @@ machine here(
         end: refusal.source_span.end as u64,
         found: refusal.found_kind,
         reason: reason
+    }
+}
+
+public machine generic_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    error: |generics|::Error
+) -> ParseError {
+    match error {
+        |generics|::Error::Identifier { refusal } -> identifier(refusal),
+        |generics|::Error::Type { issue } -> type_error(stream, cursor, issue),
+        |generics|::Error::Property { issue } -> data_error(stream, cursor, DataError::Property { property_error: issue }),
+        |generics|::Error::Binder { issue } -> here(stream, cursor, Reason::Generic { issue: issue })
     }
 }
 
@@ -510,6 +526,99 @@ machine property_message(
     }
 }
 
+machine generic_message(
+    source: @[u8],
+    issue: |generics|::Issue,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition issue {
+        |generics|::Issue::LeadingBounds ->
+            |src|::append_bytes(out, 0, "property brackets attach to the name they follow: write the bounds after the type parameter, like `T [copy]`"),
+        |generics|::Issue::LateLifetime -> |src|::append_bytes(out, 0, "lifetime parameters precede type, const, and machine parameters"),
+        |generics|::Issue::SomeOutsideData -> |src|::append_bytes(out, 0, "a `some` type binder belongs to a data declaration"),
+        |generics|::Issue::MachineBounds -> |src|::append_bytes(out, 0, "a static callable parameter takes its contract as its type, not property brackets"),
+        |generics|::Issue::RetiredProposition ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`<proposition Relation>` is retired; declare a relation family with its mathematical type, like `<C, R: C -> C -> |proof|::Type>`"
+            ),
+        |generics|::Issue::Duplicate { name } -> {
+            let end: u64 = append_name(source, name, |src|::append_bytes(out, 0, "duplicate generic parameter `"), out);
+            |src|::append_bytes(out, end, "`")
+        },
+        |generics|::Issue::ConformanceSubject { name } -> {
+            let end: u64 = append_name(
+                source,
+                name,
+                |src|::append_bytes(out, 0, "a conformance has no data subject; write the evidence binder as `const "),
+                out
+            );
+            |src|::append_bytes(out, end, ": Trait<Data>`")
+        },
+        |generics|::Issue::RetiredEvidence { name } -> {
+            let end: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`satisfies` is retired in generic parameter lists; write `const "), out);
+            |src|::append_bytes(out, end, ": Trait<...>` for an implementation parameter")
+        },
+        |generics|::Issue::RemovedBound { name, bound } -> {
+            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`<"), out);
+            let left: u64 = append_bound(source, bound, |src|::append_bytes(out, first, " satisfies "), out);
+            let second: u64 = append_name(source, name, |src|::append_bytes(out, left, ">` was removed; write `const "), out);
+            let right: u64 = append_bound(source, bound, |src|::append_bytes(out, second, ": "), out);
+            |src|::append_bytes(out, right, "` instead")
+        },
+        |generics|::Issue::RetiredMachine { name, in_trait } -> {
+            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`<machine "), out);
+            let second: u64 = append_name(source, name, |src|::append_bytes(out, first, ">` is retired; write a typed static parameter instead: `const "), out);
+            let third: u64 = append_name(source, name, |src|::append_bytes(out, second, ": Callback`, `const "), out);
+            let separator: u64 = match in_trait {
+                true -> |src|::append_bytes(out, third, ": Trait::member`, or `const "),
+                false -> |src|::append_bytes(out, third, ": Trait::member`, `const ")
+            };
+            let fourth: u64 = append_name(source, name, separator, out);
+            transition in_trait {
+                true -> |src|::append_bytes(out, fourth, ": |reflect|::CallableInfo`"),
+                false -> {
+                    let fifth: u64 = append_name(source, name, |src|::append_bytes(out, fourth, ": |reflect|::CallableInfo`, or `const "), out);
+                    |src|::append_bytes(out, fifth, ": machine`")
+                }
+            }
+        }
+    }
+}
+
+machine append_bound(
+    source: @[u8],
+    bound: |spans|::SyntaxSpan,
+    used: u64,
+    out: @mutable [u8]
+) -> u64
+    requires used <= out.length
+    ensures result <= out.length
+{
+    match bound.start < bound.end {
+        true -> append_name(source, bound, used, out),
+        false -> |src|::append_bytes(out, used, "Trait<...>")
+    }
+}
+
+machine append_name(
+    source: @[u8],
+    name: |spans|::SyntaxSpan,
+    used: u64,
+    out: @mutable [u8]
+) -> u64
+    requires used <= out.length
+    ensures result <= out.length
+{
+    match name.start <= name.end && name.end <= source.length {
+        true -> |src|::append_bytes(out, used, @source[name.start..name.end]),
+        false -> used
+    }
+}
+
 machine data_message(
     source: @[u8],
     issue: DataError,
@@ -521,6 +630,7 @@ machine data_message(
         DataError::Property { property_error } -> property_message(source, property_error, out),
         DataError::LinearQuotient ->
             |src|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
+        DataError::AliasSome -> |src|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
         DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
         DataError::Mixed ->
             |src|::append_bytes(
@@ -571,6 +681,7 @@ public machine error_message(
     transition error.reason {
         Reason::Token { code } -> expected_token(source, error, out),
         Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, |refs|::error_message(issue)),
+        Reason::Generic { issue } -> generic_message(source, issue, out),
         Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
             |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),

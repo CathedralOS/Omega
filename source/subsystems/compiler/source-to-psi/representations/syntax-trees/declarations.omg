@@ -18,7 +18,36 @@ public data MultiplicityAssertion [copy] {
     case Asserted(multiplicity: u8);
 }
 
+// item::TypeParameterKind and parameters::ParsedGenericParameters. The
+// two spans are file-local. A type annotation shares the file's type page.
+public data TypeParameterKind [copy] {
+    case Type;
+    case SomeType;
+    case Const(type_reference: |spans|::PageHandle);
+    case Value(type_reference: |spans|::PageHandle);
+    case InferredMachine;
+}
+
+public data TypeParameter [copy] {
+    name: |ids|::Identifier;
+    kind: TypeParameterKind;
+    bounds: DataProperties;
+}
+
+public data GenericParameters [copy] {
+    lifetime_parameters: |spans|::PageHandleSpan;
+    type_parameters: |spans|::PageHandleSpan;
+}
+
+public data GenericParameterPage {
+    lifetimes: [|ids|::Identifier; 128];
+    lifetime_count: u32;
+    types: [TypeParameter; 128];
+    type_count: u32;
+}
+
 public data TypeAliasDefinition [copy] {
+    generics: GenericParameters;
     name: |ids|::Identifier;
     is_public: bool;
     authored_expansion: |spans|::PageHandle;
@@ -27,6 +56,7 @@ public data TypeAliasDefinition [copy] {
 }
 
 public data DataDefinition [copy] {
+    generics: GenericParameters;
     name: |ids|::Identifier;
     is_public: bool;
     properties: DataProperties;
