@@ -50,7 +50,7 @@ public machine parse_trait(
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |qualifiers|::Pending,
-    signatures: @mutable |declarations|::StateSignaturePage
+    signatures: @mutable |declarations|::MachinePage
 ) -> TraitResult
     crashes? Trap
 {
@@ -138,7 +138,7 @@ machine trait_body(
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |qualifiers|::Pending,
-    signatures: @mutable |declarations|::StateSignaturePage,
+    signatures: @mutable |declarations|::MachinePage,
     first: u32,
     index: u32
 ) -> TraitResult

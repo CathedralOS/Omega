@@ -33,7 +33,7 @@ public data Root [copy] {
 
 public data ParsedRootItems {
     items: [Root; 128];
-    signatures: |machine_declarations|::StateSignaturePage;
+    signatures: |machine_declarations|::MachinePage;
     clauses: |machine_declarations|::ClausePage;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;

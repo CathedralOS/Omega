@@ -3,6 +3,7 @@
 use owner.omg;
 use identifiers.omg as ids;
 use declarations.omg;
+use machine_declarations.omg as machines;
 use expressions/values.omg;
 use types.omg;
 use statements/control_flow.omg as flow;
@@ -12,6 +13,7 @@ public data SyntaxTreeTables {
     generics: |declarations|::GenericParameterPage;
     data_members: [|declarations|::DataMember; 128];
     data_member_count: u64;
+    nested_machines: |machines|::MachinePage;
     expressions: |values|::ExpressionTable;
     statements: |flow|::StatementTable;
     type_references: |types|::TypeReferenceTable;
@@ -24,6 +26,7 @@ public machine clear(
     tables.generics.type_count = 0;
     tables.generics.lifetime_count = 0;
     tables.data_member_count = 0;
+    tables.nested_machines.used = 0;
     |values|::rewind(@mutable tables.expressions, |values|::ExpressionCheckpoint { .. });
     tables.statements.count = 0;
     tables.statements.handle_count = 0;
