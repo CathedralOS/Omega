@@ -90,6 +90,12 @@ public machine initializer_shown_type(
         true -> {
             let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
             transition node {
+                |values|::ExpressionNode::Cast { expression } -> {
+                    transition expression.semantic_domain.name.path.count == 0 {
+                        true -> Result::Parsed { value: expression.target_type },
+                        false -> needs_typing()
+                    }
+                },
                 |values|::ExpressionNode::Boolean { .. } -> named(@mutable tables.type_references, value.generation, region, "bool"),
                 |values|::ExpressionNode::Integer { value as literal, digits, spelling_end } -> {
                     let end: u64 = spelling_end;

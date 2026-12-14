@@ -87,7 +87,7 @@ machine initializer(
             let first: u64 = tables.expressions.count;
             mutable start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             start.constant_position = true;
-            transition |expressions|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, @mutable tables.expressions) {
+            transition |refs|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, tables) {
                 |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expressions|::ExpressionResult::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
                 |expressions|::ExpressionResult::Refused { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },

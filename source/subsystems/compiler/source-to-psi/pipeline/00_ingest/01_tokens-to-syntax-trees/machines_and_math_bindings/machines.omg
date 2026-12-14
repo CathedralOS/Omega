@@ -255,7 +255,7 @@ machine parse_contracts(
 ) -> MachineResult
     crashes? Trap
 {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page, @mutable table.expressions) {
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page, table) {
         |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
             transition initial.boundary && trait_name.kind != |ids|::IDENT_KIND_MISSING && !explicit_reach {
                 true -> MachineResult::MissingReach {
