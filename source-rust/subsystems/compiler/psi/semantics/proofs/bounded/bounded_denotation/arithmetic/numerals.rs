@@ -447,7 +447,7 @@ impl Denotation {
     /// Prove `Id Int (int_mul (2^k) y) (int_double^k y)` using checked
     /// `int_mul_one_left` and `int_double_mul_step` over applied `int_double`
     /// chains, with pointer-equal intermediate types and zero `IdElim` nodes.
-    fn double_pow_mul_eq_applied(
+    pub(in crate::bounded_denotation) fn double_pow_mul_eq_applied(
         &mut self,
         k: u64,
         y: TermHandle,

@@ -670,7 +670,11 @@ impl Denotation {
         let mod_t = self.math_literal(modulus.clone())?;
         let x_t = self.math_literal(x.clone())?;
         let diff_t = self.math_literal(diff.clone())?;
-        let sub_eq = self.rem_eval_sub_big(x, lo)?;
+        let Some(sub_eq) =
+            self.derive_closed_binary_eq(BinaryOp::Sub, x, lo, &diff, x_t, lo_t, diff_t)?
+        else {
+            return Ok(None);
+        };
         let Some((rem_trunc, rem_t, rem_eq)) =
             self.prove_closed_int_rem(&diff, modulus, diff_t, mod_t)?
         else {
@@ -869,7 +873,18 @@ impl Denotation {
             return Ok(None);
         }
         let wrapped_term = self.math_literal(wrapped_value.clone())?;
-        let final_add_eq = self.rem_eval_add_big(lo, &r)?;
+        let Some(final_add_eq) = self.derive_closed_binary_eq(
+            BinaryOp::Add,
+            lo,
+            &r,
+            &wrapped_value,
+            lo_t,
+            r_t,
+            wrapped_term,
+        )?
+        else {
+            return Ok(None);
+        };
         let evidence = self.transitivity(
             int,
             wrap_t,

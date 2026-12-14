@@ -1,5 +1,18 @@
 use super::*;
 
+fn has_unpublishable_indirection(targets: &[StorageWriteTarget]) -> bool {
+    targets.iter().any(|target| {
+        matches!(
+            target,
+            StorageWriteTarget::Storage(write)
+                if write.path.iter().any(|segment| matches!(
+                    segment,
+                    DescriptorPathSegment::AnyElement | DescriptorPathSegment::UnknownContents
+                ))
+        )
+    })
+}
+
 fn normalize_write_targets(targets: &mut Vec<StorageWriteTarget>) {
     if targets.is_empty() {
         return;
@@ -586,6 +599,13 @@ impl<'a> DescriptorAnalysis<'a> {
         else {
             return Ok(None);
         };
+        // A published write frame only encodes inline parameter field paths;
+        // writes through unlocated parameter references, views, or opaque owner
+        // debts cannot be widened to inline fields without losing aliasing
+        // soundness across callers. Keep them internal and publish the ceiling.
+        if has_unpublishable_indirection(frame) {
+            return Ok(None);
+        }
         // Keep precise crossings in the internal transitive frame. Only
         // publication widens to the existing field-only contract shape.
         let mut published = frame.to_vec();
@@ -630,7 +650,11 @@ impl<'a> DescriptorAnalysis<'a> {
             tracks_native_addresses,
         )?;
         if let Some((fixed, _)) = &mut raw.fixed {
-            normalize_write_targets(fixed);
+            if has_unpublishable_indirection(fixed) {
+                raw.fixed = None;
+            } else {
+                normalize_write_targets(fixed);
+            }
         }
         Ok(raw)
     }

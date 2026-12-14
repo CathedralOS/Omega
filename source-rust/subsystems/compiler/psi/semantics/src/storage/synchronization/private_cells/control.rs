@@ -210,6 +210,13 @@ impl Execution<'_> {
             }
             let frame = Rc::make_mut(frame);
             frame.bindings.join(&incoming.bindings, &mut arrivals);
+            let mut joined_forgotten = super::super::facts::BranchFacts::default();
+            for (place, loc) in frame.forgotten_places.entries() {
+                if incoming.forgotten_places.get(place) == Some(loc) {
+                    joined_forgotten.insert(*place, loc.clone());
+                }
+            }
+            frame.forgotten_places = joined_forgotten;
             frame
                 .async_shared_places
                 .retain(|p| incoming.async_shared_places.contains(p));

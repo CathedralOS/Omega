@@ -225,6 +225,10 @@ struct DomainDemandCollector<'a> {
     type_scan_stamp: u32,
     type_scan_pending: Vec<(TypeReferenceHandle, bool)>,
     active_return_type: TypeReferenceHandle,
+    /// `(predicate_subject_symbol, data_symbol)` while scanning a `DataDefinition`'s
+    /// `requires_facts`, so `self` resolves to `data_symbol` even on generic instances
+    /// whose `predicate_subject_type` is `Unit`.
+    active_data_subject: (SymbolHandle, SymbolHandle),
 }
 
 impl<'a> DomainDemandCollector<'a> {
@@ -257,6 +261,7 @@ impl<'a> DomainDemandCollector<'a> {
                 type_scan_stamp: 0,
                 type_scan_pending: Vec::new(),
                 active_return_type: TypeReferenceHandle::invalid(),
+                active_data_subject: (SymbolHandle::invalid(), SymbolHandle::invalid()),
             };
         }
 
@@ -296,6 +301,7 @@ impl<'a> DomainDemandCollector<'a> {
             type_scan_stamp: 0,
             type_scan_pending: Vec::new(),
             active_return_type: TypeReferenceHandle::invalid(),
+            active_data_subject: (SymbolHandle::invalid(), SymbolHandle::invalid()),
         }
     }
 
@@ -463,6 +469,11 @@ impl<'a> DomainDemandCollector<'a> {
                     if !only_scalar {
                         self.demand_domain(*symbol);
                     }
+                    if symbol.is_valid()
+                        && self.program.data_definition_by_symbol(*symbol).is_some()
+                    {
+                        self.pending_roots.push(*symbol);
+                    }
                     if !self.type_aliases.is_empty()
                         && let Ok(pos) = self
                             .type_aliases
@@ -477,6 +488,25 @@ impl<'a> DomainDemandCollector<'a> {
                     arguments,
                     ..
                 } => {
+                    if base_symbol.is_valid() {
+                        if self
+                            .program
+                            .data_definition_by_symbol(*base_symbol)
+                            .is_some()
+                        {
+                            self.pending_roots.push(*base_symbol);
+                        }
+                        if !self.type_aliases.is_empty()
+                            && let Ok(pos) = self
+                                .type_aliases
+                                .binary_search_by_key(&symbol_key(*base_symbol), |(s, _)| {
+                                    symbol_key(*s)
+                                })
+                        {
+                            self.type_scan_pending
+                                .push((self.type_aliases[pos].1, only_scalar));
+                        }
+                    }
                     if !only_scalar {
                         self.demand_domain(*base_symbol);
                         for arg in self
@@ -644,15 +674,50 @@ impl<'a> DomainDemandCollector<'a> {
         }
     }
 
+    fn resolve_data_symbol_of_type(&self, mut ty: TypeReferenceHandle) -> Option<SymbolHandle> {
+        for _ in 0..16 {
+            if !ty.is_valid() {
+                return None;
+            }
+            match self.program.type_reference_table.type_reference(ty) {
+                TypeReferenceNode::Constrained { base_type, .. } => ty = *base_type,
+                TypeReferenceNode::Reference { referee, .. } => ty = *referee,
+                TypeReferenceNode::Named { symbol, .. }
+                | TypeReferenceNode::Generic {
+                    base_symbol: symbol,
+                    ..
+                } => {
+                    if !symbol.is_valid() {
+                        return None;
+                    }
+                    if self.program.data_definition_by_symbol(*symbol).is_some() {
+                        return Some(*symbol);
+                    }
+                    if !self.type_aliases.is_empty()
+                        && let Ok(pos) = self
+                            .type_aliases
+                            .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                    {
+                        ty = self.type_aliases[pos].1;
+                        continue;
+                    }
+                    return None;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     fn scan_expr_type_domains(
         &mut self,
         expr: ExpressionHandle,
         locals: &[(SymbolHandle, TypeReferenceHandle)],
         params: Option<arena::RootRows<'_, StateParameter>>,
         depth: usize,
-    ) {
+    ) -> Option<TypeReferenceHandle> {
         if !expr.is_valid() || depth > 16 {
-            return;
+            return None;
         }
         let constructed = self
             .program
@@ -670,9 +735,11 @@ impl<'a> DomainDemandCollector<'a> {
         }
         match self.program.expression_table.expression(expr) {
             ExpressionNode::Name(path) => {
+                let mut result_ty = None;
                 if path.reserved_result_of.is_valid() {
                     if self.active_return_type.is_valid() {
                         self.scan_type_domains(self.active_return_type, false, true);
+                        result_ty = Some(self.active_return_type);
                     } else if let Some(machine) = self
                         .program
                         .machine_by_symbol(path.reserved_result_of)
@@ -680,37 +747,107 @@ impl<'a> DomainDemandCollector<'a> {
                     {
                         for state in self.program.machine_states(machine) {
                             self.scan_type_domains(state.return_type, false, true);
+                            if result_ty.is_none() && state.return_type.is_valid() {
+                                result_ty = Some(state.return_type);
+                            }
                         }
                     } else if let Some((_, sig)) = self
                         .program
                         .trait_machine_signature(path.reserved_result_of)
                     {
                         self.scan_type_domains(sig.return_type, false, true);
+                        result_ty = Some(sig.return_type);
                     }
                 }
-                if path.symbol.is_valid() {
+                let lookup_symbol = if path.members.count() > 1 && path.head_symbol.is_valid() {
+                    path.head_symbol
+                } else {
+                    path.symbol
+                };
+                if lookup_symbol.is_valid() {
                     for &(sym, ty) in locals {
-                        if sym == path.symbol {
+                        if sym == lookup_symbol {
                             self.scan_type_domains(ty, false, true);
+                            result_ty = Some(ty);
                         }
                     }
                     for param in params.into_iter().flat_map(|rows| rows.iter()) {
-                        if param.symbol == path.symbol {
+                        if param.symbol == lookup_symbol {
                             self.scan_type_domains(param.type_reference, false, true);
+                            result_ty = Some(param.type_reference);
                         }
                     }
-                    if let Some(c) = self.program.const_declaration_by_symbol(path.symbol) {
+                    if let Some(c) = self.program.const_declaration_by_symbol(lookup_symbol) {
                         self.scan_type_domains(c.declared_type, false, true);
+                        result_ty = Some(c.declared_type);
+                    }
+                    if result_ty.is_none()
+                        && self
+                            .program
+                            .symbols
+                            .symbols()
+                            .nodes()
+                            .is_valid(lookup_symbol)
+                    {
+                        let parent = self.program.symbols.get(lookup_symbol).parent;
+                        if let Some(data) = self.program.data_definition_by_symbol(parent)
+                            && let Some(field) = self.program.data_field(data, lookup_symbol)
+                        {
+                            self.scan_type_domains(field.type_reference, false, true);
+                            result_ty = Some(field.type_reference);
+                        }
                     }
                 }
+                if path.members.count() > 1 {
+                    let members = self
+                        .program
+                        .expression_table
+                        .name_path_members(path.members);
+                    let is_active_self = self.active_data_subject.1.is_valid()
+                        && ((lookup_symbol.is_valid()
+                            && lookup_symbol == self.active_data_subject.0)
+                            || members
+                                .first()
+                                .is_some_and(|first| first.as_str() == "self"));
+                    let mut current_owner = result_ty
+                        .and_then(|ty| self.resolve_data_symbol_of_type(ty))
+                        .or_else(|| is_active_self.then_some(self.active_data_subject.1));
+                    for member_ident in &members[1..] {
+                        let Some(owner_sym) = current_owner else {
+                            break;
+                        };
+                        let Some(data) = self.program.data_definition_by_symbol(owner_sym) else {
+                            break;
+                        };
+                        let field_name = member_ident.as_str();
+                        let mut next_ty = None;
+                        for candidate in self.program.data_members(data).iter() {
+                            if let crate::source_state::data::DataMember::Field(field) = candidate
+                                && field.name.as_str() == field_name
+                            {
+                                self.scan_type_domains(field.type_reference, false, true);
+                                next_ty = Some(field.type_reference);
+                                break;
+                            }
+                        }
+                        result_ty = next_ty;
+                        current_owner = next_ty.and_then(|ty| self.resolve_data_symbol_of_type(ty));
+                    }
+                }
+                result_ty.or_else(|| constructed.is_valid().then_some(constructed))
             }
             ExpressionNode::Cast(cast) => {
                 self.demand_domain(cast.semantic_domain_symbol);
                 self.scan_type_domains(cast.target_type, false, true);
                 self.scan_type_domains(cast.result_type, false, true);
+                cast.result_type
+                    .is_valid()
+                    .then_some(cast.result_type)
+                    .or_else(|| cast.target_type.is_valid().then_some(cast.target_type))
             }
             ExpressionNode::Member(member) => {
-                self.scan_expr_type_domains(member.receiver, locals, params, depth + 1);
+                let receiver_ty =
+                    self.scan_expr_type_domains(member.receiver, locals, params, depth + 1);
                 if let MemberSelection::Field(field_sym) = member.selection
                     && field_sym.is_valid()
                     && self.program.symbols.symbols().nodes().is_valid(field_sym)
@@ -720,14 +857,59 @@ impl<'a> DomainDemandCollector<'a> {
                         && let Some(field) = self.program.data_field(data, field_sym)
                     {
                         self.scan_type_domains(field.type_reference, false, true);
+                        return Some(field.type_reference);
                     }
                 }
+                let owner_sym = receiver_ty
+                    .and_then(|ty| self.resolve_data_symbol_of_type(ty))
+                    .or_else(|| {
+                        if !self.active_data_subject.1.is_valid() {
+                            return None;
+                        }
+                        if let ExpressionNode::Name(path) =
+                            self.program.expression_table.expression(member.receiver)
+                            && ((path.symbol.is_valid()
+                                && path.symbol == self.active_data_subject.0)
+                                || self
+                                    .program
+                                    .expression_table
+                                    .name_path_members(path.members)
+                                    .first()
+                                    .is_some_and(|first| first.as_str() == "self"))
+                        {
+                            Some(self.active_data_subject.1)
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(owner_sym) = owner_sym
+                    && let Some(data) = self.program.data_definition_by_symbol(owner_sym)
+                {
+                    let field_name = member.member.as_str();
+                    for candidate in self.program.data_members(data).iter() {
+                        if let crate::source_state::data::DataMember::Field(field) = candidate
+                            && field.name.as_str() == field_name
+                        {
+                            self.scan_type_domains(field.type_reference, false, true);
+                            return Some(field.type_reference);
+                        }
+                    }
+                }
+                constructed.is_valid().then_some(constructed)
             }
             ExpressionNode::Indexed(indexed) => {
-                self.scan_expr_type_domains(indexed.collection, locals, params, depth + 1);
+                let collection_ty =
+                    self.scan_expr_type_domains(indexed.collection, locals, params, depth + 1);
+                collection_ty.and_then(|ty| {
+                    match self.program.type_reference_table.type_reference(ty) {
+                        TypeReferenceNode::FixedArray { element_type, .. }
+                        | TypeReferenceNode::Slice { element_type } => Some(*element_type),
+                        _ => None,
+                    }
+                })
             }
             ExpressionNode::Borrow(borrow) => {
-                self.scan_expr_type_domains(borrow.target, locals, params, depth + 1);
+                self.scan_expr_type_domains(borrow.target, locals, params, depth + 1)
             }
             ExpressionNode::Call(call) => {
                 if self
@@ -744,28 +926,39 @@ impl<'a> DomainDemandCollector<'a> {
                 if call.requirement_application.is_valid() {
                     self.scan_type_domains(call.requirement_application, false, true);
                 }
+                let mut result_ty = None;
                 if call.target_symbol.is_valid() {
                     if let Some(machine) = self.program.machine_by_symbol(call.target_symbol) {
                         for state in self.program.machine_states(machine) {
                             self.scan_type_domains(state.return_type, false, true);
+                            if result_ty.is_none() && state.return_type.is_valid() {
+                                result_ty = Some(state.return_type);
+                            }
                         }
                     } else if let Some((_, sig)) =
                         self.program.trait_machine_signature(call.target_symbol)
                     {
                         self.scan_type_domains(sig.return_type, false, true);
+                        result_ty = Some(sig.return_type);
                     }
                 }
+                result_ty.or_else(|| constructed.is_valid().then_some(constructed))
             }
             ExpressionNode::StructLiteral(lit) => {
                 self.scan_type_domains(lit.application_type, false, true);
+                lit.application_type
+                    .is_valid()
+                    .then_some(lit.application_type)
+                    .or_else(|| constructed.is_valid().then_some(constructed))
             }
             ExpressionNode::ZeroValue(tr) => {
                 self.scan_zeroed_type_domains(*tr);
+                Some(*tr)
             }
             ExpressionNode::Block(block) => {
-                self.scan_expr_type_domains(block.tail, locals, params, depth + 1);
+                self.scan_expr_type_domains(block.tail, locals, params, depth + 1)
             }
-            _ => {}
+            _ => constructed.is_valid().then_some(constructed),
         }
     }
 
@@ -899,6 +1092,9 @@ impl<'a> DomainDemandCollector<'a> {
             ExpressionNode::Member(member) => {
                 self.scan_expr_type_domains(member.receiver, locals, params, 0);
                 self.scan_expression(member.receiver, locals, params, seen_exprs);
+            }
+            ExpressionNode::Name(path) if path.members.count() > 1 => {
+                self.scan_expr_type_domains(expr, locals, params, 0);
             }
             ExpressionNode::Borrow(borrow) => {
                 self.scan_expr_type_domains(borrow.target, locals, params, 0);
@@ -1199,10 +1395,15 @@ impl<'a> DomainDemandCollector<'a> {
         }
         if let Some(data) = self.program.data_definition_by_symbol(decl) {
             self.active_return_type = TypeReferenceHandle::invalid();
+            let prev_subject = self.active_data_subject;
+            self.active_data_subject = (data.predicate_subject_symbol, data.symbol);
             locals.clear();
             seen_exprs.reset();
             if data.predicate_subject_symbol.is_valid() && data.predicate_subject_type.is_valid() {
                 locals.push((data.predicate_subject_symbol, data.predicate_subject_type));
+            }
+            if let Some(origin) = data.generic_instance {
+                self.scan_type_domains(origin, true, false);
             }
             self.demand_proof_facts(data.requires_facts, locals, None, seen_exprs);
             let base_local_count = locals.len();
@@ -1224,6 +1425,7 @@ impl<'a> DomainDemandCollector<'a> {
                     }
                 }
             }
+            self.active_data_subject = prev_subject;
             return;
         }
         if let Some(trait_def) = self.program.trait_definition_by_symbol(decl) {
@@ -1372,6 +1574,8 @@ impl<'a> DomainDemandCollector<'a> {
                         && data.supply_mode == language_core::DataSupplyMode::CheckedShape
                         && visited_data.insert(symbol_key(data.symbol))
                     {
+                        let prev_subject = self.active_data_subject;
+                        self.active_data_subject = (data.predicate_subject_symbol, data.symbol);
                         locals.clear();
                         seen_exprs.reset();
                         if data.predicate_subject_symbol.is_valid()
@@ -1381,6 +1585,7 @@ impl<'a> DomainDemandCollector<'a> {
                                 .push((data.predicate_subject_symbol, data.predicate_subject_type));
                         }
                         self.demand_proof_facts(data.requires_facts, locals, None, seen_exprs);
+                        self.active_data_subject = prev_subject;
                         for member in self.program.data_members(data).iter() {
                             if let crate::source_state::data::DataMember::Field(field) = member {
                                 pending.push(field.type_reference);

@@ -292,8 +292,12 @@ impl<'a> Storage<'a> {
                 {
                     // A scalar view replaces the backing bytes. Only the
                     // same carrier preserves the numeric identity of the
-                    // write: for example, -1i8 stores 255u8.
-                    if let Stored::Value(value) = &row.stored {
+                    // write (for example, -1i8 stores 255u8), except during
+                    // goal-bound observation walks that emit the canonical
+                    // exact-cast range guard for the written value.
+                    if !budget.preserve_cross_carrier_scalar_view
+                        && let Stored::Value(value) = &row.stored
+                    {
                         let presented = tables
                             .values
                             .checked(*value, self.machine, concerns)?

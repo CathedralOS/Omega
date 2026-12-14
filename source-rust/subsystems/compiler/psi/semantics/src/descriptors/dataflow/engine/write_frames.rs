@@ -80,15 +80,49 @@ impl<'a> DescriptorDataflow<'a> {
         identity: MachineId,
         position: DescriptorPosition,
     ) -> Result<Option<Vec<DescriptorLocation>>, &'static str> {
-        Ok(self.write_targets(identity, position)?.and_then(|targets| {
-            targets
-                .into_iter()
-                .map(|target| match target {
-                    StorageWriteTarget::Storage(location) => Some(location),
-                    StorageWriteTarget::NativeAddress(_) | StorageWriteTarget::Unlocated => None,
-                })
-                .collect()
-        }))
+        let Some(targets) = self.write_targets(identity, position)? else {
+            return Ok(None);
+        };
+        let machine = self
+            .machine(identity)
+            .ok_or("storage write has no owning machine")?;
+        let mut writes = Vec::with_capacity(targets.len());
+        for target in targets {
+            let StorageWriteTarget::Storage(mut location) = target else {
+                return Ok(None);
+            };
+            if location.path.first() == Some(&DescriptorPathSegment::Referent)
+                && matches!(
+                    machine.place_definition(location.root),
+                    Some(DescriptorDefinition::Parameter {
+                        access: StructuralAccess::Owned,
+                        ..
+                    })
+                )
+            {
+                return Ok(None);
+            }
+            if let Some(cut) = location.path.iter().position(|segment| {
+                matches!(
+                    segment,
+                    DescriptorPathSegment::UnknownContents | DescriptorPathSegment::AnyElement
+                )
+            }) {
+                let is_exclusive_borrow_param = matches!(
+                    machine.place_definition(location.root),
+                    Some(DescriptorDefinition::Parameter {
+                        access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+                        ..
+                    })
+                );
+                if !is_exclusive_borrow_param {
+                    return Ok(None);
+                }
+                location.path.truncate(cut);
+            }
+            writes.push(location);
+        }
+        Ok(Some(writes))
     }
 
     /// Recover the storage reached by the checked native descriptor. Its
@@ -240,6 +274,50 @@ impl<'a> DescriptorDataflow<'a> {
         !origins.is_empty() && origins.iter().all(is_extent_access_view_origin)
     }
 
+    fn query_is_access_view_provider(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        query: &DescriptorContentsQuery,
+    ) -> bool {
+        let Some(first_indirection) = query.steps.iter().position(|step| {
+            matches!(
+                step,
+                DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
+                    | DescriptorContentsStep::Element { .. }
+            )
+        }) else {
+            return false;
+        };
+        // Only a direct dereference of an access-view or lease-mut carrier writes
+        // exclusively into external/resident/paused-activation backing; a nested
+        // dereference could still reach caller-owned storage and must fail closed.
+        if self
+            .inline_layout(machine, query)
+            .is_none_or(|layout| layout.tail_start > first_indirection + 1)
+        {
+            return false;
+        }
+        let mut carrier_path = Vec::with_capacity(first_indirection);
+        for step in &query.steps[..first_indirection] {
+            let DescriptorContentsStep::Address(segment) = step else {
+                return false;
+            };
+            carrier_path.push(*segment);
+        }
+        let carrier = DescriptorLocation {
+            root: query.root,
+            path: carrier_path,
+        };
+        let Some(origins) = self
+            .read(machine, before, &carrier)
+            .and_then(|value| self.symbolic(machine, value))
+        else {
+            return false;
+        };
+        !origins.is_empty() && origins.iter().all(is_extent_access_view_origin)
+    }
+
     fn provider_call_has_no_descriptor_writes(
         &self,
         machine: &DescriptorMachine,
@@ -348,11 +426,11 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 }
                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
-                    if !plain_owned_shape_indexed(&self.type_index, structural_type) {
-                        return false;
-                    }
                     if self.argument_is_access_view_provider(machine, before, call, position) {
                         continue;
+                    }
+                    if !plain_owned_shape_indexed(&self.type_index, structural_type) {
+                        return false;
                     }
                     let Some(actual) = self.actual_slot(call, position, &[]) else {
                         return false;
@@ -370,6 +448,339 @@ impl<'a> DescriptorDataflow<'a> {
             }
         }
         true
+    }
+
+    /// Resolve a storage write coordinate through native targets, canonical storage,
+    /// or incoming reference paths (e.g. `permit.cancel.*.requested` or
+    /// `job.audit.*.steps`). Fails closed (`false`) if unresolved.
+    fn append_storage_write_targets(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        location: &DescriptorLocation,
+        located: &mut Vec<StorageWriteTarget>,
+    ) -> bool {
+        if let Some(targets) = self.native_write_targets(machine, before, location) {
+            located.extend(targets);
+            return true;
+        }
+        if let Some(storage) = self.canonical_storage(machine, before, location, None) {
+            located.push(StorageWriteTarget::Storage(storage));
+            return true;
+        }
+        let Some(targets) = self.contents_targets(
+            machine,
+            before,
+            &DescriptorContentsQuery::from_location(location),
+        ) else {
+            return false;
+        };
+        if targets.is_empty() {
+            return false;
+        }
+        for target in targets {
+            match target {
+                DescriptorPayloadTarget::Storage {
+                    location: target_location,
+                    completed: None,
+                } => {
+                    if let Some(targets) =
+                        self.native_write_targets(machine, before, &target_location)
+                    {
+                        located.extend(targets);
+                    } else if let Some(storage) =
+                        self.canonical_storage(machine, before, &target_location, None)
+                    {
+                        located.push(StorageWriteTarget::Storage(storage));
+                    } else {
+                        return false;
+                    }
+                }
+                DescriptorPayloadTarget::Incoming(incoming_query) => {
+                    let incoming_prefix = incoming_query.observation();
+                    if incoming_query.steps.len() != incoming_prefix.path.len()
+                        || self.parameter(machine, incoming_prefix.root).is_none()
+                    {
+                        return false;
+                    }
+                    located.push(StorageWriteTarget::Storage(incoming_prefix));
+                }
+                DescriptorPayloadTarget::Storage {
+                    completed: Some(_), ..
+                } => return false,
+            }
+        }
+        true
+    }
+
+    /// Resolve a `ByteSequence` descriptor write (such as `@mutable [u8]`) to its
+    /// underlying backing storage targets. Returns `Some(false)` if `location` is
+    /// not a borrowed byte-sequence descriptor, `Some(true)` if resolved cleanly,
+    /// or `None` to fail closed.
+    fn append_byte_sequence_write_targets(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        location: &DescriptorLocation,
+        located: &mut Vec<StorageWriteTarget>,
+    ) -> Option<bool> {
+        let Some(&root_type) = machine.place_types.get(&location.root) else {
+            return Some(false);
+        };
+        let Some(tip) = self
+            .type_index
+            .descriptor_location_type(root_type, &location.path)
+        else {
+            return Some(false);
+        };
+        let Some(declaration) = self.type_index.find(tip) else {
+            return Some(false);
+        };
+        if !matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
+            || !self.is_descriptor(tip)
+        {
+            return Some(false);
+        }
+        if !self.slot_kind.tracks_views() {
+            return None;
+        }
+        let origins = self.read(machine, before, location)?;
+        if origins.is_empty() {
+            return None;
+        }
+        let mut pending: Vec<&Origin> = origins.iter().collect();
+        while let Some(origin) = pending.pop() {
+            match origin {
+                Origin::Incoming(incoming) => {
+                    self.parameter(machine, incoming.root)?;
+                    let mut target = incoming.clone();
+                    if target.path.last() != Some(&DescriptorPathSegment::UnknownContents)
+                        && target.path.last() != Some(&DescriptorPathSegment::AnyElement)
+                    {
+                        target.path.push(DescriptorPathSegment::AnyElement);
+                    }
+                    located.push(StorageWriteTarget::Storage(target));
+                }
+                Origin::Storage(storage) => {
+                    if !self.append_storage_write_targets(machine, before, storage, located) {
+                        return None;
+                    }
+                }
+                Origin::OwnerBacking(backing) => {
+                    pending.push(&backing.owner);
+                }
+                Origin::ProducedContents(contents) => {
+                    for debt in &contents.lifetime_dependencies {
+                        pending.push(&debt.origin);
+                    }
+                    if let Some(backing) = &contents.activation_backing {
+                        for source in &backing.sources {
+                            pending.push(source);
+                        }
+                    }
+                }
+                Origin::Provider(provider) if provider.is_access_view => {}
+                Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
+                    if projection.is_resident_extent_view() {
+                        continue;
+                    }
+                    let source_type = *machine.place_types.get(source)?;
+                    let resolved = self.type_index.descriptor_location(
+                        *source,
+                        source_type,
+                        &projection.path,
+                        None,
+                    )?;
+                    if !self.append_storage_write_targets(machine, before, &resolved, located) {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(true)
+    }
+
+    /// Resolve writes through an `ElementView` (`@mutable [T]` with plain-owned `T`)
+    /// to its underlying backing storage targets. Returns `Some(false)` if `location`
+    /// is not an `ElementView`, `Some(true)` if resolved cleanly, or `None` to fail closed.
+    fn append_element_view_write_targets(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        location: &DescriptorLocation,
+        located: &mut Vec<StorageWriteTarget>,
+    ) -> Option<bool> {
+        let Some(&root_type) = machine.place_types.get(&location.root) else {
+            return Some(false);
+        };
+        let Some(tip) = self
+            .type_index
+            .descriptor_location_type(root_type, &location.path)
+        else {
+            return Some(false);
+        };
+        let Some(declaration) = self.type_index.find(tip) else {
+            return Some(false);
+        };
+        let StructuralTypeShape::ElementView { element, .. } = declaration.shape else {
+            return Some(false);
+        };
+        if !self.slot_kind.tracks_views() || !plain_owned_shape_indexed(&self.type_index, element) {
+            return None;
+        }
+        let mut query = DescriptorContentsQuery::from_location(location);
+        query
+            .steps
+            .push(DescriptorContentsStep::any_element(element));
+        let targets = self.contents_targets(machine, before, &query)?;
+        if targets.is_empty() {
+            return None;
+        }
+        for target in targets {
+            match target {
+                DescriptorPayloadTarget::Storage {
+                    location: target_location,
+                    completed: None,
+                } => {
+                    if !self.append_storage_write_targets(
+                        machine,
+                        before,
+                        &target_location,
+                        located,
+                    ) {
+                        return None;
+                    }
+                }
+                DescriptorPayloadTarget::Incoming(incoming_query) => {
+                    let mut incoming_prefix = incoming_query.observation();
+                    if incoming_query.steps.len() != incoming_prefix.path.len() + 1
+                        || self.parameter(machine, incoming_prefix.root).is_none()
+                    {
+                        return None;
+                    }
+                    incoming_prefix.path.push(DescriptorPathSegment::AnyElement);
+                    located.push(StorageWriteTarget::Storage(incoming_prefix));
+                }
+                DescriptorPayloadTarget::Storage {
+                    completed: Some(_), ..
+                } => return None,
+            }
+        }
+        Some(true)
+    }
+
+    /// Resolve a view (`ElementView`), borrowed byte-sequence (`ByteSequence`),
+    /// or direct storage write target cleanly. Fails closed (`false`) if unresolved.
+    fn append_view_or_storage_write_targets(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        location: &DescriptorLocation,
+        located: &mut Vec<StorageWriteTarget>,
+    ) -> bool {
+        match self.append_element_view_write_targets(machine, before, location, located) {
+            Some(true) => return true,
+            Some(false) => {}
+            None => return false,
+        }
+        match self.append_byte_sequence_write_targets(machine, before, location, located) {
+            Some(true) => return true,
+            Some(false) => {}
+            None => return false,
+        }
+        self.append_storage_write_targets(machine, before, location, located)
+    }
+
+    /// Resolve every caller-visible storage origin captured in an owned activation's
+    /// `UnknownContents` slot (`owner_slot`), used when stepping a worker whose write
+    /// frame only writes through its own formal parameters (e.g. atomic stores on
+    /// shared audit/slot references). Fails closed (`false`) if any origin is unknown.
+    fn append_owner_debt_write_targets(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        owner_slot: &DescriptorLocation,
+        located: &mut Vec<StorageWriteTarget>,
+    ) -> bool {
+        let Some(origins) = self.read(machine, before, owner_slot) else {
+            return false;
+        };
+        if origins.is_empty() {
+            return false;
+        }
+        let mut pending: Vec<&Origin> = origins.iter().collect();
+        while let Some(origin) = pending.pop() {
+            match origin {
+                Origin::Incoming(location) => {
+                    located.push(StorageWriteTarget::Storage(location.clone()));
+                }
+                Origin::Storage(location) => {
+                    if !self.append_storage_write_targets(machine, before, location, located) {
+                        return false;
+                    }
+                }
+                Origin::ProducedContents(contents) => {
+                    for debt in &contents.lifetime_dependencies {
+                        pending.push(&debt.origin);
+                    }
+                    if let Some(backing) = &contents.activation_backing {
+                        for source in &backing.sources {
+                            pending.push(source);
+                        }
+                    }
+                }
+                Origin::Provider(provider) => {
+                    if provider.is_access_view {
+                        continue;
+                    }
+                    if provider.lifetime_dependencies.is_empty() {
+                        return false;
+                    }
+                    for debt in &provider.lifetime_dependencies {
+                        pending.push(&debt.origin);
+                    }
+                }
+                Origin::OwnerBacking(backing) => {
+                    pending.push(&backing.owner);
+                }
+                Origin::Backing(
+                    DescriptorCallOrigin::Empty | DescriptorCallOrigin::Literal { .. },
+                ) => {}
+                Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
+                    if projection.is_resident_extent_view() {
+                        continue;
+                    }
+                    let Some(&root_type) = machine.place_types.get(source) else {
+                        return false;
+                    };
+                    let Some(location) = self.type_index.descriptor_location(
+                        *source,
+                        root_type,
+                        &projection.path,
+                        None,
+                    ) else {
+                        return false;
+                    };
+                    if !self.append_storage_write_targets(machine, before, &location, located) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    fn worker_frame_only_parameter_storage(
+        &self,
+        worker: &DescriptorMachine,
+        frame: &[StorageWriteTarget],
+    ) -> bool {
+        frame.iter().all(|target| match target {
+            StorageWriteTarget::Storage(written) => self.parameter(worker, written.root).is_some(),
+            StorageWriteTarget::NativeAddress(_) | StorageWriteTarget::Unlocated => false,
+        })
     }
 
     pub(super) fn write_targets(
@@ -401,21 +812,27 @@ impl<'a> DescriptorDataflow<'a> {
             {
                 continue;
             }
-            let callee = match &call.target {
-                DescriptorInvocationTarget::Machine(callee) => *callee,
-                DescriptorInvocationTarget::Public {
-                    effects_machine: Some(callee),
-                    ..
-                } if is_direct_call => *callee,
-                DescriptorInvocationTarget::Provider {
-                    write_effect: ProviderWriteEffect::CheckedProvider(callee),
-                    ..
-                } if is_direct_call => *callee,
-                DescriptorInvocationTarget::Provider {
-                    write_effect: ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
-                    ..
-                } => continue,
-                _ => return Ok(None),
+            use crate::descriptor_lifetimes::ActivationAccess;
+            let callee = match machine.activation_access(position, call.owner) {
+                Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => continue,
+                Some(ActivationAccess::Step(worker)) => worker,
+                None => match &call.target {
+                    DescriptorInvocationTarget::Machine(callee) => *callee,
+                    DescriptorInvocationTarget::Public {
+                        effects_machine: Some(callee),
+                        ..
+                    } if is_direct_call => *callee,
+                    DescriptorInvocationTarget::Provider {
+                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                        ..
+                    } if is_direct_call => *callee,
+                    DescriptorInvocationTarget::Provider {
+                        write_effect:
+                            ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                        ..
+                    } => continue,
+                    _ => return Ok(None),
+                },
             };
             self.prepare_write_frame(callee)?;
         }
@@ -435,11 +852,39 @@ impl<'a> DescriptorDataflow<'a> {
         // the terminator's own writes and uses each action's real prestate.
         let queries = if machine.direct_call(position).is_some() {
             Vec::new()
-        } else {
-            let Some(queries) = super::super::case_flow::written_queries(machine, position) else {
-                return Ok(None);
-            };
+        } else if let Some(queries) = super::super::case_flow::written_queries(machine, position) {
             queries
+        } else if let Some(byte_query) = step.byte_write.as_ref()
+            && machine
+                .payload_invalidations
+                .get(&position)
+                .is_some_and(|rows| rows.len() == 1 && rows[0].is_none())
+            && !machine.contents_transfers.contains_key(&position)
+        {
+            let Some(root_type) = machine.place_types.get(&byte_query.root) else {
+                return Err("storage write has no declared root type");
+            };
+            if byte_query
+                .validate_indexed(&self.type_index, *root_type)
+                .is_none()
+            {
+                return Err("storage write query does not follow its declared type");
+            }
+            let byte_prefix = byte_query.observation();
+            if byte_prefix.path.len() != byte_query.steps.len() {
+                return Ok(None);
+            }
+            if !self.append_view_or_storage_write_targets(
+                machine,
+                before,
+                &byte_prefix,
+                &mut located,
+            ) {
+                return Ok(None);
+            }
+            Vec::new()
+        } else {
+            return Ok(None);
         };
         for query in queries {
             let Some(root_type) = machine.place_types.get(&query.root) else {
@@ -450,6 +895,9 @@ impl<'a> DescriptorDataflow<'a> {
                 .is_none()
             {
                 return Err("storage write query does not follow its declared type");
+            }
+            if self.query_is_access_view_provider(machine, before, query) {
+                continue;
             }
             // An indexed write covers its collection. Do not enumerate
             // every possible element to infer that conservative region.
@@ -463,61 +911,153 @@ impl<'a> DescriptorDataflow<'a> {
                 else {
                     return Err("storage write has no declared collection prefix");
                 };
-                if !self.type_index.find(selected).is_some_and(|declaration| {
+                let is_fixed_array = self.type_index.find(selected).is_some_and(|declaration| {
                     matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
-                }) {
+                });
+                let is_element_view = self.type_index.find(selected).is_some_and(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        StructuralTypeShape::ElementView { element, .. }
+                            if plain_owned_shape_indexed(&self.type_index, element)
+                    )
+                });
+                if !is_fixed_array && !is_element_view {
                     return Ok(None);
                 }
-                // Coarsening a fixed-array element write may discard
-                // inline fields and indices, but never a dereference into
-                // an element's reference or view backing.
-                if self
-                    .inline_layout(machine, query)
-                    .is_none_or(|layout| layout.tail_start > prefix.path.len())
-                {
-                    return Ok(None);
+                if is_fixed_array {
+                    // Coarsening a fixed-array element write may discard
+                    // inline fields and indices, but never a dereference into
+                    // an element's reference or view backing.
+                    if self
+                        .inline_layout(machine, query)
+                        .is_none_or(|layout| layout.tail_start > prefix.path.len())
+                    {
+                        return Ok(None);
+                    }
+                } else {
+                    // For a borrowed element view (`@mutable [T]` with plain-owned `T`),
+                    // resolve the view's backing targets via `contents_targets(query)`
+                    // instead of treating the view descriptor itself as the write target.
+                    if !self.slot_kind.tracks_views()
+                        || self
+                            .inline_layout(machine, query)
+                            .is_none_or(|layout| layout.tail_start > prefix.path.len() + 1)
+                    {
+                        return Ok(None);
+                    }
+                    let Some(targets) = self.contents_targets(machine, before, query) else {
+                        return Ok(None);
+                    };
+                    if targets.is_empty() {
+                        return Ok(None);
+                    }
+                    for target in targets {
+                        match target {
+                            DescriptorPayloadTarget::Storage {
+                                location,
+                                completed: None,
+                            } => {
+                                writes.push(location);
+                            }
+                            DescriptorPayloadTarget::Incoming(incoming_query) => {
+                                let mut incoming_prefix = incoming_query.observation();
+                                if incoming_query.steps.len() != incoming_prefix.path.len() + 1
+                                    || self.parameter(machine, incoming_prefix.root).is_none()
+                                {
+                                    return Ok(None);
+                                }
+                                incoming_prefix.path.push(DescriptorPathSegment::AnyElement);
+                                located.push(StorageWriteTarget::Storage(incoming_prefix));
+                            }
+                            DescriptorPayloadTarget::Storage {
+                                completed: Some(_), ..
+                            } => return Ok(None),
+                        }
+                    }
+                    continue;
                 }
             }
-            if let Some(targets) = self.native_write_targets(machine, before, &prefix) {
-                located.extend(targets);
-                continue;
-            }
-            let Some(targets) = self.contents_targets(
-                machine,
-                before,
-                &DescriptorContentsQuery::from_location(&prefix),
-            ) else {
+            if !self.append_storage_write_targets(machine, before, &prefix, &mut located) {
                 return Ok(None);
-            };
-            if targets.is_empty() {
-                return Ok(None);
-            }
-            for target in targets {
-                let DescriptorPayloadTarget::Storage {
-                    location,
-                    completed: None,
-                } = target
-                else {
-                    return Ok(None);
-                };
-                writes.push(location);
             }
         }
         for write in writes {
-            if let Some(targets) = self.native_write_targets(machine, before, &write) {
-                located.extend(targets);
-                continue;
-            }
-            let Some(write) = self.canonical_storage(machine, before, &write, None) else {
+            if !self.append_storage_write_targets(machine, before, &write, &mut located) {
                 return Ok(None);
-            };
-            located.push(StorageWriteTarget::Storage(write));
+            }
         }
         for call in machine.calls_at(position) {
             let Some(before) = self.invocation_state(identity, position, call.owner) else {
                 // An infeasible cleanup action has no executable effects.
                 continue;
             };
+            use crate::descriptor_lifetimes::ActivationAccess;
+            if let Some(activation) = machine.activation_access(position, call.owner) {
+                match activation {
+                    ActivationAccess::Resume => continue,
+                    ActivationAccess::Prepare(_) => {
+                        let Some(stack) = call.arguments.last().and_then(Option::as_ref) else {
+                            return Ok(None);
+                        };
+                        if !self.append_view_or_storage_write_targets(
+                            machine,
+                            before,
+                            stack,
+                            &mut located,
+                        ) {
+                            return Ok(None);
+                        }
+                        continue;
+                    }
+                    ActivationAccess::Step(worker) => {
+                        let Some(worker_body) = self.machine(worker) else {
+                            return Ok(None);
+                        };
+                        let Some(frame) = self
+                            .summaries
+                            .get(&worker)
+                            .and_then(Option::as_ref)
+                            .and_then(|summary| summary.storage_frame.writes.as_ref())
+                            .and_then(|writes| writes.as_ref().as_ref())
+                        else {
+                            return Ok(None);
+                        };
+                        if !self.worker_frame_only_parameter_storage(worker_body, frame) {
+                            return Ok(None);
+                        }
+                        if !frame.is_empty() {
+                            let Some(owner) = call.arguments.first().and_then(Option::as_ref)
+                            else {
+                                return Ok(None);
+                            };
+                            let mut owner_slot = owner.clone();
+                            owner_slot.path.push(DescriptorPathSegment::UnknownContents);
+                            if !self.append_owner_debt_write_targets(
+                                machine,
+                                before,
+                                &owner_slot,
+                                &mut located,
+                            ) {
+                                return Ok(None);
+                            }
+                        }
+                        if let Some(execution) = call.arguments.get(1) {
+                            let Some(execution) = execution.as_ref() else {
+                                return Ok(None);
+                            };
+                            if !self.append_view_or_storage_write_targets(
+                                machine,
+                                before,
+                                execution,
+                                &mut located,
+                            ) {
+                                return Ok(None);
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
             let callee = match &call.target {
                 DescriptorInvocationTarget::Machine(callee) => *callee,
                 DescriptorInvocationTarget::Public {
@@ -623,12 +1163,28 @@ impl<'a> DescriptorDataflow<'a> {
                 }) else {
                     return Ok(None);
                 };
-                if let Some(targets) = self.native_write_targets(machine, before, &actual) {
-                    located.extend(targets);
-                } else if let Some(storage) = self.canonical_storage(machine, before, &actual, None)
-                {
-                    located.push(StorageWriteTarget::Storage(storage));
-                } else {
+                if actual.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                    if !self.append_owner_debt_write_targets(machine, before, &actual, &mut located)
+                    {
+                        return Ok(None);
+                    }
+                } else if actual.path.last() == Some(&DescriptorPathSegment::AnyElement) {
+                    let mut base = actual;
+                    base.path.pop();
+                    if !self.append_view_or_storage_write_targets(
+                        machine,
+                        before,
+                        &base,
+                        &mut located,
+                    ) {
+                        return Ok(None);
+                    }
+                } else if !self.append_view_or_storage_write_targets(
+                    machine,
+                    before,
+                    &actual,
+                    &mut located,
+                ) {
                     return Ok(None);
                 }
             }
@@ -738,19 +1294,27 @@ impl<'a> DescriptorDataflow<'a> {
             return Ok(usize::MAX);
         }
         let mut callees = Vec::new();
-        for calls in machine.calls.values().flatten() {
+        for (&position, calls) in &machine.calls {
+            let Some(calls) = calls else {
+                continue;
+            };
             for call in calls {
-                let callee = match &call.target {
-                    DescriptorInvocationTarget::Machine(callee) => Some(*callee),
-                    DescriptorInvocationTarget::Public {
-                        effects_machine: Some(callee),
-                        ..
-                    }
-                    | DescriptorInvocationTarget::Provider {
-                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
-                        ..
-                    } => Some(*callee),
-                    _ => None,
+                use crate::descriptor_lifetimes::ActivationAccess;
+                let callee = match machine.activation_access(position, call.owner) {
+                    Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => None,
+                    Some(ActivationAccess::Step(worker)) => Some(worker),
+                    None => match &call.target {
+                        DescriptorInvocationTarget::Machine(callee) => Some(*callee),
+                        DescriptorInvocationTarget::Public {
+                            effects_machine: Some(callee),
+                            ..
+                        }
+                        | DescriptorInvocationTarget::Provider {
+                            write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                            ..
+                        } => Some(*callee),
+                        _ => None,
+                    },
                 };
                 if let Some(callee) = callee
                     && callee != identity
@@ -1273,22 +1837,27 @@ impl<'a> DescriptorDataflow<'a> {
                 {
                     continue;
                 }
-                let callee = match &call.target {
-                    DescriptorInvocationTarget::Machine(callee) => *callee,
-                    DescriptorInvocationTarget::Public {
-                        effects_machine: Some(callee),
-                        ..
-                    } if is_direct_call => *callee,
-                    DescriptorInvocationTarget::Provider {
-                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
-                        ..
-                    } if is_direct_call => *callee,
-                    DescriptorInvocationTarget::Provider {
-                        write_effect:
-                            ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
-                        ..
-                    } => continue,
-                    _ => return Ok(RawDirectWriteFrameDependency::opaque()),
+                use crate::descriptor_lifetimes::ActivationAccess;
+                let callee = match machine.activation_access(position, call.owner) {
+                    Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => continue,
+                    Some(ActivationAccess::Step(worker)) => worker,
+                    None => match &call.target {
+                        DescriptorInvocationTarget::Machine(callee) => *callee,
+                        DescriptorInvocationTarget::Public {
+                            effects_machine: Some(callee),
+                            ..
+                        } if is_direct_call => *callee,
+                        DescriptorInvocationTarget::Provider {
+                            write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                            ..
+                        } if is_direct_call => *callee,
+                        DescriptorInvocationTarget::Provider {
+                            write_effect:
+                                ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                            ..
+                        } => continue,
+                        _ => return Ok(RawDirectWriteFrameDependency::opaque()),
+                    },
                 };
                 sibling_callees.push(callee);
             }
@@ -1360,6 +1929,150 @@ impl<'a> DescriptorDataflow<'a> {
                     SymbolicCallMatch::Sibling => {}
                 }
                 // Sibling non-symbolic call (such as cleanup) at this position.
+                use crate::descriptor_lifetimes::ActivationAccess;
+                if let Some(activation) = machine.activation_access(position, call.owner) {
+                    match activation {
+                        ActivationAccess::Resume => continue,
+                        ActivationAccess::Prepare(_) => {
+                            let Some(stack) = call.arguments.last().and_then(Option::as_ref) else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            };
+                            if let Some(targets) = self.native_write_targets(machine, before, stack)
+                            {
+                                for target in targets {
+                                    let Some(classified) =
+                                        self.classify_fixed_write(machine, target)?
+                                    else {
+                                        return Ok(RawDirectWriteFrameDependency::opaque());
+                                    };
+                                    if let Some(target) = classified {
+                                        fixed_writes.push(target);
+                                    }
+                                }
+                            } else if let Some(storage) =
+                                self.canonical_storage(machine, before, stack, None)
+                            {
+                                let Some(classified) = self.classify_fixed_write(
+                                    machine,
+                                    StorageWriteTarget::Storage(storage),
+                                )?
+                                else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                if let Some(target) = classified {
+                                    fixed_writes.push(target);
+                                }
+                            } else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            }
+                            continue;
+                        }
+                        ActivationAccess::Step(worker) => {
+                            let Some(worker_body) = self.machine(worker) else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            };
+                            let Some(frame) = self
+                                .summaries
+                                .get(&worker)
+                                .and_then(Option::as_ref)
+                                .and_then(|summary| summary.storage_frame.writes.as_ref())
+                                .and_then(|writes| writes.as_ref().as_ref())
+                            else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            };
+                            if !self.worker_frame_only_parameter_storage(worker_body, frame) {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            }
+                            if !frame.is_empty() {
+                                let Some(owner) = call.arguments.first().and_then(Option::as_ref)
+                                else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                let mut owner_slot = owner.clone();
+                                owner_slot.path.push(DescriptorPathSegment::UnknownContents);
+                                let mut resolved = Vec::new();
+                                if !self.append_owner_debt_write_targets(
+                                    machine,
+                                    before,
+                                    &owner_slot,
+                                    &mut resolved,
+                                ) {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                }
+                                for target in resolved {
+                                    let Some(classified) =
+                                        self.classify_fixed_write(machine, target)?
+                                    else {
+                                        return Ok(RawDirectWriteFrameDependency::opaque());
+                                    };
+                                    if let Some(target) = classified {
+                                        fixed_writes.push(target);
+                                    }
+                                }
+                            }
+                            if let Some(execution) = call.arguments.get(1) {
+                                let Some(execution) = execution.as_ref() else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                let mut resolved = Vec::new();
+                                match self.append_element_view_write_targets(
+                                    machine,
+                                    before,
+                                    execution,
+                                    &mut resolved,
+                                ) {
+                                    Some(true) => {
+                                        for target in resolved {
+                                            let Some(classified) =
+                                                self.classify_fixed_write(machine, target)?
+                                            else {
+                                                return Ok(RawDirectWriteFrameDependency::opaque());
+                                            };
+                                            if let Some(target) = classified {
+                                                fixed_writes.push(target);
+                                            }
+                                        }
+                                    }
+                                    Some(false) => {
+                                        if let Some(targets) =
+                                            self.native_write_targets(machine, before, execution)
+                                        {
+                                            for target in targets {
+                                                let Some(classified) =
+                                                    self.classify_fixed_write(machine, target)?
+                                                else {
+                                                    return Ok(
+                                                        RawDirectWriteFrameDependency::opaque(),
+                                                    );
+                                                };
+                                                if let Some(target) = classified {
+                                                    fixed_writes.push(target);
+                                                }
+                                            }
+                                        } else if let Some(storage) =
+                                            self.canonical_storage(machine, before, execution, None)
+                                        {
+                                            let Some(classified) = self.classify_fixed_write(
+                                                machine,
+                                                StorageWriteTarget::Storage(storage),
+                                            )?
+                                            else {
+                                                return Ok(RawDirectWriteFrameDependency::opaque());
+                                            };
+                                            if let Some(target) = classified {
+                                                fixed_writes.push(target);
+                                            }
+                                        } else {
+                                            return Ok(RawDirectWriteFrameDependency::opaque());
+                                        }
+                                    }
+                                    None => return Ok(RawDirectWriteFrameDependency::opaque()),
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
                 let callee_id = match &call.target {
                     DescriptorInvocationTarget::Machine(callee) => *callee,
                     DescriptorInvocationTarget::Public {
@@ -1470,8 +2183,17 @@ impl<'a> DescriptorDataflow<'a> {
                     }) else {
                         return Ok(RawDirectWriteFrameDependency::opaque());
                     };
-                    if let Some(targets) = self.native_write_targets(machine, before, &actual) {
-                        for target in targets {
+                    if actual.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                        let mut resolved = Vec::new();
+                        if !self.append_owner_debt_write_targets(
+                            machine,
+                            before,
+                            &actual,
+                            &mut resolved,
+                        ) {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        }
+                        for target in resolved {
                             let Some(classified) = self.classify_fixed_write(machine, target)?
                             else {
                                 return Ok(RawDirectWriteFrameDependency::opaque());
@@ -1480,19 +2202,59 @@ impl<'a> DescriptorDataflow<'a> {
                                 fixed_writes.push(target);
                             }
                         }
-                    } else if let Some(storage) =
-                        self.canonical_storage(machine, before, &actual, None)
-                    {
-                        let Some(classified) = self
-                            .classify_fixed_write(machine, StorageWriteTarget::Storage(storage))?
-                        else {
-                            return Ok(RawDirectWriteFrameDependency::opaque());
-                        };
-                        if let Some(target) = classified {
-                            fixed_writes.push(target);
-                        }
                     } else {
-                        return Ok(RawDirectWriteFrameDependency::opaque());
+                        let mut resolved = Vec::new();
+                        match self.append_element_view_write_targets(
+                            machine,
+                            before,
+                            &actual,
+                            &mut resolved,
+                        ) {
+                            Some(true) => {
+                                for target in resolved {
+                                    let Some(classified) =
+                                        self.classify_fixed_write(machine, target)?
+                                    else {
+                                        return Ok(RawDirectWriteFrameDependency::opaque());
+                                    };
+                                    if let Some(target) = classified {
+                                        fixed_writes.push(target);
+                                    }
+                                }
+                            }
+                            Some(false) => {
+                                if let Some(targets) =
+                                    self.native_write_targets(machine, before, &actual)
+                                {
+                                    for target in targets {
+                                        let Some(classified) =
+                                            self.classify_fixed_write(machine, target)?
+                                        else {
+                                            return Ok(RawDirectWriteFrameDependency::opaque());
+                                        };
+                                        if let Some(target) = classified {
+                                            fixed_writes.push(target);
+                                        }
+                                    }
+                                } else if let Some(storage) =
+                                    self.canonical_storage(machine, before, &actual, None)
+                                {
+                                    let Some(classified) = self.classify_fixed_write(
+                                        machine,
+                                        StorageWriteTarget::Storage(storage),
+                                    )?
+                                    else {
+                                        return Ok(RawDirectWriteFrameDependency::opaque());
+                                    };
+                                    if let Some(target) = classified {
+                                        fixed_writes.push(target);
+                                    }
+                                } else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                }
+                            }
+                            None => return Ok(RawDirectWriteFrameDependency::opaque()),
+                        }
                     }
                 }
             }

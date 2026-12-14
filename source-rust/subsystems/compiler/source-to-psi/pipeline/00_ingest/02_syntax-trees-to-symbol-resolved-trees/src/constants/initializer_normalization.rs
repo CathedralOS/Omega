@@ -1166,8 +1166,8 @@ pub(crate) fn retain(
                         let identifier =
                             syntax_trees::identifier::Identifier::new(name.as_str(), reference);
                         selection
-                            .qualified_payload_free_case(syntax, &identifier)
-                            .is_ok_and(|selected| selected.is_some())
+                            .has_qualified_payload_free_case(syntax, &identifier)
+                            .unwrap_or(false)
                     })
                 {
                     continue;

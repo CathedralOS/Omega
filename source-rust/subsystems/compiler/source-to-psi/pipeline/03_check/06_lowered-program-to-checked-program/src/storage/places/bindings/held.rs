@@ -171,6 +171,7 @@ impl Held<'_, '_> {
         }
         let mut budget = storage.snapshot_budget();
         budget.used = self.point;
+        budget.preserve_cross_carrier_scalar_view = self.recast_bounds.is_some();
         let reached = storage
             .reaching(
                 self.references,

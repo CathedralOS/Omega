@@ -667,7 +667,6 @@ impl Denotation {
                         self.source_integer_value(m_c, 0)?,
                     ) && !kv.is_negative()
                         && let Some(exp) = kv.to_u64()
-                        && exp <= 128
                         && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
                     {
                         let (_, _, pow2_eq_exp) = self.pow2_binary_literal_eq(exp)?;
@@ -811,10 +810,13 @@ impl Denotation {
                 return self.le_refl(l).map(Some);
             }
             if lv < rv
-                && let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
+                && let Some(strict_order) = self.big_lt_numeral(&lv, &rv)?
             {
-                let s = self.literal_order(li, ri)?;
-                return Ok(Some(if strict { s } else { self.le_of_lt(l, r, s)? }));
+                return Ok(Some(if strict {
+                    strict_order
+                } else {
+                    self.le_of_lt(l, r, strict_order)?
+                }));
             }
             return Ok(None);
         }
@@ -929,6 +931,27 @@ impl Denotation {
         }
     }
 
+    pub(super) fn order_contradiction_big(
+        &mut self,
+        strict: bool,
+        left_term: TermHandle,
+        right_term: TermHandle,
+        left_value: &BigInt,
+        right_value: &BigInt,
+        evidence: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if strict && left_value == right_value {
+            return self.irreflexive(left_term, evidence).map(Some);
+        }
+        let Some(back) = self.big_lt_numeral(right_value, left_value)? else {
+            return Ok(None);
+        };
+        let looped = self.ord_trans(
+            strict, true, left_term, right_term, left_term, evidence, back,
+        )?;
+        self.irreflexive(left_term, looped).map(Some)
+    }
+
     pub(super) fn order_contradiction(
         &mut self,
         strict: bool,
@@ -997,10 +1020,9 @@ impl Denotation {
             } else {
                 (r, l, rv, lv, self.symmetry(ty, l, r, ev))
             };
-            let (Some(lov), Some(hiv)) = (integer_value_of(&lov), integer_value_of(&hiv)) else {
+            let Some(strict) = self.big_lt_numeral(&lov, &hiv)? else {
                 return Ok(None);
             };
-            let strict = self.literal_order(lov, hiv)?;
             let looped = self.ord_subst(true, true, lo, hi, hi, eq, strict)?;
             let absurd = self.irreflexive(hi, looped)?;
             return Ok(Some(self.empty_elim(goal, absurd)));
@@ -1023,10 +1045,10 @@ impl Denotation {
         let absurd = if strict && lv == rv {
             self.irreflexive(l, ev)?
         } else {
-            let (Some(lv), Some(rv)) = (integer_value_of(&lv), integer_value_of(&rv)) else {
+            let Some(absurd) = self.order_contradiction_big(strict, l, r, &lv, &rv, ev)? else {
                 return Ok(None);
             };
-            self.order_contradiction(strict, l, r, lv, rv, ev)?
+            absurd
         };
         Ok(Some(self.empty_elim(goal, absurd)))
     }

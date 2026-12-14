@@ -1378,3 +1378,76 @@ fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trail
         None
     );
 }
+
+#[test]
+fn write_frame_actual_compatible_application_admits_lifetime_views_and_rejects_mismatched_shapes() {
+    use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
+
+    let mut_byte_view = structural_decl(
+        1,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::MutableBorrow),
+        }),
+    );
+    let bounded_mut_byte_view = structural_decl(
+        2,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+            access: Some(StructuralAccess::MutableBorrow),
+            capacity: 64,
+        }),
+    );
+    let owned_bytes = structural_decl(
+        3,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 64 }),
+    );
+    let word = structural_decl(4, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let mut_word_view = structural_decl(
+        5,
+        StructuralTypeShape::ElementView {
+            element: word.id,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+    );
+    let shared_word_view = structural_decl(
+        6,
+        StructuralTypeShape::ElementView {
+            element: word.id,
+            access: Some(StructuralAccess::SharedBorrow),
+        },
+    );
+    let declarations = [
+        mut_byte_view.clone(),
+        bounded_mut_byte_view.clone(),
+        owned_bytes.clone(),
+        word.clone(),
+        mut_word_view.clone(),
+        shared_word_view.clone(),
+    ];
+    let types = StructuralTypeIndex::new(&declarations);
+
+    // Positive: bounded and unbounded borrowed byte views match across lifetime instantiations.
+    assert!(write_frame_actual_compatible_application(
+        &types,
+        Some(bounded_mut_byte_view.id),
+        mut_byte_view.id,
+    ));
+    // Negative: owned fixed byte array does not match a borrowed byte view.
+    assert!(!write_frame_actual_compatible_application(
+        &types,
+        Some(owned_bytes.id),
+        mut_byte_view.id,
+    ));
+    // Negative: shared element view does not match a mutable element view or byte view.
+    assert!(!write_frame_actual_compatible_application(
+        &types,
+        Some(shared_word_view.id),
+        mut_word_view.id,
+    ));
+    assert!(!write_frame_actual_compatible_application(
+        &types,
+        Some(mut_word_view.id),
+        mut_byte_view.id,
+    ));
+}

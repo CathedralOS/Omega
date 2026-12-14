@@ -62,6 +62,55 @@ impl<'base> ConstantSelection<'base> {
         )))
     }
 
+    /// Checks whether `name` selects an accessible qualified payload-free sum
+    /// case in either the active syntax forest or a retained base package.
+    pub(crate) fn has_qualified_payload_free_case(
+        &self,
+        syntax: &SyntaxTrees,
+        name: &Identifier,
+    ) -> Result<bool, String> {
+        let Some((owner, _, _)) = crate::names::qualified_payload_free_case_type(
+            &self.symbols,
+            name.as_str(syntax),
+            name.source_span(),
+        )?
+        else {
+            return Ok(false);
+        };
+        let reference = self.symbols.symbol_source_span(owner).ok_or_else(|| {
+            "internal compiler error: resolved declaration has no source".to_owned()
+        })?;
+        let headers = self.root_headers(syntax);
+        if headers.at(reference).any(|handle| {
+            matches!(
+                syntax.root_item(handle),
+                Item::Data(data)
+                    if data.name.source_span() == reference
+                        && data.name.as_str(syntax) == self.symbols.name(owner)
+            )
+        }) {
+            let _ = self.data_declaration(syntax, name, owner)?;
+            return Ok(true);
+        }
+        let Some(data) = self
+            .retained_data_header(owner)
+            .filter(|data| data.symbol == owner)
+        else {
+            return Err("selected canonical declaration lost its source custody".to_owned());
+        };
+        if !data.is_public
+            && !self
+                .symbols
+                .same_source_package(name.source_span(), reference)
+        {
+            return Err(format!(
+                "declaration `{}` is private to another package",
+                name.as_str(syntax)
+            ));
+        }
+        Ok(true)
+    }
+
     pub(super) fn data_declaration<'syntax>(
         &self,
         syntax: &'syntax SyntaxTrees,

@@ -530,6 +530,10 @@ pub(crate) struct Reaching {
     pub(super) used: Option<ProgramPoint>,
     pub(super) origin_point: Option<(BlockId, usize)>,
     pub(super) checking_vacancy_closure: bool,
+    /// Only goal-bound observation walks (`Held::observation` with
+    /// `recast_bounds`) may retain cross-carrier scalar values written through
+    /// a `RepresentationView`, because they emit the canonical range guard.
+    pub(super) preserve_cross_carrier_scalar_view: bool,
     #[cfg(test)]
     pub(super) scanned_rows: usize,
 }

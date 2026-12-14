@@ -212,6 +212,19 @@ pub fn carried_writable_referents_indexed(
 pub struct CallWriteRegion {
     pub region: Region,
     pub shared_atomic: bool,
+    /// When `precise_call_write_regions` retains a direct write through a
+    /// sum-case reference field (`Case(..).Field(..).Referent..`), this keeps
+    /// the exact referent path so callers invalidate the referent backing
+    /// without widening across the enclosing sum's discriminant.
+    pub referent_path: Option<Vec<StructuralPathSegment>>,
+}
+
+impl CallWriteRegion {
+    pub fn written_storage_path(&self) -> Vec<StructuralPathSegment> {
+        self.referent_path
+            .clone()
+            .unwrap_or_else(|| self.region.written_storage_path())
+    }
 }
 
 /// Substitute a published frame through the call's already evaluated
@@ -226,6 +239,82 @@ pub fn call_write_regions(
         &module.types.structural_types,
     );
     call_write_regions_indexed(module, caller, operation, &type_index)
+}
+
+fn write_frame_actual_compatible_application(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    actual: Option<semantic_vocabulary::StructuralTypeId>,
+    formal: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    let (Some(actual_decl), Some(formal_decl)) =
+        (actual.and_then(|ty| types.find(ty)), types.find(formal))
+    else {
+        return false;
+    };
+    if !actual_decl.declaration_identity.is_absent()
+        && actual_decl.declaration_identity == formal_decl.declaration_identity
+    {
+        return true;
+    }
+    use terminal_psi::StructuralTypeShape::{ByteSequence, ElementView, FixedArray, Reference};
+    match (&actual_decl.shape, &formal_decl.shape) {
+        (ByteSequence(left), ByteSequence(right)) => left.is_borrowed() == right.is_borrowed(),
+        (
+            ElementView {
+                element: left_element,
+                access: left_access,
+            },
+            ElementView {
+                element: right_element,
+                access: right_access,
+            },
+        ) => {
+            left_access == right_access
+                && (left_element == right_element
+                    || write_frame_actual_compatible_application(
+                        types,
+                        Some(*left_element),
+                        *right_element,
+                    ))
+        }
+        (
+            Reference {
+                referent: left_referent,
+                access: left_access,
+            },
+            Reference {
+                referent: right_referent,
+                access: right_access,
+            },
+        ) => {
+            terminal_psi::structural_access_covers(*left_access, *right_access)
+                && (left_referent == right_referent
+                    || write_frame_actual_compatible_application(
+                        types,
+                        Some(*left_referent),
+                        *right_referent,
+                    ))
+        }
+        (
+            FixedArray {
+                element: left_element,
+                length: left_length,
+            },
+            FixedArray {
+                element: right_element,
+                length: right_length,
+            },
+        ) => {
+            left_length == right_length
+                && (left_element == right_element
+                    || write_frame_actual_compatible_application(
+                        types,
+                        Some(*left_element),
+                        *right_element,
+                    ))
+        }
+        _ => false,
+    }
 }
 
 pub fn call_write_regions_indexed(
@@ -295,6 +384,7 @@ pub fn call_write_regions_indexed(
                         projection,
                     },
                     shared_atomic: false,
+                    referent_path: None,
                 });
             }
             continue;
@@ -321,19 +411,12 @@ pub fn call_write_regions_indexed(
                 )
             });
         if selected != Some(formal.structural_type) {
-            let actual_declaration = selected
-                .and_then(|ty| types.find(ty))
-                .map(|ty| ty.declaration_identity);
-            let formal_declaration = types
-                .find(formal.structural_type)
-                .map(|ty| ty.declaration_identity);
-            if actual_declaration.is_some_and(|identity| !identity.is_absent())
-                && actual_declaration == formal_declaration
-            {
-                // Distinct applications can assign different local field IDs.
-                // Keep the full borrow ceiling until the frame's fields can
-                // be mapped to the actual type. Call checking still verifies
-                // the exact type and its const arguments.
+            if write_frame_actual_compatible_application(types, selected, formal.structural_type) {
+                // Distinct applications (including lifetime-instantiated views)
+                // can assign different local type/field IDs. Keep the full
+                // borrow ceiling until the frame's fields can be mapped to the
+                // actual type. Call checking still verifies the exact type and
+                // its const arguments.
                 return Ok(None);
             }
             return Err("write-frame actual does not have its formal's exact type".to_owned());
@@ -382,6 +465,7 @@ pub fn call_write_regions_indexed(
             shared_atomic: formal.access == terminal_psi::StructuralAccess::SharedBorrow
                 && actual.access == formal.access
                 && mutation == crate::SharedMutation::Inline,
+            referent_path: None,
         });
     }
     Ok(Some(regions))
@@ -662,6 +746,7 @@ pub fn precise_call_write_regions(
                             projection,
                         },
                         shared_atomic: false,
+                        referent_path: None,
                     });
                 }
             }
@@ -693,15 +778,11 @@ pub fn precise_call_write_regions(
                         )
                     });
                 if selected != Some(formal.structural_type) {
-                    let actual_declaration = selected
-                        .and_then(|ty| types.find(ty))
-                        .map(|ty| ty.declaration_identity);
-                    let formal_declaration = types
-                        .find(formal.structural_type)
-                        .map(|ty| ty.declaration_identity);
-                    if actual_declaration.is_some_and(|identity| !identity.is_absent())
-                        && actual_declaration == formal_declaration
-                    {
+                    if write_frame_actual_compatible_application(
+                        types,
+                        selected,
+                        formal.structural_type,
+                    ) {
                         return Ok(None);
                     }
                     return Err(
@@ -713,7 +794,64 @@ pub fn precise_call_write_regions(
                     .iter()
                     .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
                 {
-                    return call_write_regions_indexed(module, caller, operation, types);
+                    if formal.access == terminal_psi::StructuralAccess::SharedBorrow {
+                        return call_write_regions_indexed(module, caller, operation, types);
+                    }
+                    let mut static_prefix = Vec::with_capacity(location.path.len());
+                    for segment in &location.path {
+                        match segment {
+                            DescriptorPathSegment::Field(_)
+                            | DescriptorPathSegment::Case(_)
+                            | DescriptorPathSegment::FixedIndex(_)
+                            | DescriptorPathSegment::Referent => {
+                                static_prefix.push(*segment);
+                            }
+                            _ => break,
+                        }
+                    }
+                    while static_prefix
+                        .last()
+                        .is_some_and(|segment| matches!(segment, DescriptorPathSegment::Case(_)))
+                    {
+                        static_prefix.pop();
+                    }
+                    if !static_prefix
+                        .iter()
+                        .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                    {
+                        return call_write_regions_indexed(module, caller, operation, types);
+                    }
+                    let Some(resolved_relative) =
+                        types.descriptor_path(formal.structural_type, &static_prefix)
+                    else {
+                        return call_write_regions_indexed(module, caller, operation, types);
+                    };
+                    if let Some(tip_type) =
+                        types.descriptor_location_type(formal.structural_type, &static_prefix)
+                        && types.find(tip_type).is_some_and(|declaration| {
+                            matches!(
+                                declaration.shape,
+                                terminal_psi::StructuralTypeShape::Reference { .. }
+                                    | terminal_psi::StructuralTypeShape::ElementView { .. }
+                                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                            )
+                        })
+                    {
+                        return Ok(None);
+                    }
+                    let mut full_path =
+                        Vec::with_capacity(actual.path.len() + resolved_relative.len());
+                    full_path.extend_from_slice(&actual.path);
+                    full_path.extend(resolved_relative);
+                    regions.push(CallWriteRegion {
+                        region: Region {
+                            root: Some(actual.place),
+                            projection: Projection::from_storage_path(full_path.clone()),
+                        },
+                        shared_atomic: false,
+                        referent_path: Some(full_path),
+                    });
+                    continue;
                 }
                 let mut canonical_path = Vec::with_capacity(location.path.len());
                 for segment in &location.path {
@@ -776,6 +914,7 @@ pub fn precise_call_write_regions(
                         projection: Projection::from_storage_path(region),
                     },
                     shared_atomic: shared && actual.access == formal.access,
+                    referent_path: None,
                 });
             }
         }

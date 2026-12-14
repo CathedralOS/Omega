@@ -382,6 +382,16 @@ impl FlowAdapter<'_> {
                 OperationKind::MoveStructuralValue { source } => {
                     source.place == root && source.access == StructuralAccess::Owned
                 }
+                kind if (kind.module_invocation().is_some()
+                    || kind.callable_invocation().is_some()
+                    || matches!(kind, OperationKind::BoundaryCall { .. }))
+                    && kind
+                        .structural_arguments()
+                        .iter()
+                        .all(|arg| arg.place != root || arg.access == StructuralAccess::Owned) =>
+                {
+                    true
+                }
                 OperationKind::PrimitiveScalarRead { .. } => true,
                 // An inline scalar store exports no address. Its precise
                 // payload write still invalidates overlapping observations.
@@ -406,6 +416,11 @@ impl FlowAdapter<'_> {
                             matches!(
                                 decl.execution,
                                 terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                                    | terminal_psi::CheckedBoundaryExecution::AccessView
+                                    | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                                    )
                             )
                         })
                         && boundary_call_write_effect(self.module, self.machine, operation)
@@ -640,7 +655,11 @@ impl FlowAdapter<'_> {
                 ));
             }
             OperationKind::ByteSequenceWrite { destination, .. } => {
-                step.byte_write = self.payload_query(destination.place, &destination.path, None);
+                // `byte_write` names the byte-sequence descriptor slot itself,
+                // matching `ByteSequenceStore`, so `writes_incoming_bytes` can
+                // trace borrowed slice destinations instead of dropping them in
+                // `WriteTarget::Contents`.
+                step.byte_write = self.value_query(destination.place, &destination.path, None);
                 payload_writes.push(None);
             }
             OperationKind::ByteSequenceStore { destination, .. } => {
