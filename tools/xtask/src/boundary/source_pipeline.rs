@@ -52,6 +52,7 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
         source_free_phase: Some("03_check"),
         allowed_subdirs: &[
             "compile_time_invocations",
+            "source-syntax",
             "driver",
             "pipeline",
             "representations",
@@ -81,6 +82,61 @@ fn stage_index_of(relative_path: &str, spec: &CompilerHalfSpec) -> Option<usize>
     spec.stages
         .iter()
         .position(|path| stage_parts(path) == (phase, stage))
+}
+
+/// The compiler build roots register the stages and supporting packages for
+/// their drivers. That does not grant code in build.omg an import.
+pub(super) fn root_registration(file: &str, dependency: &str) -> bool {
+    COMPILER_HALVES.iter().any(|spec| {
+        file.strip_prefix(spec.root) == Some("/build.omg")
+            && spec
+                .allowed_subdirs
+                .iter()
+                .any(|area| is_under_subdir(dependency, spec.root, area))
+    })
+}
+
+/// Resolve a directly registered helper by its owning directory. Only the
+/// driver and single-file syntax reader compose stages. A representation cannot
+/// acquire a stage or driver dependency by using its package name.
+pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
+    for spec in COMPILER_HALVES {
+        let Some(relative) = file
+            .strip_prefix(spec.root)
+            .and_then(|tail| tail.strip_prefix('/'))
+        else {
+            continue;
+        };
+        let Some(provider) = dependency
+            .strip_prefix(spec.root)
+            .and_then(|tail| tail.strip_prefix('/'))
+        else {
+            return false;
+        };
+        fn area(path: &str) -> Option<&str> {
+            path.split('/').next()
+        }
+        if relative.starts_with("driver/parse_source_batch/") {
+            return provider == "representations/source-files";
+        }
+        return match (area(relative), area(provider)) {
+            (Some("source-syntax"), Some("pipeline")) => {
+                spec.root == SOURCE_TO_PSI_ROOT
+                    && matches!(stage_index_of(dependency, spec), Some(0 | 1))
+            }
+            (Some("verification"), Some("verification")) => spec.root == PSI_TO_NATIVE_ROOT,
+            (Some("pipeline"), Some("pipeline")) => stage_index_of(file, spec)
+                .is_some_and(|owner| stage_index_of(dependency, spec) == Some(owner)),
+            (Some("driver"), Some("driver" | "pipeline" | "representations"))
+            | (Some("pipeline" | "representations"), Some("representations"))
+            | (Some("compile_time_invocations"), Some("compile_time_invocations")) => true,
+            (Some("targets"), Some("targets")) => {
+                relative.starts_with("targets/wasm/") && provider.starts_with("targets/wasm/")
+            }
+            _ => false,
+        };
+    }
+    false
 }
 
 fn parse_use_target(line: &str) -> Option<&str> {
@@ -287,17 +343,19 @@ fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut
     }
 }
 
-fn check_half_representation_edges(
+fn check_support_edges(
     root: &Path,
     spec: &CompilerHalfSpec,
+    area: &str,
+    check_target: fn(&str, usize, &str, &CompilerHalfSpec, &mut Vec<String>),
     violations: &mut Vec<String>,
 ) {
-    let reps_dir = root.join(spec.root).join("representations");
-    if !reps_dir.is_dir() {
+    let directory = root.join(spec.root).join(area);
+    if !directory.is_dir() {
         return;
     }
     let mut files = Vec::new();
-    collect_files_with_ext(&reps_dir, "omg", &mut files, violations);
+    collect_files_with_ext(&directory, "omg", &mut files, violations);
     for path in files {
         let relative_path = path
             .strip_prefix(root)
@@ -316,18 +374,12 @@ fn check_half_representation_edges(
             let line_no = index + 1;
             if let Some(target) = parse_use_target(line) {
                 check_use_targets(target, relative_parent, spec, |resolved| {
-                    check_representation_target(
-                        &relative_path,
-                        line_no,
-                        resolved,
-                        spec,
-                        violations,
-                    );
+                    check_target(&relative_path, line_no, resolved, spec, violations);
                 });
             }
             if is_build_file && let Some(location) = parse_build_path_location(line) {
                 let resolved = normalize_lexical(&relative_parent.join(location));
-                check_representation_target(&relative_path, line_no, &resolved, spec, violations);
+                check_target(&relative_path, line_no, &resolved, spec, violations);
             }
         }
     }
@@ -353,11 +405,13 @@ fn check_stage_target(
         }
         return;
     }
-    if is_under_subdir(resolved, spec.root, "driver") {
-        violations.push(format!(
-            "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on `driver/`; let driver orchestrate stages"
-        ));
-        return;
+    for area in ["driver", "source-syntax"] {
+        if is_under_subdir(resolved, spec.root, area) {
+            violations.push(format!(
+                "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on `{area}/`; let driver orchestrate stages"
+            ));
+            return;
+        }
     }
     if let Some(root_file) = resolved.strip_prefix(&format!("{}/", spec.root))
         && !root_file.contains('/')
@@ -367,6 +421,23 @@ fn check_stage_target(
             "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not reach back into legacy monolith `{root_file}`"
         ));
     }
+}
+
+// Like Rust's source-syntax reader, this facade composes only the lexer and
+// parser. Its integration tests use the same two stages.
+fn check_reader_target(
+    rel: &str,
+    line_no: usize,
+    resolved: &str,
+    spec: &CompilerHalfSpec,
+    violations: &mut Vec<String>,
+) {
+    if is_under_subdir(resolved, spec.root, "source-syntax") || local_dependency(rel, resolved) {
+        return;
+    }
+    violations.push(format!(
+        "{rel}:{line_no}: source-syntax can only compose lexer and parser stages, found `{resolved}`"
+    ));
 }
 
 fn check_representation_target(
@@ -382,11 +453,13 @@ fn check_representation_target(
         ));
         return;
     }
-    if is_under_subdir(resolved, spec.root, "driver") {
-        violations.push(format!(
-            "{rel}:{line_no}: representation must not depend on `driver/`"
-        ));
-        return;
+    for area in ["driver", "source-syntax"] {
+        if is_under_subdir(resolved, spec.root, area) {
+            violations.push(format!(
+                "{rel}:{line_no}: representation must not depend on `{area}/`"
+            ));
+            return;
+        }
     }
     if let Some(root_file) = resolved.strip_prefix(&format!("{}/", spec.root))
         && !root_file.contains('/')
@@ -422,7 +495,22 @@ pub(super) fn violations(root: &Path) -> Vec<String> {
     for spec in COMPILER_HALVES {
         check_half_layout(root, spec, &mut violations);
         check_half_stage_edges(root, spec, &mut violations);
-        check_half_representation_edges(root, spec, &mut violations);
+        check_support_edges(
+            root,
+            spec,
+            "representations",
+            check_representation_target,
+            &mut violations,
+        );
+        if spec.root == SOURCE_TO_PSI_ROOT {
+            check_support_edges(
+                root,
+                spec,
+                "source-syntax",
+                check_reader_target,
+                &mut violations,
+            );
+        }
     }
     violations.sort();
     violations
@@ -435,6 +523,126 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn registration_only_checks_the_path_and_does_not_authorize_imports() {
+        let root = temp_root("registration");
+        let interpreter = root.join("source/subsystems/interpreter");
+        for provider in ["host/host-imports", "other"] {
+            let package = interpreter.join(provider);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(
+                package.join("build.omg"),
+                r#"builder.product = BuildProduct::Package { name: "interpreter_host_imports" };"#,
+            )
+            .unwrap();
+        }
+        fs::write(
+            interpreter.join("build.omg"),
+            "let host = Source::Path { location: \"host/host-imports\" };\n\
+             let other = Source::Path { location: \"other\" };\n\
+             use {interpreter_host_imports}/host.omg;\n",
+        )
+        .unwrap();
+        let findings = super::super::source_subsystem_violations(&root);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings[0].contains("build.omg:2"));
+        assert!(findings[1].contains("build.omg:3"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn syntax_reader_only_composes_lexer_and_parser() {
+        let root = temp_root("syntax-reader");
+        let compiler = root.join(SOURCE_TO_PSI_ROOT);
+        let reader = compiler.join("source-syntax");
+        let lexer = compiler.join("pipeline/00_ingest/00_source-files-to-tokens");
+        fs::create_dir_all(&reader).unwrap();
+        fs::create_dir_all(&lexer).unwrap();
+        let facade = reader.join("source_syntax.omg");
+        fs::write(&facade, "use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;\nuse pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;").unwrap();
+        let valid = violations(&root);
+        assert!(valid.is_empty(), "{valid:?}");
+        fs::write(&facade, "use driver/driver.omg;\nuse pipeline/03_check/06_lowered-program-to-checked-program/check.omg;").unwrap();
+        fs::write(
+            lexer.join("lexer.omg"),
+            "use source-syntax/source_syntax.omg;",
+        )
+        .unwrap();
+        let findings = violations(&root);
+        assert_eq!(findings.len(), 3, "{findings:?}");
+        assert!(findings.iter().any(|error| error.contains("lexer.omg:1:")
+            && error.contains("must not depend on `source-syntax/`")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn named_helpers_require_a_direct_registration_in_the_owning_stage() {
+        let root = temp_root("named_helpers");
+        let compiler = root.join(PSI_TO_NATIVE_ROOT);
+        let stage = "pipeline/01_select/02_selected-instructions-to-selected-instructions";
+        let helper = compiler.join(stage).join("helper");
+        let consumer = compiler.join(stage).join("consumer");
+        let other =
+            compiler.join("pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine");
+        let representation = compiler.join("representations/example");
+        for directory in [&helper, &consumer, &other, &representation] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        fs::write(
+            helper.join("build.omg"),
+            r#"builder.product = BuildProduct::Package { name: "helper" };"#,
+        )
+        .unwrap();
+        let import = "use {helper}/helper.omg;";
+        let register =
+            |location: &str| format!(r#"let input = Source::Path {{ location: "{location}" }};"#);
+        fs::write(
+            compiler.join("build.omg"),
+            register(&format!("{stage}/helper")),
+        )
+        .unwrap();
+        // This is a separate package. A file without its own build root
+        // belongs to the enclosing package and shares its registrations.
+        fs::write(consumer.join("build.omg"), "").unwrap();
+        fs::write(consumer.join("use.omg"), import).unwrap();
+        let findings = super::super::source_subsystem_violations(&root);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("consumer/use.omg"));
+        fs::write(consumer.join("build.omg"), register("../helper")).unwrap();
+        let findings = super::super::source_subsystem_violations(&root);
+        assert!(findings.is_empty(), "{findings:?}");
+
+        for (directory, path) in [
+            (
+                &other,
+                "../../01_select/02_selected-instructions-to-selected-instructions/helper",
+            ),
+            (
+                &representation,
+                "../../pipeline/01_select/02_selected-instructions-to-selected-instructions/helper",
+            ),
+        ] {
+            fs::write(directory.join("build.omg"), register(path)).unwrap();
+            fs::write(directory.join("use.omg"), import).unwrap();
+        }
+        let findings = super::super::source_subsystem_violations(&root);
+        for consumer in [
+            "03_selected-instructions-to-bound-framed-machine",
+            "representations/example",
+        ] {
+            for file in ["use.omg", "build.omg"] {
+                assert!(
+                    findings
+                        .iter()
+                        .any(|error| error.contains(&format!("{consumer}/{file}:1"))
+                            && error.contains("helper")),
+                    "{findings:?}"
+                );
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn temp_root(label: &str) -> std::path::PathBuf {
         let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);

@@ -1,5 +1,5 @@
 /*
-psi-to-native/wasm/id_table_and_imports_exports/id_table_and_imports_exports.omg:
+psi-to-native/targets/wasm/id_table_and_imports_exports/id_table_and_imports_exports.omg:
 1:1 Omega port of flat sorted ID tables (`FlatIdMap`, `FlatSet`), Wasm type
 interning, explicit Wasm import deduplication & `proc_exit` lookup, and boundary
 signature lowering from:
@@ -196,8 +196,7 @@ public machine flat_id_map_insert(
                             table.entries[bounded_count] = FlatIdEntry { key: key, value: value };
                             table.entry_count = bounded_count + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     },
                 false ->
                     match key == last_key {
@@ -223,8 +222,7 @@ public machine flat_id_map_insert(
                                             table.entries[pos] = FlatIdEntry { key: key, value: value };
                                             table.entry_count = bounded_count + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                             }
                         }
@@ -244,8 +242,7 @@ public machine flat_id_map_insert(
         terminates by cursor - insert_pos
     {
         match cursor > insert_pos {
-            false -> {
-            },
+            false -> {},
             true -> {
                 map.entries[cursor] = map.entries[cursor - 1u64];
                 shift_right(map, insert_pos, cursor - 1u64)
@@ -375,8 +372,7 @@ public machine flat_set_insert(
         terminates by cursor - insert_pos
     {
         match cursor > insert_pos {
-            false -> {
-            },
+            false -> {},
             true -> {
                 target.items[cursor] = target.items[cursor - 1u64];
                 shift_set_right(target, insert_pos, cursor - 1u64)
@@ -479,8 +475,7 @@ public machine import_plan_push(
     mutable existing_entry: u64 = 0u64;
     flat_id_map_get(@plan.by_boundary, boundary_id, @mutable already_mapped, @mutable existing_entry);
     match already_mapped {
-        true -> {
-        },
+        true -> {},
         false -> {
             mutable found_key: bool = false;
             mutable key_pos: u64 = 0u64;
@@ -503,8 +498,7 @@ public machine import_plan_push(
                             };
                             plan.unique_import_count = unique_bounded + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     allocated_func
                 }
@@ -518,8 +512,7 @@ public machine import_plan_push(
                     mutable prev_val: u64 = 0u64;
                     flat_id_map_insert(@mutable plan.by_boundary, boundary_id, entry_index, @mutable replaced, @mutable prev_val);
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -535,8 +528,7 @@ public machine import_plan_push(
         terminates by cursor - insert_pos
     {
         match cursor > insert_pos {
-            false -> {
-            },
+            false -> {},
             true -> {
                 target.by_module_name[cursor] = target.by_module_name[cursor - 1u64];
                 shift_keys_right(target, insert_pos, cursor - 1u64)
@@ -605,12 +597,10 @@ public machine plan_boundary_func_signature(
                             output.param_types[count] = addr_ty;
                             output.param_count = count + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             }
     };
 
@@ -625,8 +615,7 @@ public machine plan_boundary_func_signature(
         terminates by rows.length - row_index
     {
         match row_index < rows.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let row: BoundaryParamSpec = rows[row_index];
                 let lowered_ty: u64 = match row.param_kind == PARAM_KIND_SCALAR {
@@ -639,8 +628,7 @@ public machine plan_boundary_func_signature(
                         sig.param_types[write_index] = lowered_ty;
                         sig.param_count = write_index + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 lower_params(rows, pointer_val_type, row_index + 1u64, sig)
             }

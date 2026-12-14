@@ -1,5 +1,5 @@
 /*
-psi-to-native/wasm/lower_function_and_coroutine/lower_function_and_coroutine.omg:
+psi-to-native/targets/wasm/lower_function_and_coroutine/lower_function_and_coroutine.omg:
 1:1 Omega port of Wasm function signature/indirect-table planning, coroutine
 control-block argument/result/reply layout, atomic scalar geometry, and worker
 coroutine topological ordering from:

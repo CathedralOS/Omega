@@ -2,30 +2,30 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsa;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/virtual_memory.omg as vmem;
-use pipeline/00_ingest/00_source-files-to-tokens/lexer_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/imports_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/ingest_test.omg;
+use source-syntax/lexer_test.omg;
+use source-syntax/imports_test.omg;
+use source-syntax/ingest_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/arrays_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/operator_chains_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/unary_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/cast_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/index_and_array_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/trait_signatures_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/compound_assignment_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/locals_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/float_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/domain_suffix_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/generic_types_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/constants_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/data_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/namespaces_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/machines_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/contract_facts_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/ranking_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/constructors_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/calls_test.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/match_test.omg;
+use source-syntax/arrays_test.omg;
+use source-syntax/operator_chains_test.omg;
+use source-syntax/unary_test.omg;
+use source-syntax/cast_test.omg;
+use source-syntax/index_and_array_test.omg;
+use source-syntax/trait_signatures_test.omg;
+use source-syntax/compound_assignment_test.omg;
+use source-syntax/locals_test.omg;
+use source-syntax/float_test.omg;
+use source-syntax/domain_suffix_test.omg;
+use source-syntax/generic_types_test.omg;
+use source-syntax/constants_test.omg;
+use source-syntax/data_test.omg;
+use source-syntax/namespaces_test.omg;
+use source-syntax/machines_test.omg;
+use source-syntax/contract_facts_test.omg;
+use source-syntax/ranking_test.omg;
+use source-syntax/constructors_test.omg;
+use source-syntax/calls_test.omg;
+use source-syntax/match_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -38,7 +38,6 @@ machine build(
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/identities/applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/proofs/bounded/integer_bounds_and_open_terms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/sync-model" }));
     _ = Build::dependency(
@@ -46,14 +45,12 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/declaration-encoding" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_reflection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_schema" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/const_eval_and_canonical" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/literals" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/lexer-literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types_and_cast_entries" }));
