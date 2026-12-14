@@ -1,0 +1,39 @@
+use prepared_typed_trees_to_lowered_program.omg as stage05;
+
+public trait PreparedTypedTreesToLoweredProgramTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage05_lowering_envelope()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap
+{
+    let ok_res: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 64u64);
+    require_ok(ok_res.status == |stage05|::STAGE05_OK);
+    require_ok(ok_res.extent_carrier_ok);
+    require_ok(ok_res.rank_integer_ok);
+    require_ok(ok_res.checked_subpackages == 82u64);
+    require_ok(|stage05|::stage05_prepared_typed_trees_to_lowered_program_ready());
+
+    // Negative twin 1: over-wide (128-bit) extent carrier must be refused.
+    let bad_ext: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(128u64, 0u64, 64u64);
+    require_ok(bad_ext.status == |stage05|::STAGE05_ERR_EXTENT_CARRIER);
+
+    // Negative twin 2: zero-bit rank integer width must be refused.
+    let bad_rank: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 0u64);
+    require_ok(bad_rank.status == |stage05|::STAGE05_ERR_RANK_INTEGER);
+}
