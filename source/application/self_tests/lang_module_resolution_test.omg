@@ -1919,6 +1919,77 @@ machine stream_subslice_calls(
     }
 }
 
+machine streamed_provider_symbols(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "Alt Actual get a.omg b.omg";
+    let a: u32 = |arena|::fnv1a_span32(src, 15, 5);
+    let b: u32 = |arena|::fnv1a_span32(src, 21, 5);
+    |arena|::reset_program(prog);
+    prog.file_count = 1;
+    prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    prog.files[1] = |ptab|::SourceFile { path_start: 15, path_len: 5, .. };
+    prog.decl_count = 4;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_SATISFIES,
+        file_id: 1,
+        name_start: 0,
+        name_len: 3,
+        ..
+    };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        file_id: 1,
+        name_start: 11,
+        name_len: 3,
+        parent_decl: 1,
+        ..
+    };
+    prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_SATISFIES,
+        file_id: 1,
+        name_start: 4,
+        name_len: 6,
+        ..
+    };
+    prog.decls[4] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        file_id: 1,
+        name_start: 11,
+        name_len: 3,
+        parent_decl: 3,
+        ..
+    };
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(src, prog, |arena|::PKG_ROOT, a, true, @mutable declarations);
+    |arena|::stream_decl_record_batch(src, prog, |arena|::PKG_ROOT, b, true, @mutable declarations);
+    mutable link: |pl_pool|::StreamLinkView;
+    |pl_pool|::stream_link_disabled(@mutable link);
+    |pl_pool|::begin_link_batch(@mutable link);
+    let alt: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, a, 2, @mutable link);
+    let actual: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, a, 4, @mutable link);
+    let other: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, b, 2, @mutable link);
+    |fix|::require_true(alt != 0 && alt != actual && alt != other);
+    |pl_pool|::begin_link_batch(@mutable link);
+    prog.file_count = 2;
+    prog.files[2] = prog.files[1];
+    prog.mods.file_pkg_id[2] = |arena|::PKG_ROOT;
+    prog.decls[1].name_start = |arena|::fnv1a_span(src, 0, 3);
+    prog.decls[1].name_len = 0;
+    prog.decls[1].file_id = 2;
+    prog.decls[2].file_id = 2;
+    prog.decls[3].file_id = 2;
+    prog.decls[4].file_id = 2;
+    |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 9, 2, @mutable link) == alt);
+    |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 9, 4, @mutable link) == actual);
+}
+
 machine stream_constants_survive_file_reset(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
