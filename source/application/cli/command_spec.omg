@@ -39,6 +39,10 @@ use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use {omega_package_manager}/security.omg as psec;
 use cli/target_names.omg as tgt;
+use {cli_argument_policies}/cli_argument_policies.omg as arg_pol;
+use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as sub_args;
+use {cli_command_policies}/cli_command_policies.omg as cmd_pol;
+use {run_and_saved_program}/run_and_saved_program.omg as run_saved;
 
 // --- Exact Spec Exit Codes ---
 
@@ -400,24 +404,6 @@ machine hex_nibble(
     }
 }
 
-machine is_hex64(
-    buf: @[u8]
-) -> bool {
-    buf.length == 64 && walk(buf, 0)
-    machine walk(
-        buf: @[u8],
-        i: u64
-    ) -> bool
-        requires buf.length == 64, i <= 64
-        terminates by 64 - i
-    {
-        transition i < 64 && hex_nibble(buf[i]) < 16 {
-            true -> walk(buf, i + 1),
-            _ -> i == 64
-        }
-    }
-}
-
 public machine count_target_mask(
     mask: u64
 ) -> u64 {
@@ -453,31 +439,9 @@ machine arg_span_is_psi(
     s: u64,
     l: u64
 ) -> bool {
-    transition l >= 4 && s <= ARG_BYTES && l <= ARG_BYTES - s {
-        true -> calc_psi(av, s, l),
+    transition s <= ARG_BYTES && l <= ARG_BYTES - s {
+        true -> |sub_args|::has_psi_extension(@av.buf[s..s + l]),
         _ -> false
-    }
-    machine calc_psi(
-        av: @CliArgv,
-        s: u64,
-        l: u64
-    ) -> bool
-        requires l >= 4, s <= ARG_BYTES, l <= ARG_BYTES - s
-    {
-        let e: u64 = s + (l - 4);
-        chk_psi(av, e)
-    }
-    machine chk_psi(
-        av: @CliArgv,
-        e: u64
-    ) -> bool
-        requires e <= ARG_BYTES - 4
-    {
-        let b0: u8 = av.buf[e];
-        let b1: u8 = av.buf[e + 1] | 32;
-        let b2: u8 = av.buf[e + 2] | 32;
-        let b3: u8 = av.buf[e + 3] | 32;
-        b0 == 46 && b1 == 112 && b2 == 115 && b3 == 105
     }
 }
 
@@ -963,7 +927,7 @@ machine try_psi_trust_flag(
     ) -> u8
         requires ni < ARG_CAP
     {
-        transition is_hex64(argv_slice(av, ni)) {
+        transition |arg_pol|::trusted_artifact_digest_valid(argv_slice(av, ni)) {
             true -> {
                 p.has_trusted_artifact = true;
                 p.trusted_start = av.arg_start[ni];
@@ -1143,19 +1107,20 @@ machine try_pkg_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        let kl: [u8; 5] = "local";
-        let kg: [u8; 3] = "git";
-        transition {
-            ni >= av.argc || ni >= ARG_CAP -> 255,
-            arg_eq(av, ni, @kl[..]) -> {
-                p.pkg_kind = PKG_KIND_LOCAL;
-                2
-            },
-            arg_eq(av, ni, @kg[..]) -> {
-                p.pkg_kind = PKG_KIND_GIT;
-                2
-            },
-            _ -> 255
+        transition ni >= av.argc || ni >= ARG_CAP {
+            true -> 255,
+            _ ->
+                match |sub_args|::classify_audit_source_kind(argv_slice(av, ni)) {
+                    |sub_args|::AuditSourceKind::Local -> {
+                        p.pkg_kind = PKG_KIND_LOCAL;
+                        2
+                    },
+                    |sub_args|::AuditSourceKind::Git -> {
+                        p.pkg_kind = PKG_KIND_GIT;
+                        2
+                    },
+                    _ -> 255
+                }
         }
     }
     machine parse_rev(
@@ -1257,19 +1222,20 @@ machine try_batch_and_grant_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        let s_net: [u8; 7] = "Network";
-        let s_pl: [u8; 13] = "ProgramLaunch";
-        transition {
-            ni >= av.argc || ni >= ARG_CAP -> 255,
-            arg_eq(av, ni, @s_net[..]) -> {
-                p.grants = p.grants | GRANT_NETWORK;
-                2
-            },
-            arg_eq(av, ni, @s_pl[..]) -> {
-                p.grants = p.grants | GRANT_PROGRAM_LAUNCH;
-                2
-            },
-            _ -> 255
+        transition ni >= av.argc || ni >= ARG_CAP {
+            true -> 255,
+            _ ->
+                match |sub_args|::classify_grant_service(|sub_args|::GrantScope::RootBuild, argv_slice(av, ni)) {
+                    |sub_args|::GrantService::Network -> {
+                        p.grants = p.grants | GRANT_NETWORK;
+                        2
+                    },
+                    |sub_args|::GrantService::ProgramLaunch -> {
+                        p.grants = p.grants | GRANT_PROGRAM_LAUNCH;
+                        2
+                    },
+                    _ -> 255
+                }
         }
     }
     machine parse_peer(
@@ -1552,19 +1518,16 @@ machine route_command(
         av: @CliArgv,
         p: @mutable SpecCliPlan
     ) -> u64 {
-        let s_p: [u8; 5] = "parse";
-        let s_f: [u8; 6] = "format";
-        let s_r: [u8; 7] = "rewrite";
-        transition {
-            av.argc >= 2 && arg_eq(av, 1, @s_p[..]) -> {
+        match |sub_args|::classify_source_subcommand(av.argc >= 2, argv_slice(av, 1)) {
+            |sub_args|::SourceSubcommand::Parse -> {
                 p.cmd = SCMD_SOURCE_PARSE;
                 2
             },
-            av.argc >= 2 && arg_eq(av, 1, @s_f[..]) -> {
+            |sub_args|::SourceSubcommand::Format -> {
                 p.cmd = SCMD_SOURCE_FORMAT;
                 2
             },
-            av.argc >= 2 && arg_eq(av, 1, @s_r[..]) -> {
+            |sub_args|::SourceSubcommand::Rewrite -> {
                 p.cmd = SCMD_SOURCE_REWRITE;
                 p.exit_code = EXIT_USAGE_ERROR;
                 2
@@ -1644,12 +1607,20 @@ machine validate_plan_constraints(
         @p.build_inputs.entries[..],
         count
     ) != |selection|::REQ_OK);
-    let bad_net: bool = (p.has_network_peer || p.network_max_datagram > 0) && ((p.grants & GRANT_NETWORK) == 0);
-    let bad_prog: bool = (p.has_program_binding || p.program_read_count > 0 || p.program_write_count > 0 || p.program_timeout_ms > 0) && ((p.grants & GRANT_PROGRAM_LAUNCH) == 0);
+    let has_prog_bindings: bool = p.has_program_binding || p.program_read_count > 0 || p.program_write_count > 0 || p.program_timeout_ms > 0;
+    let grant_status: |arg_pol|::GrantValidation = |arg_pol|::validate_program_network_grants(
+        has_prog_bindings,
+        (p.grants & GRANT_PROGRAM_LAUNCH) != 0,
+        p.has_network_peer,
+        (p.grants & GRANT_NETWORK) != 0,
+        p.network_max_datagram > 0
+    );
+    let bad_net: bool = grant_status in |arg_pol|::GrantValidation::PeerRequiresAllowNetwork || grant_status in |arg_pol|::GrantValidation::MaxDatagramRequiresPeer;
+    let bad_prog: bool = grant_status in |arg_pol|::GrantValidation::BindingsRequireAllowProgramLaunch;
     let bad_audit: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_kind != PKG_KIND_NONE && p.pkg_project_len > 0;
     let bad_rev: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_rev_len > 0 && p.pkg_kind == PKG_KIND_NONE;
     let bad_rw: bool = p.cmd == SCMD_SOURCE_REWRITE;
-    let bad_multi_out: bool = count_target_mask(p.target_mask) > 1 && p.output_len > 0;
+    let bad_multi_out: bool = |run_saved|::use_per_target_subdirectory(count_target_mask(p.target_mask)) && p.output_len > 0;
     let psi_mask: u64 = |catalog|::OPT_PHASE_MASK_PSI;
     let bad_opt_conflict: bool = (p.no_opt && p.explicit_disable_opt) || (p.cmd == SCMD_CHECK && (p.no_opt || p.explicit_disable_opt)) || (p.emit_psi
         && p.explicit_disable_opt && (p.requested_disabled & psi_mask) != p.requested_disabled);
@@ -2019,14 +1990,11 @@ public machine cli_packages_dispatch(
         p: @SpecCliPlan,
         locator: @[u8]
     ) -> u8 {
-        transition p.pkg_kind == PKG_KIND_GIT {
-            true ->
-                match |psec|::check_transport_locator(locator) == 0 {
-                    true -> EXIT_COMPLETE,
-                    _ -> EXIT_REJECT
-                },
-            _ -> EXIT_COMPLETE
-        }
+        let complete: bool = match p.pkg_kind == PKG_KIND_GIT {
+            true -> |psec|::check_transport_locator(locator) == 0,
+            _ -> true
+        };
+        |cmd_pol|::package_audit_exit_status(complete, false) as u8
     }
     machine run_install_or_update(
         p: @SpecCliPlan,

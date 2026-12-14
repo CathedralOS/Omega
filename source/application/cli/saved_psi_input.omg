@@ -4,6 +4,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fa;
 use {system}/virtual_memory.omg as vm;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as path;
+use {run_and_saved_program}/run_and_saved_program.omg as run_saved;
 
 // The descriptor stays open until EOF or refusal. Its metadata is only a size
 // hint except when the operator explicitly limits the input.
@@ -68,8 +69,9 @@ machine opened(
                 true -> meta.length as u64,
                 _ -> 0
             };
+            let size_status: |run_saved|::ArtifactReadStatus = |run_saved|::check_artifact_read_size(limited, max, observed);
             transition {
-                observed > limit -> ReadResult::TooLarge,
+                size_status in |run_saved|::ArtifactReadStatus::ExceedsLimit -> ReadResult::TooLarge,
                 observed < 4096 -> blocks? allocate_input(file, limit, 4096),
                 observed > 1048576 -> blocks? allocate_input(file, limit, 1048576),
                 _ -> blocks? allocate_input(file, limit, observed)
