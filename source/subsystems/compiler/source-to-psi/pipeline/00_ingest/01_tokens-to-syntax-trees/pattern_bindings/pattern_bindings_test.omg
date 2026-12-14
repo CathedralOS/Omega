@@ -109,25 +109,73 @@ public machine test_copy_on_write_shadow_filtering()
         |cm|::TokenSpan { start: 21u32, end: 23u32 }
     ];
 
-    let disjoint: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[0u64..1u64], @mutable output[..]);
+    let no_subject: |cm|::TokenSpan = |cm|::TokenSpan { start: 0u32, end: 0u32 };
+    let empty_names: @[|cm|::TokenSpan] = @shadows[..0u64];
+    let disjoint: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(
+        source,
+        @fields[..],
+        no_subject,
+        @shadows[0u64..1u64],
+        empty_names,
+        @mutable output[..]
+    );
     assert_true(!disjoint.compacted && disjoint.start == 0u64 && disjoint.end == 5u64);
-    let middle: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[1u64..3u64], @mutable output[..]);
+    let middle: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(
+        source,
+        @fields[..],
+        no_subject,
+        @shadows[1u64..3u64],
+        empty_names,
+        @mutable output[..]
+    );
     assert_true(!middle.compacted && middle.start == 1u64 && middle.end == 4u64);
-    let empty: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[..], @mutable output[..]);
+    let empty: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], no_subject, @shadows[..], empty_names, @mutable output[..]);
     assert_true(!empty.compacted && empty.start == empty.end);
     assert_true(output[0u64].member_id == 99u32);
 
     // Removing ab and ad leaves aa, ac and ae in source order.
-    let split: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[3u64..5u64], @mutable output[..]);
+    let split: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(
+        source,
+        @fields[..],
+        no_subject,
+        @shadows[3u64..4u64],
+        @shadows[4u64..5u64],
+        @mutable output[..]
+    );
     assert_true(split.compacted && split.start == 0u64 && split.end == 3u64);
     assert_true(output[0u64].member_id == 1u32 && output[1u64].member_id == 3u32 && output[2u64].member_id == 5u32);
     assert_true(output[3u64].member_id == 99u32);
 
     // The copied range can also begin partway through the input.
-    let hide_first_and_fourth: [|cm|::TokenSpan; 2] = [shadows[1u64], shadows[4u64]];
-    let offset: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @hide_first_and_fourth[..], @mutable output[..]);
+    let offset: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(
+        source,
+        @fields[..],
+        no_subject,
+        @shadows[1u64..2u64],
+        @shadows[4u64..5u64],
+        @mutable output[..]
+    );
     assert_true(offset.compacted && offset.start == 0u64 && offset.end == 3u64);
     assert_true(output[0u64].member_id == 2u32 && output[1u64].member_id == 3u32 && output[2u64].member_id == 5u32);
+
+    let subject: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], shadows[1u64], empty_names, empty_names, @mutable output[..]);
+    assert_true(!subject.compacted && subject.start == 1u64 && subject.end == 5u64);
+
+    // A proof alias hides ab from the guard without changing the field
+    // that an equality operand or another arm reads from the outer scope.
+    let proof: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(
+        source,
+        @fields[..],
+        no_subject,
+        empty_names,
+        @shadows[3u64..4u64],
+        @mutable output[..]
+    );
+    assert_true(proof.compacted && proof.end == 4u64);
+    let test_read: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, shadows[3u64], @fields[..]);
+    assert_true(test_read.kind == |pb|::REWRITE_MEMBER_PROJECTION && test_read.member_id == 2u32);
+    let guard_read: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, shadows[3u64], @output[proof.start..proof.end]);
+    assert_true(guard_read.kind == |pb|::REWRITE_IDENTITY);
 
     machine field(
         start: u32,

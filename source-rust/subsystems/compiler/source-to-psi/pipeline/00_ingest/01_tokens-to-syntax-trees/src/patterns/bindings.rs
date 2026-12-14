@@ -2,15 +2,16 @@ use arena::{Handle, HandleSpan};
 use std::borrow::Cow;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    ExpressionHandle, ExpressionNode, MatchSubjectCapture, StaticMachineArgument,
-    TableAtomicExpression, TableBinaryExpression, TableBlockExpression, TableBorrowExpression,
-    TableCastExpression, TableIndexedExpression, TableMemberExpression, TableMembershipExpression,
-    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableUnaryExpression,
+    ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
+    StaticMachineArgument, TableAtomicExpression, TableBinaryExpression, TableBlockExpression,
+    TableBorrowExpression, TableCastExpression, TableIndexedExpression, TableMemberExpression,
+    TableMembershipExpression, TableRangeExpression, TableSavedSubject, TableStructLiteral,
+    TableUnaryExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
-pub(crate) fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Option<Identifier> {
+fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Option<&str> {
     if !head.is_valid() {
         return None;
     }
@@ -24,7 +25,7 @@ pub(crate) fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Optio
     let [name] = trees.expressions.identifier_path_members(*members) else {
         return None;
     };
-    Some(name.clone())
+    Some(name.as_str(trees))
 }
 
 #[derive(Clone, Copy)]
@@ -267,7 +268,7 @@ fn rewrite_expression(
     let rewritten = match plan {
         RewritePlan::Identity => return expression,
         RewritePlan::Match(dispatch) => {
-            use syntax_trees::expression::{MatchFieldAction, MatchPattern, TableMatchExpression};
+            use syntax_trees::expression::TableMatchExpression;
             let outer_captures = captures.len();
             captures.reserve(dispatch.subjects.len());
             for index in 0..dispatch.subjects.len() {
@@ -293,82 +294,27 @@ fn rewrite_expression(
                 .insert_match_captures(copies.iter().map(|entry| entry.copied_capture));
             let mut arms = syntax_trees.expressions.match_arms(dispatch.arms).to_vec();
             for arm in &mut arms {
-                let mut patterns = syntax_trees
-                    .expressions
-                    .match_patterns(arm.patterns)
-                    .to_vec();
                 let mut visible = Cow::Borrowed(fields);
-                let mut patterns_changed = false;
-                for pattern in &mut patterns {
-                    match pattern {
-                        MatchPattern::Value(value) => {
-                            let rewritten =
-                                rewrite_expression(syntax_trees, *value, fields, captures);
-                            if rewritten != *value {
-                                *value = rewritten;
-                                patterns_changed = true;
-                            }
-                        }
-                        MatchPattern::Wildcard => {}
-                        MatchPattern::Destructure(pattern) => {
-                            let has_equal = {
-                                let members = syntax_trees.expressions.match_fields(pattern.fields);
-                                if !visible.is_empty() {
-                                    let whole = bare_binding(syntax_trees, pattern.subject_binding);
-                                    let whole_name =
-                                        whole.as_ref().map(|inner| inner.as_str(syntax_trees));
-                                    let selectors = syntax_trees
-                                        .statements
-                                        .outcome_proof_selectors(pattern.proof_selectors);
-                                    filter_shadowed_bindings(&mut visible, |(_, outer)| {
-                                        let name = outer.binding.as_str(syntax_trees);
-                                        whole_name == Some(name)
-                                            || members.iter().any(|inner| {
-                                                matches!(
-                                                    &inner.action,
-                                                    MatchFieldAction::Bind(binding)
-                                                        if binding.as_str(syntax_trees) == name
-                                                )
-                                            })
-                                            || selectors.iter().any(|selector| {
-                                                selector.binding.as_str(syntax_trees) == name
-                                            })
-                                    });
-                                }
-                                members.iter().any(|member| {
-                                    matches!(member.action, MatchFieldAction::Equal(_))
-                                })
-                            };
-                            if has_equal {
-                                let mut members = syntax_trees
-                                    .expressions
-                                    .match_fields(pattern.fields)
-                                    .to_vec();
-                                let mut members_changed = false;
-                                for member in &mut members {
-                                    if let MatchFieldAction::Equal(expected) = &mut member.action {
-                                        let rewritten = rewrite_expression(
-                                            syntax_trees,
-                                            *expected,
-                                            fields,
-                                            captures,
-                                        );
-                                        if rewritten != *expected {
-                                            *expected = rewritten;
-                                            members_changed = true;
-                                        }
-                                    }
-                                }
-                                if members_changed {
-                                    pattern.fields =
-                                        syntax_trees.expressions.insert_match_fields(members);
-                                    patterns_changed = true;
-                                }
-                            }
-                        }
+                let mut changed_patterns = None;
+                for index in 0..arm.patterns.len() {
+                    let mut pattern = syntax_trees.expressions.match_patterns(arm.patterns)[index];
+                    if rewrite_arm_pattern(
+                        syntax_trees,
+                        &mut pattern,
+                        fields,
+                        &mut visible,
+                        captures,
+                    ) {
+                        let patterns = changed_patterns.get_or_insert_with(|| {
+                            syntax_trees
+                                .expressions
+                                .match_patterns(arm.patterns)
+                                .to_vec()
+                        });
+                        patterns[index] = pattern;
                     }
                 }
-                if patterns_changed {
+                if let Some(patterns) = changed_patterns {
                     arm.patterns = syntax_trees.expressions.insert_match_patterns(patterns);
                 }
                 arm.guard = rewrite_optional_expression(
@@ -713,22 +659,79 @@ fn rewrite_block_statements(
     }))
 }
 
+/// Pattern tests read the enclosing scope. Only the guard and arm body see
+/// the names introduced by the whole subject, fields and proof selectors.
+fn rewrite_arm_pattern(
+    trees: &mut SyntaxTrees,
+    pattern: &mut MatchPattern,
+    outer: &[BoundField<'_>],
+    visible: &mut Cow<'_, [BoundField<'_>]>,
+    captures: &mut SubjectCopies,
+) -> bool {
+    let pattern = match pattern {
+        MatchPattern::Wildcard => return false,
+        MatchPattern::Value(value) => {
+            let rewritten = rewrite_expression(trees, *value, outer, captures);
+            let changed = rewritten != *value;
+            *value = rewritten;
+            return changed;
+        }
+        MatchPattern::Destructure(pattern) => pattern,
+    };
+
+    if !visible.is_empty() {
+        let whole = bare_binding(trees, pattern.subject_binding);
+        let members = trees.expressions.match_fields(pattern.fields);
+        let selectors = trees
+            .statements
+            .outcome_proof_selectors(pattern.proof_selectors);
+        filter_shadowed_bindings(visible, |(_, field)| {
+            let name = field.binding.as_str(trees);
+            whole == Some(name)
+                || members.iter().any(|member| {
+                    matches!(&member.action, MatchFieldAction::Bind(binding)
+                        if binding.as_str(trees) == name)
+                })
+                || selectors
+                    .iter()
+                    .any(|selector| selector.binding.as_str(trees) == name)
+        });
+    }
+
+    let mut changed_fields = None;
+    for (index, handle) in pattern.fields.handles().enumerate() {
+        let MatchFieldAction::Equal(expected) = trees.expressions.match_field(handle).action else {
+            continue;
+        };
+        let rewritten = rewrite_expression(trees, expected, outer, captures);
+        if rewritten != expected {
+            let fields = changed_fields
+                .get_or_insert_with(|| trees.expressions.match_fields(pattern.fields).to_vec());
+            fields[index].action = MatchFieldAction::Equal(rewritten);
+        }
+    }
+    let guard = rewrite_optional_expression(trees, pattern.guard, visible.as_ref(), captures);
+    let changed = guard != pattern.guard || changed_fields.is_some();
+    pattern.guard = guard;
+    if let Some(fields) = changed_fields {
+        pattern.fields = trees.expressions.insert_match_fields(fields);
+    }
+    changed
+}
+
 fn rewrite_dispatch_statement(
     syntax_trees: &mut SyntaxTrees,
     dispatch: arena::Handle<syntax_trees::statement::TableDispatch>,
     fields: &[BoundField<'_>],
     captures: &mut SubjectCopies,
 ) -> arena::Handle<syntax_trees::statement::TableDispatch> {
-    use syntax_trees::expression::{MatchFieldAction, MatchPattern};
-    use syntax_trees::statement::{
-        DispatchArm, DispatchPattern, TableDispatch, TransitionGuardNode, TransitionTargetNode,
-    };
-    let original = syntax_trees.statements.dispatch(dispatch).clone();
+    use syntax_trees::statement::{TransitionGuardNode, TransitionTargetNode};
+    let mut rewritten = syntax_trees.statements.dispatch(dispatch).clone();
     let mut updated_subjects: Option<Vec<ExpressionHandle>> = None;
-    for offset in 0..original.subjects.len() {
+    for offset in 0..rewritten.subjects.len() {
         let original_subject = syntax_trees
             .statements
-            .expression_handles(original.subjects)[offset];
+            .expression_handles(rewritten.subjects)[offset];
         let rewritten_subject =
             rewrite_expression(syntax_trees, original_subject, fields, captures);
         if let Some(ref mut subjects) = updated_subjects {
@@ -736,111 +739,53 @@ fn rewrite_dispatch_statement(
         } else if rewritten_subject != original_subject {
             let mut subjects = syntax_trees
                 .statements
-                .expression_handles(original.subjects)
+                .expression_handles(rewritten.subjects)
                 .to_vec();
             subjects[offset] = rewritten_subject;
             updated_subjects = Some(subjects);
         }
     }
     let mut dispatch_changed = updated_subjects.is_some();
-    let subjects = match updated_subjects {
-        Some(subjects) => syntax_trees.statements.insert_expression_handles(subjects),
-        None => original.subjects,
-    };
-    let mut arms = Vec::with_capacity(original.arms.len());
-    for arm in original.arms.iter() {
+    if let Some(subjects) = updated_subjects {
+        rewritten.subjects = syntax_trees.statements.insert_expression_handles(subjects);
+    }
+    for arm in &mut rewritten.arms {
         let mut visible = Cow::Borrowed(fields);
-        let mut patterns = Vec::with_capacity(arm.patterns.len());
-        for entry in arm.patterns.iter() {
-            let pattern = match entry.pattern {
-                MatchPattern::Value(value) => {
-                    let new_value =
-                        rewrite_expression(syntax_trees, value, visible.as_ref(), captures);
-                    dispatch_changed |= new_value != value;
-                    MatchPattern::Value(new_value)
-                }
-                MatchPattern::Destructure(mut destructure) => {
-                    if !visible.is_empty() {
-                        let match_fields =
-                            syntax_trees.expressions.match_fields(destructure.fields);
-                        filter_shadowed_bindings(&mut visible, |(_, field)| {
-                            let outer_name = field.binding.as_str(syntax_trees);
-                            match_fields.iter().any(|inner| {
-                                matches!(
-                                    &inner.action,
-                                    MatchFieldAction::Bind(name)
-                                        if name.as_str(syntax_trees) == outer_name
-                                )
-                            })
-                        });
-                    }
-                    let new_guard = rewrite_optional_expression(
-                        syntax_trees,
-                        destructure.guard,
-                        visible.as_ref(),
-                        captures,
-                    );
-                    dispatch_changed |= new_guard != destructure.guard;
-                    destructure.guard = new_guard;
-                    MatchPattern::Destructure(destructure)
-                }
-                MatchPattern::Wildcard => MatchPattern::Wildcard,
-            };
-            patterns.push(DispatchPattern {
-                pattern,
-                capture: entry.capture,
-            });
+        for entry in &mut arm.patterns {
+            dispatch_changed |= rewrite_arm_pattern(
+                syntax_trees,
+                &mut entry.pattern,
+                fields,
+                &mut visible,
+                captures,
+            );
         }
-        let patterns = patterns.into_boxed_slice();
-        let guard = match arm.guard {
-            TransitionGuardNode::Always => TransitionGuardNode::Always,
-            TransitionGuardNode::When(guard) => {
-                let new_guard = rewrite_expression(syntax_trees, guard, visible.as_ref(), captures);
-                dispatch_changed |= new_guard != guard;
-                TransitionGuardNode::When(new_guard)
-            }
-        };
-        let target = match *syntax_trees.statements.transition_target(arm.target) {
-            TransitionTargetNode::Terminal => arm.target,
-            TransitionTargetNode::Value(value) => {
-                let new_value = rewrite_expression(syntax_trees, value, visible.as_ref(), captures);
-                if new_value == value {
-                    arm.target
-                } else {
+        if let TransitionGuardNode::When(guard) = &mut arm.guard {
+            let updated = rewrite_expression(syntax_trees, *guard, visible.as_ref(), captures);
+            dispatch_changed |= updated != *guard;
+            *guard = updated;
+        }
+        let mut target = syntax_trees
+            .statements
+            .transition_target(arm.target)
+            .clone();
+        match &mut target {
+            TransitionTargetNode::Terminal => {}
+            TransitionTargetNode::Value(value) | TransitionTargetNode::Named(value) => {
+                let updated = rewrite_expression(syntax_trees, *value, visible.as_ref(), captures);
+                if updated != *value {
+                    *value = updated;
                     dispatch_changed = true;
-                    syntax_trees
-                        .statements
-                        .insert_transition_target(TransitionTargetNode::Value(new_value))
+                    arm.target = syntax_trees.statements.insert_transition_target(target);
                 }
             }
-            TransitionTargetNode::Named(value) => {
-                let new_value = rewrite_expression(syntax_trees, value, visible.as_ref(), captures);
-                if new_value == value {
-                    arm.target
-                } else {
-                    dispatch_changed = true;
-                    syntax_trees
-                        .statements
-                        .insert_transition_target(TransitionTargetNode::Named(new_value))
-                }
-            }
-        };
-        arms.push(DispatchArm {
-            patterns,
-            guard,
-            target,
-            source_span: arm.source_span,
-        });
+        }
     }
-    if !dispatch_changed {
-        return dispatch;
+    if dispatch_changed {
+        syntax_trees.statements.insert_dispatch(rewritten)
+    } else {
+        dispatch
     }
-    syntax_trees.statements.insert_dispatch(TableDispatch {
-        subjects_span: original.subjects_span,
-        subjects,
-        arms: arms.into_boxed_slice(),
-        source_span: original.source_span,
-    })
 }
 
 fn rewrite_optional_expression(

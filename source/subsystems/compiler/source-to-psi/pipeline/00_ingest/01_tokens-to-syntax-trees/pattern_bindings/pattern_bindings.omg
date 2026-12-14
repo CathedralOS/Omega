@@ -129,26 +129,43 @@ public machine resolve_name_rewrite(
     }
 }
 
+// Pattern tests use the outer fields. For a guard or body, hide the whole
+// subject name, field aliases and proof aliases without packing them together.
+// An empty subject span means the pattern has no whole-subject binding.
 // A contiguous range still borrows the outer fields. Copy the first run
 // only when a later survivor is separated from it by a shadowed binding.
 public machine filter_shadowed_bindings(
     source: @[u8],
     outer_fields: @[BoundFieldDescriptor],
-    shadows: @[|cm|::TokenSpan],
+    subject_binding: |cm|::TokenSpan,
+    field_bindings: @[|cm|::TokenSpan],
+    proof_bindings: @[|cm|::TokenSpan],
     output: @mutable [BoundFieldDescriptor]
 ) -> ShadowFilterResult
     requires outer_fields.length <= output.length
     ensures result.start <= result.end && result.end <= outer_fields.length
 {
-    match shadows.length == 0u64 {
+    match subject_binding.start == subject_binding.end && field_bindings.length == 0u64 && proof_bindings.length == 0u64 {
         true -> ShadowFilterResult { compacted: false, start: 0u64, end: outer_fields.length },
-        false -> scan(source, outer_fields, shadows, output, 0u64, ShadowFilterResult { compacted: false, start: 0u64, end: 0u64 })
+        false ->
+            scan(
+                source,
+                outer_fields,
+                subject_binding,
+                field_bindings,
+                proof_bindings,
+                output,
+                0u64,
+                ShadowFilterResult { compacted: false, start: 0u64, end: 0u64 }
+            )
     }
 
     machine scan(
         source: @[u8],
         fields: @[BoundFieldDescriptor],
-        shadows: @[|cm|::TokenSpan],
+        subject_binding: |cm|::TokenSpan,
+        field_bindings: @[|cm|::TokenSpan],
+        proof_bindings: @[|cm|::TokenSpan],
         output: @mutable [BoundFieldDescriptor],
         index: u64,
         visible: ShadowFilterResult
@@ -160,15 +177,26 @@ public machine filter_shadowed_bindings(
         transition index < fields.length {
             false -> visible,
             true -> {
-                let field: BoundFieldDescriptor = fields[index];
+                let name: |cm|::TokenSpan = fields[index].binding;
+                let hidden: bool = |cm|::same_spelling(source, subject_binding, name) || |cm|::contains_spelling(source, field_bindings, name)
+                    || |cm|::contains_spelling(source, proof_bindings, name);
                 transition {
-                    |cm|::contains_spelling(source, shadows, field.binding) -> scan(source, fields, shadows, output, index + 1u64, visible),
+                    hidden -> scan(source, fields, subject_binding, field_bindings, proof_bindings, output, index + 1u64, visible),
                     !visible.compacted && (visible.start == visible.end || index == visible.end) -> {
                         let start: u64 = match visible.start == visible.end {
                             true -> index,
                             false -> visible.start
                         };
-                        scan(source, fields, shadows, output, index + 1u64, ShadowFilterResult { compacted: false, start: start, end: index + 1u64 })
+                        scan(
+                            source,
+                            fields,
+                            subject_binding,
+                            field_bindings,
+                            proof_bindings,
+                            output,
+                            index + 1u64,
+                            ShadowFilterResult { compacted: false, start: start, end: index + 1u64 }
+                        )
                     },
                     _ -> {
                         match visible.compacted {
@@ -176,8 +204,17 @@ public machine filter_shadowed_bindings(
                             true -> {}
                         };
                         let count: u64 = visible.end - visible.start;
-                        output[count] = field;
-                        scan(source, fields, shadows, output, index + 1u64, ShadowFilterResult { compacted: true, start: 0u64, end: count + 1u64 })
+                        output[count] = fields[index];
+                        scan(
+                            source,
+                            fields,
+                            subject_binding,
+                            field_bindings,
+                            proof_bindings,
+                            output,
+                            index + 1u64,
+                            ShadowFilterResult { compacted: true, start: 0u64, end: count + 1u64 }
+                        )
                     }
                 }
             }
