@@ -237,8 +237,6 @@ public data BindingAnnotation [copy] {
     case Incomplete;
 }
 
-// parameters/relevance.rs. Only erased is currently declared, so the
-// second property must be either a duplicate or an unknown name.
 public machine parse_binding_annotation(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -246,8 +244,26 @@ public machine parse_binding_annotation(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> BindingAnnotation {
+    transition parse_relevance(source, stream, cursor) {
+        Relevance::Refused { error, site } -> BindingAnnotation::Refused { error: error, site: site },
+        Relevance::Parsed { erased, rest } -> parse_annotation(source, stream, rest, generation, erased, table)
+    }
+}
+
+public data Relevance [copy] {
+    case Parsed(erased: bool, rest: |input|::ParserCursor);
+    case Refused(error: Error, site: |input|::ParserCursor);
+}
+
+// parameters/relevance.rs. Only erased is currently declared, so the
+// second property must be either a duplicate or an unknown name.
+public machine parse_relevance(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> Relevance {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
-        false -> parse_annotation(source, stream, cursor, generation, false, table),
+        false -> Relevance::Parsed { erased: false, rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let erased: bool = at_word(source, stream, first, "erased");
@@ -262,11 +278,11 @@ public machine parse_binding_annotation(
             };
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, last);
             transition {
-                |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> parse_annotation(source, stream, rest, generation, erased, table),
+                |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> Relevance::Parsed { erased: erased, rest: rest },
                 erased && !comma -> expected_property(last, |input|::PUNCT_RIGHT_BRACKET),
-                at_word(source, stream, last, "erased") -> BindingAnnotation::Refused { error: Error::DuplicateErased, site: rest },
+                at_word(source, stream, last, "erased") -> Relevance::Refused { error: Error::DuplicateErased, site: rest },
                 |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, last)) ->
-                    BindingAnnotation::Refused {
+                    Relevance::Refused {
                         error: Error::UnknownProperty { name: |tokens|::stream_span(stream, last.pos) },
                         site: rest
                     },
@@ -278,8 +294,8 @@ public machine parse_binding_annotation(
     machine expected_property(
         site: |input|::ParserCursor,
         code: u8
-    ) -> BindingAnnotation {
-        BindingAnnotation::Refused {
+    ) -> Relevance {
+        Relevance::Refused {
             error: Error::Type { issue: |refs|::TypeError::Expected { code: code } },
             site: site
         }

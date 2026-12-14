@@ -54,6 +54,12 @@ public data MemberError [copy] {
     case ExpectedTrait;
 }
 
+public data BindingSite [copy] {
+    case Parameter;
+    case Local;
+    case DataField;
+}
+
 data Reason [copy] {
     case Generic(issue: |generics|::Issue);
     case Member(issue: MemberError);
@@ -61,7 +67,7 @@ data Reason [copy] {
     case MutableInput;
     case RetiredSelf;
     case DuplicateErased;
-    case UnknownProperty(name: |tokens|::TokenSpan, local: bool);
+    case UnknownProperty(name: |tokens|::TokenSpan, site: BindingSite);
     case MissingLocalType;
     case RetiredLetMutable;
     case RetiredProofPackage;
@@ -806,14 +812,15 @@ public machine error_message(
                 0,
                 "generated proof-output packages were removed; bind results and proofs with `let (value; out: local) = call();` or `let (; out: local) = call();`"
             ),
-        Reason::UnknownProperty { name, local } -> {
+        Reason::UnknownProperty { name, site } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;
             transition start <= end && end <= source.length {
                 true -> {
-                    let prefix: u64 = match local {
-                        true -> |src|::append_bytes(out, 0, "unknown local binding property `"),
-                        false -> |src|::append_bytes(out, 0, "unknown parameter binding property `")
+                    let prefix: u64 = match site {
+                        BindingSite::DataField -> |src|::append_bytes(out, 0, "unknown data-field binding property `"),
+                        BindingSite::Local -> |src|::append_bytes(out, 0, "unknown local binding property `"),
+                        BindingSite::Parameter -> |src|::append_bytes(out, 0, "unknown parameter binding property `")
                     };
                     let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
                     |src|::append_bytes(out, written, "`; declared binding properties are `erased`")
@@ -1145,12 +1152,21 @@ public machine parameter_error(
     cursor: |input|::ParserCursor,
     error: |callable|::Error
 ) -> ParseError {
+    binding_error(stream, cursor, error, BindingSite::Parameter)
+}
+
+public machine binding_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    error: |callable|::Error,
+    site: BindingSite
+) -> ParseError {
     match error {
         |callable|::Error::Type { issue } -> type_error(stream, cursor, issue),
         |callable|::Error::MutableInput -> here(stream, cursor, Reason::MutableInput),
         |callable|::Error::RetiredSelf -> here(stream, cursor, Reason::RetiredSelf),
         |callable|::Error::DuplicateErased -> here(stream, cursor, Reason::DuplicateErased),
-        |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name, local: false })
+        |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name, site: site })
     }
 }
 
@@ -1198,12 +1214,7 @@ public machine statement_error(
 ) -> ParseError {
     match issue {
         |body|::Issue::Expected { code } -> token(stream, cursor, code),
-        |body|::Issue::Binding { error } -> {
-            match error {
-                |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name, local: true }),
-                _ -> parameter_error(stream, cursor, error)
-            }
-        },
+        |body|::Issue::Binding { error } -> binding_error(stream, cursor, error, BindingSite::Local),
         |body|::Issue::Pattern { issue as problem } -> here(stream, cursor, Reason::Pattern { issue: problem }),
         |body|::Issue::PatternType { error } -> type_error(stream, cursor, error),
         |body|::Issue::MissingLocalType -> here(stream, cursor, Reason::MissingLocalType),
