@@ -1,0 +1,23 @@
+// types/mod.rs. Like other syntax paths, static names retain their
+// source-backed components. A file qualifier is separate from the path.
+use identifiers.omg as ids;
+use relocation.omg as spans;
+
+public data StaticName [copy] {
+    qualifier: |ids|::Identifier;
+    path: |spans|::PageHandleSpan;
+}
+
+public data TypeReferenceNode [copy] {
+    case Unit;
+    case Named(name: StaticName);
+    case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
+    case Slice(element_type: |spans|::PageHandle);
+}
+
+public data TypeReferenceTable {
+    nodes: [TypeReferenceNode; 128];
+    count: u64;
+    names: [|ids|::Identifier; 128];
+    used: u64;
+}

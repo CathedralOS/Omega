@@ -6,6 +6,7 @@ use pipeline/00_ingest/00_source-files-to-tokens/lexer_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/imports_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/ingest_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/namespaces_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/machines_test.omg;
 
@@ -33,6 +34,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/const_eval_and_canonical" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types_and_cast_entries" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/machines_and_math_bindings" })
@@ -69,6 +71,7 @@ machine build(
         Build::service::<|fsa|::FilesystemContentRead>(builder)
     ];
     _ = |dependency|::add(builder, system_dep, @system_reach[..]);
+    _ = builder.tests.group::<|data_test|::DataTests::run>();
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();
     _ = builder.tests.group::<|lexer_test|::LexerTests::run>();

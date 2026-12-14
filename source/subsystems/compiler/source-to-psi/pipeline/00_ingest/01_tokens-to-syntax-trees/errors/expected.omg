@@ -5,7 +5,24 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 
+use {psi_tokens}/punctuation.omg as punct;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data DataError [copy] {
+    case ReservedSlice;
+    case MissingColon(field: |spans|::SyntaxSpan);
+    case FieldDefault(field: |spans|::SyntaxSpan);
+    case Mixed;
+    case CasePredicate;
+    case CaseBlock;
+    case CaseHash;
+}
+
 data Reason [copy] {
+    case Data(issue: DataError);
+    case TypeReference(issue: |refs|::TypeError);
+    case Token(code: u8);
     case Identifier;
     case Import(status: |imports|::ImportStatus);
     case Duplicate(original: u64);
@@ -29,6 +46,47 @@ public data ParseError [copy] {
     end: u64;
     found: u8;
     reason: Reason;
+}
+
+machine here(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    reason: Reason
+) -> ParseError {
+    let refusal: |input|::ParseRefusal = |input|::expected_one_of_here(stream, cursor, 1u8);
+    ParseError {
+        start: refusal.source_span.start as u64,
+        end: refusal.source_span.end as u64,
+        found: refusal.found_kind,
+        reason: reason
+    }
+}
+
+public machine token(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    code: u8
+) -> ParseError {
+    here(stream, cursor, Reason::Token { code: code })
+}
+
+public machine type_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: |refs|::TypeError
+) -> ParseError {
+    match issue {
+        |refs|::TypeError::Expected { code } -> token(stream, cursor, code),
+        _ -> here(stream, cursor, Reason::TypeReference { issue: issue })
+    }
+}
+
+public machine data_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: DataError
+) -> ParseError {
+    here(stream, cursor, Reason::Data { issue: issue })
 }
 
 public machine packed(
@@ -203,6 +261,30 @@ machine describe_token(
     }
 }
 
+machine append_expected(
+    out: @mutable [u8],
+    used: u64,
+    reason: Reason
+) -> u64
+    requires used <= out.length
+    ensures result <= out.length
+{
+    transition reason {
+        Reason::Token { code } -> {
+            let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(code);
+            transition kind.tag == |tokens|::TAG_PUNCTUATION {
+                false -> |src|::append_bytes(out, used, describe_token(code)),
+                true -> {
+                    let a: u64 = |src|::append_bytes(out, used, "`");
+                    let b: u64 = |src|::append_bytes(out, a, |punct|::punctuation_lexeme(kind.sub_id));
+                    |src|::append_bytes(out, b, "`")
+                }
+            }
+        },
+        _ -> |src|::append_bytes(out, used, expected_name(reason))
+    }
+}
+
 machine expected_token(
     source: @[u8],
     error: ParseError,
@@ -214,7 +296,7 @@ machine expected_token(
         error.found == |tokens|::TAG_INVALID -> |src|::append_bytes(out, 0, "expected token, found EOF"),
         error.start <= error.end && error.end <= source.length -> {
             let a: u64 = |src|::append_bytes(out, 0, "expected ");
-            let b: u64 = |src|::append_bytes(out, a, expected_name(error.reason));
+            let b: u64 = append_expected(out, a, error.reason);
             let c: u64 = |src|::append_bytes(out, b, ", found ");
             let d: u64 = |src|::append_bytes(out, c, describe_token(error.found));
             transition error.found == |tokens|::KIND_STRING_LITERAL {
@@ -230,6 +312,67 @@ machine expected_token(
     }
 }
 
+machine type_message(
+    issue: |refs|::TypeError
+) -> @[u8] {
+    match issue {
+        |refs|::TypeError::RetiredDyn -> "`dyn` types are retired; use machine values and `some` packages",
+        |refs|::TypeError::InlineCallable -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
+        |refs|::TypeError::RetiredRelaxed -> "`@relaxed` is retired: invariant windows (ch11) supersede the relax surface -- take the ordinary reference",
+        |refs|::TypeError::RetiredBrackets -> "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead",
+        |refs|::TypeError::ExpectedExpression -> "expected expression",
+        |refs|::TypeError::Expected { code } -> "expected token"
+    }
+}
+
+machine data_message(
+    source: @[u8],
+    issue: DataError,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition issue {
+        DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
+        DataError::Mixed ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`data` cannot declare both fields and cases; put the sum in a field instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`"
+            ),
+        DataError::CasePredicate ->
+            |src|::append_bytes(out, 0, "case-local predicate clauses are retired; write the predicate in the data declaration's default-domain `requires`"),
+        DataError::CaseBlock -> |src|::append_bytes(out, 0, "case declaration blocks are not supported; declare each `case Name` separately"),
+        DataError::CaseHash -> |src|::append_bytes(out, 0, "numbered cases are spelled `#N case Name`, not `case #N Name`"),
+        DataError::MissingColon { field } -> {
+            transition field.start <= field.end && field.end <= source.length {
+                false -> 0,
+                true -> {
+                    let a: u64 = |src|::append_bytes(out, 0, "expected `:` after data field `");
+                    let b: u64 = |src|::append_bytes(out, a, @source[field.start..field.end]);
+                    let c: u64 = |src|::append_bytes(out, b, "` (alternatives are spelled `case ");
+                    let d: u64 = |src|::append_bytes(out, c, @source[field.start..field.end]);
+                    |src|::append_bytes(out, d, ";`)")
+                }
+            }
+        },
+        DataError::FieldDefault { field } -> {
+            transition field.start <= field.end && field.end <= source.length {
+                false -> 0,
+                true -> {
+                    let a: u64 = |src|::append_bytes(out, 0, "data field `");
+                    let b: u64 = |src|::append_bytes(out, a, @source[field.start..field.end]);
+                    |src|::append_bytes(
+                        out,
+                        b,
+                        "` declares a default initializer -- field defaults are retired: every field is zero-initialized (ZII), and a constructed default belongs in an ordinary constructor machine that writes the field"
+                    )
+                }
+            }
+        }
+    }
+}
+
 public machine error_message(
     source: @[u8],
     error: ParseError,
@@ -238,6 +381,9 @@ public machine error_message(
     ensures result <= out.length
 {
     transition error.reason {
+        Reason::Token { code } -> expected_token(source, error, out),
+        Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, type_message(issue)),
+        Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
             |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
         Reason::RetiredAbi ->
