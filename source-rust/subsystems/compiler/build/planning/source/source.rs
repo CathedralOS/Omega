@@ -306,8 +306,9 @@ impl PlannedProduct {
         }
     }
 
-    /// Release Build-stage frontend snapshots and parse/catalogue caches on this
-    /// Product and its dependency suppliers once Product checking starts.
+    /// Release Build-stage frontend snapshots on this Product and its dependency
+    /// suppliers while keeping the shared source catalogue and parsed-unit table
+    /// intact for any packages or targets still opening.
     pub fn release_frontend_caches(&self) {
         self.preparation.release_retained_frontends();
         for (_, supplier) in &self.suppliers {
