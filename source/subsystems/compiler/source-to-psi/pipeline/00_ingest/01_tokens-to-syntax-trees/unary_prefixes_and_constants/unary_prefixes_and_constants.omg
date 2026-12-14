@@ -1,6 +1,7 @@
 // Stage 01 unary prefix parsing, capability member and contract dispatch,
 // and import fast paths. Constant typing lives in the declaration scanner.
 
+use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
@@ -108,15 +109,7 @@ machine word_at(
 ) -> u8 {
     transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
         false -> OTHER,
-        true -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
-            let start: u64 = span.start as u64;
-            let end: u64 = span.end as u64;
-            match start < end && end <= source.length {
-                true -> classify(@source[start..end]),
-                false -> OTHER
-            }
-        }
+        true -> classify(|text|::spelling(source, |tokens|::stream_span(stream, index)))
     }
 
     machine classify(

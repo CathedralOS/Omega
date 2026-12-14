@@ -1,6 +1,7 @@
 // Stage 01 top-level item dispatch, boundary item classification, and named implementation prefix scanning.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/items.rs.
 
+use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
@@ -153,12 +154,7 @@ public machine named_implementation_prefix(
             };
             transition |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
                 false -> false,
-                true -> {
-                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, clause);
-                    let first: u64 = span.start as u64;
-                    let limit: u64 = span.end as u64;
-                    first < limit && limit <= source.length && |keywords|::lexeme_equals(@source[first..limit], "satisfies")
-                }
+                true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, clause)), "satisfies")
             }
         }
     }

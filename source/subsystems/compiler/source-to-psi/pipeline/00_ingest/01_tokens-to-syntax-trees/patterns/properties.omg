@@ -1,5 +1,6 @@
 // Type property brackets for copy and linear types.
 
+use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
@@ -84,12 +85,10 @@ public machine parse_property_brackets(
             kinds[position] == |delimiters|::RIGHT_BRACKET -> result_at(PROP_OK, multiplicity, |cm|::next_semantic(kinds, position + 1u64)),
             !|cm|::compact_is_identifier_for_parser(kinds[position]) -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
             _ -> {
-                let span: |cm|::TokenSpan = |cm|::stream_span(stream, position);
-                let first: u64 = span.start as u64;
-                let limit: u64 = span.end as u64;
+                let word: @[u8] = |text|::spelling(source, |cm|::stream_span(stream, position));
                 let following: u64 = |cm|::next_semantic(kinds, position + 1u64);
-                match first < limit && limit <= source.length {
-                    true -> classify(@source[first..limit], multiplicity, position, following),
+                match word.length > 0u64 {
+                    true -> classify(word, multiplicity, position, following),
                     false -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position)
                 }
             }

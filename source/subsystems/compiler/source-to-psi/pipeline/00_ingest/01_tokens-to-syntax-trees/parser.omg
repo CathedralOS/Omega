@@ -2,6 +2,7 @@
 // identifier page, and every import is also addressable in import order.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
@@ -110,14 +111,12 @@ machine parse_input_items(
 {
     let slot: u64 = roots.count;
     let used: u32 = roots.used;
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-    let start: u64 = span.start as u64;
-    let end: u64 = span.end as u64;
+    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
         cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots),
-        slot >= roots.items.length || start >= end || end > source.length -> ParseResult::Incomplete,
+        slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
         _ -> {
-            let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, cursor), @source[start..end]);
+            let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, cursor), spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition {
                 word == |items|::ITEM_WORD_PACKAGE -> {

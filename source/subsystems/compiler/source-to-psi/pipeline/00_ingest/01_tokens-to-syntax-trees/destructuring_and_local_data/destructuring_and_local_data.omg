@@ -2,6 +2,7 @@
 // compound-assignment target stability, and retired statement checks.
 // Mirrors `01_tokens-to-syntax-trees/src/statements/{destructuring,local_data,expressions}.rs`.
 
+use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -117,12 +118,7 @@ machine is_binding_mutability(
     let next: u8 = |cm|::code_at(kinds, |cm|::following(kinds, index));
     match |cm|::code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next) || next == PUNCT_AT) {
         false -> false,
-        true -> {
-            let span: |cm|::TokenSpan = |cm|::stream_span(stream, index);
-            let start: u64 = span.start as u64;
-            let end: u64 = span.end as u64;
-            start <= end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], "mutable")
-        }
+        true -> |keywords|::lexeme_equals(|text|::spelling(source, |cm|::stream_span(stream, index)), "mutable")
     }
 }
 
