@@ -274,4 +274,34 @@ public machine test_fixed_activations_refusals()
     mutable no_bi: |fa|::SettleInput = make_valid_input();
     no_bi.boundaries[2].in_builtin_catalog = false;
     require_true(|fa|::settle_fixed_activations(@no_bi).status == |fa|::FA_ERR_BUILTIN_ABSENT);
+
+    // 7. Unknown enum tags refused fail-closed instead of defaulting to OK
+    mutable bad_act: |fa|::SettleInput = make_valid_input();
+    bad_act.boundaries[0].activation_op = 99;
+    require_true(|fa|::settle_fixed_activations(@bad_act).status == |fa|::FA_ERR_UNKNOWN_TAG);
+
+    mutable bad_rk: |fa|::SettleInput = make_valid_input();
+    bad_rk.boundaries[0].result_kind = 99;
+    require_true(|fa|::settle_fixed_activations(@bad_rk).status == |fa|::FA_ERR_UNKNOWN_TAG);
+
+    mutable bad_po: |fa|::SettleInput = make_valid_input();
+    bad_po.boundaries[0].param_order[0] = 99;
+    require_true(|fa|::settle_fixed_activations(@bad_po).status == |fa|::FA_ERR_UNKNOWN_TAG);
+
+    mutable bad_op: |fa|::SettleInput = make_valid_input();
+    bad_op.ops[0].kind = 99;
+    require_true(|fa|::settle_fixed_activations(@bad_op).status == |fa|::FA_ERR_UNKNOWN_TAG);
+
+    // 8. Oversized counts refused instead of silently clamped
+    mutable over_b: |fa|::SettleInput = make_valid_input();
+    over_b.boundary_count = 17;
+    require_true(|fa|::settle_fixed_activations(@over_b).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
+
+    mutable over_po: |fa|::SettleInput = make_valid_input();
+    over_po.boundaries[0].param_order_len = 9;
+    require_true(|fa|::settle_fixed_activations(@over_po).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
+
+    mutable over_ops: |fa|::SettleInput = make_valid_input();
+    over_ops.op_count = 33;
+    require_true(|fa|::settle_fixed_activations(@over_ops).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
 }

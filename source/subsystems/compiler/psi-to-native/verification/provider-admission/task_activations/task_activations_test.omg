@@ -219,4 +219,33 @@ public machine test_validate_task_activations()
     mutable zero_fp: |ta|::ValidateActivationsInput = make_valid_input();
     zero_fp.plans[0].report_fingerprint = 0;
     require_true(|ta|::validate_task_activations(@zero_fp) == |ta|::TA_ERR_RUNTIME_ZERO_FINGERPRINT);
+
+    // 7. Unknown origin and storage tags refused fail-closed
+    mutable bad_origin: |ta|::ValidateActivationsInput = make_valid_input();
+    bad_origin.demands[0].origin = 99;
+    require_true(|ta|::validate_task_activations(@bad_origin) == |ta|::TA_ERR_UNKNOWN_TAG);
+
+    mutable bad_storage: |ta|::ValidateActivationsInput = make_valid_input();
+    bad_storage.demands[0].storage = 99;
+    require_true(|ta|::validate_task_activations(@bad_storage) == |ta|::TA_ERR_UNKNOWN_TAG);
+
+    // 8. Oversized counts refused with TA_ERR_CAPACITY_EXCEEDED instead of clamped
+    mutable over_demands: |ta|::ValidateActivationsInput = make_valid_input();
+    over_demands.demand_count = 9;
+    require_true(|ta|::validate_task_activations(@over_demands) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+
+    mutable over_plans: |ta|::ValidateActivationsInput = make_valid_input();
+    over_plans.plan_count = 9;
+    require_true(|ta|::validate_task_activations(@over_plans) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+
+    mutable over_methods: |ta|::ValidateActivationsInput = make_valid_input();
+    over_methods.plans[0].method_count = 9;
+    require_true(|ta|::validate_task_activations(@over_methods) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+
+    mutable over_crossings: |ta|::ValidateActivationsInput = make_valid_input();
+    over_crossings.demands[0].crossing_count = 9;
+    require_true(|ta|::validate_task_activations(@over_crossings) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+
+    mutable dummy_args: [|ta|::ArgumentShape; 8];
+    require_true(|ta|::pack_task_argument_layout(@dummy_args, 9).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 }

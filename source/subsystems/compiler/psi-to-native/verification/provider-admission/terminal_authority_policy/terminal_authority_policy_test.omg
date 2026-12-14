@@ -172,4 +172,17 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     bad_rows[0] = rows[0];
     bad_rows[1] = rows[0];
     require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
+
+    // Unknown foreign argument contract kind and unknown physical op refused.
+    bad_rows[0] = reviewed[1];
+    bad_rows[0].mechanism.arg_contract_kind = 99;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_CHECKED_FOREIGN_ARG);
+
+    bad_rows[0] = rows[1];
+    bad_rows[0].mechanism.physical_op = 99;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
+
+    // Oversized row counts refused with ERR_ROW_CAPACITY_EXCEEDED instead of clamped.
+    require_true(|tap|::terminal_authority_policy_with_rows(@rows, 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(|tap|::with_reviewed_operations(@pol, @reviewed, 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
 }

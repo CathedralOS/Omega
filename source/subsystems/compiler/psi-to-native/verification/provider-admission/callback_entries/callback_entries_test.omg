@@ -238,4 +238,44 @@ machine test_prepare_and_admit_in_order_and_permuted_formals()
     ctx.occurrences[1].entry_parameters[1].formal_ordinal = 0;
     let dup_formal: |ce|::AdmissionResult = |ce|::admit_callback_entries(@ctx, @prepared, @proposals, 1);
     require_true(dup_formal.status == |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
+    ctx.calling[0].expected_parameters[1].formal_ordinal = 1;
+    ctx.occurrences[1].entry_parameters[1].formal_ordinal = 1;
+
+    // Positive twin: abi_id == 0 is admitted (no zero-sentinel collision).
+    ctx.boundary_abis[0].abi_id = 0;
+    ctx.calling[0].abi_id = 0;
+    let prep_zero: |ce|::PreparedEntriesIndex = |ce|::prepare_callback_entries(@ctx);
+    require_true(prep_zero.status == |ce|::STATUS_OK);
+    let adm_zero: |ce|::AdmissionResult = |ce|::admit_callback_entries(@ctx, @prep_zero, @proposals, 2);
+    require_true(adm_zero.status == |ce|::STATUS_OK && adm_zero.count == 2);
+    ctx.boundary_abis[0].abi_id = 42;
+    ctx.calling[0].abi_id = 42;
+
+    // Negative twin 4: ownerless calling entries with different stale owner_id values are duplicates.
+    ctx.calling_count = 2;
+    ctx.calling[0].has_owner = false;
+    ctx.calling[0].owner_id = 1;
+    ctx.calling[1] = ctx.calling[0];
+    ctx.calling[1].owner_id = 2;
+    let dup_ownerless: |ce|::PreparedEntriesIndex = |ce|::prepare_callback_entries(@ctx);
+    require_true(dup_ownerless.status == |ce|::STATUS_DUPLICATE_CALLING);
+    ctx.calling_count = 1;
+    ctx.calling[0].has_owner = true;
+    ctx.calling[0].owner_id = 9;
+
+    // Negative twin 5: oversized counts refused with STATUS_CAPACITY_EXCEEDED.
+    ctx.machine_count = 33;
+    require_true(|ce|::prepare_callback_entries(@ctx).status == |ce|::STATUS_CAPACITY_EXCEEDED);
+    ctx.machine_count = 2;
+
+    ctx.machines[0].formal_count = 17;
+    require_true(|ce|::admit_callback_entries(@ctx, @prepared, @proposals, 1).status == |ce|::STATUS_CAPACITY_EXCEEDED);
+    ctx.machines[0].formal_count = 2;
+
+    ctx.application_count = 33;
+    require_true(|ce|::admit_callback_entries(@ctx, @prepared, @proposals, 1).status == |ce|::STATUS_CAPACITY_EXCEEDED);
+    ctx.application_count = 2;
+
+    ctx.boundary_abi_count = 33;
+    require_true(|ce|::admit_callback_entries(@ctx, @prepared, @proposals, 1).status == |ce|::STATUS_CAPACITY_EXCEEDED);
 }

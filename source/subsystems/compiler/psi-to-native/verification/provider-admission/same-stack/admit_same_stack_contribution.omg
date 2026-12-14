@@ -432,7 +432,8 @@ public machine with_hosted_foreign_frames(
         transition cur_cnt > MAX_HOSTED_FOREIGN_FRAMES {
             true -> ERR_HOSTED_FRAMES_CAPACITY,
             _ -> {
-                let merged_cnt: u64 = merge_loop(unique, 0u64, u_cnt, @mutable admitted.hosted_foreign_frames, cur_cnt);
+                mutable staged: [[u8; 32]; 64] = admitted.hosted_foreign_frames;
+                let merged_cnt: u64 = merge_loop(unique, 0u64, u_cnt, @mutable staged, cur_cnt);
                 match merged_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
                     true -> {
                         let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
@@ -440,6 +441,7 @@ public machine with_hosted_foreign_frames(
                         |de|::dde_raw(enc, @admitted.commitment[..]);
                         |de|::dde_u64(enc, u_cnt);
                         hash_unique(enc, unique, 0u64, u_cnt);
+                        admitted.hosted_foreign_frames = staged;
                         admitted.commitment = |de|::dde_finish(enc);
                         admitted.hosted_foreign_frame_count = merged_cnt;
                         ERR_OK
