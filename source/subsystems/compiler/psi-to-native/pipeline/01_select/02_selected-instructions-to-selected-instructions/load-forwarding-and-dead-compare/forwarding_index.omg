@@ -35,8 +35,7 @@ public machine sort_instruction_rows(
     requires count <= entries.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> outer(entries, 1u64, count)
     }
 
@@ -54,8 +53,7 @@ public machine sort_instruction_rows(
                 insert_step(entries, i, key);
                 outer(entries, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -162,8 +160,7 @@ public machine sort_constant_carriers(
     requires count <= carriers.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> outer(carriers, 1u64, count)
     }
 
@@ -181,8 +178,7 @@ public machine sort_constant_carriers(
                 insert_step(carriers, i, key);
                 outer(carriers, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -326,8 +322,7 @@ public machine build_csr_predecessors(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 last_pred[block_index] = NO_PREDECESSOR_SENTINEL;
                 offsets[block_index] = 0u64;
@@ -345,8 +340,7 @@ public machine build_csr_predecessors(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 last_pred[block_index] = NO_PREDECESSOR_SENTINEL;
                 reset_last_predecessor(last_pred, block_count, block_index + 1u64)
@@ -384,8 +378,7 @@ public machine build_csr_predecessors(
                                     true -> {
                                         offsets[edge.target_block + 1u64] = current_count + 1u64;
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 1u64
                             }
@@ -439,8 +432,7 @@ public machine build_csr_predecessors(
         terminates by edge_count - edge_index
     {
         transition edge_index < edge_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let edge: DirectedBlockEdge = edges[edge_index];
                 match edge.target_block < block_count && edge.target_block < last_pred.length && edge.target_block < write_cursor.length {
@@ -454,15 +446,12 @@ public machine build_csr_predecessors(
                                         pred_blocks[slot] = edge.source_block;
                                         write_cursor[edge.target_block] = slot + 1u64;
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scatter_dedup_edges(edges, edge_count, block_count, last_pred, write_cursor, pred_blocks, edge_index + 1u64)
             }
@@ -494,6 +483,11 @@ public const NO_DEFERRED_ENTRY: u64 = 18446744073709551615u64;
 // `load_forwarding/admission.rs::resolve_forwarded_value`.
 // `deferred_blocks[entry_index]` owns CSR predecessors `deferred_pred_offsets[entry_index..+1]`
 // inside `deferred_pred_blocks`.
+data PushPredsResult [copy] {
+    hit_or_overflow: bool;
+    depth: u64;
+}
+
 public machine is_head_block_in_deferred_cycle(
     block_count: u64,
     head_block_index: u64,
@@ -523,28 +517,35 @@ public machine is_head_block_in_deferred_cycle(
         true -> {
             let start_offset: u64 = deferred_pred_offsets[head_entry];
             let end_offset: u64 = deferred_pred_offsets[head_entry + 1u64];
-            let initial_depth: u64 = push_deferred_predecessors(
+            let initial_push: PushPredsResult = push_deferred_predecessors(
                 block_count,
+                head_block_index,
                 deferred_pred_blocks,
                 start_offset,
                 end_offset,
                 deferred_index_scratch,
+                seen_scratch,
                 stack_scratch,
                 0u64
             );
-            let max_steps: u64 = block_count + stack_scratch.length;
-            run_dfs(
-                block_count,
-                head_block_index,
-                deferred_count,
-                deferred_pred_offsets,
-                deferred_pred_blocks,
-                deferred_index_scratch,
-                seen_scratch,
-                stack_scratch,
-                initial_depth,
-                max_steps
-            )
+            match initial_push.hit_or_overflow {
+                true -> true,
+                false -> {
+                    let max_steps: u64 = block_count + stack_scratch.length;
+                    run_dfs(
+                        block_count,
+                        head_block_index,
+                        deferred_count,
+                        deferred_pred_offsets,
+                        deferred_pred_blocks,
+                        deferred_index_scratch,
+                        seen_scratch,
+                        stack_scratch,
+                        initial_push.depth,
+                        max_steps
+                    )
+                }
+            }
         }
     }
 
@@ -558,8 +559,7 @@ public machine is_head_block_in_deferred_cycle(
         terminates by count - slot_index
     {
         transition slot_index < count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buffer[slot_index] = fill_value;
                 init_u64(buffer, count, fill_value, slot_index + 1u64)
@@ -577,8 +577,7 @@ public machine is_head_block_in_deferred_cycle(
         terminates by count - slot_index
     {
         transition slot_index < count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buffer[slot_index] = fill_value;
                 init_bool(buffer, count, fill_value, slot_index + 1u64)
@@ -597,16 +596,14 @@ public machine is_head_block_in_deferred_cycle(
         terminates by deferred_count - entry_index
     {
         transition entry_index < deferred_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let block_id: u64 = deferred_blocks[entry_index];
                 match block_id < block_count && block_id < deferred_index_out.length {
                     true -> {
                         deferred_index_out[block_id] = entry_index;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_out, entry_index + 1u64)
             }
@@ -615,47 +612,84 @@ public machine is_head_block_in_deferred_cycle(
 
     machine push_deferred_predecessors(
         block_count: u64,
+        head_block_index: u64,
         pred_blocks: @[u64],
         start_offset: u64,
         end_offset: u64,
         deferred_index: @[u64],
+        seen_scratch: @mutable [bool],
         stack_out: @mutable [u64],
         stack_depth: u64
-    ) -> u64
-        requires block_count <= deferred_index.length && stack_depth <= stack_out.length
-        ensures result <= stack_out.length
+    ) -> PushPredsResult
+        requires block_count <= deferred_index.length && block_count <= seen_scratch.length && stack_depth <= stack_out.length
+        ensures result.depth <= stack_out.length
     {
         match start_offset <= end_offset && end_offset <= pred_blocks.length {
-            false -> stack_depth,
-            true -> push_loop(block_count, pred_blocks, start_offset, end_offset, deferred_index, stack_out, stack_depth)
+            false -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
+            true -> push_loop(block_count, head_block_index, pred_blocks, start_offset, end_offset, deferred_index, seen_scratch, stack_out, stack_depth)
         }
 
         machine push_loop(
             block_count: u64,
+            head_block_index: u64,
             pred_blocks: @[u64],
             pred_cursor: u64,
             end_offset: u64,
             deferred_index: @[u64],
+            seen_scratch: @mutable [bool],
             stack_out: @mutable [u64],
             stack_depth: u64
-        ) -> u64
-            requires block_count <= deferred_index.length && pred_cursor <= end_offset && end_offset <= pred_blocks.length && stack_depth <= stack_out.length
-            ensures result <= stack_out.length
+        ) -> PushPredsResult
+            requires block_count <= deferred_index.length
+                && block_count <= seen_scratch.length
+                && pred_cursor <= end_offset
+                && end_offset <= pred_blocks.length
+                && stack_depth <= stack_out.length
+            ensures result.depth <= stack_out.length
             terminates by end_offset - pred_cursor
         {
             transition pred_cursor < end_offset {
-                false -> stack_depth,
+                false -> PushPredsResult { hit_or_overflow: false, depth: stack_depth },
                 true -> {
                     let pred_block: u64 = pred_blocks[pred_cursor];
-                    let next_depth: u64 = match pred_block < block_count && pred_block < deferred_index.length && deferred_index[pred_block] != NO_DEFERRED_ENTRY
-                            && stack_depth < stack_out.length {
-                        true -> {
-                            stack_out[stack_depth] = pred_block;
-                            stack_depth + 1u64
-                        },
-                        false -> stack_depth
-                    };
-                    push_loop(block_count, pred_blocks, pred_cursor + 1u64, end_offset, deferred_index, stack_out, next_depth)
+                    match pred_block == head_block_index {
+                        true -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
+                        false ->
+                            match pred_block < block_count && pred_block < deferred_index.length && pred_block < seen_scratch.length && deferred_index[pred_block] != NO_DEFERRED_ENTRY
+                                    && !seen_scratch[pred_block] {
+                                false ->
+                                    push_loop(
+                                        block_count,
+                                        head_block_index,
+                                        pred_blocks,
+                                        pred_cursor + 1u64,
+                                        end_offset,
+                                        deferred_index,
+                                        seen_scratch,
+                                        stack_out,
+                                        stack_depth
+                                    ),
+                                true ->
+                                    match stack_depth < stack_out.length {
+                                        false -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
+                                        true -> {
+                                            seen_scratch[pred_block] = true;
+                                            stack_out[stack_depth] = pred_block;
+                                            push_loop(
+                                                block_count,
+                                                head_block_index,
+                                                pred_blocks,
+                                                pred_cursor + 1u64,
+                                                end_offset,
+                                                deferred_index,
+                                                seen_scratch,
+                                                stack_out,
+                                                stack_depth + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
                 }
             }
         }
@@ -680,58 +714,53 @@ public machine is_head_block_in_deferred_cycle(
             && stack_depth <= stack_scratch.length
         terminates by steps_left
     {
-        transition stack_depth == 0u64 || steps_left == 0u64 {
+        transition stack_depth == 0u64 {
             true -> false,
             false -> {
-                let popped_depth: u64 = stack_depth - 1u64;
-                let current_block: u64 = stack_scratch[popped_depth];
-                match current_block == head_block_index {
+                transition steps_left == 0u64 {
                     true -> true,
-                    false ->
-                        match current_block < block_count && current_block < seen_scratch.length && current_block < deferred_index.length && !seen_scratch[current_block] {
-                            false ->
-                                run_dfs(
-                                    block_count,
-                                    head_block_index,
-                                    deferred_count,
-                                    deferred_pred_offsets,
-                                    deferred_pred_blocks,
-                                    deferred_index,
-                                    seen_scratch,
-                                    stack_scratch,
-                                    popped_depth,
-                                    steps_left - 1u64
-                                ),
+                    false -> {
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        let current_block: u64 = stack_scratch[popped_depth];
+                        match current_block < block_count && current_block < deferred_index.length {
+                            false -> true,
                             true -> {
-                                seen_scratch[current_block] = true;
                                 let entry_index: u64 = deferred_index[current_block];
-                                let next_depth: u64 = match entry_index < deferred_count && entry_index < deferred_pred_offsets.length && entry_index + 1u64 < deferred_pred_offsets.length {
-                                    true ->
-                                        push_deferred_predecessors(
+                                match entry_index < deferred_count && entry_index < deferred_pred_offsets.length && entry_index + 1u64 < deferred_pred_offsets.length {
+                                    false -> true,
+                                    true -> {
+                                        let pushed: PushPredsResult = push_deferred_predecessors(
                                             block_count,
+                                            head_block_index,
                                             deferred_pred_blocks,
                                             deferred_pred_offsets[entry_index],
                                             deferred_pred_offsets[entry_index + 1u64],
                                             deferred_index,
+                                            seen_scratch,
                                             stack_scratch,
                                             popped_depth
-                                        ),
-                                    false -> popped_depth
-                                };
-                                run_dfs(
-                                    block_count,
-                                    head_block_index,
-                                    deferred_count,
-                                    deferred_pred_offsets,
-                                    deferred_pred_blocks,
-                                    deferred_index,
-                                    seen_scratch,
-                                    stack_scratch,
-                                    next_depth,
-                                    steps_left - 1u64
-                                )
+                                        );
+                                        match pushed.hit_or_overflow {
+                                            true -> true,
+                                            false ->
+                                                run_dfs(
+                                                    block_count,
+                                                    head_block_index,
+                                                    deferred_count,
+                                                    deferred_pred_offsets,
+                                                    deferred_pred_blocks,
+                                                    deferred_index,
+                                                    seen_scratch,
+                                                    stack_scratch,
+                                                    pushed.depth,
+                                                    steps_left - 1u64
+                                                )
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
                 }
             }
         }

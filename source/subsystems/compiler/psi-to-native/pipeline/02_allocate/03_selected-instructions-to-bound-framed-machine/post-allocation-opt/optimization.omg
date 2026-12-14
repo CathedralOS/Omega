@@ -433,87 +433,32 @@ machine rewrite_block_instructions_loop(
                         true -> next_usage.candidates + 1u64,
                         _ -> next_usage.candidates
                     };
-                    let alt_count: u64 = match effect_row.alternative_count <= MAX_ALTERNATIVES {
-                        true -> effect_row.alternative_count,
-                        _ -> MAX_ALTERNATIVES
-                    };
-                    let form_lookup: DeclaredFormLookup = find_declared_form(optimization, @effect_row.alternatives, alt_count);
-                    match form_lookup.found {
-                        false ->
+                    match effect_row.alternative_count > MAX_ALTERNATIVES {
+                        true ->
                             InstructionLoopOutcome {
-                                status: OPT_ERR_MISSING_DECLARED_FORM,
+                                status: OPT_ERR_CAPACITY_EXCEEDED,
                                 error_instruction_id: effect_row.instruction_id,
                                 candidates: next_candidates,
                                 action_count: action_count,
                                 usage: next_usage,
                                 liveness_table_builds: liveness_table_builds
                             },
-                        true -> {
-                            let form: AlternativeFormDesc = form_lookup.form;
-                            let inst_snapshot: PostAllocationInstruction = function.blocks[block_index].instructions[instruction_index];
-                            match inst_snapshot.alternative_family == form.family && inst_snapshot.alternative_variant == form.variant {
-                                true ->
-                                    rewrite_block_instructions_loop(
-                                        optimization,
-                                        function_index,
-                                        block_index,
-                                        instruction_count,
-                                        instruction_index + 1u64,
-                                        function,
-                                        effect_block,
-                                        table,
-                                        actions,
-                                        next_candidates,
-                                        action_count,
-                                        next_usage,
-                                        liveness_table_builds
-                                    ),
-                                false -> {
-                                    let extra_mask: u64 = |unit_liveness|::extra_units_mask(
-                                        inst_snapshot.unit_defs_mask | inst_snapshot.unit_clobbers_mask,
-                                        form.implicit_unit_defs_mask | form.implicit_unit_clobbers_mask
-                                    );
-                                    let scanned: u64 = instruction_count - (instruction_index + 1u64);
-                                    let current_steps: u64 = next_usage.validation_steps;
-                                    next_usage.validation_steps = match current_steps <= 18446744073709551615u64 - scanned {
-                                        true -> current_steps + scanned,
-                                        _ -> 18446744073709551615u64
-                                    };
-                                    // Fast path: when the declared form adds no extra units, liveness is
-                                    // immediately false without building or replacing the existing table.
-                                    let next_builds: u64 = match extra_mask == 0u64 {
-                                        true -> liveness_table_builds,
-                                        false -> {
-                                            match !table.valid || table.units_mask != extra_mask {
-                                                true -> {
-                                                    let rebuilt: FunctionLivenessTable = compute_function_liveness_table(function, extra_mask);
-                                                    table.valid = rebuilt.valid;
-                                                    table.units_mask = rebuilt.units_mask;
-                                                    table.live_in = rebuilt.live_in;
-                                                    table.suffix_effects = rebuilt.suffix_effects;
-                                                    match liveness_table_builds < 18446744073709551615u64 {
-                                                        true -> liveness_table_builds + 1u64,
-                                                        _ -> liveness_table_builds
-                                                    }
-                                                },
-                                                _ -> liveness_table_builds
-                                            }
-                                        }
-                                    };
-                                    let is_live: bool = match extra_mask == 0u64 {
-                                        true -> false,
-                                        false -> {
-                                            let flat_slot: u64 = block_index * MAX_INSTRUCTIONS + instruction_index;
-                                            let suffix_effect: u8 = table.suffix_effects[flat_slot];
-                                            |unit_liveness|::is_live_after_instruction(
-                                                block_index as u32,
-                                                suffix_effect,
-                                                @function.edges[0u64..function.edge_count],
-                                                @table.live_in[0u64..function.block_count]
-                                            )
-                                        }
-                                    };
-                                    match is_live {
+                        false -> {
+                            let form_lookup: DeclaredFormLookup = find_declared_form(optimization, @effect_row.alternatives, effect_row.alternative_count);
+                            match form_lookup.found {
+                                false ->
+                                    InstructionLoopOutcome {
+                                        status: OPT_ERR_MISSING_DECLARED_FORM,
+                                        error_instruction_id: effect_row.instruction_id,
+                                        candidates: next_candidates,
+                                        action_count: action_count,
+                                        usage: next_usage,
+                                        liveness_table_builds: liveness_table_builds
+                                    },
+                                true -> {
+                                    let form: AlternativeFormDesc = form_lookup.form;
+                                    let inst_snapshot: PostAllocationInstruction = function.blocks[block_index].instructions[instruction_index];
+                                    match inst_snapshot.alternative_family == form.family && inst_snapshot.alternative_variant == form.variant {
                                         true ->
                                             rewrite_block_instructions_loop(
                                                 optimization,
@@ -528,34 +473,55 @@ machine rewrite_block_instructions_loop(
                                                 next_candidates,
                                                 action_count,
                                                 next_usage,
-                                                next_builds
+                                                liveness_table_builds
                                             ),
                                         false -> {
-                                            transition action_count < MAX_ACTIONS {
-                                                false ->
-                                                    InstructionLoopOutcome {
-                                                        status: OPT_ERR_CAPACITY_EXCEEDED,
-                                                        error_instruction_id: inst_snapshot.instruction_id,
-                                                        candidates: next_candidates,
-                                                        action_count: action_count,
-                                                        usage: next_usage,
-                                                        liveness_table_builds: next_builds
-                                                    },
-                                                true -> {
-                                                    actions[action_count] = PostAllocationAction {
-                                                        function_index: function_index,
-                                                        block_index: block_index,
-                                                        instruction_id: inst_snapshot.instruction_id,
-                                                        baseline_family: inst_snapshot.alternative_family,
-                                                        baseline_variant: inst_snapshot.alternative_variant,
-                                                        selected_family: form.family,
-                                                        selected_variant: form.variant
-                                                    };
-                                                    apply_declared_form(@mutable function.blocks[block_index].instructions[instruction_index], form);
-                                                    next_usage.commits = match next_usage.commits < 18446744073709551615u64 {
-                                                        true -> next_usage.commits + 1u64,
-                                                        _ -> next_usage.commits
-                                                    };
+                                            let extra_mask: u64 = |unit_liveness|::extra_units_mask(
+                                                inst_snapshot.unit_defs_mask | inst_snapshot.unit_clobbers_mask,
+                                                form.implicit_unit_defs_mask | form.implicit_unit_clobbers_mask
+                                            );
+                                            let scanned: u64 = instruction_count - (instruction_index + 1u64);
+                                            let current_steps: u64 = next_usage.validation_steps;
+                                            next_usage.validation_steps = match current_steps <= 18446744073709551615u64 - scanned {
+                                                true -> current_steps + scanned,
+                                                _ -> 18446744073709551615u64
+                                            };
+                                            // Fast path: when the declared form adds no extra units, liveness is
+                                            // immediately false without building or replacing the existing table.
+                                            let next_builds: u64 = match extra_mask == 0u64 {
+                                                true -> liveness_table_builds,
+                                                false -> {
+                                                    match !table.valid || table.units_mask != extra_mask {
+                                                        true -> {
+                                                            let rebuilt: FunctionLivenessTable = compute_function_liveness_table(function, extra_mask);
+                                                            table.valid = rebuilt.valid;
+                                                            table.units_mask = rebuilt.units_mask;
+                                                            table.live_in = rebuilt.live_in;
+                                                            table.suffix_effects = rebuilt.suffix_effects;
+                                                            match liveness_table_builds < 18446744073709551615u64 {
+                                                                true -> liveness_table_builds + 1u64,
+                                                                _ -> liveness_table_builds
+                                                            }
+                                                        },
+                                                        _ -> liveness_table_builds
+                                                    }
+                                                }
+                                            };
+                                            let is_live: bool = match extra_mask == 0u64 {
+                                                true -> false,
+                                                false -> {
+                                                    let flat_slot: u64 = block_index * MAX_INSTRUCTIONS + instruction_index;
+                                                    let suffix_effect: u8 = table.suffix_effects[flat_slot];
+                                                    |unit_liveness|::is_live_after_instruction(
+                                                        block_index as u32,
+                                                        suffix_effect,
+                                                        @function.edges[0u64..function.edge_count],
+                                                        @table.live_in[0u64..function.block_count]
+                                                    )
+                                                }
+                                            };
+                                            match is_live {
+                                                true ->
                                                     rewrite_block_instructions_loop(
                                                         optimization,
                                                         function_index,
@@ -567,10 +533,53 @@ machine rewrite_block_instructions_loop(
                                                         table,
                                                         actions,
                                                         next_candidates,
-                                                        action_count + 1u64,
+                                                        action_count,
                                                         next_usage,
                                                         next_builds
-                                                    )
+                                                    ),
+                                                false -> {
+                                                    transition action_count < MAX_ACTIONS {
+                                                        false ->
+                                                            InstructionLoopOutcome {
+                                                                status: OPT_ERR_CAPACITY_EXCEEDED,
+                                                                error_instruction_id: inst_snapshot.instruction_id,
+                                                                candidates: next_candidates,
+                                                                action_count: action_count,
+                                                                usage: next_usage,
+                                                                liveness_table_builds: next_builds
+                                                            },
+                                                        true -> {
+                                                            actions[action_count] = PostAllocationAction {
+                                                                function_index: function_index,
+                                                                block_index: block_index,
+                                                                instruction_id: inst_snapshot.instruction_id,
+                                                                baseline_family: inst_snapshot.alternative_family,
+                                                                baseline_variant: inst_snapshot.alternative_variant,
+                                                                selected_family: form.family,
+                                                                selected_variant: form.variant
+                                                            };
+                                                            apply_declared_form(@mutable function.blocks[block_index].instructions[instruction_index], form);
+                                                            next_usage.commits = match next_usage.commits < 18446744073709551615u64 {
+                                                                true -> next_usage.commits + 1u64,
+                                                                _ -> next_usage.commits
+                                                            };
+                                                            rewrite_block_instructions_loop(
+                                                                optimization,
+                                                                function_index,
+                                                                block_index,
+                                                                instruction_count,
+                                                                instruction_index + 1u64,
+                                                                function,
+                                                                effect_block,
+                                                                table,
+                                                                actions,
+                                                                next_candidates,
+                                                                action_count + 1u64,
+                                                                next_usage,
+                                                                next_builds
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -716,6 +725,29 @@ data FunctionLoopOutcome [copy] {
     liveness_table_builds: u64;
 }
 
+machine validate_function_blocks_loop(
+    function: @PostAllocationFunction,
+    effect_function: @FunctionEffectsRow,
+    block_count: u64,
+    block_index: u64
+) -> u64
+    requires block_count <= MAX_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> block_count,
+        true -> {
+            let effect_block: BlockEffectsRow = effect_function.blocks[block_index];
+            let block_id: u32 = function.blocks[block_index].block_id;
+            let inst_count: u64 = function.blocks[block_index].instruction_count;
+            match effect_block.block_id != block_id || effect_block.instruction_count != inst_count || inst_count > MAX_INSTRUCTIONS {
+                true -> block_index,
+                false -> validate_function_blocks_loop(function, effect_function, block_count, block_index + 1u64)
+            }
+        }
+    }
+}
+
 machine rewrite_plan_functions_loop(
     optimization: u16,
     function_count: u64,
@@ -765,50 +797,66 @@ machine rewrite_plan_functions_loop(
                                 liveness_table_builds: liveness_table_builds
                             },
                         false -> {
-                            mutable table: FunctionLivenessTable;
-                            let block_outcome: BlockLoopOutcome = rewrite_function_blocks_loop(
-                                optimization,
-                                function_index,
-                                fn_block_count,
-                                0u64,
-                                @mutable plan.functions[function_index],
-                                @effect_fn,
-                                @mutable table,
-                                actions,
-                                candidates,
-                                action_count,
-                                usage,
-                                liveness_table_builds
-                            );
-                            match block_outcome.status != OPT_STATUS_OK {
+                            let bad_block: u64 = validate_function_blocks_loop(@plan.functions[function_index], @effect_fn, fn_block_count, 0u64);
+                            match bad_block < fn_block_count {
                                 true ->
                                     FunctionLoopOutcome {
-                                        status: block_outcome.status,
+                                        status: OPT_ERR_ROSTER_MISMATCH,
                                         error_function_index: function_index,
-                                        error_block_index: block_outcome.error_block_index,
-                                        error_instruction_id: block_outcome.error_instruction_id,
-                                        candidates: block_outcome.candidates,
-                                        action_count: block_outcome.action_count,
-                                        usage: block_outcome.usage,
-                                        liveness_table_builds: block_outcome.liveness_table_builds
+                                        error_block_index: bad_block,
+                                        error_instruction_id: 0u32,
+                                        candidates: candidates,
+                                        action_count: action_count,
+                                        usage: usage,
+                                        liveness_table_builds: liveness_table_builds
                                     },
                                 false -> {
-                                    let safe_action_count: u64 = match block_outcome.action_count <= MAX_ACTIONS {
-                                        true -> block_outcome.action_count,
-                                        _ -> MAX_ACTIONS
-                                    };
-                                    rewrite_plan_functions_loop(
+                                    mutable table: FunctionLivenessTable;
+                                    let block_outcome: BlockLoopOutcome = rewrite_function_blocks_loop(
                                         optimization,
-                                        function_count,
-                                        function_index + 1u64,
-                                        plan,
-                                        effects,
+                                        function_index,
+                                        fn_block_count,
+                                        0u64,
+                                        @mutable plan.functions[function_index],
+                                        @effect_fn,
+                                        @mutable table,
                                         actions,
-                                        block_outcome.candidates,
-                                        safe_action_count,
-                                        block_outcome.usage,
-                                        block_outcome.liveness_table_builds
-                                    )
+                                        candidates,
+                                        action_count,
+                                        usage,
+                                        liveness_table_builds
+                                    );
+                                    match block_outcome.status != OPT_STATUS_OK {
+                                        true ->
+                                            FunctionLoopOutcome {
+                                                status: block_outcome.status,
+                                                error_function_index: function_index,
+                                                error_block_index: block_outcome.error_block_index,
+                                                error_instruction_id: block_outcome.error_instruction_id,
+                                                candidates: block_outcome.candidates,
+                                                action_count: block_outcome.action_count,
+                                                usage: block_outcome.usage,
+                                                liveness_table_builds: block_outcome.liveness_table_builds
+                                            },
+                                        false -> {
+                                            let safe_action_count: u64 = match block_outcome.action_count <= MAX_ACTIONS {
+                                                true -> block_outcome.action_count,
+                                                _ -> MAX_ACTIONS
+                                            };
+                                            rewrite_plan_functions_loop(
+                                                optimization,
+                                                function_count,
+                                                function_index + 1u64,
+                                                plan,
+                                                effects,
+                                                actions,
+                                                block_outcome.candidates,
+                                                safe_action_count,
+                                                block_outcome.usage,
+                                                block_outcome.liveness_table_builds
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1007,11 +1055,12 @@ public machine execute_post_allocation_machine_optimizations(
                     run_out
                 },
                 false -> {
-                    execute_rules_loop(rules, rule_count, 0u64, plan, effects, @mutable run_out);
+                    mutable working_plan: PostAllocationPlan = $plan;
+                    execute_rules_loop(rules, rule_count, 0u64, @mutable working_plan, effects, @mutable run_out);
                     match run_out.status != OPT_STATUS_OK {
                         true -> run_out,
                         false -> {
-                            let extent_res: InstructionCountResult = count_plan_instructions_loop(plan, plan.function_count, 0u64, 0u64);
+                            let extent_res: InstructionCountResult = count_plan_instructions_loop(@working_plan, working_plan.function_count, 0u64, 0u64);
                             match !extent_res.ok {
                                 true -> {
                                     run_out.status = OPT_ERR_COUNT_OVERFLOW;
@@ -1023,7 +1072,10 @@ public machine execute_post_allocation_machine_optimizations(
                                             run_out.status = OPT_ERR_BUDGET_EXHAUSTED;
                                             run_out
                                         },
-                                        false -> run_out
+                                        false -> {
+                                            $plan = working_plan;
+                                            run_out
+                                        }
                                     }
                             }
                         }

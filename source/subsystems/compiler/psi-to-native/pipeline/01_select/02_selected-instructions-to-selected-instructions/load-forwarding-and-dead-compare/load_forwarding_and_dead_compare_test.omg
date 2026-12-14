@@ -255,4 +255,29 @@ public machine test_deferred_index_head_cycle_detection()
         @mutable seen[..],
         @mutable stack[..]
     ));
+    // Zero-capacity stack with a deferred predecessor (B1 <- B2) must fail closed (true).
+    require_true(|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        1u64,
+        @deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[0u64..0u64]
+    ));
+    // Malformed CSR offsets (end > pred_blocks.length) must fail closed (true).
+    let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
+    require_true(|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        1u64,
+        @deferred_blocks[..],
+        3u64,
+        @bad_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
 }

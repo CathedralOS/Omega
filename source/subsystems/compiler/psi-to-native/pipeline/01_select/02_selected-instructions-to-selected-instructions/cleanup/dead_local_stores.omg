@@ -230,17 +230,21 @@ machine apply_inst_to_gen_kill(
                             }
                         },
                         false -> {
-                            match inst.kind_tag == INST_OPAQUE_SLOT_USE && inst.slot_index < slot_count {
-                                true -> {
-                                    let slot: SlotLayout = slots[inst.slot_index];
-                                    let full_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
-                                    let inv: u64 = invert_u64(full_mask);
-                                    BlockGenKill {
-                                        gen_mask: state.gen_mask | full_mask,
-                                        not_kill_mask: state.not_kill_mask & inv
+                            match inst.kind_tag == INST_PURE_OTHER {
+                                true -> state,
+                                false ->
+                                    match inst.kind_tag == INST_OPAQUE_SLOT_USE && inst.slot_index < slot_count {
+                                        true -> {
+                                            let slot: SlotLayout = slots[inst.slot_index];
+                                            let full_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
+                                            let inv: u64 = invert_u64(full_mask);
+                                            BlockGenKill {
+                                                gen_mask: state.gen_mask | full_mask,
+                                                not_kill_mask: state.not_kill_mask & inv
+                                            }
+                                        },
+                                        false -> BlockGenKill { gen_mask: 18446744073709551615u64, not_kill_mask: 0u64 }
                                     }
-                                },
-                                false -> state
                             }
                         }
                     }
@@ -289,11 +293,17 @@ public machine summarize_block_gen_and_not_kill(
 ) -> BlockGenKill
     requires slot_count <= MAX_SLOTS
 {
-    let clamped_count: u64 = match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
-        true -> block.instruction_count,
-        _ -> MAX_BLOCK_INSTRUCTIONS
-    };
-    summarize_block_insts_rev(block, slots, slot_count, clamped_count, BlockGenKill { gen_mask: 0u64, not_kill_mask: 18446744073709551615u64 })
+    match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
+        true ->
+            summarize_block_insts_rev(
+                block,
+                slots,
+                slot_count,
+                block.instruction_count,
+                BlockGenKill { gen_mask: 0u64, not_kill_mask: 18446744073709551615u64 }
+            ),
+        false -> BlockGenKill { gen_mask: 18446744073709551615u64, not_kill_mask: 0u64 }
+    }
 }
 
 machine summarize_all_blocks_loop(
@@ -698,12 +708,13 @@ machine mark_dead_stores_rev(
             let can_drop: bool = match inst.kind_tag == INST_STORE_RANGE && inst.slot_index < slot_count && !inst.is_protected {
                 true -> {
                     let slot: SlotLayout = slots[inst.slot_index];
-                    match inst.byte_offset <= slot.size_bytes && inst.byte_width <= slot.size_bytes - inst.byte_offset {
+                    match slot.base_byte <= MAX_TRACKED_BYTES && inst.byte_offset <= slot.size_bytes && inst.byte_width > 0u64 && inst.byte_width <= slot.size_bytes - inst.byte_offset
+                            && inst.byte_offset <= MAX_TRACKED_BYTES - slot.base_byte && inst.byte_width <= MAX_TRACKED_BYTES - (slot.base_byte + inst.byte_offset) {
                         true -> {
                             let wmask: u64 = slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width);
                             let prov_ok: bool = is_pure_provenance_inst(inst) || (can_transfer_work && !inst.has_obligations && (!inst.has_edges
                                 || can_transfer_edges_to_term));
-                            (live_mask & wmask) == 0u64 && prov_ok
+                            wmask != 0u64 && (live_mask & wmask) == 0u64 && prov_ok
                         },
                         false -> false
                     }
@@ -808,6 +819,24 @@ machine find_last_transfer_host_rev(
     }
 }
 
+machine all_blocks_within_inst_limit(
+    function: @StoreCleanFunction,
+    block_count: u64,
+    block_index: u64
+) -> bool
+    requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> true,
+        true ->
+            match function.blocks[block_index].instruction_count <= MAX_BLOCK_INSTRUCTIONS {
+                false -> false,
+                true -> all_blocks_within_inst_limit(function, block_count, block_index + 1u64)
+            }
+    }
+}
+
 machine rewrite_blocks_dead_stores_loop(
     function: @mutable StoreCleanFunction,
     block_count: u64,
@@ -822,77 +851,79 @@ machine rewrite_blocks_dead_stores_loop(
     transition block_index < block_count {
         true -> {
             let block_snapshot: StoreCleanBlock = function.blocks[block_index];
-            let inst_count: u64 = match block_snapshot.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
-                true -> block_snapshot.instruction_count,
-                _ -> MAX_BLOCK_INSTRUCTIONS
-            };
-            let can_transfer_to_term: bool = block_snapshot.terminator_kind == TERM_NORMAL_JUMP || block_snapshot.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
-            let can_transfer_edges_to_term: bool = can_transfer_to_term && block_snapshot.is_edge_transfer_origin && block_snapshot.terminator_kind == TERM_NORMAL_JUMP;
-            let has_transfer_host: bool = !can_transfer_to_term && block_has_non_store_transfer_host_loop(@block_snapshot, inst_count, 0u64);
-            let can_transfer_work: bool = can_transfer_to_term || has_transfer_host;
-            let marked: MarkDeadStoresResult = mark_dead_stores_rev(
-                @block_snapshot,
-                @function.slots,
-                slot_count,
-                inst_count,
-                live_out[block_index],
-                can_transfer_work,
-                can_transfer_edges_to_term,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            );
-            let next_removed: u64 = match marked.removed_mask != 0u64 {
+            match block_snapshot.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
+                false -> rewrite_blocks_dead_stores_loop(function, block_count, block_index + 1u64, slot_count, live_out, total_removed),
                 true -> {
-                    mutable kept_insts: [StoreCleanInstruction; 8];
-                    let kept_count: u64 = compact_block_insts_loop(
-                        @block_snapshot.instructions,
+                    let inst_count: u64 = block_snapshot.instruction_count;
+                    let can_transfer_to_term: bool = block_snapshot.terminator_kind == TERM_NORMAL_JUMP || block_snapshot.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
+                    let can_transfer_edges_to_term: bool = can_transfer_to_term && block_snapshot.is_edge_transfer_origin && block_snapshot.terminator_kind == TERM_NORMAL_JUMP;
+                    let has_transfer_host: bool = !can_transfer_to_term && block_has_non_store_transfer_host_loop(@block_snapshot, inst_count, 0u64);
+                    let can_transfer_work: bool = can_transfer_to_term || has_transfer_host;
+                    let marked: MarkDeadStoresResult = mark_dead_stores_rev(
+                        @block_snapshot,
+                        @function.slots,
+                        slot_count,
                         inst_count,
+                        live_out[block_index],
+                        can_transfer_work,
+                        can_transfer_edges_to_term,
                         0u64,
-                        marked.removed_mask,
-                        @mutable kept_insts,
+                        0u64,
+                        0u64,
                         0u64
                     );
-                    match marked.transferred_ops_mask != 0u64 || marked.transferred_work_units != 0u64 {
+                    let next_removed: u64 = match marked.removed_mask != 0u64 {
                         true -> {
-                            match can_transfer_to_term {
+                            mutable kept_insts: [StoreCleanInstruction; 8];
+                            let kept_count: u64 = compact_block_insts_loop(
+                                @block_snapshot.instructions,
+                                inst_count,
+                                0u64,
+                                marked.removed_mask,
+                                @mutable kept_insts,
+                                0u64
+                            );
+                            match marked.transferred_ops_mask != 0u64 || marked.transferred_work_units != 0u64 {
                                 true -> {
-                                    function.blocks[block_index].terminator_provenance_ops_mask = block_snapshot.terminator_provenance_ops_mask | marked.transferred_ops_mask;
-                                    let old_term_work: u64 = block_snapshot.terminator_provenance_work_units;
-                                    function.blocks[block_index].terminator_provenance_work_units = match old_term_work <= 18446744073709551615u64 - marked.transferred_work_units {
-                                        true -> old_term_work + marked.transferred_work_units,
-                                        _ -> 18446744073709551615u64
-                                    };
-                                },
-                                false -> {
-                                    let host_idx: u64 = find_last_transfer_host_rev(@kept_insts, kept_count);
-                                    match host_idx < kept_count {
+                                    match can_transfer_to_term {
                                         true -> {
-                                            kept_insts[host_idx].provenance_ops_mask = kept_insts[host_idx].provenance_ops_mask | marked.transferred_ops_mask;
-                                            let old_host_work: u64 = kept_insts[host_idx].provenance_work_units;
-                                            kept_insts[host_idx].provenance_work_units = match old_host_work <= 18446744073709551615u64 - marked.transferred_work_units {
-                                                true -> old_host_work + marked.transferred_work_units,
+                                            function.blocks[block_index].terminator_provenance_ops_mask = block_snapshot.terminator_provenance_ops_mask | marked.transferred_ops_mask;
+                                            let old_term_work: u64 = block_snapshot.terminator_provenance_work_units;
+                                            function.blocks[block_index].terminator_provenance_work_units = match old_term_work <= 18446744073709551615u64 - marked.transferred_work_units {
+                                                true -> old_term_work + marked.transferred_work_units,
                                                 _ -> 18446744073709551615u64
                                             };
                                         },
-                                        _ -> {}
+                                        false -> {
+                                            let host_idx: u64 = find_last_transfer_host_rev(@kept_insts, kept_count);
+                                            match host_idx < kept_count {
+                                                true -> {
+                                                    kept_insts[host_idx].provenance_ops_mask = kept_insts[host_idx].provenance_ops_mask | marked.transferred_ops_mask;
+                                                    let old_host_work: u64 = kept_insts[host_idx].provenance_work_units;
+                                                    kept_insts[host_idx].provenance_work_units = match old_host_work <= 18446744073709551615u64 - marked.transferred_work_units {
+                                                        true -> old_host_work + marked.transferred_work_units,
+                                                        _ -> 18446744073709551615u64
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                        }
                                     };
-                                }
+                                },
+                                _ -> {}
                             };
+                            function.blocks[block_index].instructions = kept_insts;
+                            function.blocks[block_index].instruction_count = kept_count;
+                            match total_removed <= 18446744073709551615u64 - marked.removed_count {
+                                true -> total_removed + marked.removed_count,
+                                _ -> 18446744073709551615u64
+                            }
                         },
-                        _ -> {}
+                        false -> total_removed
                     };
-                    function.blocks[block_index].instructions = kept_insts;
-                    function.blocks[block_index].instruction_count = kept_count;
-                    match total_removed <= 18446744073709551615u64 - marked.removed_count {
-                        true -> total_removed + marked.removed_count,
-                        _ -> 18446744073709551615u64
-                    }
-                },
-                false -> total_removed
-            };
-            rewrite_blocks_dead_stores_loop(function, block_count, block_index + 1u64, slot_count, live_out, next_removed)
+                    rewrite_blocks_dead_stores_loop(function, block_count, block_index + 1u64, slot_count, live_out, next_removed)
+                }
+            }
         },
         _ -> total_removed
     }
@@ -902,28 +933,27 @@ public machine eliminate_dead_local_stores_cfg(
     function: @mutable StoreCleanFunction
 ) -> DeadStorePassResult {
     mutable res: DeadStorePassResult;
-    let block_count: u64 = match function.block_count <= MAX_CFG_BLOCKS {
-        true -> function.block_count,
-        _ -> MAX_CFG_BLOCKS
-    };
-    let slot_count: u64 = match function.slot_count <= MAX_SLOTS {
-        true -> function.slot_count,
-        _ -> MAX_SLOTS
-    };
-    match block_count == 0u64 || slot_count == 0u64 {
+    match function.block_count == 0u64 || function.slot_count == 0u64 || function.block_count > MAX_CFG_BLOCKS || function.slot_count > MAX_SLOTS {
         true -> res,
         false -> {
-            mutable summaries: [BlockGenKill; 8];
-            summarize_all_blocks_loop(function, block_count, 0u64, slot_count, @mutable summaries);
-            mutable live_in: [u64; 8];
-            mutable live_out: [u64; 8];
-            solve_dead_local_store_liveness_worklist(function, @summaries, block_count, @mutable live_in, @mutable live_out);
-            let removed_count: u64 = rewrite_blocks_dead_stores_loop(function, block_count, 0u64, slot_count, @live_out, 0u64);
-            res.any_removed = removed_count > 0u64;
-            res.removed_count = removed_count;
-            res.live_in_masks = live_in;
-            res.live_out_masks = live_out;
-            res
+            let block_count: u64 = function.block_count;
+            let slot_count: u64 = function.slot_count;
+            match all_blocks_within_inst_limit(function, block_count, 0u64) {
+                false -> res,
+                true -> {
+                    mutable summaries: [BlockGenKill; 8];
+                    summarize_all_blocks_loop(function, block_count, 0u64, slot_count, @mutable summaries);
+                    mutable live_in: [u64; 8];
+                    mutable live_out: [u64; 8];
+                    solve_dead_local_store_liveness_worklist(function, @summaries, block_count, @mutable live_in, @mutable live_out);
+                    let removed_count: u64 = rewrite_blocks_dead_stores_loop(function, block_count, 0u64, slot_count, @live_out, 0u64);
+                    res.any_removed = removed_count > 0u64;
+                    res.removed_count = removed_count;
+                    res.live_in_masks = live_in;
+                    res.live_out_masks = live_out;
+                    res
+                }
+            }
         }
     }
 }
