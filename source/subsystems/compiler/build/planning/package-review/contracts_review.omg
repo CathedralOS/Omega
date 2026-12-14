@@ -15,12 +15,14 @@ public const NAME_BIND_RESULT: u8 = 5u8;
 public const NAME_BIND_CONST_DECL: u8 = 6u8;
 
 // `ArithmeticDomain` tags (`review_arithmetic_domain`).
+public const ARITH_UNKNOWN: u8 = 0u8;
 public const ARITH_EXACT: u8 = 1u8;
 public const ARITH_WRAPPING: u8 = 2u8;
 public const ARITH_SATURATING: u8 = 3u8;
 public const ARITH_TRAPPING: u8 = 4u8;
 
 // `ReferenceAccess` tags (`reference_access`).
+public const REF_ACCESS_UNKNOWN: u8 = 0u8;
 public const REF_ACCESS_SHARED: u8 = 1u8;
 public const REF_ACCESS_MUTABLE: u8 = 2u8;
 public const REF_ACCESS_WRITE_ONLY: u8 = 3u8;
@@ -45,6 +47,7 @@ public const CONTRACT_ERR_INVALID_MATCH_FIELD: u8 = 8u8;
 public const CONTRACT_ERR_INVALID_CAPTURE: u8 = 9u8;
 public const CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE: u8 = 10u8;
 public const CONTRACT_ERR_CASE_WITHOUT_HEAD: u8 = 11u8;
+public const CONTRACT_ERR_INDEX_OVERFLOW: u8 = 12u8;
 
 // ---------------------------------------------------------------------------
 // 1. Contract depth guard & lexical scope resolution (`contracts.rs`)
@@ -154,14 +157,21 @@ public machine resolve_contract_name_binding(
                         true ->
                             match statics[sidx].is_const_or_value {
                                 true ->
-                                    NameResolutionResult {
-                                        status: CONTRACT_OK,
-                                        binding_kind: NAME_BIND_STATIC_VALUE,
-                                        position: match sidx <= 4294967295u64 {
-                                            true -> sidx as u32,
-                                            _ -> 0u32
-                                        },
-                                        type_ref_id: statics[sidx].type_ref_id
+                                    match sidx <= 4294967295u64 {
+                                        true ->
+                                            NameResolutionResult {
+                                                status: CONTRACT_OK,
+                                                binding_kind: NAME_BIND_STATIC_VALUE,
+                                                position: sidx as u32,
+                                                type_ref_id: statics[sidx].type_ref_id
+                                            },
+                                        _ ->
+                                            NameResolutionResult {
+                                                status: CONTRACT_ERR_INDEX_OVERFLOW,
+                                                binding_kind: NAME_BIND_NONE,
+                                                position: 0u32,
+                                                type_ref_id: 0u32
+                                            }
                                     },
                                 _ ->
                                     NameResolutionResult {
@@ -175,14 +185,21 @@ public machine resolve_contract_name_binding(
                             let pidx: u64 = find_param_binder(params, name_symbol, 0u64);
                             match pidx < params.length {
                                 true ->
-                                    NameResolutionResult {
-                                        status: CONTRACT_OK,
-                                        binding_kind: NAME_BIND_PARAMETER,
-                                        position: match pidx <= 4294967295u64 {
-                                            true -> pidx as u32,
-                                            _ -> 0u32
-                                        },
-                                        type_ref_id: params[pidx].type_ref_id
+                                    match pidx <= 4294967295u64 {
+                                        true ->
+                                            NameResolutionResult {
+                                                status: CONTRACT_OK,
+                                                binding_kind: NAME_BIND_PARAMETER,
+                                                position: pidx as u32,
+                                                type_ref_id: params[pidx].type_ref_id
+                                            },
+                                        _ ->
+                                            NameResolutionResult {
+                                                status: CONTRACT_ERR_INDEX_OVERFLOW,
+                                                binding_kind: NAME_BIND_NONE,
+                                                position: 0u32,
+                                                type_ref_id: 0u32
+                                            }
                                     },
                                 _ ->
                                     match owner_symbol != 0u32 && reserved_result_of == owner_symbol && has_result {
@@ -339,7 +356,8 @@ public machine classify_arithmetic_domain(
         1u8 -> ARITH_EXACT,
         2u8 -> ARITH_WRAPPING,
         3u8 -> ARITH_SATURATING,
-        _ -> ARITH_TRAPPING
+        4u8 -> ARITH_TRAPPING,
+        _ -> ARITH_UNKNOWN
     }
 }
 
@@ -349,7 +367,8 @@ public machine classify_reference_access(
     match raw_access {
         1u8 -> REF_ACCESS_SHARED,
         2u8 -> REF_ACCESS_MUTABLE,
-        _ -> REF_ACCESS_WRITE_ONLY
+        3u8 -> REF_ACCESS_WRITE_ONLY,
+        _ -> REF_ACCESS_UNKNOWN
     }
 }
 
@@ -359,21 +378,28 @@ public data ContractExprNode [copy] {
     right_index: u32;
 }
 
-// Mirrors `contracts.rs::mathematical_integer`: returns true iff the node is
-// `IntegerEmbed`, `AddressBound`, or `Add`/`Subtract`/`Multiply` over at least
-// one mathematical-integer operand (bounded by `step_budget`).
+public data MathIntCheckResult [copy] {
+    status: u8;
+    is_math_int: bool;
+}
+
+// Mirrors `contracts.rs::mathematical_integer`: returns `CONTRACT_OK` with
+// `is_math_int == true` iff the node is `IntegerEmbed`, `AddressBound`, or
+// `Add`/`Subtract`/`Multiply` over at least one mathematical-integer operand,
+// failing closed with `CONTRACT_ERR_INVALID_OR_DEEP` on invalid indices,
+// unknown node kinds, stack overflow, or budget exhaustion.
 public machine expr_is_mathematical_integer(
     nodes: @[ContractExprNode],
     root_index: u64,
     step_budget: u64
-) -> bool {
+) -> MathIntCheckResult {
     match root_index < nodes.length {
         true -> {
             mutable stack: [u64; 128];
             stack[0u64] = root_index;
             walk(nodes, @mutable stack[..], 1u64, step_budget)
         },
-        _ -> false
+        _ -> MathIntCheckResult { status: CONTRACT_ERR_INVALID_OR_DEEP, is_math_int: false }
     }
 
     machine walk(
@@ -381,36 +407,42 @@ public machine expr_is_mathematical_integer(
         st: @mutable [u64],
         top: u64,
         budget: u64
-    ) -> bool
+    ) -> MathIntCheckResult
         requires top <= st.length
         terminates by budget
     {
-        transition top > 0u64 && budget > 0u64 {
-            true -> {
-                let next_top: u64 = top - 1u64;
-                let idx: u64 = st[next_top];
-                match idx < ns.length {
-                    true -> {
-                        let node: ContractExprNode = ns[idx];
-                        match node.kind {
-                            1u8 -> true,
-                            2u8 -> true,
-                            3u8 ->
-                                match st.length >= 2u64 && next_top <= st.length - 2u64 {
-                                    true -> {
-                                        st[next_top] = node.right_index as u64;
-                                        st[next_top + 1u64] = node.left_index as u64;
-                                        walk(ns, st, next_top + 2u64, budget - 1u64)
-                                    },
-                                    _ -> false
-                                },
-                            _ -> walk(ns, st, next_top, budget - 1u64)
+        transition top == 0u64 {
+            true -> MathIntCheckResult { status: CONTRACT_OK, is_math_int: false },
+            _ ->
+                match budget == 0u64 {
+                    true -> MathIntCheckResult { status: CONTRACT_ERR_INVALID_OR_DEEP, is_math_int: false },
+                    _ -> {
+                        let next_top: u64 = top - 1u64;
+                        let idx: u64 = st[next_top];
+                        match idx < ns.length {
+                            true -> {
+                                let node: ContractExprNode = ns[idx];
+                                match node.kind {
+                                    0u8 -> walk(ns, st, next_top, budget - 1u64),
+                                    1u8 -> MathIntCheckResult { status: CONTRACT_OK, is_math_int: true },
+                                    2u8 -> MathIntCheckResult { status: CONTRACT_OK, is_math_int: true },
+                                    3u8 ->
+                                        match st.length >= 2u64 && next_top <= st.length - 2u64 {
+                                            true -> {
+                                                st[next_top] = node.right_index as u64;
+                                                st[next_top + 1u64] = node.left_index as u64;
+                                                walk(ns, st, next_top + 2u64, budget - 1u64)
+                                            },
+                                            _ -> MathIntCheckResult { status: CONTRACT_ERR_INVALID_OR_DEEP, is_math_int: false }
+                                        },
+                                    4u8 -> walk(ns, st, next_top, budget - 1u64),
+                                    _ -> MathIntCheckResult { status: CONTRACT_ERR_INVALID_OR_DEEP, is_math_int: false }
+                                }
+                            },
+                            _ -> MathIntCheckResult { status: CONTRACT_ERR_INVALID_OR_DEEP, is_math_int: false }
                         }
-                    },
-                    _ -> walk(ns, st, next_top, budget - 1u64)
+                    }
                 }
-            },
-            _ -> false
         }
     }
 }

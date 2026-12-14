@@ -17,6 +17,7 @@ public const POLICY_VALUE_CLASS_BORROWED_REFERENCE: u8 = 3u8;
 public const POLICY_VALUE_CLASS_BORROWED_SCALAR_REFERENCE: u8 = 4u8;
 public const POLICY_VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE: u8 = 5u8;
 public const POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE: u8 = 6u8;
+public const POLICY_VALUE_CLASS_INVALID: u8 = 255u8;
 
 // 9 canonical machine state bits (GeneralRegisters .. ExtendedState).
 public const MACHINE_STATE_ALL_MASK: u16 = 511u16;
@@ -47,7 +48,11 @@ public machine project_value_class(
                                         false ->
                                             match native_value_class == VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE {
                                                 true -> POLICY_VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
-                                                false -> POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE
+                                                false ->
+                                                    match native_value_class == VALUE_CLASS_SYSTEM_V_AGGREGATE {
+                                                        true -> POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE,
+                                                        false -> POLICY_VALUE_CLASS_INVALID
+                                                    }
                                             }
                                     }
                             }

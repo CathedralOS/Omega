@@ -224,7 +224,7 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
     ];
     let record_fields: [u64; 2] = [1u64, 2u64];
     mutable work_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|inventory_and_calling|::count_opaque_shape_occurrences(
+    let cnt_found: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -233,8 +233,9 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         2u64,
         @mutable work_stack[..],
         16u64
-    ) == 2u64);
-    require_true(|inventory_and_calling|::count_opaque_shape_occurrences(
+    );
+    require_true(cnt_found.ok && cnt_found.count == 2u64);
+    let cnt_zero: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -243,7 +244,43 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         3u64,
         @mutable work_stack[..],
         16u64
-    ) == 0u64);
+    );
+    require_true(cnt_zero.ok && cnt_zero.count == 0u64);
+    // Negative twins: budget exhaustion, OOB shape index, and stack overflow fail closed.
+    let cnt_exhausted: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+        @shapes[..],
+        4u64,
+        @record_fields[..],
+        2u64,
+        0u64,
+        2u64,
+        @mutable work_stack[..],
+        1u64
+    );
+    require_true(!cnt_exhausted.ok);
+    let cnt_oob: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+        @shapes[..],
+        4u64,
+        @record_fields[..],
+        2u64,
+        9u64,
+        2u64,
+        @mutable work_stack[..],
+        16u64
+    );
+    require_true(!cnt_oob.ok);
+    mutable tiny_stack: [u64; 1] = [0u64];
+    let cnt_overflow: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+        @shapes[..],
+        4u64,
+        @record_fields[..],
+        2u64,
+        0u64,
+        2u64,
+        @mutable tiny_stack[..],
+        16u64
+    );
+    require_true(!cnt_overflow.ok);
 }
 
 public machine test_native_bindings_and_provider_projection()
@@ -616,13 +653,20 @@ public machine test_reference_outputs_and_requirements()
         2u64,
         @mutable normalized_path[..]
     );
-    require_true(!plain_result.rewrote_fixed_index && plain_result.segment_count == 2u64);
+    require_true(plain_result.valid && !plain_result.rewrote_fixed_index && plain_result.segment_count == 2u64);
     let indexed_result: |reference_outputs_and_requirements|::StoragePathNormalizationResult = |reference_outputs_and_requirements|::normalize_declared_storage_path(
         @raw_indexed_path[..],
         2u64,
         @mutable normalized_path[..]
     );
-    require_true(indexed_result.rewrote_fixed_index && normalized_path[1u64].segment_kind == |reference_outputs_and_requirements|::PATH_SEGMENT_ALL_ELEMENTS);
+    require_true(indexed_result.valid && indexed_result.rewrote_fixed_index && normalized_path[1u64].segment_kind == |reference_outputs_and_requirements|::PATH_SEGMENT_ALL_ELEMENTS);
+    let raw_bad_path: [|reference_outputs_and_requirements|::StoragePathSegment; 1] = [|reference_outputs_and_requirements|::StoragePathSegment { segment_kind: 99u8, segment_identity: 0u64 }];
+    let bad_path_result: |reference_outputs_and_requirements|::StoragePathNormalizationResult = |reference_outputs_and_requirements|::normalize_declared_storage_path(
+        @raw_bad_path[..],
+        1u64,
+        @mutable normalized_path[..]
+    );
+    require_true(!bad_path_result.valid && bad_path_result.segment_count == 0u64);
 
     require_true(|reference_outputs_and_requirements|::data_definition_is_retained(true, false, false, true, false, false));
     require_true(|reference_outputs_and_requirements|::data_definition_is_retained(false, true, true, true, false, false));
@@ -967,4 +1011,40 @@ public machine test_provider_closure_lifetimes_and_indexed_reach()
     require_true(fallback_hit.found && fallback_hit.used_target_independent_fallback && fallback_hit.upper_bound_reach_id == 200u64);
     let miss_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 99u64, 3u64);
     require_true(!miss_hit.found);
+}
+
+public machine test_provider_review_fail_closed_soundness()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    // 1. Unknown crash guard kind is rejected even when required has an unconditional cause.
+    let bad_supplied: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: 99u8, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
+    let req_truth: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_TRUTH, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
+    require_true(!|provider_review|::crash_routes_within(true, @bad_supplied[..], 1u64, @req_truth[..], 1u64));
+
+    // 2. Unknown host-service name tag fails with HOST_SERVICE_STATUS_INVALID_NAME_TAG instead of aliasing Time.
+    let bad_host_cand: [|provider_review|::BoundaryTraitCandidate; 1] = [|provider_review|::BoundaryTraitCandidate { name_tag: 99u8, has_owner: true, is_referenced_service: true, service_identity: 1u64, in_product_scope: true, declaration_identity: 10u64 }];
+    let host_res: |provider_review|::HostServiceSelectionResult = |provider_review|::select_host_service_roles_single_pass(true, @bad_host_cand[..], 1u64);
+    require_true(host_res.status == |provider_review|::HOST_SERVICE_STATUS_INVALID_NAME_TAG);
+
+    // 3. Unknown reference access fails closed across structural access helpers and boundary output dependencies.
+    require_true(|preparation_and_structural|::expected_structural_access_for_reference(99u8) == |preparation_and_structural|::STRUCTURAL_ACCESS_INVALID);
+    require_true(!|preparation_and_structural|::reference_result_multiplicity_matches(
+        99u8,
+        |preparation_and_structural|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
+        |preparation_and_structural|::MULTIPLICITY_AFFINE,
+        |preparation_and_structural|::MULTIPLICITY_AFFINE
+    ));
+    require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(99u8) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_INVALID);
+    let admitted_regions: [u64; 1] = [1u64];
+    let bad_dep: [|pcl|::OutputDependencyRow; 1] = [|pcl|::OutputDependencyRow { source_region_id: 1u64, result_path_key: 0u64, reference_access: 99u8 }];
+    mutable dep_out: [u8; 1] = [0u8];
+    require_true(!|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @bad_dep[..], @mutable dep_out[..]));
+
+    // 4. Unknown native value class returns POLICY_VALUE_CLASS_INVALID.
+    require_true(|physical_calling|::project_value_class(99u8) == |physical_calling|::POLICY_VALUE_CLASS_INVALID);
+
+    // 5. Non-adjacent duplicate reviewed boundary fails coverage validation.
+    let non_adj_dup: [u64; 3] = [2u64, 1u64, 2u64];
+    require_true(!|native_bindings_and_projection|::validate_reviewed_boundary_coverage(@non_adj_dup[..], 3u64, @non_adj_dup[..], 3u64));
 }

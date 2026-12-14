@@ -79,8 +79,7 @@ machine sort_producer_rows(
             insert_producer(rows, i);
             sort_producer_rows(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_producer(
@@ -100,12 +99,10 @@ machine sort_producer_rows(
                         rs[j] = tmp;
                         insert_producer(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -326,8 +323,7 @@ machine sort_selected_records(
             insert_selected(rows, i);
             sort_selected_records(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_selected(
@@ -347,12 +343,10 @@ machine sort_selected_records(
                         rs[j] = tmp;
                         insert_selected(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -468,7 +462,23 @@ machine demand_less(
         _ ->
             match a.opaque_sort_key > b.opaque_sort_key {
                 true -> false,
-                _ -> a.calling_sort_key < b.calling_sort_key
+                _ ->
+                    match a.calling_sort_key < b.calling_sort_key {
+                        true -> true,
+                        _ ->
+                            match a.calling_sort_key > b.calling_sort_key {
+                                true -> false,
+                                _ ->
+                                    match a.opaque_symbol < b.opaque_symbol {
+                                        true -> true,
+                                        _ ->
+                                            match a.opaque_symbol > b.opaque_symbol {
+                                                true -> false,
+                                                _ -> a.calling_index < b.calling_index
+                                            }
+                                    }
+                            }
+                    }
             }
     }
 }
@@ -493,8 +503,7 @@ machine sort_demands(
             insert_demand(rows, i);
             sort_demands(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_demand(
@@ -514,12 +523,10 @@ machine sort_demands(
                         rs[j] = tmp;
                         insert_demand(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -586,8 +593,7 @@ public machine collect_representation_demands(
                 dst[idx] = src[idx];
                 copy_rows(src, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

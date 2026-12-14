@@ -17,6 +17,11 @@ public const CARRIED_ERR_TARGET_MISMATCH: u8 = 1u8;
 public const CARRIED_ERR_DUPLICATE_SUPPLIER: u8 = 2u8;
 public const CARRIED_ERR_MISSING_SUPPLIER: u8 = 3u8;
 public const CARRIED_ERR_CAPACITY: u8 = 4u8;
+public const CARRIED_ERR_INVALID_EXPOSURE: u8 = 5u8;
+
+public const ARENA_VISITED_INSERTED: u8 = 0u8;
+public const ARENA_VISITED_ALREADY_SEEN: u8 = 1u8;
+public const ARENA_VISITED_ERR_CAPACITY: u8 = 2u8;
 
 public const CARRIED_MAX_SUPPLIERS: u64 = 32u64;
 public const CARRIED_MAX_USES: u64 = 64u64;
@@ -137,45 +142,48 @@ public machine carried_retain(
     declaration_hash: [u8; 32],
     exposure: u8
 ) -> u8 {
-    match table.supplier_count <= CARRIED_MAX_SUPPLIERS && table.use_count <= CARRIED_MAX_USES {
-        true -> {
-            let sidx: u64 = find_supplier(table, @owner_package[..], 0u64, table.supplier_count);
-            match sidx < table.supplier_count {
+    match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
+        true -> CARRIED_ERR_INVALID_EXPOSURE,
+        _ ->
+            match table.supplier_count <= CARRIED_MAX_SUPPLIERS && table.use_count <= CARRIED_MAX_USES {
                 true -> {
-                    let commitment: [u8; 32] = table.suppliers[sidx].source_commitment;
-                    let uidx: u64 = find_use(table, @owner_package[..], @declaration_hash[..], 0u64, table.use_count);
-                    match uidx < table.use_count {
+                    let sidx: u64 = find_supplier(table, @owner_package[..], 0u64, table.supplier_count);
+                    match sidx < table.supplier_count {
                         true -> {
-                            match exposure == EXPOSURE_PUBLIC_INTERFACE {
+                            let commitment: [u8; 32] = table.suppliers[sidx].source_commitment;
+                            let uidx: u64 = find_use(table, @owner_package[..], @declaration_hash[..], 0u64, table.use_count);
+                            match uidx < table.use_count {
                                 true -> {
-                                    table.uses[uidx].exposure = EXPOSURE_PUBLIC_INTERFACE;
-                                },
-                                _ -> {
-                                }
-                            };
-                            CARRIED_OK
-                        },
-                        _ ->
-                            match table.use_count < CARRIED_MAX_USES {
-                                true -> {
-                                    let slot: u64 = table.use_count;
-                                    table.uses[slot] = CarriedTypeUse {
-                                        owner_package: owner_package,
-                                        declaration_hash: declaration_hash,
-                                        supplier_commitment: commitment,
-                                        exposure: exposure
+                                    match exposure == EXPOSURE_PUBLIC_INTERFACE {
+                                        true -> {
+                                            table.uses[uidx].exposure = EXPOSURE_PUBLIC_INTERFACE;
+                                        },
+                                        _ -> {}
                                     };
-                                    table.use_count = slot + 1u64;
                                     CARRIED_OK
                                 },
-                                _ -> CARRIED_ERR_CAPACITY
+                                _ ->
+                                    match table.use_count < CARRIED_MAX_USES {
+                                        true -> {
+                                            let slot: u64 = table.use_count;
+                                            table.uses[slot] = CarriedTypeUse {
+                                                owner_package: owner_package,
+                                                declaration_hash: declaration_hash,
+                                                supplier_commitment: commitment,
+                                                exposure: exposure
+                                            };
+                                            table.use_count = slot + 1u64;
+                                            CARRIED_OK
+                                        },
+                                        _ -> CARRIED_ERR_CAPACITY
+                                    }
                             }
+                        },
+                        _ -> CARRIED_ERR_MISSING_SUPPLIER
                     }
                 },
-                _ -> CARRIED_ERR_MISSING_SUPPLIER
+                _ -> CARRIED_ERR_CAPACITY
             }
-        },
-        _ -> CARRIED_ERR_CAPACITY
     }
 }
 
@@ -204,31 +212,32 @@ public machine arena_visited_init(
                 s.generations[i] = 0u64;
                 zero(s, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
 
-// Returns true iff `(arena_index, generation)` was not yet visited.
+// Returns `ARENA_VISITED_INSERTED` if newly seen, `ARENA_VISITED_ALREADY_SEEN`
+// if `(arena_index, generation)` was already visited, or
+// `ARENA_VISITED_ERR_CAPACITY` if `arena_index >= ARENA_VISITED_MAX`.
 public machine arena_visited_insert(
     set: @mutable ArenaHandleVisitedSet,
     arena_index: u32,
     generation: u32
-) -> bool {
+) -> u8 {
     let idx: u64 = arena_index as u64;
     match idx < ARENA_VISITED_MAX {
         true -> {
             let stamp: u64 = (generation as u64) + 1u64;
             match set.generations[idx] == stamp {
-                true -> false,
+                true -> ARENA_VISITED_ALREADY_SEEN,
                 _ -> {
                     set.generations[idx] = stamp;
-                    true
+                    ARENA_VISITED_INSERTED
                 }
             }
         },
-        _ -> false
+        _ -> ARENA_VISITED_ERR_CAPACITY
     }
 }
 

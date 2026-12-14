@@ -12,6 +12,7 @@ public const HOST_SERVICE_STATUS_OK: u8 = 0u8;
 public const HOST_SERVICE_STATUS_AMBIGUOUS_REFERENCE: u8 = 1u8;
 public const HOST_SERVICE_STATUS_DUPLICATE_PRODUCT_DECLARATION: u8 = 2u8;
 public const HOST_SERVICE_STATUS_MISSING_PRODUCT_DECLARATION: u8 = 3u8;
+public const HOST_SERVICE_STATUS_INVALID_NAME_TAG: u8 = 4u8;
 
 public const ROW_JOIN_OK: u8 = 0u8;
 public const ROW_JOIN_MISSING_OR_MISMATCHED_ROW: u8 = 1u8;
@@ -117,7 +118,7 @@ machine check_supplied_routes_step(
             let allowed: bool = match supplied_entry.guard_kind == CRASH_GUARD_TRUTH {
                 true -> required_has_unconditional_cause(required_routes, required_count, supplied_entry.cause, 0u64),
                 false ->
-                    match supplied_entry.formal_positions_valid {
+                    match supplied_entry.guard_kind == CRASH_GUARD_PREDICATE && supplied_entry.formal_positions_valid {
                         false -> false,
                         true -> required_allows_predicate_entry(required_routes, required_count, supplied_entry, 0u64)
                     }
@@ -227,45 +228,56 @@ machine scan_host_service_traits_step(
                                     }
                             },
                         false ->
-                            match has_time_ref && time_service_id != item.service_identity {
-                                true ->
+                            match item.name_tag == HOST_SERVICE_NAME_TIME {
+                                false ->
                                     HostServiceSelectionResult {
-                                        status: HOST_SERVICE_STATUS_AMBIGUOUS_REFERENCE,
+                                        status: HOST_SERVICE_STATUS_INVALID_NAME_TAG,
                                         has_filesystem_host: false,
                                         filesystem_declaration: 0u64,
                                         has_time_host: false,
                                         time_declaration: 0u64
                                     },
-                                false ->
-                                    match item.in_product_scope && has_time_product {
+                                true ->
+                                    match has_time_ref && time_service_id != item.service_identity {
                                         true ->
                                             HostServiceSelectionResult {
-                                                status: HOST_SERVICE_STATUS_DUPLICATE_PRODUCT_DECLARATION,
+                                                status: HOST_SERVICE_STATUS_AMBIGUOUS_REFERENCE,
                                                 has_filesystem_host: false,
                                                 filesystem_declaration: 0u64,
                                                 has_time_host: false,
                                                 time_declaration: 0u64
                                             },
-                                        false -> {
-                                            let next_has_time_product: bool = has_time_product || item.in_product_scope;
-                                            let next_time_decl: u64 = match item.in_product_scope {
-                                                true -> item.declaration_identity,
-                                                false -> time_decl_id
-                                            };
-                                            scan_host_service_traits_step(
-                                                candidates,
-                                                candidate_count,
-                                                candidate_index + 1u64,
-                                                has_fs_ref,
-                                                fs_service_id,
-                                                has_fs_product,
-                                                fs_decl_id,
-                                                true,
-                                                item.service_identity,
-                                                next_has_time_product,
-                                                next_time_decl
-                                            )
-                                        }
+                                        false ->
+                                            match item.in_product_scope && has_time_product {
+                                                true ->
+                                                    HostServiceSelectionResult {
+                                                        status: HOST_SERVICE_STATUS_DUPLICATE_PRODUCT_DECLARATION,
+                                                        has_filesystem_host: false,
+                                                        filesystem_declaration: 0u64,
+                                                        has_time_host: false,
+                                                        time_declaration: 0u64
+                                                    },
+                                                false -> {
+                                                    let next_has_time_product: bool = has_time_product || item.in_product_scope;
+                                                    let next_time_decl: u64 = match item.in_product_scope {
+                                                        true -> item.declaration_identity,
+                                                        false -> time_decl_id
+                                                    };
+                                                    scan_host_service_traits_step(
+                                                        candidates,
+                                                        candidate_count,
+                                                        candidate_index + 1u64,
+                                                        has_fs_ref,
+                                                        fs_service_id,
+                                                        has_fs_product,
+                                                        fs_decl_id,
+                                                        true,
+                                                        item.service_identity,
+                                                        next_has_time_product,
+                                                        next_time_decl
+                                                    )
+                                                }
+                                            }
                                     }
                             }
                     }
