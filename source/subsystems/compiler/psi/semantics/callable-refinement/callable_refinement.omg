@@ -616,6 +616,19 @@ machine find_first_app_loop(
     }
 }
 
+machine bounded_index(
+    start: u64,
+    off: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    transition start <= limit && off < limit - start {
+        true -> start + off,
+        false -> limit
+    }
+}
+
 machine subjects_equal_loop(
     subjects: @[EvidenceSubject],
     left_start: u64,
@@ -629,8 +642,8 @@ machine subjects_equal_loop(
     match off == len {
         true -> true,
         false -> {
-            let li: u64 = left_start +% off;
-            let ri: u64 = right_start +% off;
+            let li: u64 = bounded_index(left_start, off, subjects.length);
+            let ri: u64 = bounded_index(right_start, off, subjects.length);
             match li < subjects.length && ri < subjects.length {
                 false -> false,
                 true -> {
@@ -661,7 +674,7 @@ machine check_meaning_subjects_loop(
     match off == len {
         true -> SameMeaningResult { status: ERR_OK, same: true },
         false -> {
-            let si: u64 = subj_start +% off;
+            let si: u64 = bounded_index(subj_start, off, subjects.length);
             match si < subjects.length {
                 false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
                 true -> {
@@ -669,14 +682,14 @@ machine check_meaning_subjects_loop(
                     match s.position == off {
                         false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
                         true ->
-                            match s.kind == SUBJECT_UNKNOWN {
-                                true -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_UNKNOWN, same: false },
-                                false ->
-                                    match s.kind == SUBJECT_CLOSED {
-                                        true -> {
-                                            let lai: u64 = left_arg_start +% off;
-                                            let rai: u64 = right_arg_start +% off;
-                                            match lai < app_args.length && rai < app_args.length && app_args[lai] == app_args[rai] {
+                            match s.kind == SUBJECT_CLOSED {
+                                true -> {
+                                    let lai: u64 = bounded_index(left_arg_start, off, app_args.length);
+                                    let rai: u64 = bounded_index(right_arg_start, off, app_args.length);
+                                    match lai < app_args.length && rai < app_args.length {
+                                        false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
+                                        true ->
+                                            match app_args[lai] == app_args[rai] {
                                                 false -> SameMeaningResult { status: ERR_OK, same: false },
                                                 true ->
                                                     check_meaning_subjects_loop(
@@ -689,8 +702,12 @@ machine check_meaning_subjects_loop(
                                                         off + 1u64
                                                     )
                                             }
-                                        },
-                                        false -> check_meaning_subjects_loop(subjects, app_args, subj_start, left_arg_start, right_arg_start, len, off + 1u64)
+                                    }
+                                },
+                                false ->
+                                    match s.kind == SUBJECT_POSITIONAL {
+                                        true -> check_meaning_subjects_loop(subjects, app_args, subj_start, left_arg_start, right_arg_start, len, off + 1u64),
+                                        false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_UNKNOWN, same: false }
                                     }
                             }
                     }
@@ -1673,12 +1690,12 @@ machine check_roster_subjects_loop(
     match off == len {
         true -> true,
         false -> {
-            let si: u64 = start +% off;
+            let si: u64 = bounded_index(start, off, subjects.length);
             match si < subjects.length {
                 false -> false,
                 true -> {
                     let s: EvidenceSubject = subjects[si];
-                    match s.position == off && s.kind != SUBJECT_UNKNOWN {
+                    match s.position == off && (s.kind == SUBJECT_CLOSED || s.kind == SUBJECT_POSITIONAL) {
                         false -> false,
                         true -> check_roster_subjects_loop(subjects, start, len, off + 1u64)
                     }
@@ -1793,7 +1810,7 @@ machine check_roster_lanes_loop(
                 false -> exp.position == 0u64,
                 true ->
                     match prev_kind == exp.lane_kind {
-                        true -> exp.position == prev_pos +% 1u64 && prev_pos < exp.position,
+                        true -> prev_pos < exp.position && exp.position - prev_pos == 1u64,
                         false -> prev_kind < exp.lane_kind && exp.position == 0u64
                     }
             };
