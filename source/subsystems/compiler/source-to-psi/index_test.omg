@@ -7,6 +7,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/infix.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/integer_constants.omg as integers;
 
 machine test_index_file(
@@ -1000,6 +1001,84 @@ machine index_contextual_import_names(
     require_true(!|index|::scan_file("use {self}/a.omg;", ts, prog) && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 }
 
+machine index_expression_operators(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|lex|::lex_slice("|| && == != < <= > >= | ^ & << <<% <<| <<! >> >>% >>| >>! + +% +| +! - -% -| -! * *% *| *! / /% /| /! % %% %| %! >> !", ts)
+        && ts.count == 41);
+    require_true(ts.tokens[14].kind == |lex|::TOK_SHL_PIPE && ts.tokens[17].kind == |lex|::TOK_SHR_PCT && ts.tokens[18].kind == |lex|::TOK_SHR_PIPE
+        && ts.tokens[19].kind == |lex|::TOK_SHR_BANG);
+    require_true(ts.tokens[21].kind == |lex|::TOK_PLUS_PCT && ts.tokens[31].kind == |lex|::TOK_STAR_BANG);
+    require_true(ts.tokens[40].kind == |lex|::TOK_SHR && ts.tokens[41].kind == |lex|::TOK_BANG);
+    require_true(powers(ts, 1));
+
+    machine powers(
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> bool
+        requires i <= 41
+        terminates by 41 - i
+    {
+        let expected: u8 = match {
+            i == 1 -> 1,
+            i == 2 -> 2,
+            i <= 8 -> 3,
+            i == 9 -> 4,
+            i == 10 -> 5,
+            i == 11 -> 6,
+            i <= 19 || i == 40 -> 7,
+            i <= 27 -> 8,
+            i <= 39 -> 9,
+            _ -> 0
+        };
+        transition {
+            |infix|::binding_power(ts.tokens[i].kind) != expected -> false,
+            i < 41 -> powers(ts, i + 1),
+            _ -> true
+        }
+    }
+}
+
+machine index_comparison_chains(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::parse_file("const X: bool = (x < y) == z || x < (y < z) && x > y;", ts, prog));
+    require_true(|index|::parse_file("machine f() { let x: Pair<T> = foo::<T>(); g(x < y, y > z) }", ts, prog));
+    require_true(|index|::parse_file("const X: bool = Foo<T> == Bar<U> && x == f::<Pair<T, U>>();", ts, prog));
+    require_true(|index|::parse_file("const X: bool = Foo<[u8; 2]> == T && x == Bar<[u8; 2]>;", ts, prog));
+    require_true(|index|::parse_file("machine f() { x == Foo<(1 < 2)> }", ts, prog));
+    require_true(|index|::parse_file("machine outer() { machine middle() { machine inner(i:u8) -> u8 requires i < 10 ensures result >= i { i } } }", ts, prog));
+    require_true(|index|::parse_file("machine f() { x == match a < b { true -> y < z, _ -> y > z } }", ts, prog));
+    require_true(!|index|::parse_file("const V: bool = x == y >= z;", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON && prog.err_pos == 23
+        && prog.err_len == 2);
+    require_true(!|index|::parse_file("const V: bool = x < foo::<T>() < z;", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON
+        && prog.err_pos == 31 && prog.err_len == 1);
+    require_true(!|index|::parse_file("const X = 1 < 2 < 3;", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON && prog.err_pos == 16
+        && prog.err_len == 1);
+    require_true(!|index|::parse_file("machine f() -> bool { foo<T> /* comment */ (x) }", ts, prog) && prog.err_parse == |tables|::PARSE_GENERIC_COMPARISON
+        && prog.err_pos == 27 && prog.err_len == 1);
+    require_true(!|index|::parse_file("machine f() -> bool { x < a[i < j] == z }", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON
+        && prog.err_pos == 35 && prog.err_len == 2);
+    require_true(!|index|::parse_file("const V: bool = x < y > z;", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON && prog.err_pos == 22
+        && prog.err_len == 1);
+    require_true(!|index|::parse_file("machine f() -> bool { x < y && a < b < c }", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON
+        && prog.err_pos == 37 && prog.err_len == 1);
+    require_true(!|index|::parse_file("machine f() { let x: bool = a < b < c; }", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON
+        && prog.err_pos == 34);
+    require_true(!|index|::scan_file("machine f() { a <= b <= c }", ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON && prog.err_pos == 21
+        && prog.err_len == 2);
+}
+
 machine index_wide_integer_syntax(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1539,68 +1618,13 @@ machine index_body_delimiters(
     ));
 }
 
-machine index_delimiters_between_windows(
-    tokens: @mutable |lex|::TokenStream,
-    program: @mutable |pops|::ProgramArena
-)
-    satisfies IndexTests::run
-    crashes? Trap
-    terminates?
-{
-    let lookahead: @[u8] = "data Row {} \t; ";
-    require_true(|index|::find_top_item_end_exact(lookahead, 0, 13) == 11);
-    require_true(|index|::find_top_item_end_exact(lookahead, 0, lookahead.length) == 14);
-
-    // 1023 calls consume 4092 body tokens. The next two open parentheses
-    // land at the end of the first window and both close in the second.
-    mutable source: [u8; 4119];
+// 1023 calls consume 4092 body tokens. Share the setup and check each
+// grammar boundary independently within the interpreter work budget.
+machine window_prefix(
+    source: @mutable [u8; 4119]
+) {
     write(@mutable source[0..14], "machine f() { ", 0);
-    calls(@mutable source, 0);
-    write(@mutable source[4106..4119], "g((1 + 1)); }", 0);
-    require_true(|index|::scan_file(@source[..], tokens, program));
-    source[4115] = 93;
-    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
-
-    // After 1022 calls the '+' is token 4095. The first token of the
-    // next window must supply its operand, even across a refill.
-    write(@mutable source[4102..4119], "let x:u8=1+;    }", 0);
-    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4113);
-    source[4113] = 50;
-    source[4114] = 59;
-    require_true(|index|::scan_file(@source[..], tokens, program));
-    // The local name ends one window and '=' starts the next.
-    write(@mutable source[4102..4119], "g(0);let x=1;   }", 0);
-    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4112
-        && program.err_len == 1);
-    write(@mutable source[4102..4106], "g();", 0);
-
-    // The property list opens at token 4095 and resumes in a new window.
-    write(@mutable source[4106..4119], "let x[]:u8; }", 0);
-    require_true(|index|::scan_file(@source[..], tokens, program));
-    write(@mutable source[4106..4119], "let x[,]:u8;}", 0);
-    require_true(!|index|::scan_file(@source[..], tokens, program));
-
-    // The selector starts in one window and the first invalid punctuation
-    // is in the next. Preserve the inclusive separator across trivia too.
-    write(@mutable source[4106..4119], "a[0,1]      }", 0);
-    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE && program.err_pos == 4109);
-    write(@mutable source[4106..4119], "a[..= /*x*/]}", 0);
-    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_INCLUSIVE_RANGE_END && program.err_pos == 4108
-        && program.err_len == 3);
-
-    // Each tail leaves its comma or first path separator at token 4095.
-    write(@mutable source[4106..4119], "[1,]        }", 0);
-    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4109);
-    write(@mutable source[4106..4119], "let x::T =1;}", 0);
-    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4111
-        && program.err_len == 2);
-
-    // The chunked path must reject an incomplete code point even in a
-    // comment after the last declaration.
-    write(@mutable source[4106..4119], "} // comment\xF0", 0);
-    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_INVALID_UTF8 && program.err_pos == 4118);
-    source[4118] = 32;
-    require_true(|index|::scan_file(@source[..], tokens, program));
+    calls(source, 0);
 
     machine calls(
         source: @mutable [u8; 4119],
@@ -1618,6 +1642,131 @@ machine index_delimiters_between_windows(
             _ -> {}
         }
     }
+}
+
+machine index_delimiters_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let lookahead: @[u8] = "data Row {} \t; ";
+    require_true(|index|::find_top_item_end_exact(lookahead, 0, 13) == 11);
+    require_true(|index|::find_top_item_end_exact(lookahead, 0, lookahead.length) == 14);
+
+    // Two groups open at the end of the first window and close in the next.
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    write(@mutable source[4106..4119], "g((1 + 1)); }", 0);
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    source[4115] = 93;
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+}
+
+machine index_operands_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // After 1022 calls the '+' is token 4095. The first token of the
+    // next window must supply its operand, even across a refill.
+    write(@mutable source[4102..4119], "let x:u8=1+;    }", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4113);
+    source[4113] = 50;
+    source[4114] = 59;
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    // The local name ends one window and '=' starts the next.
+    write(@mutable source[4102..4119], "g(0);let x=1;   }", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4112
+        && program.err_len == 1);
+}
+
+machine index_comparisons_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // The right operand of == ends the window. Keep the comparison
+    // across the refill, and distinguish explicit calls from missing ::.
+    write(@mutable source[4106..4119], "a==b==c     }", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_parse == |tables|::PARSE_CHAINED_COMPARISON && program.err_pos == 4110);
+    write(@mutable source[4106..4119], "f<T>(x)     }", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_parse == |tables|::PARSE_GENERIC_COMPARISON && program.err_pos == 4109);
+    write(@mutable source[4106..4119], "f::<T>(x)   }", 0);
+    require_true(|index|::parse_file(@source[..], tokens, program));
+}
+
+machine index_properties_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // The property list opens at token 4095 and resumes in a new window.
+    write(@mutable source[4106..4119], "let x[]:u8; }", 0);
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    write(@mutable source[4106..4119], "let x[,]:u8;}", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program));
+
+    // Each tail leaves its comma or first path separator at token 4095.
+    write(@mutable source[4106..4119], "[1,]        }", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4109);
+    write(@mutable source[4106..4119], "let x::T =1;}", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4111
+        && program.err_len == 2);
+}
+
+machine index_selectors_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // The selector starts in one window and the first invalid punctuation
+    // is in the next. Preserve the inclusive separator across trivia too.
+    write(@mutable source[4106..4119], "a[0,1]      }", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE && program.err_pos == 4109);
+    write(@mutable source[4106..4119], "a[..= /*x*/]}", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_INCLUSIVE_RANGE_END && program.err_pos == 4108
+        && program.err_len == 3);
+}
+
+machine index_utf8_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // The chunked path must reject an incomplete code point even in a
+    // comment after the last declaration.
+    write(@mutable source[4106..4119], "} // comment\xF0", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_INVALID_UTF8 && program.err_pos == 4118);
+    source[4118] = 32;
+    require_true(|index|::scan_file(@source[..], tokens, program));
 }
 
 machine index_stream_field_capacity(
