@@ -32,7 +32,10 @@ data Reason [copy] {
     case MutableInput;
     case RetiredSelf;
     case DuplicateErased;
-    case UnknownProperty(name: |tokens|::TokenSpan);
+    case UnknownProperty(name: |tokens|::TokenSpan, local: bool);
+    case MissingLocalType;
+    case RetiredLetMutable;
+    case RetiredProofPackage;
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
@@ -603,12 +606,23 @@ public machine error_message(
         Reason::MutableInput -> |src|::append_bytes(out, 0, "a parameter is an immutable input; declare a writable local with `mutable name: T`"),
         Reason::RetiredSelf -> |src|::append_bytes(out, 0, "`self` receivers are retired; declare an explicit named parameter and type"),
         Reason::DuplicateErased -> |src|::append_bytes(out, 0, "duplicate binding property `erased`"),
-        Reason::UnknownProperty { name } -> {
+        Reason::MissingLocalType -> |src|::append_bytes(out, 0, "a named local must declare its type"),
+        Reason::RetiredLetMutable -> |src|::append_bytes(out, 0, "declare a writable local with `mutable name: T`"),
+        Reason::RetiredProofPackage ->
+            |src|::append_bytes(
+                out,
+                0,
+                "generated proof-output packages were removed; bind results and proofs with `let (value; out: local) = call();` or `let (; out: local) = call();`"
+            ),
+        Reason::UnknownProperty { name, local } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;
             transition start <= end && end <= source.length {
                 true -> {
-                    let prefix: u64 = |src|::append_bytes(out, 0, "unknown parameter binding property `");
+                    let prefix: u64 = match local {
+                        true -> |src|::append_bytes(out, 0, "unknown local binding property `"),
+                        false -> |src|::append_bytes(out, 0, "unknown parameter binding property `")
+                    };
                     let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
                     |src|::append_bytes(out, written, "`; declared binding properties are `erased`")
                 },
@@ -755,7 +769,7 @@ public machine parameter_error(
         |callable|::Error::MutableInput -> here(stream, cursor, Reason::MutableInput),
         |callable|::Error::RetiredSelf -> here(stream, cursor, Reason::RetiredSelf),
         |callable|::Error::DuplicateErased -> here(stream, cursor, Reason::DuplicateErased),
-        |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name })
+        |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name, local: false })
     }
 }
 
@@ -766,6 +780,15 @@ public machine statement_error(
 ) -> ParseError {
     match issue {
         |body|::Issue::Expected { code } -> token(stream, cursor, code),
+        |body|::Issue::Binding { error } -> {
+            match error {
+                |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name, local: true }),
+                _ -> parameter_error(stream, cursor, error)
+            }
+        },
+        |body|::Issue::MissingLocalType -> here(stream, cursor, Reason::MissingLocalType),
+        |body|::Issue::RetiredLetMutable -> here(stream, cursor, Reason::RetiredLetMutable),
+        |body|::Issue::RetiredProofPackage -> here(stream, cursor, Reason::RetiredProofPackage),
         |body|::Issue::UnknownCause { name } -> here(stream, cursor, Reason::MachineClause { issue: |clauses|::Issue::UnknownCause { name: name } }),
         |body|::Issue::Expression { error } -> expression_error(stream, cursor, error),
         |body|::Issue::InvalidCompoundTarget -> here(stream, cursor, Reason::InvalidCompoundTarget),

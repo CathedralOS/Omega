@@ -183,26 +183,60 @@ machine parse_parameter(
             transition |input|::take_identifier(stream, name, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Parameter::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    let node: |syntax|::StateParameterNode = |syntax|::StateParameterNode { name: member, is_const: is_const, is_mutable: exclusive, .. };
-                    parse_relevance(source, stream, rest, generation, node, table)
+                    transition parse_binding_annotation(source, stream, rest, generation, table) {
+                        BindingAnnotation::Missing { site } -> Parameter::Stop {
+                                result: expected(site, |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON)
+                            },
+                        BindingAnnotation::Refused { error, site } -> Parameter::Stop { result: Result::Refused { error: error, site: site } },
+                        BindingAnnotation::Incomplete -> Parameter::Stop { result: Result::Incomplete },
+                        BindingAnnotation::Parsed { handle, erased, rest as after } -> {
+                            let index: u64 = handle.arena_index as u64;
+                            transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
+                                false -> Parameter::Stop { result: Result::Incomplete },
+                                true -> {
+                                    let borrowed_mutable: bool = match table.type_references.nodes[index - 1] {
+                                        |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
+                                        _ -> false
+                                    };
+                                    let node: |syntax|::StateParameterNode = |syntax|::StateParameterNode {
+                                        name: member,
+                                        is_const: is_const,
+                                        is_mutable: exclusive || borrowed_mutable,
+                                        is_erased: erased,
+                                        type_reference: handle,
+                                        ..
+                                    };
+                                    Parameter::Parsed { node: node, rest: after }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+// Parameters and locals share relevance brackets and the binding type
+// position. Their callers own the missing-colon diagnostic and mutability.
+public data BindingAnnotation [copy] {
+    case Parsed(handle: |spans|::PageHandle, erased: bool, rest: |input|::ParserCursor);
+    case Missing(site: |input|::ParserCursor);
+    case Refused(error: Error, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
 // parameters/relevance.rs. Only erased is currently declared, so the
 // second property must be either a duplicate or an unknown name.
-machine parse_relevance(
+public machine parse_binding_annotation(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    node: |syntax|::StateParameterNode,
     table: @mutable |trees|::SyntaxTreeTables
-) -> Parameter {
+) -> BindingAnnotation {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
-        false -> parse_annotation(source, stream, cursor, generation, node, table),
+        false -> parse_annotation(source, stream, cursor, generation, false, table),
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let erased: bool = at_word(source, stream, first, "erased");
@@ -217,24 +251,26 @@ machine parse_relevance(
             };
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, last);
             transition {
-                |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> {
-                    mutable binding: |syntax|::StateParameterNode = node;
-                    binding.is_erased = erased;
-                    parse_annotation(source, stream, rest, generation, binding, table)
-                },
-                erased && !comma -> Parameter::Stop { result: expected(last, |input|::PUNCT_RIGHT_BRACKET) },
-                at_word(source, stream, last, "erased") -> Parameter::Stop {
-                        result: Result::Refused { error: Error::DuplicateErased, site: rest }
-                    },
+                |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> parse_annotation(source, stream, rest, generation, erased, table),
+                erased && !comma -> expected_property(last, |input|::PUNCT_RIGHT_BRACKET),
+                at_word(source, stream, last, "erased") -> BindingAnnotation::Refused { error: Error::DuplicateErased, site: rest },
                 |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, last)) ->
-                    Parameter::Stop {
-                        result: Result::Refused {
-                            error: Error::UnknownProperty { name: |tokens|::stream_span(stream, last.pos) },
-                            site: rest
-                        }
+                    BindingAnnotation::Refused {
+                        error: Error::UnknownProperty { name: |tokens|::stream_span(stream, last.pos) },
+                        site: rest
                     },
-                _ -> Parameter::Stop { result: expected(last, |tokens|::KIND_IDENTIFIER) }
+                _ -> expected_property(last, |tokens|::KIND_IDENTIFIER)
             }
+        }
+    }
+
+    machine expected_property(
+        site: |input|::ParserCursor,
+        code: u8
+    ) -> BindingAnnotation {
+        BindingAnnotation::Refused {
+            error: Error::Type { issue: |refs|::TypeError::Expected { code: code } },
+            site: site
         }
     }
 }
@@ -244,35 +280,17 @@ machine parse_annotation(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    node: |syntax|::StateParameterNode,
+    erased: bool,
     table: @mutable |trees|::SyntaxTreeTables
-) -> Parameter {
-    let colon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
-    transition |input|::cursor_code(stream, cursor) == colon {
-        false -> Parameter::Stop { result: expected(cursor, colon) },
+) -> BindingAnnotation {
+    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
+        false -> BindingAnnotation::Missing { site: cursor },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::BindingAnnotation, table) {
-                |refs|::TypeResult::Refused { error, site } -> Parameter::Stop {
-                        result: Result::Refused { error: Error::Type { issue: error }, site: site }
-                    },
-                |refs|::TypeResult::Incomplete -> Parameter::Stop { result: Result::Incomplete },
-                |refs|::TypeResult::Parsed { handle, rest } -> {
-                    let index: u64 = handle.arena_index as u64;
-                    transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
-                        false -> Parameter::Stop { result: Result::Incomplete },
-                        true -> {
-                            let borrowed_mutable: bool = match table.type_references.nodes[index - 1] {
-                                |types|::TypeReferenceNode::Reference { access,.. } -> |semantics|::ref_access_is_exclusive(access),
-                                _ -> false
-                            };
-                            mutable binding: |syntax|::StateParameterNode = node;
-                            binding.type_reference = handle;
-                            binding.is_mutable = node.is_mutable || borrowed_mutable;
-                            Parameter::Parsed { node: binding, rest: rest }
-                        }
-                    }
-                }
+                |refs|::TypeResult::Refused { error, site } -> BindingAnnotation::Refused { error: Error::Type { issue: error }, site: site },
+                |refs|::TypeResult::Incomplete -> BindingAnnotation::Incomplete,
+                |refs|::TypeResult::Parsed { handle, rest } -> BindingAnnotation::Parsed { handle: handle, erased: erased, rest: rest }
             }
         }
     }
