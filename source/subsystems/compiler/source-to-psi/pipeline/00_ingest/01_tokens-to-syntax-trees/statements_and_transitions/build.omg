@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage01_statements_and_transitions" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pattern_rows" }));
     _ = builder.tests.group::<|statements_and_transitions_test|::Stage01StatementsAndTransitionsTests::run>();
 }
