@@ -1,0 +1,122 @@
+// Each row refers to the captured packages.tsv. Directory names are independent
+// of package identities and may contain multiple portable path components.
+use {wire}/record_views.omg as views;
+use {package_manager_source_acquisition_local}/local_lineage_and_digests.omg as paths;
+use {build_inputs_declarations_and_library}/build_declarations.omg as names;
+
+public data Entry [copy] {
+    name: |views|::FieldSpan;
+    directory: |views|::FieldSpan;
+}
+
+// A zero count publishes no rows, including when a later row is malformed.
+public machine index_catalog(
+    bytes: @[u8],
+    entries: @mutable [Entry]
+) -> u64 {
+    read(bytes, entries, 0, 0)
+
+    machine read(
+        bytes: @[u8],
+        entries: @mutable [Entry],
+        start: u64,
+        count: u64
+    ) -> u64
+        requires start <= bytes.length, count <= entries.length
+        terminates by entries.length - count
+    {
+        transition {
+            start == bytes.length -> count,
+            count >= entries.length -> 0,
+            _ -> {
+                let tab: u64 = delimiter(bytes, start, 9u8);
+                transition tab >= start && tab < bytes.length && bytes[tab] == 9u8 {
+                    true -> {
+                        let directory: u64 = tab + 1;
+                        let newline: u64 = delimiter(bytes, directory, 10u8);
+                        let end: u64 = match newline < bytes.length && newline > directory && bytes[newline - 1] == 13u8 {
+                            true -> newline - 1,
+                            _ -> newline
+                        };
+                        transition end > directory && end <= bytes.length && newline >= end && newline <= bytes.length && |names|::project_name_is_valid(@bytes[start..tab])
+                                && |paths|::valid_source_relative_path(@bytes[directory..end]) && unique(
+                                bytes,
+                                @entries[..count],
+                                @bytes[start..tab],
+                                @bytes[directory..end],
+                                0
+                            ) {
+                            true -> {
+                                entries[count] = Entry {
+                                    name: |views|::FieldSpan { offset: start, length: tab - start },
+                                    directory: |views|::FieldSpan { offset: directory, length: end - directory }
+                                };
+                                transition newline < bytes.length {
+                                    true -> read(bytes, entries, newline + 1, count + 1),
+                                    _ -> count + 1
+                                }
+                            },
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+        }
+    }
+
+    machine delimiter(
+        bytes: @[u8],
+        cursor: u64,
+        wanted: u8
+    ) -> u64
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+    {
+        transition {
+            cursor == bytes.length || bytes[cursor] == wanted || bytes[cursor] == 10u8 -> cursor,
+            _ -> delimiter(bytes, cursor + 1, wanted)
+        }
+    }
+
+    machine unique(
+        bytes: @[u8],
+        entries: @[Entry],
+        name: @[u8],
+        directory: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition {
+            index == entries.length -> true,
+            |views|::view_bytes_equal(bytes, entries[index].name, name) || |views|::view_bytes_equal(bytes, entries[index].directory, directory) -> false,
+            _ -> unique(bytes, entries, name, directory, index + 1)
+        }
+    }
+}
+
+public machine directory_for(
+    bytes: @[u8],
+    entries: @[Entry],
+    name: @[u8]
+) -> |views|::FieldSpan {
+    lookup(bytes, entries, name, 0)
+
+    machine lookup(
+        bytes: @[u8],
+        entries: @[Entry],
+        name: @[u8],
+        index: u64
+    ) -> |views|::FieldSpan
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition {
+            index == entries.length -> |views|::FieldSpan { .. },
+            |views|::view_bytes_equal(bytes, entries[index].name, name) -> entries[index].directory,
+            _ -> lookup(bytes, entries, name, index + 1)
+        }
+    }
+}
