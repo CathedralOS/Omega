@@ -23,7 +23,7 @@ machine require_true(
     }
 }
 
-public machine test_projection_literals_and_unresolved_slots()
+public machine test_projection_and_literal_regions()
     satisfies DescriptorRegionsTests::run
     crashes? Trap
 {
@@ -95,13 +95,64 @@ public machine test_projection_literals_and_unresolved_slots()
     require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_NO_PARAM_REGION);
     regions[1].path = |dr|::ResultPath { start: 1, len: 18446744073709551615u64 };
     require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_INVALID_RESULT_PATH);
+}
 
-    // 3. Unresolved view-slot subset check.
-    let view_slots: [u64; 3] = [10u64, 20u64, 30u64];
-    let ok_unres: [u64; 2] = [10u64, 30u64];
-    let bad_unres: [u64; 2] = [10u64, 99u64];
-    require_true(|dr|::check_unresolved_slots_are_views(@ok_unres[..], @view_slots[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@bad_unres[..], @view_slots[..]) == |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN);
+public machine test_unresolved_slots_require_exact_resolved_view_paths()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    // Resolved fields carry nonzero 64-bit IDs. Index zero remains a valid element.
+    let segments: [|dr|::PathSegmentRow; 9] = [
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 2 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 4294967298u64 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_CASE, payload: 7 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 2 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 2 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 3 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 0 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 2 }
+    ];
+    let field: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 1 };
+    let wide: |dr|::ResultPath = |dr|::ResultPath { start: 1, len: 1 };
+    let payload: |dr|::ResultPath = |dr|::ResultPath { start: 2, len: 2 };
+    let same_field: |dr|::ResultPath = |dr|::ResultPath { start: 3, len: 1 };
+    let first: |dr|::ResultPath = |dr|::ResultPath { start: 4, len: 1 };
+    let third: |dr|::ResultPath = |dr|::ResultPath { start: 5, len: 1 };
+    let last: |dr|::ResultPath = |dr|::ResultPath { start: 6, len: 1 };
+    let views: [|dr|::ResultPath; 6] = [field, wide, payload, first, third, last];
+    let paths: [|dr|::ResultPath; 5] = [same_field, first, third, third, last];
+    let shuffled: [|dr|::ResultPath; 3] = [last, first, third];
+    let reversed: [|dr|::ResultPath; 3] = [payload, wide, same_field];
+    let missing: u64 = |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN;
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @views[..], @segments[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@shuffled[..], @views[..], @segments[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@reversed[..], @views[..], @segments[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@reversed[..], @views[1..], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[1..], @shuffled[..], @segments[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @shuffled[..], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @views[..5], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@shuffled[..], @views[..5], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..1], @views[1..], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@views[1..2], @views[..1], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@views[2..3], @views[..2], @segments[..]) == missing);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..0], @views[..0], @segments[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..1], @views[..0], @segments[..]) == missing);
+
+    let root: [|dr|::ResultPath; 1] = [|dr|::ResultPath { .. }];
+    require_true(|dr|::check_unresolved_slots_are_views(@root[..], @root[..], @segments[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@root[..], @views[..], @segments[..]) == missing);
+    let invalid: [|dr|::ResultPath; 3] = [
+        |dr|::ResultPath { start: 7, len: 1 },
+        |dr|::ResultPath { start: 8, len: 1 },
+        |dr|::ResultPath { start: 1, len: 18446744073709551615u64 }
+    ];
+    require_true(|dr|::check_unresolved_slots_are_views(@invalid[..1], @invalid[..1], @segments[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    require_true(|dr|::check_unresolved_slots_are_views(@invalid[1..2], @views[..], @segments[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @invalid[2..], @segments[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    // The same wide descriptor ID is not a public TerminalIdentityIndex.
+    let none: [|dr|::DynamicRegionRow; 1] = [|dr|::DynamicRegionRow { .. }];
+    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, wide, @segments[..], @none[..0], 1) == |dr|::ERR_INVALID_RESULT_PATH);
 }
 
 public machine test_unknown_contents_extent_and_escape_checks()
@@ -307,16 +358,10 @@ public machine test_unknown_packet_spans_and_custody()
     require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
 }
 
-public machine test_sorted_unresolved_and_unique_leaf_slot_matching()
+public machine test_unique_leaf_slot_matching()
     satisfies DescriptorRegionsTests::run
     crashes? Trap
 {
-    let view_slots: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let ok_unresolved: [u64; 2] = [10u64, 40u64];
-    let bad_unresolved: [u64; 2] = [10u64, 35u64];
-    require_true(|dr|::check_sorted_unresolved_slots_are_views(@ok_unresolved[..], @view_slots[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_sorted_unresolved_slots_are_views(@bad_unresolved[..], @view_slots[..]) == |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN);
-
     // Case precedes Field in structural order. Segment kinds and full-width
     // indices distinguish paths even when their payloads or prefixes agree.
     let segments: [|dr|::PathSegmentRow; 8] = [

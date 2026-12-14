@@ -236,21 +236,24 @@ public machine append_projection(
 
 public const ERR_INVALID_RESULT_PATH: u64 = 24u64;
 
-// Result leaves use the Case, Field, FixedIndex subset of StructuralPathSegment.
-// Projection tags have a different order from the structural variants.
+// ResolvedStructuralPathSegment orders Field before Case. Public
+// StructuralPathSegment orders Case before Field. FixedIndex follows both.
 machine segment_rank(
-    kind: u64
-) -> u8 {
+    kind: u64,
+    resolved: bool
+) -> u64 {
     transition {
-        kind == SEG_CASE -> 1u8,
-        kind == SEG_FIELD -> 2u8,
-        _ -> 3u8
+        resolved -> kind,
+        kind == SEG_CASE -> 1,
+        kind == SEG_FIELD -> 2,
+        _ -> 3
     }
 }
 
 machine valid_segments(
     path: @[PathSegmentRow],
-    index: u64
+    index: u64,
+    resolved: bool
 ) -> bool
     requires index <= path.length
     terminates by path.length - index
@@ -260,35 +263,46 @@ machine valid_segments(
         _ -> {
             let segment: PathSegmentRow = path[index];
             transition {
-                segment.kind == SEG_FIXED_INDEX -> valid_segments(path, index + 1),
-                segment.payload == 0 -> false,
-                segment.kind == SEG_CASE -> valid_segments(path, index + 1),
-                segment.kind == SEG_FIELD && segment.payload <= 4294967295u64 -> valid_segments(path, index + 1),
-                _ -> false
+                segment.kind != SEG_FIXED_INDEX && segment.payload == 0 -> false,
+                // StructuralFieldId spans 64 bits. TerminalIdentityIndex spans 32.
+                segment.kind == SEG_FIELD && !resolved && segment.payload > 4294967295u64 -> false,
+                segment.kind != SEG_FIELD && segment.kind != SEG_CASE && segment.kind != SEG_FIXED_INDEX -> false,
+                _ -> valid_segments(path, index + 1, resolved)
             }
         }
     }
 }
 
-machine valid_result_path(
+machine valid_path(
     segments: @[PathSegmentRow],
-    path: ResultPath
+    path: ResultPath,
+    resolved: bool
 ) -> bool {
     let start: u64 = path.start;
     let count: u64 = path.len;
     transition {
         start > segments.length || count > segments.length - start -> false,
-        _ -> valid_segments(@segments[start..start + count], 0)
+        _ -> valid_segments(@segments[start..start + count], 0, resolved)
     }
 }
 
 const INVALID_PATH_ORDER: i8 = 2i8;
 
-// Compare one input row against a validated leaf.
+// Public regions supply one unchecked row and a validated leaf. Both
+// resolved descriptor inventories are checked once before the subset scan.
 machine compare_result_paths(
     segments: @[PathSegmentRow],
     left: ResultPath,
     right: ResultPath
+) -> i8 {
+    compare_paths(segments, left, right, false)
+}
+
+machine compare_paths(
+    segments: @[PathSegmentRow],
+    left: ResultPath,
+    right: ResultPath,
+    resolved: bool
 ) -> i8 {
     let left_start: u64 = left.start;
     let left_len: u64 = left.len;
@@ -297,14 +311,15 @@ machine compare_result_paths(
     transition {
         left_start > segments.length || left_len > segments.length - left_start -> INVALID_PATH_ORDER,
         right_start > segments.length || right_len > segments.length - right_start -> INVALID_PATH_ORDER,
-        !valid_segments(@segments[left_start..left_start + left_len], 0) -> INVALID_PATH_ORDER,
-        _ -> compare(@segments[left_start..left_start + left_len], @segments[right_start..right_start + right_len], 0)
+        !resolved && !valid_segments(@segments[left_start..left_start + left_len], 0, false) -> INVALID_PATH_ORDER,
+        _ -> compare(@segments[left_start..left_start + left_len], @segments[right_start..right_start + right_len], 0, resolved)
     }
 
     machine compare(
         left: @[PathSegmentRow],
         right: @[PathSegmentRow],
-        index: u64
+        index: u64,
+        resolved: bool
     ) -> i8
         requires index <= left.length, index <= right.length
         terminates by left.length - index
@@ -313,11 +328,11 @@ machine compare_result_paths(
             index == left.length && index == right.length -> 0i8,
             index == left.length -> -1i8,
             index == right.length -> 1i8,
-            segment_rank(left[index].kind) < segment_rank(right[index].kind) -> -1i8,
+            segment_rank(left[index].kind, resolved) < segment_rank(right[index].kind, resolved) -> -1i8,
             left[index].kind != right[index].kind -> 1i8,
             left[index].payload < right[index].payload -> -1i8,
             left[index].payload > right[index].payload -> 1i8,
-            _ -> compare(left, right, index + 1)
+            _ -> compare(left, right, index + 1, resolved)
         }
     }
 }
@@ -331,7 +346,7 @@ public machine validate_literal_view_contract(
 ) -> u64 {
     transition {
         leaf_access != ACCESS_SHARED_BORROW -> ERR_LITERAL_ACCESS,
-        !valid_result_path(segments, leaf_path) -> ERR_INVALID_RESULT_PATH,
+        !valid_path(segments, leaf_path, false) -> ERR_INVALID_RESULT_PATH,
         _ -> check_regions(leaf_path, segments, regions, parameter_count, 0, false)
     }
 
@@ -369,47 +384,134 @@ public machine validate_literal_view_contract(
 // 1:1 port of unresolved view-slot subset check
 // =========================================================================
 
-machine contains_u64_loop(
-    haystack: @[u64],
-    needle: u64,
-    idx: u64
-) -> bool
-    requires idx <= haystack.length
-    terminates by haystack.length - idx
-{
-    match idx == haystack.length {
-        true -> false,
-        false ->
-            match haystack[idx] == needle {
-                true -> true,
-                false -> contains_u64_loop(haystack, needle, idx + 1u64)
-            }
-    }
-}
-
-machine unresolved_subset_loop(
-    unresolved: @[u64],
-    view_slots: @[u64],
-    idx: u64
-) -> u64
-    requires idx <= unresolved.length
-    terminates by unresolved.length - idx
-{
-    match idx == unresolved.length {
-        true -> ERR_OK,
-        false ->
-            match contains_u64_loop(view_slots, unresolved[idx], 0u64) {
-                false -> ERR_UNRESOLVED_SPATIAL_ORIGIN,
-                true -> unresolved_subset_loop(unresolved, view_slots, idx + 1u64)
-            }
-    }
-}
-
+// The caller provides paths in the resolved descriptor namespace. Both
+// ordered inventories can advance together. Raw inputs retain set semantics.
 public machine check_unresolved_slots_are_views(
-    unresolved: @[u64],
-    view_slots: @[u64]
+    unresolved: @[ResultPath],
+    view_slots: @[ResultPath],
+    segments: @[PathSegmentRow]
 ) -> u64 {
-    unresolved_subset_loop(unresolved, view_slots, 0u64)
+    transition {
+        unresolved.length == 0 -> ERR_OK,
+        _ -> {
+            let queries: PathInventory = inspect(unresolved, segments, 0, true);
+            let views: PathInventory = inspect(view_slots, segments, 0, true);
+            transition {
+                !queries.valid || !views.valid -> ERR_INVALID_RESULT_PATH,
+                _ -> scan(unresolved, view_slots, segments, queries.ordered, views.ordered, 0, 0)
+            }
+        }
+    }
+
+    machine inspect(
+        paths: @[ResultPath],
+        segments: @[PathSegmentRow],
+        index: u64,
+        ordered: bool
+    ) -> PathInventory
+        requires index <= paths.length
+        terminates by paths.length - index
+    {
+        transition {
+            index == paths.length -> PathInventory { valid: true, ordered: ordered },
+            !valid_path(segments, paths[index], true) -> PathInventory { .. },
+            ordered && index > 0 && compare_paths(segments, paths[index], paths[index - 1], true) < 0i8 -> inspect(paths, segments, index + 1, false),
+            _ -> inspect(paths, segments, index + 1, ordered)
+        }
+    }
+
+    machine find_view(
+        views: @[ResultPath],
+        segments: @[PathSegmentRow],
+        path: ResultPath,
+        ordered: bool,
+        cursor: u64
+    ) -> u64
+        requires cursor <= views.length
+        ensures result <= views.length
+        terminates by views.length - cursor
+    {
+        transition {
+            cursor == views.length -> cursor,
+            _ -> {
+                let order: i8 = compare_paths(segments, views[cursor], path, true);
+                transition {
+                    order == 0i8 -> cursor,
+                    ordered && order > 0i8 -> views.length,
+                    _ -> find_view(views, segments, path, ordered, cursor + 1)
+                }
+            }
+        }
+    }
+
+    // Shuffled observations can still search an ordered inventory in place.
+    machine contains_sorted(
+        views: @[ResultPath],
+        segments: @[PathSegmentRow],
+        path: ResultPath,
+        start: u64,
+        count: u64
+    ) -> bool
+        requires start <= views.length, count <= views.length - start
+        terminates by count
+    {
+        transition {
+            count == 0 -> false,
+            _ -> {
+                let remaining: u64 = count - 1;
+                let half: u64 = count / 2;
+                transition half <= remaining && half < views.length - start {
+                    false -> false,
+                    true -> {
+                        let middle: u64 = start + half;
+                        let order: i8 = compare_paths(segments, views[middle], path, true);
+                        transition {
+                            order == 0i8 -> true,
+                            order < 0i8 -> contains_sorted(views, segments, path, middle + 1, remaining - half),
+                            _ -> contains_sorted(views, segments, path, start, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan(
+        unresolved: @[ResultPath],
+        views: @[ResultPath],
+        segments: @[PathSegmentRow],
+        queries_ordered: bool,
+        views_ordered: bool,
+        index: u64,
+        cursor: u64
+    ) -> u64
+        requires index <= unresolved.length, cursor <= views.length
+        terminates by unresolved.length - index
+    {
+        transition {
+            index == unresolved.length -> ERR_OK,
+            views_ordered && !queries_ordered -> {
+                transition contains_sorted(views, segments, unresolved[index], 0, views.length) {
+                    false -> ERR_UNRESOLVED_SPATIAL_ORIGIN,
+                    true -> scan(unresolved, views, segments, queries_ordered, views_ordered, index + 1, 0)
+                }
+            },
+            _ -> {
+                let found: u64 = find_view(views, segments, unresolved[index], views_ordered, cursor);
+                transition {
+                    found == views.length -> ERR_UNRESOLVED_SPATIAL_ORIGIN,
+                    // The same view may be unresolved on multiple return paths.
+                    views_ordered -> scan(unresolved, views, segments, queries_ordered, views_ordered, index + 1, found),
+                    _ -> scan(unresolved, views, segments, queries_ordered, views_ordered, index + 1, 0)
+                }
+            }
+        }
+    }
+}
+
+data PathInventory [copy] {
+    valid: bool;
+    ordered: bool;
 }
 
 // =========================================================================
@@ -702,61 +804,6 @@ public machine validate_reference_origin_access_and_escape(
 public const ERR_LEAF_SLOT_MISSING: u64 = 22u64;
 public const ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY: u64 = 23u64;
 
-// =========================================================================
-// Linear two-pointer sorted unresolved-slot check and leaf-to-slot matching
-// mirroring `descriptor_regions.rs`
-// =========================================================================
-
-machine advance_sorted_cursor_u64(
-    sorted_keys: @[u64],
-    key_cursor: u64,
-    target_key: u64
-) -> u64
-    requires key_cursor <= sorted_keys.length
-    ensures result >= key_cursor && result <= sorted_keys.length
-    terminates by sorted_keys.length - key_cursor
-{
-    transition key_cursor < sorted_keys.length {
-        false -> key_cursor,
-        _ ->
-            match sorted_keys[key_cursor] < target_key {
-                true -> advance_sorted_cursor_u64(sorted_keys, key_cursor + 1u64, target_key),
-                _ -> key_cursor
-            }
-    }
-}
-
-/// O(U + V) two-pointer check that every sorted unresolved slot key appears in
-/// sorted `view_slots`.
-public machine check_sorted_unresolved_slots_are_views(
-    unresolved: @[u64],
-    view_slots: @[u64]
-) -> u64 {
-    scan_unresolved(unresolved, view_slots, 0u64, 0u64)
-
-    machine scan_unresolved(
-        unresolved: @[u64],
-        view_slots: @[u64],
-        unresolved_cursor: u64,
-        view_cursor: u64
-    ) -> u64
-        requires unresolved_cursor <= unresolved.length && view_cursor <= view_slots.length
-        terminates by unresolved.length - unresolved_cursor
-    {
-        transition unresolved_cursor < unresolved.length {
-            false -> ERR_OK,
-            _ -> {
-                let target_slot: u64 = unresolved[unresolved_cursor];
-                let next_view: u64 = advance_sorted_cursor_u64(view_slots, view_cursor, target_slot);
-                match next_view < view_slots.length && view_slots[next_view] == target_slot {
-                    false -> ERR_UNRESOLVED_SPATIAL_ORIGIN,
-                    true -> scan_unresolved(unresolved, view_slots, unresolved_cursor + 1u64, next_view)
-                }
-            }
-        }
-    }
-}
-
 // The caller supplies strictly ascending leaves and sorted slots, as in
 // reference_sources_for_leaves. Each leaf must have one non-empty slot.
 public machine match_sorted_leaves_to_unique_slots(
@@ -782,7 +829,7 @@ public machine match_sorted_leaves_to_unique_slots(
     {
         transition {
             index == leaves.length -> true,
-            index == 0 && !valid_result_path(segments, leaves[index]) -> false,
+            index == 0 && !valid_path(segments, leaves[index], false) -> false,
             index > 0 && compare_result_paths(segments, leaves[index], leaves[index - 1]) != 1i8 -> false,
             _ -> valid_leaves(leaves, segments, index + 1)
         }

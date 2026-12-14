@@ -5,7 +5,9 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape, TerminalDynamicReferenceRegion,
 };
 
-use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, StructuralTypeIndex};
+use crate::descriptors::descriptor_lifetimes::{
+    DescriptorLocation, DescriptorPathSegment, StructuralTypeIndex,
+};
 use crate::descriptors::descriptor_results::{
     DescriptorContentsQuery, DescriptorContentsStep, DescriptorResultSlot, DescriptorStoredOrigin,
 };
@@ -169,6 +171,33 @@ pub fn reference_result_contents(
     reference_result_contents_indexed(&type_index, parameters, result, contents)
 }
 
+// Views may retain all possible input loans without selecting one address.
+// Every other unresolved path still needs a complete spatial origin.
+fn unresolved_slots_are_views(
+    unresolved: &[Vec<DescriptorPathSegment>],
+    views: &mut [DescriptorLocation],
+) -> bool {
+    if let [path] = unresolved {
+        return views.iter().any(|slot| slot.path == *path);
+    }
+    if !views.is_sorted_by(|left, right| left.path <= right.path) {
+        views.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
+    if !unresolved.is_sorted() {
+        return unresolved
+            .iter()
+            .all(|path| views.binary_search_by(|slot| slot.path.cmp(path)).is_ok());
+    }
+    // Keep the matching view available for repeated observations.
+    let mut cursor = 0;
+    unresolved.iter().all(|path| {
+        while cursor < views.len() && views[cursor].path < *path {
+            cursor += 1;
+        }
+        cursor < views.len() && views[cursor].path == *path
+    })
+}
+
 pub(crate) fn reference_result_contents_indexed(
     type_index: &StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
@@ -176,7 +205,7 @@ pub(crate) fn reference_result_contents_indexed(
     contents: &crate::descriptor_results::DescriptorResultContents,
 ) -> Result<Vec<terminal_psi::StructuralReferenceResultSource>, &'static str> {
     let types = type_index.types();
-    let inventory = super::reference_inventory(
+    let inventory = super::reference_inventory_indexed(
         type_index,
         result.structural_type,
         contents
@@ -190,25 +219,7 @@ pub(crate) fn reference_result_contents_indexed(
         let mut views = crate::descriptor_results::DescriptorSlotKind::Views
             .owned_inventory(types, result.place, result.structural_type)
             .ok_or("unresolved result slots have no complete view inventory")?;
-        // A view can retain every possible input loan without choosing
-        // one address. References still need a complete spatial origin
-        // on every return path; unknown contents do not supply one.
-        if views.slots.len() > 1
-            && !views
-                .slots
-                .windows(2)
-                .all(|pair| pair[0].path <= pair[1].path)
-        {
-            views
-                .slots
-                .sort_unstable_by(|left, right| left.path.cmp(&right.path));
-        }
-        if contents.unresolved_slots.iter().any(|path| {
-            views
-                .slots
-                .binary_search_by(|slot| slot.path.cmp(path))
-                .is_err()
-        }) {
+        if !unresolved_slots_are_views(&contents.unresolved_slots, &mut views.slots) {
             return Err("reference result retains an unresolved spatial origin");
         }
     }
