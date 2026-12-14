@@ -1440,6 +1440,30 @@ machine m27_g10_defer_only_private_callees(
     |fix|::require_true(root && called && shadow && other && deferred[1] && deferred[2] && !deferred[3] && !deferred[4]);
 }
 
+machine unused_root_templates(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine main() {} machine choose<T>(ignored:T,v:u64) -> u64 { v }";
+    let invalid: @[u8] = "machine main() {} machine choose<T>(ignored:T,v:u64) -> u64 { v + 1 }";
+    mutable providers: |ptab|::ProviderTable;
+    mutable facts: |core_cli|::ExclFacts;
+    mutable module: |pw_cod|::PsiModule;
+    |arena|::reset_providers(@mutable providers, 1);
+    |fix|::require_true(|index|::scan_file(valid, tokens, program) && |cli|::cli_publish_loaded_psi_execution(
+        valid, 0, 0, 0, 0, tokens, program, @providers, @mutable facts, ir, state, @mutable module
+    ) && module.machine_count == 1);
+    |fix|::require_true(|index|::scan_file(invalid, tokens, program) && !|cli|::cli_publish_loaded_psi_execution(
+        invalid, 0, 0, 0, 0, tokens, program, @providers, @mutable facts, ir, state, @mutable module
+    ) && state.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine direct_dependency_bodies(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
@@ -1452,10 +1476,12 @@ machine direct_dependency_bodies(
 {
     // Index the dependency first. Reaching a helper through its public
     // wrapper must still check the helper even if its file was seen earlier.
+    let generic: @[u8] = "libapi.omgmain.omgpublic machine good() -> u64 { 1 } machine unused<T>(value:T,v:u64) -> u64 { v + 1 }use {lib}/api.omg; machine main() { let result:u64 = |api|::good(); }";
+    |fix|::require_true(check_product(generic, 84, tokens, program, ir, state));
     let unused: @[u8] = "libapi.omgmain.omgpublic machine good() -> u64 { 1 } public machine fail() -> u64 { middle(0) } machine middle(x:u64) -> u64 { unsafe_step(x) } machine unsafe_step(x:u64) -> u64 { x + 1 }use {lib}/api.omg; machine main() { let result:u64 = |api|::good(); }";
     let reached: @[u8] = "libapi.omgmain.omgpublic machine good() -> u64 { 1 } public machine fail() -> u64 { middle(0) } machine middle(x:u64) -> u64 { unsafe_step(x) } machine unsafe_step(x:u64) -> u64 { x + 1 }use {lib}/api.omg; machine main() { let result:u64 = |api|::fail(); }";
-    |fix|::require_true(check_product(unused, tokens, program, ir, state));
-    |fix|::require_true(!check_product(reached, tokens, program, ir, state) && state.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    |fix|::require_true(check_product(unused, 169, tokens, program, ir, state));
+    |fix|::require_true(!check_product(reached, 169, tokens, program, ir, state) && state.err_kind == |cst|::CHK_ADD_OVERFLOW);
     let root: @[u8] = "machine main() {} machine unused(x:u64) -> u64 { x + 1 }";
     mutable providers: |ptab|::ProviderTable;
     mutable facts: |core_cli|::ExclFacts;
@@ -1466,6 +1492,7 @@ machine direct_dependency_bodies(
 
     machine check_product(
         source: @[u8],
+        dependency_bytes: u64,
         tokens: @mutable |lex|::TokenStream,
         program: @mutable |pops|::ProgramArena,
         ir: @mutable |psi|::TerminalMachine,
@@ -1477,9 +1504,9 @@ machine direct_dependency_bodies(
         mutable providers: |ptab|::ProviderTable;
         mutable facts: |core_cli|::ExclFacts;
         |arena|::reset_providers(@mutable providers, 1);
-        |arena|::register_pkg_dep(program, |arena|::PKG_ROOT, 1, 0, 3, 0)
-            && |index|::scan_file_in_pkg(source, 1, 0, 3, 7, 18, 169, tokens, program)
-            && |index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 10, 8, 187, 69, tokens, program)
+        dependency_bytes <= 4096 && |arena|::register_pkg_dep(program, |arena|::PKG_ROOT, 1, 0, 3, 0)
+            && |index|::scan_file_in_pkg(source, 1, 0, 3, 7, 18, dependency_bytes, tokens, program)
+            && |index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 10, 8, 18 + dependency_bytes, 69, tokens, program)
             && |cli|::cli_check_loaded_prog_prov_excl_entry(source, 2, 0, 0, tokens, program, @providers, @mutable facts, ir, state)
     }
 }
