@@ -240,3 +240,68 @@ public machine test_tuple_and_nested_transition_capture_identity()
         }
     }
 }
+
+public machine test_named_transition_fields_and_tuple_scope()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let single: @[u8] = "machine f() { transition x { |p|::X::A { field as y, ignored as _, .. } if y -> y, _ -> y } } use p.omg;";
+    check(|syntax|::parse_text(single, @mutable file) in |syntax|::ParseResult::Complete);
+    let dispatch: |flow|::DispatchPattern = file.roots.tables.statements.dispatches.patterns[0];
+    check(dispatch.capture.arena_index == 1);
+    match dispatch.pattern {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(pattern.head.arena_index == 2 && pattern.has_rest && pattern.fields.count == 2);
+            check(pattern.guard.arena_index == 4);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.match_fields[1].action in |values|::MatchFieldAction::Waive);
+    check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::Always);
+    projection(file.roots.tables.expressions.nodes[3], 3u32, 41);
+    projection(file.roots.tables.expressions.nodes[4], 3u32, 41);
+    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
+
+    // The second field test sees the outer a. The guard and target see both projections.
+    let tuple: @[u8] = "machine f() { transition (x,y) { (A { a }, B { b: a, c }) if a -> c } }";
+    check(|syntax|::parse_text(tuple, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::When);
+    check(file.roots.tables.expressions.match_fields[1].action in |values|::MatchFieldAction::Equal);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+    projection(file.roots.tables.expressions.nodes[7], 4u32, 38);
+    projection(file.roots.tables.expressions.nodes[8], 7u32, 53);
+
+    check(|syntax|::parse_text("machine f() { transition x { |p|::X::A -> y } } use p.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1 && file.roots.tables.expressions.match_field_count == 0);
+
+    machine projection(
+        node: |values|::ExpressionNode,
+        saved: u32,
+        offset: u64
+    )
+        crashes? Trap
+    {
+        match node {
+            |values|::ExpressionNode::Member { value } -> {
+                check(value.receiver.arena_index == saved && value.member.source_span.span.start == offset);
+            },
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
+public machine test_named_transition_duplicates_roll_back()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { transition (x,y) { (a, B { b as a }) -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine f() { transition x { T { a, b as a } if a -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.statements.dispatches.used.patterns == 0);
+}

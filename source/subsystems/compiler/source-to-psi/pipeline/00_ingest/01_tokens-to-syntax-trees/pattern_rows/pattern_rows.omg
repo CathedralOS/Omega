@@ -18,6 +18,8 @@ public const ROW_PATH_SINGLE_VALUE: u8 = 5u8;
 public const ROW_PATH_MULTI_VALUE: u8 = 6u8;
 
 public data BindingSubjectEntry [copy] {
+    // Zero binds the whole subject. Named fields retain their match field ID.
+    member_id: u32;
     name: |cm|::TokenSpan;
     subject: |relocation|::PageHandle;
 }
@@ -222,7 +224,7 @@ public machine parse_bare_decomposition(
                             capture: capture,
                             pattern: |values|::MatchPattern::Destructure { pattern: pattern }
                         },
-                        field: BindingSubjectEntry { subject: pair.saved, name: span },
+                        field: BindingSubjectEntry { subject: pair.saved, name: span, .. },
                         next_pos: |input|::cursor_advance(stream, cursor).pos
                     }
                 }
