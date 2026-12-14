@@ -9867,6 +9867,52 @@ machine check_indexed_reborrow_siblings(
     require_true(!compile_and_check_mono(computed_outer, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
 }
 
+machine check_field_assumption_origin(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box) { (@mutable b.out as -Plain)[0] = 32; }";
+    require_true(compile_and_check_mono(source, ts, prog, mono, ir, cs));
+    let at: u64 = find_assumption(ir, 1);
+    match at > 0 && at < |psi|::MAX_INSTS {
+        true -> {
+            let loan: u64 = ir.insts[at].arg1;
+            let origin: u64 = |psi|::defining_inst(ir, loan, at);
+            ir.insts[at].arg1 = ir.insts[at].arg0;
+            require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BAD_IR);
+            ir.insts[at].arg1 = loan;
+            match origin > 0 && origin < |psi|::MAX_INSTS {
+                true -> {
+                    ir.field_borrows[origin].domains = 0;
+                    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BAD_IR);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+    machine find_assumption(
+        body: @|psi|::TerminalMachine,
+        i: u64
+    ) -> u64
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition {
+            i > body.inst_count || i >= |psi|::MAX_INSTS -> 0,
+            body.insts[i].op == |psi|::OP_ASSUME && (body.inst_flags[i] & |psi|::INST_FIELD_ASSUMPTION) != 0 -> i,
+            _ -> find_assumption(body, i + 1)
+        }
+    }
+}
+
 machine check_projected_byte_exit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

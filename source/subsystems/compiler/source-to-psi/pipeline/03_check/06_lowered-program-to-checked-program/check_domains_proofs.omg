@@ -4313,12 +4313,35 @@ public machine check_assume_inst(
         let has_contract: bool = slot_authorized_for_assume(prog, ir, idx, slot, cs);
         let has_domain: bool = prog.domain_count > 3 && ins.imm >= 4 && ins.imm <= prog.domain_count && ins.imm < 64 && prog.domains[ins.imm].pred_len > 0
             && match field {
-            true ->
-                ins.arg1 > 0 && ins.arg1 <= ir.place_count && ins.arg1 < |psi|::MAX_PLACES && place_or_fields_have_domain(prog, ir, ins.arg1, ins.imm, idx, 0),
+            true -> field_supplies_domain(ir, ins.arg1, ins.imm, idx),
             _ -> val_tree_carries_domain(prog, ir, ins.arg0, idx, ins.imm, 0)
         };
         let asm_header_ok: bool = ir.has_m18_ops != 0 && has_asm_begin_inst(ir, 1) && in_asm_cycle_header_block(ir, idx);
-        in_formation || has_contract || has_domain || asm_header_ok
+        match field {
+            true -> has_domain,
+            _ -> in_formation || has_contract || has_domain || asm_header_ok
+        }
+    }
+    // A field assumption carries a loan value, not a place number. Check
+    // the exact projection here. entry_field_intact still checks writes
+    // between entry and the observation of the projected bytes.
+    machine field_supplies_domain(
+        ir: @|psi|::TerminalMachine,
+        loan: u64,
+        bit: u64,
+        at: u64
+    ) -> bool
+        requires bit < 64
+    {
+        let origin: u64 = |psi|::defining_inst(ir, loan, at);
+        transition origin > 0 && origin < |psi|::MAX_INSTS {
+            true -> {
+                let borrow: |psi|::Inst = ir.insts[origin];
+                (borrow.op == |psi|::OP_REBORROW || borrow.op == |psi|::OP_BORROW_FIELD) && borrow.arg1 != |psi|::FIELD_WHOLE && borrow.arg0 > 0
+                    && borrow.arg0 <= ir.place_count && borrow.arg0 < |psi|::MAX_PLACES && (ir.field_borrows[origin].domains & |arena|::bit_u64(bit as u8)) != 0
+            },
+            _ -> false
+        }
     }
     machine has_asm_begin_inst(
         ir: @|psi|::TerminalMachine,
