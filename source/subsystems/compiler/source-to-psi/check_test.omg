@@ -3797,20 +3797,20 @@ public machine test_check_track_a_r3_remediation(
     let ok_zia_p: bool = compile_and_check_mono(@r3_zii_arr_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // 3. Finding 4: deferred recast establishment via @write and partial @mutable writes.
-    let r3_dfw_valid_pos: [u8; 158] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r:@write Two=(@mutable raw as @write Two);$r=Two{a:3u8,b:7u8};0u8}";
+    let r3_dfw_valid_pos: [u8; 179] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r:@write Two=(@mutable raw as @write Two);$r=Two{a:3u8,b:7u8};0u8}";
     let ok_dfw_v: bool = compile_and_check_mono(@r3_dfw_valid_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let r3_dfw_part_pos: [u8; 173] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r:@mutable Two=(@mutable raw as @mutable Two);r.a=3u8;let t:u8=r.a;r.b=7u8;r.b+t}";
+    let r3_dfw_part_pos: [u8; 194] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r:@mutable Two=(@mutable raw as @mutable Two);r.a=3u8;let t:u8=r.a;r.b=7u8;r.b+t}";
     let ok_dfw_p: bool = compile_and_check_mono(@r3_dfw_part_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let r3_dfw_inv_neg: [u8; 158] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r:@mutable Two=(@mutable raw as @mutable Two);r.a=3u8;r.b=1u8;r.a}";
+    let r3_dfw_inv_neg: [u8; 179] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r:@mutable Two=(@mutable raw as @mutable Two);r.a=3u8;r.b=1u8;r.a}";
     let ok_dfw_n: bool = !compile_and_check_mono(@r3_dfw_inv_neg[..], ts, prog, mono, ir, cs);
 
     // 4. Finding 1: `place_inv_open` consumption fence (`$rx = ...` opens invariant; sibling field write re-establishes).
-    let r3_inv_open_pos: [u8; 163] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable p:Two=Two{a:3u8,b:7u8};let rx:@mutable u8=(@mutable p.a as @mutable u8);$rx=4u8;p.b=6u8;p.a}";
+    let r3_inv_open_pos: [u8; 184] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable p:Two=Two{a:3u8,b:7u8};let rx:@mutable u8=(@mutable p.a as @mutable u8);$rx=4u8;p.b=6u8;p.a}";
     let ok_inv_p: bool = compile_and_check_mono(@r3_inv_open_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let r3_inv_open_neg: [u8; 155] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable p:Two=Two{a:3u8,b:7u8};let rx:@mutable u8=(@mutable p.a as @mutable u8);$rx=4u8;p.a}";
+    let r3_inv_open_neg: [u8; 176] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable p:Two=Two{a:3u8,b:7u8};let rx:@mutable u8=(@mutable p.a as @mutable u8);$rx=4u8;p.a}";
     let ok_inv_n: bool = !compile_and_check_mono(@r3_inv_open_neg[..], ts, prog, mono, ir, cs);
 
     // 5. Subslice length propagation (`r2_slice_len_prop_pos`).
@@ -4004,25 +4004,25 @@ machine test_check_track_a_r4_arr_recast(
     let r4_b10_dyn_neg: [u8; 134] = "data Pos [copy] requires x>0u32{x:u32;}machine f(i:u64)->u32 requires i<2{mutable a:[Pos;2];a[i].x=1u32;0u32}machine main()->u32{f(0)}";
     let ok_5: bool = !compile_and_check_mono(@r4_b10_dyn_neg[..], ts, prog, mono, ir, cs);
 
-    let r4_f4i_pos: [u8; 185] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b=7u8;r2.a}";
+    let r4_f4i_pos: [u8; 206] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b=7u8;r2.a}";
     let ok_6: bool = compile_and_check_mono(@r4_f4i_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let r4_f4i_pbm_pos: [u8; 185] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);r1.a=3u8;let r2:@mutable Two=r1;r2.b=7u8;r2.a}";
+    let r4_f4i_pbm_pos: [u8; 206] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);r1.a=3u8;let r2:@mutable Two=r1;r2.b=7u8;r2.a}";
     let ok_7: bool = compile_and_check_mono(@r4_f4i_pbm_pos[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let r4_f4i_uam_neg: [u8; 175] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r1.a=3u8;0u8}";
+    let r4_f4i_uam_neg: [u8; 196] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r1.a=3u8;0u8}";
     let ok_8: bool = !compile_and_check_mono(@r4_f4i_uam_neg[..], ts, prog, mono, ir, cs);
 
-    let r4_f4i_pr_neg: [u8; 176] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b}";
+    let r4_f4i_pr_neg: [u8; 197] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b}";
     let ok_9: bool = !compile_and_check_mono(@r4_f4i_pr_neg[..], ts, prog, mono, ir, cs);
 
-    let r4_f4i_ab_neg: [u8; 175] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;0u8}";
+    let r4_f4i_ab_neg: [u8; 196] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;0u8}";
     let ok_10: bool = !compile_and_check_mono(@r4_f4i_ab_neg[..], ts, prog, mono, ir, cs);
 
-    let r4_f4i_inv_neg: [u8; 206] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b=6u8;r2.a}";
+    let r4_f4i_inv_neg: [u8; 206] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b=6u8;r2.a}";
     let ok_11: bool = !compile_and_check_mono(@r4_f4i_inv_neg[..], ts, prog, mono, ir, cs);
 
-    let r4_f4i_reb_neg: [u8; 178] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=(@mutable $r1);0u8}";
+    let r4_f4i_reb_neg: [u8; 199] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0,0];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=(@mutable $r1);0u8}";
     let ok_12: bool = !compile_and_check_mono(@r4_f4i_reb_neg[..], ts, prog, mono, ir, cs);
 
     ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8 && ok_9 && ok_10 && ok_11 && ok_12
