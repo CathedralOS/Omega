@@ -226,6 +226,9 @@ fn classify_entries(
     let evidence = Evidence::new(requirements, &common);
     let assess = |stored: &Stored| observation(stored, ty, &evidence, &failure);
     let result = assess(&memory.get(location));
+    if result != Observation::Known(false) && memory.conditions.awaits_provider() {
+        return Observation::PendingProvider;
+    }
     if result != Observation::Known(false)
         && memory.only_caller_can_block(location, |stored| {
             assess(stored) != Observation::Known(false)
@@ -250,7 +253,9 @@ fn observation(
         let facts = evidence.with_witness(when);
         let cause = failure(Some(value), &facts);
         all_block &= cause == Some(ProgressFailure::Deadlock);
-        if cause == Some(ProgressFailure::Unproved) && value.awaits_provider() {
+        if (cause == Some(ProgressFailure::Unproved) && value.awaits_provider())
+            || (cause.is_some() && when.iter().any(|guard| guard.awaits_provider()))
+        {
             awaits_provider = true;
         } else {
             can_block |= cause.is_some();

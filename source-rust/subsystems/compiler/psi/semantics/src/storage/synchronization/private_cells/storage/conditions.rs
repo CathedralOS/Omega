@@ -121,6 +121,14 @@ impl ActiveConditions {
         self.alternatives.is_empty()
     }
 
+    pub(in super::super) fn awaits_provider(&self) -> bool {
+        !self.alternatives.is_empty()
+            && self
+                .alternatives
+                .iter()
+                .all(|row| row.when.iter().any(|guard| guard.awaits_provider()))
+    }
+
     pub(super) fn branches(&self) -> BranchConditions<'_> {
         match self.alternatives.as_slice() {
             [] => BranchConditions::ANY,

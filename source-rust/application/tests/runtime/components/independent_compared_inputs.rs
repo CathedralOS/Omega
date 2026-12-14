@@ -102,7 +102,7 @@ fn a_wait_uses_the_order_of_its_own_resident_and_pivot() {
                 .identities
                 .text(candidate.provider_identity)
                 .unwrap();
-            let expected = if name.ends_with("::KeepInput") {
+            let expected = if components::is_provider(name, "KeepInput") {
                 untouched
             } else {
                 clamped

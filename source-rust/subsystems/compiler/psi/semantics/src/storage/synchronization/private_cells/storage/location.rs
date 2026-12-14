@@ -285,6 +285,35 @@ impl Location {
         Some(result)
     }
 
+    /// Build a candidate selection indexed by a pending-provider observation
+    /// so each candidate home carries the exact provider-choice condition.
+    pub(in super::super) fn choice_by_provider(
+        choice: crate::synchronization::progress::ScalarFact,
+        locations: &[Self],
+    ) -> Option<Self> {
+        let (first, rest) = locations.split_first()?;
+        if rest.is_empty() {
+            return Some(first.clone());
+        }
+        let scalar_type = choice.ty();
+        let mut candidates = Vec::with_capacity(locations.len());
+        for (index, location) in locations.iter().enumerate() {
+            let literal = crate::synchronization::progress::ScalarFact::from_integer(
+                scalar_type,
+                semantic_vocabulary::IntegerValue::Unsigned(u128::try_from(index).ok()?),
+            )?;
+            let guard = super::Assumption::equals(choice, literal);
+            location.collect_candidates(
+                &mut candidates,
+                BranchConditions::Edge(std::slice::from_ref(&guard)),
+                BranchConditions::ANY,
+            );
+        }
+        let mut result = first.clone();
+        result.replace_candidates(candidates);
+        Some(result)
+    }
+
     fn collect_candidates(
         &self,
         candidates: &mut Vec<Witness<Home>>,

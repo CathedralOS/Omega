@@ -81,7 +81,7 @@ fn the_callers_selector_and_actual_words_determine_progress() {
                     .identities
                     .text(provider.provider_identity)
                     .unwrap();
-                let expected = if name.ends_with("::AlwaysClearsFirst") {
+                let expected = if components::is_provider(name, "AlwaysClearsFirst") {
                     None
                 } else {
                     expected

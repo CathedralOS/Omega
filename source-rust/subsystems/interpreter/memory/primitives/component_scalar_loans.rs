@@ -93,6 +93,21 @@ impl ScalarLoanScope {
     }
 }
 
+pub(crate) fn is_guest_atomic_backing(
+    backing: &dyn TerminalScalarBacking,
+    scalar_type: ScalarType,
+) -> bool {
+    let home: &dyn std::any::Any = backing;
+    home.is::<GuestScalarHome>()
+        || home
+            .downcast_ref::<ComponentScalarView>()
+            .is_some_and(|view| {
+                view.access
+                    .atomic
+                    .is_some_and(|atom| atom.scalar_type() == scalar_type)
+            })
+}
+
 #[derive(Debug)]
 struct GuestScalarHome {
     value: RefCell<TerminalScalarValue>,
@@ -280,5 +295,52 @@ mod tests {
         drop(parent);
         assert!(nested.read().is_err());
         assert_eq!(original.read().unwrap(), word(37));
+    }
+
+    #[test]
+    fn guest_atomic_backing_distinguishes_guest_loans_from_non_atomic_and_host_backings() {
+        let u64_scalar = word(0).scalar_type();
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let atomic_access = ScalarLoanAccess {
+            borrow: StructuralAccess::SharedBorrow,
+            atomic: semantic_vocabulary::AtomicCellType::from_scalar(u64_scalar),
+        };
+        let mut original = ScalarCell::Local(word(5));
+        let scope = ScalarLoanScope::new();
+        let atomic_view = scope.lend(&mut original, atomic_access).unwrap();
+        let plain_view = scope
+            .lend(&mut original, ordinary(StructuralAccess::SharedBorrow))
+            .unwrap();
+        let ScalarCell::Resident {
+            backing: home_backing,
+            ..
+        } = &original
+        else {
+            panic!("expected promoted guest scalar home");
+        };
+        assert!(is_guest_atomic_backing(home_backing.as_ref(), u64_scalar));
+        let ScalarCell::Resident {
+            backing: atomic_backing,
+            ..
+        } = &atomic_view
+        else {
+            panic!("expected resident component atomic view");
+        };
+        assert!(is_guest_atomic_backing(atomic_backing.as_ref(), u64_scalar));
+        assert!(!is_guest_atomic_backing(
+            atomic_backing.as_ref(),
+            u32_scalar
+        ));
+        let ScalarCell::Resident {
+            backing: plain_backing,
+            ..
+        } = &plain_view
+        else {
+            panic!("expected resident component plain view");
+        };
+        assert!(!is_guest_atomic_backing(plain_backing.as_ref(), u64_scalar));
+        let host_backing =
+            crate::storage::scalar_storage::TerminalInvocationScalar::new(word(0)).unwrap();
+        assert!(!is_guest_atomic_backing(&host_backing, u64_scalar));
     }
 }

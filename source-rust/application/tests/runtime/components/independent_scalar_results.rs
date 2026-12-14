@@ -48,9 +48,9 @@ fn a_private_wait_uses_the_selected_scalar_result() {
                 .identities
                 .text(candidate.provider_identity)
                 .unwrap();
-            let blocked = if name.ends_with("::SourceSamples") {
+            let blocked = if components::is_provider(name, "SourceSamples") {
                 false
-            } else if name.ends_with("::OneSample") {
+            } else if components::is_provider(name, "OneSample") {
                 true
             } else {
                 input == 1

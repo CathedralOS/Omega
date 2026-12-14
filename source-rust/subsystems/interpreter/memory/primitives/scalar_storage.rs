@@ -9,7 +9,9 @@ use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::ScalarType;
 use std::{collections::BTreeMap, rc::Rc};
 
-pub(crate) use super::component_scalar_loans::{ScalarLoanAccess, ScalarLoanScope};
+pub(crate) use super::component_scalar_loans::{
+    ScalarLoanAccess, ScalarLoanScope, is_guest_atomic_backing,
+};
 
 // The declaration owns validity on every observation of foreign storage;
 // neither the initial snapshot nor the host's decoder can replace that check.
