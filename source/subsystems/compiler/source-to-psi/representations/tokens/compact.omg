@@ -419,10 +419,19 @@ public machine stream_push_string_literal(
     bytes: @[u8; 32],
     byte_length: u64
 ) -> bool {
+    stream_push_decoded(stream, start, @bytes[..], byte_length)
+}
+
+public machine stream_push_decoded(
+    stream: @mutable CompactTokenStream,
+    start: u32,
+    bytes: @[u8],
+    byte_length: u64
+) -> bool {
     let token_count: u64 = stream.token_len;
     let decoded_count: u64 = stream.decoded_len;
     let decoded_byte_count: u64 = stream.decoded_byte_len;
-    transition !stream.finished && token_count < COMPACT_MAX_TOKENS && decoded_count < COMPACT_MAX_LITERALS && byte_length <= 32u64 && decoded_byte_count <= COMPACT_MAX_LITERAL_BYTES
+    transition !stream.finished && token_count < COMPACT_MAX_TOKENS && decoded_count < COMPACT_MAX_LITERALS && byte_length <= bytes.length && decoded_byte_count <= COMPACT_MAX_LITERAL_BYTES
             && byte_length <= COMPACT_MAX_LITERAL_BYTES - decoded_byte_count {
         false -> false,
         _ -> {
@@ -444,13 +453,13 @@ public machine stream_push_string_literal(
     machine copy_bytes(
         stream: @mutable CompactTokenStream,
         base_offset: u64,
-        bytes: @[u8; 32],
+        bytes: @[u8],
         byte_length: u64,
         byte_index: u64
     )
         requires base_offset <= COMPACT_MAX_LITERAL_BYTES
             && byte_length <= COMPACT_MAX_LITERAL_BYTES - base_offset
-            && byte_length <= 32u64
+            && byte_length <= bytes.length
             && byte_index <= byte_length
         terminates by byte_length - byte_index
     {

@@ -1,0 +1,274 @@
+// The single-unit contract of source-lexer/src/lexer.rs. Unlike the
+// semantic-only TokenCursor, the parser stream retains every trivia span.
+use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {source_lexer_literals}/quoted_bytes.omg as quoted;
+use {omega_source}/lexer.omg as numeric;
+use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as tables;
+
+// Quoted literal errors retain their original codes and byte spans.
+public const OK: u8 = |quoted|::QUOTED_OK;
+public const OUTSIDE_PROFILE: u8 = |quoted|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE;
+public const UNTERMINATED_BLOCK_COMMENT: u8 = 7u8;
+public const INSUFFICIENT_STORAGE: u8 = 8u8;
+
+public data LexResult [copy] {
+    status: u8;
+    start: u64;
+    end: u64;
+}
+
+machine result_span(
+    status: u8,
+    start: u64,
+    end: u64
+) -> LexResult {
+    LexResult { status: status, start: start, end: end }
+}
+
+machine whitespace(
+    b: u8
+) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+machine block_end(
+    src: @[u8],
+    pos: u64,
+    depth: u64
+) -> u64
+    requires pos <= src.length, depth > 0u64, depth <= pos
+    terminates by src.length - pos
+{
+    transition {
+        pos >= src.length -> 0u64,
+        pos + 1u64 < src.length && src[pos] == 47u8 && src[pos + 1u64] == 42u8 -> block_end(src, pos + 2u64, depth + 1u64),
+        pos + 1u64 < src.length && src[pos] == 42u8 && src[pos + 1u64] == 47u8 ->
+            match depth == 1u64 {
+                true -> pos + 2u64,
+                false -> block_end(src, pos + 2u64, depth - 1u64)
+            },
+        _ -> block_end(src, pos + 1u64, depth)
+    }
+}
+
+machine number_kind(
+    number: |numeric|::NumericSpan
+) -> u8 {
+    let suffix: bool = number.suffix_start < number.end_offset;
+    match number.kind == |numeric|::TOK_FLOAT {
+        true -> |cm|::compact_encode_float(number.has_exponent, number.empty_exponent, suffix),
+        false -> {
+            let base: u8 = match number.radix {
+                2u8 -> |cm|::NUM_BASE_BINARY,
+                8u8 -> |cm|::NUM_BASE_OCTAL,
+                10u8 -> |cm|::NUM_BASE_DECIMAL,
+                16u8 -> |cm|::NUM_BASE_HEXADECIMAL,
+                _ -> |cm|::TAG_INVALID
+            };
+            |cm|::compact_encode_int(base, number.empty_digits, suffix)
+        }
+    }
+}
+
+machine emit(
+    stream: @mutable |cm|::CompactTokenStream,
+    start: u64,
+    end: u64,
+    kind: u8
+) -> LexResult
+    requires start <= 4294967295u64
+{
+    match |cm|::stream_push_raw(stream, kind, start as u32) {
+        true -> result_span(OK, start, end),
+        false -> result_span(INSUFFICIENT_STORAGE, start, end)
+    }
+}
+
+machine scan_token(
+    src: @[u8],
+    start: u64,
+    stream: @mutable |cm|::CompactTokenStream,
+    decoded: @mutable |quoted|::DecodedQuotedBytes
+) -> LexResult
+    requires start < src.length, src.length <= 4294967295u64
+{
+    let b: u8 = src[start];
+    let next: u64 = start + 1u64;
+    let second: u8 = match next < src.length {
+        true -> src[next],
+        false -> 0u8
+    };
+    transition {
+        whitespace(b) -> emit(stream, start, whitespace_end(src, next), |cm|::KIND_WHITESPACE),
+        b == 47u8 && next < src.length && second == 47u8 -> emit(stream, start, line_end(src, next + 1u64), |cm|::KIND_COMMENT_LINE),
+        b == 47u8 && next < src.length && second == 42u8 -> {
+            let end: u64 = block_end(src, next + 1u64, 1u64);
+            transition end == 0u64 {
+                true -> result_span(UNTERMINATED_BLOCK_COMMENT, start, src.length),
+                false -> emit(stream, start, end, |cm|::KIND_COMMENT_BLOCK)
+            }
+        },
+        b == 34u8 -> {
+            let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted_bytes(src, start, decoded);
+            transition {
+                literal.status != OK -> result_span(literal.status, literal.span_start, literal.span_end),
+                decoded.overflow -> result_span(INSUFFICIENT_STORAGE, start, literal.span_end),
+                _ -> {
+                    let len: u64 = decoded.len;
+                    match |cm|::stream_push_decoded(stream, start as u32, @decoded.bytes[..], len) {
+                        true -> result_span(OK, start, literal.span_end),
+                        false -> result_span(INSUFFICIENT_STORAGE, start, literal.span_end)
+                    }
+                }
+            }
+        },
+        |tables|::BYTE_CLASS[b as u64] == 0u8 -> {
+            let quote: u64 = match b == 114u8 {
+                true -> after_hashes(src, next),
+                false -> src.length
+            };
+            transition quote < src.length && src[quote] == 34u8 {
+                true -> result_span(OUTSIDE_PROFILE, start, quote + 1u64),
+                false -> {
+                    let end: u64 = ident_end(src, next);
+                    let word: |keywords|::KeywordMatch = |keywords|::keyword_from_lexeme(@src[start..end]);
+                    let code: u8 = match word.found {
+                        true -> |cm|::compact_encode_keyword(word.kind),
+                        false -> |cm|::KIND_IDENTIFIER
+                    };
+                    emit(stream, start, end, code)
+                }
+            }
+        },
+        (b >= 48u8 && b <= 57u8) || (b == 46u8 && second >= 48u8 && second <= 57u8) -> {
+            let number: |numeric|::NumericSpan = |numeric|::scan_number(src, start);
+            emit(stream, start, number.end_offset, number_kind(number))
+        },
+        _ -> {
+            let punct: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(@src[start..]);
+            transition punct.found && punct.len <= src.length - start {
+                true -> emit(stream, start, start + punct.len, |cm|::compact_encode_punctuation(punct.kind)),
+                false -> result_span(OUTSIDE_PROFILE, start, character_end(src, next))
+            }
+        }
+    }
+}
+
+machine whitespace_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos && result <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length && whitespace(src[pos]) {
+        true -> whitespace_end(src, pos + 1u64),
+        false -> pos
+    }
+}
+
+machine line_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos && result <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length && src[pos] != 10u8 {
+        true -> line_end(src, pos + 1u64),
+        false -> pos
+    }
+}
+
+machine ident_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos && result <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length && |tables|::BYTE_CLASS[src[pos] as u64] <= 1u8 {
+        true -> ident_end(src, pos + 1u64),
+        false -> pos
+    }
+}
+
+machine after_hashes(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos && result <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length && src[pos] == 35u8 {
+        true -> after_hashes(src, pos + 1u64),
+        false -> pos
+    }
+}
+
+machine character_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos && result <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length && src[pos] >= 128u8 && src[pos] < 192u8 {
+        true -> character_end(src, pos + 1u64),
+        false -> pos
+    }
+}
+
+// As in Rust, the input must already be admitted UTF-8. Publish the
+// sentinel only after the whole unit succeeds. Recycle all partial rows.
+public machine lex_unit_reusing(
+    src: @[u8],
+    stream: @mutable |cm|::CompactTokenStream
+) -> LexResult {
+    |cm|::stream_init(stream, 0u32);
+    transition src.length <= 4294967295u64 {
+        false -> result_span(OUTSIDE_PROFILE, 0u64, 0u64),
+        true -> {
+            stream.source_len = src.length as u32;
+            mutable decoded: |quoted|::DecodedQuotedBytes;
+            fill_tokens(src, 0u64, stream, @mutable decoded)
+        }
+    }
+
+    machine fill_tokens(
+        src: @[u8],
+        pos: u64,
+        stream: @mutable |cm|::CompactTokenStream,
+        decoded: @mutable |quoted|::DecodedQuotedBytes
+    ) -> LexResult
+        requires pos <= src.length, src.length <= 4294967295u64
+        terminates by src.length - pos
+    {
+        transition pos == src.length {
+            true -> {
+                |cm|::stream_finish(stream);
+                result_span(OK, 0u64, pos)
+            },
+            false -> {
+                let step: LexResult = scan_token(src, pos, stream, decoded);
+                transition step.status == OK && step.end > pos && step.end <= src.length {
+                    true -> fill_tokens(src, step.end, stream, decoded),
+                    false -> {
+                        |cm|::stream_init(stream, 0u32);
+                        match step.status == OK {
+                            true -> result_span(OUTSIDE_PROFILE, pos, pos),
+                            false -> step
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

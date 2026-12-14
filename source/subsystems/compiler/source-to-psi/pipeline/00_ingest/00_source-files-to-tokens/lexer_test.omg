@@ -1,0 +1,330 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg as lex;
+use {source_lexer_literals}/quoted_bytes.omg as quoted;
+use {source_parser_token_input}/token_input.omg as ti;
+use {psi_tokens}/compact.omg as cm;
+
+public data LexerTestBufs {
+    stream: |cm|::CompactTokenStream;
+}
+
+public trait LexerTests {
+    machine run(
+        bufs: @mutable LexerTestBufs
+    )
+        crashes? Trap;
+}
+
+public data LexerTestFn = machine(bufs: @mutable LexerTestBufs) crashes? Trap;
+
+public machine with_lexer_bufs<const Test: LexerTestFn>()
+    crashes? Trap
+{
+    mutable bufs: LexerTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// The expected compact bytes and starts (including EOF) come from Rust
+// source_lexer::lex_unit_reusing, before any parser trivia filtering.
+machine check_tokens(
+    bufs: @mutable LexerTestBufs,
+    source: @[u8],
+    kinds: @[u8],
+    starts: @[u32]
+)
+    crashes? Trap
+{
+    let scan: |lex|::LexResult = |lex|::lex_unit_reusing(source, @mutable bufs.stream);
+    require_true(scan.status == |lex|::OK && bufs.stream.finished);
+    require_true(bufs.stream.token_len == kinds.length && starts.length > 0u64 && starts.length - 1u64 == kinds.length);
+    check_rows(@bufs.stream, kinds, starts, 0u64)
+
+    machine check_rows(
+        stream: @|cm|::CompactTokenStream,
+        kinds: @[u8],
+        starts: @[u32],
+        pos: u64
+    )
+        requires pos <= starts.length
+        terminates by starts.length - pos
+        crashes? Trap
+    {
+        transition pos < starts.length {
+            true -> {
+                require_true(pos < |cm|::COMPACT_MAX_STARTS && starts[pos] == stream.starts[pos]);
+                require_true(pos >= kinds.length || (pos < |cm|::COMPACT_MAX_TOKENS && kinds[pos] == stream.kinds[pos]));
+                check_rows(stream, kinds, starts, pos + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_source_to_parser_cursor(
+    bufs: @mutable LexerTestBufs
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 23] = [
+        2,
+        4,
+        2,
+        18,
+        2,
+        0,
+        89,
+        92,
+        2,
+        87,
+        2,
+        3,
+        2,
+        15,
+        2,
+        0,
+        2,
+        71,
+        2,
+        109,
+        93,
+        2,
+        90
+    ];
+    let starts: [u32; 24] = [
+        0,
+        1,
+        12,
+        13,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        31,
+        34,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        48,
+        49,
+        50,
+        51
+    ];
+    check_tokens(bufs, " /*a/*b*/c*/ machine f() { //ok\n  let x = 0xFEu8; }", @kinds[..], @starts[..]);
+    let first: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    require_true(first.pos == 3u64 && first.end == 23u64);
+    let name: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, first);
+    require_true(name.pos == 5u64 && name.source_id == 7u32);
+}
+
+public machine test_numeric_boundaries(
+    bufs: @mutable LexerTestBufs
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 23] = [
+        98,
+        2,
+        101,
+        2,
+        104,
+        2,
+        104,
+        68,
+        104,
+        2,
+        104,
+        69,
+        0,
+        2,
+        112,
+        2,
+        112,
+        2,
+        118,
+        2,
+        111,
+        2,
+        117
+    ];
+    let starts: [u32; 24] = [
+        0,
+        3,
+        4,
+        9,
+        10,
+        12,
+        13,
+        14,
+        16,
+        17,
+        18,
+        19,
+        20,
+        23,
+        24,
+        26,
+        27,
+        30,
+        31,
+        34,
+        35,
+        38,
+        39,
+        48
+    ];
+    check_tokens(bufs, "0b_ 0o7i8 42 1..2 3.foo 5. .25 4e+ 0xZ 1.2E-3f64", @kinds[..], @starts[..]);
+    let more: [u8; 14] = [105, 2, 96, 104, 2, 104, 69, 0, 2, 112, 67, 104, 2, 117];
+    let offsets: [u32; 15] = [0, 6, 7, 11, 12, 13, 14, 15, 16, 17, 19, 22, 23, 24, 31];
+    check_tokens(bufs, "123abc 0b102 8.e .4..=1 1e_5f32", @more[..], @offsets[..]);
+}
+
+public machine test_decoded_literal_and_reuse(
+    bufs: @mutable LexerTestBufs
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 23] = [
+        0,
+        2,
+        75,
+        74,
+        2,
+        0,
+        2,
+        37,
+        94,
+        2,
+        104,
+        2,
+        72,
+        2,
+        104,
+        2,
+        79,
+        2,
+        0,
+        2,
+        70,
+        2,
+        1
+    ];
+    let starts: [u32; 24] = [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15,
+        16,
+        17,
+        18,
+        20,
+        21,
+        22,
+        23,
+        25,
+        26,
+        35
+    ];
+    check_tokens(bufs, "a >>= x +? 3 != 0 && y == \"a\\n\\x21\"", @kinds[..], @starts[..]);
+    require_true(bufs.stream.decoded_len == 1u64 && bufs.stream.decoded_byte_len == 3u64);
+    require_true(bufs.stream.decoded_entries[0].token_index == 22u32);
+    require_true(bufs.stream.decoded_bytes[0] == 97u8 && bufs.stream.decoded_bytes[1] == 10u8 && bufs.stream.decoded_bytes[2] == 33u8);
+    check_tokens(bufs, "", @kinds[0..0], @starts[0..1]);
+    require_true(bufs.stream.decoded_len == 0u64 && bufs.stream.decoded_byte_len == 0u64);
+    let comment: [u8; 3] = [0, 4, 0];
+    let offsets: [u32; 4] = [0, 1, 5, 6];
+    check_tokens(bufs, "a/**/b", @comment[..], @offsets[..]);
+    let expression: [u8; 11] = [104, 37, 104, 48, 89, 0, 2, 43, 2, 104, 92];
+    check_tokens(bufs, "1+2*(x - 3)", @expression[..], @starts[0..12]);
+}
+
+machine refused(
+    bufs: @mutable LexerTestBufs,
+    src: @[u8],
+    expected: u8,
+    start: u64,
+    end: u64
+)
+    crashes? Trap
+{
+    let scan: |lex|::LexResult = |lex|::lex_unit_reusing(src, @mutable bufs.stream);
+    require_true(scan.status == expected && scan.start == start && scan.end == end);
+    require_true(!bufs.stream.finished && bufs.stream.token_len == 0u64);
+    require_true(bufs.stream.decoded_len == 0u64 && bufs.stream.decoded_byte_len == 0u64);
+}
+
+public machine test_lex_refusals(
+    bufs: @mutable LexerTestBufs
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    refused(bufs, "/*open", |lex|::UNTERMINATED_BLOCK_COMMENT, 0, 6);
+    refused(bufs, "r##\"x\"##", |lex|::OUTSIDE_PROFILE, 0, 4);
+    refused(bufs, "a \xe2\x98\x83", |lex|::OUTSIDE_PROFILE, 2, 5);
+    refused(bufs, " \"\\xG0\"", |quoted|::QUOTED_ERR_INVALID_HEX_DIGIT, 4, 5);
+    refused(bufs, "\"\\q\"", |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE, 1, 3);
+}
+
+public machine test_exhaustion_never_publishes_a_prefix(
+    bufs: @mutable LexerTestBufs
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    refused(
+        bufs,
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+        |lex|::INSUFFICIENT_STORAGE,
+        0,
+        131
+    );
+    refused(
+        bufs,
+        ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;",
+        |lex|::INSUFFICIENT_STORAGE,
+        128,
+        129
+    );
+    let exact: |lex|::LexResult = |lex|::lex_unit_reusing(
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+        @mutable bufs.stream
+    );
+    require_true(exact.status == |lex|::OK && bufs.stream.decoded_byte_len == 128u64 && bufs.stream.finished);
+}

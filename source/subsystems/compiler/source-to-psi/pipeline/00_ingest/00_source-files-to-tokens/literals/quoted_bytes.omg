@@ -12,6 +12,7 @@ public const QUOTED_ERR_INVALID_HEX_DIGIT: u8 = 5u8;
 public const QUOTED_ERR_UNSUPPORTED_ESCAPE: u8 = 6u8;
 
 public data DecodedQuotedBytes {
+    overflow: bool;
     len: u64;
     bytes: [u8; 128];
 }
@@ -32,7 +33,9 @@ machine push_decoded(
             out.bytes[n] = b;
             out.len = n + 1u64;
         },
-        _ -> {}
+        _ -> {
+            out.overflow = true;
+        }
     }
 }
 
@@ -297,5 +300,6 @@ public machine scan_quoted_bytes(
     requires start < src.length
 {
     out.len = 0u64;
+    out.overflow = false;
     scan_quoted_loop(src, start, start + 1u64, out)
 }
