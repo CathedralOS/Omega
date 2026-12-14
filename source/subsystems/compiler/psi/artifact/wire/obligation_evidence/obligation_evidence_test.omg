@@ -99,8 +99,7 @@ machine test_weighted_seal_ranges()
                 seals[i] = make_seal(1, i + 1, 1, 0, 0, 1, 1);
                 fill_light(seals, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -252,4 +251,10 @@ machine test_projection_scope_and_dormant_validation()
     bundle.module_identity = 43;
     let p_id: |oe|::ProjectionOutcome = |oe|::project_for_machines(@table, @bundle, @sel_two[..], 1, false);
     require_true(p_id.validation.status == |oe|::VALIDATE_MODULE_IDENTITY_MISMATCH);
+
+    // Overflowing seal_count (> MAX_SEALS) must fail closed instead of clamping and claiming reused_all.
+    bundle.module_identity = 42;
+    bundle.seal_count = |oe|::MAX_SEALS + 1;
+    let p_over: |oe|::ProjectionOutcome = |oe|::project_for_machines(@table, @bundle, @sel_all[..], 3, false);
+    require_true(p_over.validation.status == |oe|::VALIDATE_CAPACITY_EXCEEDED && !p_over.reused_all);
 }

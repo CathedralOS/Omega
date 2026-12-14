@@ -95,50 +95,54 @@ public machine validate_canonical_proposition_tree(
                                                                     }
                                                                 }
                                                         },
-                                                    false -> {
-                                                        // kind 3 (Conjunction) or 4 (Disjunction)
-                                                        let nested_err: u8 = match p.kind == 3u8 {
-                                                            true -> 3u8,
-                                                            false -> 4u8
-                                                        };
-                                                        let chk: u8 = check_members(
-                                                            nodes,
-                                                            child_pool,
-                                                            p.first_child,
-                                                            p.child_count_or_second,
-                                                            p.kind,
-                                                            nested_err
-                                                        );
-                                                        match chk != 0u8 {
-                                                            true -> chk,
-                                                            false ->
-                                                                match p.child_count_or_second == 0u64 {
-                                                                    true -> walk(nodes, child_pool, false, 0u64, stack, next_sp, budget - 1u64),
-                                                                    false -> {
-                                                                        let pushed: u64 = push_rest_children(
-                                                                            child_pool,
-                                                                            p.first_child,
-                                                                            p.child_count_or_second,
-                                                                            stack,
-                                                                            next_sp
-                                                                        );
-                                                                        match pushed > stack.length || p.first_child >= child_pool.length {
-                                                                            true -> 6u8,
-                                                                            false ->
-                                                                                walk(
-                                                                                    nodes,
+                                                    false ->
+                                                        match p.kind != 3u8 && p.kind != 4u8 {
+                                                            true -> 1u8,
+                                                            false -> {
+                                                                // kind 3 (Conjunction) or 4 (Disjunction)
+                                                                let nested_err: u8 = match p.kind == 3u8 {
+                                                                    true -> 3u8,
+                                                                    false -> 4u8
+                                                                };
+                                                                let chk: u8 = check_members(
+                                                                    nodes,
+                                                                    child_pool,
+                                                                    p.first_child,
+                                                                    p.child_count_or_second,
+                                                                    p.kind,
+                                                                    nested_err
+                                                                );
+                                                                match chk != 0u8 {
+                                                                    true -> chk,
+                                                                    false ->
+                                                                        match p.child_count_or_second == 0u64 {
+                                                                            true -> walk(nodes, child_pool, false, 0u64, stack, next_sp, budget - 1u64),
+                                                                            false -> {
+                                                                                let pushed: u64 = push_rest_children(
                                                                                     child_pool,
-                                                                                    true,
-                                                                                    child_pool[p.first_child],
+                                                                                    p.first_child,
+                                                                                    p.child_count_or_second,
                                                                                     stack,
-                                                                                    pushed,
-                                                                                    budget - 1u64
-                                                                                )
+                                                                                    next_sp
+                                                                                );
+                                                                                match pushed > stack.length || p.first_child >= child_pool.length {
+                                                                                    true -> 6u8,
+                                                                                    false ->
+                                                                                        walk(
+                                                                                            nodes,
+                                                                                            child_pool,
+                                                                                            true,
+                                                                                            child_pool[p.first_child],
+                                                                                            stack,
+                                                                                            pushed,
+                                                                                            budget - 1u64
+                                                                                        )
+                                                                                }
+                                                                            }
                                                                         }
-                                                                    }
                                                                 }
+                                                            }
                                                         }
-                                                    }
                                                 }
                                         }
                                 }
@@ -297,7 +301,7 @@ public machine crash_routes_are_canonical(
             false -> true,
             true -> {
                 let b: CrashBucketEntry = buckets[idx];
-                match (has_prev_cause && prev_cause >= b.cause) || b.guard_count == 0u64 {
+                match (b.cause != 1u8 && b.cause != 2u8) || (has_prev_cause && prev_cause >= b.cause) || b.guard_count == 0u64 {
                     true -> false,
                     false ->
                         match b.first_guard >= guards.length || guards.length - b.first_guard < b.guard_count {

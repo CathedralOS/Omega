@@ -247,99 +247,106 @@ machine validate_single_loan(
     let parent_ok: bool = !handle_is_valid(loan.parent) || is_physical_loan(occurrences, loan.parent);
     match parent_ok && handle_is_canonical(loan.parent) && arena_has_span(loan.suppliers, supplier_link_count) && arena_has_span(loan.inputs, input_link_count) {
         false -> ERR_NONCANONICAL,
-        true -> {
-            let capture_ok: bool = match loan.capture_kind == CAP_COMPLETED_OUTPUT || loan.capture_kind == CAP_CALL_INPUT || loan.capture_kind == CAP_REFERENCE {
-                true -> arena_has_span(loan.capture_route_span, route_seg_count),
-                false ->
-                    match loan.capture_kind == CAP_RETAINED_VALUE {
-                        true ->
-                            match arena_has_span(loan.capture_route_span, route_seg_count) {
-                                false -> false,
-                                true -> {
-                                    let lv_idx: u64 = loan.capture_live_value as u64;
-                                    match lv_idx >= live_values.length {
-                                        true -> false,
-                                        false -> {
-                                            let lv: SuspensionLiveValueRec = live_values[lv_idx];
-                                            let expected_storage: u8 = match loan.resource == RES_INCOMING_REFERENCE {
-                                                true -> STORAGE_PARAMETER,
-                                                false -> STORAGE_CALL_ARGUMENT
-                                            };
-                                            lv.storage == expected_storage && lv.place_kind == PLACE_STRUCTURAL
-                                        }
-                                    }
-                                }
-                            },
-                        false -> true
-                    }
-            };
-            match capture_ok {
-                false -> ERR_NONCANONICAL,
-                true -> {
-                    let incoming_ok: bool = match loan.resource == RES_INCOMING_REFERENCE {
-                        false -> true,
-                        true ->
-                            loan.capture_kind == CAP_RETAINED_VALUE && loan.backing_kind == BACK_INCOMING_REFERENT && !handle_is_valid(loan.parent)
-                                && loan.suppliers.count == 0u32 && loan.active_at_call
-                    };
-                    match incoming_ok {
-                        false -> ERR_NONCANONICAL,
-                        true -> {
-                            let role_ok: bool = match loan.resource == RES_COMPLETED_OUTPUT {
-                                true -> loan.capture_kind == CAP_COMPLETED_OUTPUT && loan.backing_kind == BACK_COMPLETED_OUTPUT && !handle_is_valid(loan.parent),
-                                false ->
-                                    match loan.resource == RES_LIFETIME_DEP {
-                                        true -> loan.capture_kind == CAP_INPUT_DEPS && loan.backing_kind == BACK_INPUT_DEPS && !handle_is_valid(loan.parent),
-                                        false ->
-                                            match loan.resource == RES_OUTPUT_INPUT {
-                                                true ->
-                                                    loan.capture_kind == CAP_CALL_INPUT && !handle_is_valid(loan.parent) && loan.inputs.count == 0u32
-                                                        && !loan.active_at_call,
-                                                false ->
-                                                    match loan.resource == RES_DESCRIPTOR_TRANSFER {
-                                                        true ->
-                                                            (loan.capture_kind == CAP_DESCRIPTOR_TRANSFER || loan.capture_kind == CAP_RETAINED_VALUE
-                                                                || loan.capture_kind == CAP_CALL_INPUT) && !handle_is_valid(loan.parent) && loan.suppliers.count > 0u32
-                                                                && loan.inputs.count == 0u32,
-                                                        false -> loan.inputs.count == 0u32
-                                                    }
-                                            }
-                                    }
-                            };
-                            match role_ok {
-                                false -> ERR_NONCANONICAL,
-                                true -> {
-                                    let dep_back_ok: bool = match loan.backing_kind == BACK_INPUT_DEPS {
-                                        true -> loan.resource == RES_LIFETIME_DEP,
-                                        false -> true
-                                    };
-                                    let cap_in_ok: bool = match loan.backing_kind == BACK_CAPTURED_INPUT {
-                                        false -> true,
-                                        true ->
-                                            !loan.active_at_call && loan.capture_kind == CAP_CALL_INPUT && (loan.resource == RES_OUTPUT_INPUT
-                                                || loan.resource == RES_DIRECT_ROOT || loan.resource == RES_REBORROW || loan.resource == RES_DESCRIPTOR_TRANSFER)
-                                    };
-                                    let comp_out_ok: bool = match loan.backing_kind == BACK_COMPLETED_OUTPUT {
-                                        false -> true,
-                                        true ->
-                                            match loan.backing_output_loan.slot == 0u32 || loan.backing_output_loan.generation != 1u32 {
+        true ->
+            match loan.capture_kind > CAP_DESCRIPTOR_TRANSFER || loan.resource > RES_DESCRIPTOR_TRANSFER || loan.backing_kind > BACK_CAPTURED_INPUT {
+                true -> ERR_INVALID_TAG,
+                false -> {
+                    let capture_ok: bool = match loan.capture_kind == CAP_COMPLETED_OUTPUT || loan.capture_kind == CAP_CALL_INPUT || loan.capture_kind == CAP_REFERENCE {
+                        true -> arena_has_span(loan.capture_route_span, route_seg_count),
+                        false ->
+                            match loan.capture_kind == CAP_RETAINED_VALUE {
+                                true ->
+                                    match arena_has_span(loan.capture_route_span, route_seg_count) {
+                                        false -> false,
+                                        true -> {
+                                            let lv_idx: u64 = loan.capture_live_value as u64;
+                                            match lv_idx >= live_values.length {
                                                 true -> false,
                                                 false -> {
-                                                    let out_idx: u64 = (loan.backing_output_loan.slot as u64) - 1u64;
-                                                    match out_idx >= occurrences.length {
-                                                        true -> false,
-                                                        false -> occurrences[out_idx].resource == RES_COMPLETED_OUTPUT
-                                                    }
+                                                    let lv: SuspensionLiveValueRec = live_values[lv_idx];
+                                                    let expected_storage: u8 = match loan.resource == RES_INCOMING_REFERENCE {
+                                                        true -> STORAGE_PARAMETER,
+                                                        false -> STORAGE_CALL_ARGUMENT
+                                                    };
+                                                    lv.storage == expected_storage && lv.place_kind == PLACE_STRUCTURAL
                                                 }
                                             }
+                                        }
+                                    },
+                                false -> true
+                            }
+                    };
+                    match capture_ok {
+                        false -> ERR_NONCANONICAL,
+                        true -> {
+                            let incoming_ok: bool = match loan.resource == RES_INCOMING_REFERENCE {
+                                false -> true,
+                                true ->
+                                    loan.capture_kind == CAP_RETAINED_VALUE && loan.backing_kind == BACK_INCOMING_REFERENT && !handle_is_valid(loan.parent)
+                                        && loan.suppliers.count == 0u32 && loan.active_at_call
+                            };
+                            match incoming_ok {
+                                false -> ERR_NONCANONICAL,
+                                true -> {
+                                    let role_ok: bool = match loan.resource == RES_COMPLETED_OUTPUT {
+                                        true ->
+                                            loan.capture_kind == CAP_COMPLETED_OUTPUT && loan.backing_kind == BACK_COMPLETED_OUTPUT && !handle_is_valid(loan.parent),
+                                        false ->
+                                            match loan.resource == RES_LIFETIME_DEP {
+                                                true ->
+                                                    loan.capture_kind == CAP_INPUT_DEPS && loan.backing_kind == BACK_INPUT_DEPS && !handle_is_valid(loan.parent),
+                                                false ->
+                                                    match loan.resource == RES_OUTPUT_INPUT {
+                                                        true ->
+                                                            loan.capture_kind == CAP_CALL_INPUT && !handle_is_valid(loan.parent) && loan.inputs.count == 0u32
+                                                                && !loan.active_at_call,
+                                                        false ->
+                                                            match loan.resource == RES_DESCRIPTOR_TRANSFER {
+                                                                true ->
+                                                                    (loan.capture_kind == CAP_DESCRIPTOR_TRANSFER || loan.capture_kind == CAP_RETAINED_VALUE
+                                                                        || loan.capture_kind == CAP_CALL_INPUT) && !handle_is_valid(loan.parent)
+                                                                        && loan.suppliers.count > 0u32 && loan.inputs.count == 0u32,
+                                                                false -> loan.inputs.count == 0u32
+                                                            }
+                                                    }
+                                            }
                                     };
-                                    let ret_owner_ok: bool = match loan.backing_kind == BACK_RETAINED_OWNER {
-                                        false -> true,
-                                        true -> (loan.backing_live_value as u64) < live_values.length
-                                    };
-                                    match dep_back_ok && cap_in_ok && comp_out_ok && ret_owner_ok {
+                                    match role_ok {
                                         false -> ERR_NONCANONICAL,
-                                        true -> OK
+                                        true -> {
+                                            let dep_back_ok: bool = match loan.backing_kind == BACK_INPUT_DEPS {
+                                                true -> loan.resource == RES_LIFETIME_DEP,
+                                                false -> true
+                                            };
+                                            let cap_in_ok: bool = match loan.backing_kind == BACK_CAPTURED_INPUT {
+                                                false -> true,
+                                                true ->
+                                                    !loan.active_at_call && loan.capture_kind == CAP_CALL_INPUT && (loan.resource == RES_OUTPUT_INPUT
+                                                        || loan.resource == RES_DIRECT_ROOT || loan.resource == RES_REBORROW || loan.resource == RES_DESCRIPTOR_TRANSFER)
+                                            };
+                                            let comp_out_ok: bool = match loan.backing_kind == BACK_COMPLETED_OUTPUT {
+                                                false -> true,
+                                                true ->
+                                                    match loan.backing_output_loan.slot == 0u32 || loan.backing_output_loan.generation != 1u32 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let out_idx: u64 = (loan.backing_output_loan.slot as u64) - 1u64;
+                                                            match out_idx >= occurrences.length {
+                                                                true -> false,
+                                                                false -> occurrences[out_idx].resource == RES_COMPLETED_OUTPUT
+                                                            }
+                                                        }
+                                                    }
+                                            };
+                                            let ret_owner_ok: bool = match loan.backing_kind == BACK_RETAINED_OWNER {
+                                                false -> true,
+                                                true -> (loan.backing_live_value as u64) < live_values.length
+                                            };
+                                            match dep_back_ok && cap_in_ok && comp_out_ok && ret_owner_ok {
+                                                false -> ERR_NONCANONICAL,
+                                                true -> OK
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -347,7 +354,6 @@ machine validate_single_loan(
                     }
                 }
             }
-        }
     }
 }
 
@@ -386,12 +392,16 @@ machine check_live_values_loans(
         true -> OK,
         false -> {
             let lv: SuspensionLiveValueRec = live_values[idx];
-            match lv.loans_kind == VALUE_LOANS_RETAINED {
-                false -> check_live_values_loans(live_values, value_link_count, idx + 1u64),
-                true ->
-                    match lv.loans_span.count > 0u32 && arena_has_span(lv.loans_span, value_link_count) {
-                        false -> ERR_NONCANONICAL,
-                        true -> check_live_values_loans(live_values, value_link_count, idx + 1u64)
+            match lv.loans_kind > VALUE_LOANS_RETAINED || (lv.place_kind != PLACE_SCALAR && lv.place_kind != PLACE_STRUCTURAL) || validate_storage_tag(lv.storage) != OK {
+                true -> ERR_INVALID_TAG,
+                false ->
+                    match lv.loans_kind == VALUE_LOANS_RETAINED {
+                        false -> check_live_values_loans(live_values, value_link_count, idx + 1u64),
+                        true ->
+                            match lv.loans_span.count > 0u32 && arena_has_span(lv.loans_span, value_link_count) {
+                                false -> ERR_NONCANONICAL,
+                                true -> check_live_values_loans(live_values, value_link_count, idx + 1u64)
+                            }
                     }
             }
         }

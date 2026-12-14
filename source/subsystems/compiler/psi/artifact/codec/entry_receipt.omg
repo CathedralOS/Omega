@@ -13,6 +13,7 @@ public const ENTRY_ERR_CUSTODY_MISMATCH: u8 = 4u8;
 public const ENTRY_ERR_NOT_PORTABLE: u8 = 5u8;
 public const ENTRY_ERR_CALLBACK_ROOT: u8 = 6u8;
 public const ENTRY_ERR_INVALID_RECEIPT: u8 = 7u8;
+public const ENTRY_ERR_ROOT_CAPACITY: u8 = 8u8;
 
 public const MAX_ATTACHED_ROOTS: u64 = 64u64;
 
@@ -207,40 +208,51 @@ public machine attach_application_roots(
                             ENTRY_ERR_CUSTODY_MISMATCH
                         },
                         _ -> {
-                            match custody.has_composition {
+                            let extra_adapter: u64 = match custody.has_physical_adapter {
+                                true -> 1u64,
+                                _ -> 0u64
+                            };
+                            let max_callbacks: u64 = MAX_ATTACHED_ROOTS - 1u64 - extra_adapter;
+                            match custody.has_composition && callback_roots.length > max_callbacks {
                                 true -> {
-                                    out.roots[0u64] = project_root(custody.entry);
-                                    out.root_count = 1u64;
-                                    let after_cb: u64 = copy_callbacks(out, callback_roots, 0u64, 1u64);
-                                    out.root_count = after_cb;
-                                    match custody.has_physical_adapter && after_cb < MAX_ATTACHED_ROOTS {
+                                    out.root_count = 0u64;
+                                    out.status = ENTRY_ERR_ROOT_CAPACITY;
+                                    ENTRY_ERR_ROOT_CAPACITY
+                                },
+                                _ -> {
+                                    match custody.has_composition {
                                         true -> {
-                                            out.roots[after_cb] = project_root(custody.physical_adapter);
-                                            out.root_count = after_cb + 1u64;
+                                            out.roots[0u64] = project_root(custody.entry);
+                                            out.root_count = 1u64;
+                                            let after_cb: u64 = copy_callbacks(out, callback_roots, 0u64, 1u64);
+                                            out.root_count = after_cb;
+                                            match custody.has_physical_adapter && after_cb < MAX_ATTACHED_ROOTS {
+                                                true -> {
+                                                    out.roots[after_cb] = project_root(custody.physical_adapter);
+                                                    out.root_count = after_cb + 1u64;
+                                                },
+                                                _ -> {}
+                                            };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
-                                },
-                                _ -> {
-                                }
-                            };
-                            match custody.has_entry_identity {
-                                true -> {
-                                    out.entry_receipt = ProgramEntryReceiptRequest {
-                                        present: true,
-                                        entry: custody.entry,
-                                        source_signature_identity: custody.entry_identity,
-                                        artifact_ok: artifact_ok,
-                                        artifact_error: artifact_error,
-                                        artifact_semantic: artifact_meta.identity
+                                    match custody.has_entry_identity {
+                                        true -> {
+                                            out.entry_receipt = ProgramEntryReceiptRequest {
+                                                present: true,
+                                                entry: custody.entry,
+                                                source_signature_identity: custody.entry_identity,
+                                                artifact_ok: artifact_ok,
+                                                artifact_error: artifact_error,
+                                                artifact_semantic: artifact_meta.identity
+                                            };
+                                        },
+                                        _ -> {}
                                     };
-                                },
-                                _ -> {
+                                    out.status = ENTRY_OK;
+                                    ENTRY_OK
                                 }
-                            };
-                            out.status = ENTRY_OK;
-                            ENTRY_OK
+                            }
                         }
                     }
             }
@@ -274,7 +286,11 @@ public machine check_entry_receipt_request(
         true -> ENTRY_ERR_MISSING_DECL,
         _ ->
             match !req.artifact_ok {
-                true -> req.artifact_error,
+                true ->
+                    match req.artifact_error == ENTRY_OK {
+                        true -> ENTRY_ERR_NOT_PORTABLE,
+                        _ -> req.artifact_error
+                    },
                 _ -> prepare_program_entry_receipt(req.entry, source_machine_name, req.source_signature_identity, req.artifact_semantic, out)
             }
     }

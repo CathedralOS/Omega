@@ -16,6 +16,8 @@ public const ERR_INVALID_OBS_TAG: u32 = 7u32;
 public const ERR_INVALID_STEP_TAG: u32 = 8u32;
 public const ERR_ABSENT_ITEM: u32 = 9u32;
 public const ERR_BUFFER_FULL: u32 = 10u32;
+public const ERR_ZERO_IDENTITY: u32 = 11u32;
+public const ERR_INVALID_SCALAR_TYPE: u32 = 12u32;
 
 public const ROLE_PREREQUISITE: u8 = 1u8;
 public const ROLE_RESULT: u8 = 2u8;
@@ -377,13 +379,17 @@ public machine encode_subject(
                     },
                 false ->
                     match tag == SUBJECT_APPLICATION {
-                        true -> {
-                            let c0: DecodeCursor = write_u8(buf, offset, SUBJECT_APPLICATION);
-                            match c0.code == OK {
-                                false -> c0,
-                                true -> write_u64_le(buf, c0.offset, id)
-                            }
-                        },
+                        true ->
+                            match id == 0u64 {
+                                true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                false -> {
+                                    let c0: DecodeCursor = write_u8(buf, offset, SUBJECT_APPLICATION);
+                                    match c0.code == OK {
+                                        false -> c0,
+                                        true -> write_u64_le(buf, c0.offset, id)
+                                    }
+                                }
+                            },
                         false -> DecodeCursor { code: ERR_INVALID_SUBJECT_TAG, offset: offset }
                     }
             }
@@ -416,7 +422,11 @@ public machine decode_subject(
                                     let a: DecodeU64 = read_u64_le(buf, next);
                                     match a.code == OK {
                                         false -> DecodeSubject { code: a.code, tag: tag, id: 0u64, offset: offset },
-                                        true -> DecodeSubject { code: OK, tag: tag, id: a.value, offset: a.offset }
+                                        true ->
+                                            match a.value == 0u64 {
+                                                true -> DecodeSubject { code: ERR_ZERO_IDENTITY, tag: tag, id: 0u64, offset: offset },
+                                                false -> DecodeSubject { code: OK, tag: tag, id: a.value, offset: a.offset }
+                                            }
                                     }
                                 },
                                 false -> DecodeSubject {
@@ -465,6 +475,78 @@ public machine decode_requirement(
     }
 }
 
+machine decode_scalar_type_wire(
+    buf: @[u8],
+    offset: u64
+) -> DecodeCursor {
+    match offset >= buf.length {
+        true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
+        false -> {
+            let tag: u8 = buf[offset];
+            let next: u64 = offset + 1u64;
+            match tag == 1u8 {
+                true -> DecodeCursor { code: OK, offset: next },
+                false ->
+                    match tag == 2u8 {
+                        true ->
+                            match next >= buf.length {
+                                true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
+                                false -> {
+                                    let itag: u8 = buf[next];
+                                    let after_itag: u64 = next + 1u64;
+                                    match itag == 4u8 || itag == 5u8 {
+                                        true -> DecodeCursor { code: OK, offset: after_itag },
+                                        false ->
+                                            match itag == 1u8 || itag == 2u8 || itag == 3u8 {
+                                                false -> DecodeCursor { code: ERR_INVALID_SCALAR_TYPE, offset: offset },
+                                                true ->
+                                                    match buf.length < 2u64 || after_itag > buf.length - 2u64 {
+                                                        true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
+                                                        false -> {
+                                                            let width: u16 = (buf[after_itag] as u16) | ((buf[after_itag + 1u64] as u16) << 8u16);
+                                                            match width == 0u16 {
+                                                                true -> DecodeCursor { code: ERR_INVALID_SCALAR_TYPE, offset: offset },
+                                                                false -> DecodeCursor { code: OK, offset: after_itag + 2u64 }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match tag == 3u8 {
+                                true ->
+                                    match next >= buf.length {
+                                        true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
+                                        false ->
+                                            match buf[next] == 1u8 || buf[next] == 2u8 {
+                                                true -> DecodeCursor { code: OK, offset: next + 1u64 },
+                                                false -> DecodeCursor { code: ERR_INVALID_SCALAR_TYPE, offset: offset }
+                                            }
+                                    },
+                                false ->
+                                    match tag == 4u8 {
+                                        true -> {
+                                            let cid: DecodeU64 = read_u64_le(buf, next);
+                                            match cid.code == OK {
+                                                false -> DecodeCursor { code: cid.code, offset: offset },
+                                                true ->
+                                                    match cid.value == 0u64 {
+                                                        true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                                        false -> DecodeCursor { code: OK, offset: cid.offset }
+                                                    }
+                                            }
+                                        },
+                                        false -> DecodeCursor { code: ERR_INVALID_SCALAR_TYPE, offset: offset }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 public machine decode_observation(
     buf: @[u8],
     offset: u64
@@ -483,33 +565,54 @@ public machine decode_observation(
                     match tag == OBS_APPLICATION {
                         true -> {
                             let app: DecodeU64 = read_u64_le(buf, next);
-                            DecodeCursor { code: app.code, offset: app.offset }
+                            match app.code == OK {
+                                false -> DecodeCursor { code: app.code, offset: offset },
+                                true ->
+                                    match app.value == 0u64 {
+                                        true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                        false -> DecodeCursor { code: OK, offset: app.offset }
+                                    }
+                            }
                         },
                         false ->
                             match tag == OBS_ENTRY_RESULT {
                                 false -> DecodeCursor { code: ERR_INVALID_OBS_TAG, offset: offset },
                                 true -> {
-                                    // application (u64) + machine (u64) + result (u64) + scalar tag (u8)
+                                    // application (non-zero u64) + machine (non-zero u64) + result (non-zero u64) + ScalarType
                                     let r0: DecodeU64 = read_u64_le(buf, next);
                                     match r0.code == OK {
                                         false -> DecodeCursor { code: r0.code, offset: offset },
-                                        true -> {
-                                            let r1: DecodeU64 = read_u64_le(buf, r0.offset);
-                                            match r1.code == OK {
-                                                false -> DecodeCursor { code: r1.code, offset: offset },
-                                                true -> {
-                                                    let r2: DecodeU64 = read_u64_le(buf, r1.offset);
-                                                    match r2.code == OK {
-                                                        false -> DecodeCursor { code: r2.code, offset: offset },
+                                        true ->
+                                            match r0.value == 0u64 {
+                                                true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                                false -> {
+                                                    let r1: DecodeU64 = read_u64_le(buf, r0.offset);
+                                                    match r1.code == OK {
+                                                        false -> DecodeCursor { code: r1.code, offset: offset },
                                                         true ->
-                                                            match r2.offset >= buf.length {
-                                                                true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
-                                                                false -> DecodeCursor { code: OK, offset: r2.offset + 1u64 }
+                                                            match r1.value == 0u64 {
+                                                                true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                                                false -> {
+                                                                    let r2: DecodeU64 = read_u64_le(buf, r1.offset);
+                                                                    match r2.code == OK {
+                                                                        false -> DecodeCursor { code: r2.code, offset: offset },
+                                                                        true ->
+                                                                            match r2.value == 0u64 {
+                                                                                true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                                                                false -> {
+                                                                                    let sc: DecodeCursor = decode_scalar_type_wire(buf, r2.offset);
+                                                                                    match sc.code == OK {
+                                                                                        false -> DecodeCursor { code: sc.code, offset: offset },
+                                                                                        true -> sc
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
                                                             }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
                                 }
                             }

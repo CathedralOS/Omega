@@ -99,25 +99,32 @@ public machine encode_proof_formals(
                 let tid: u32 = formals[i].type_identity;
                 match sk != PROOF_FORMAL_VALUE_PARAM && sk != PROOF_FORMAL_GENERIC_PARAM {
                     true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: off },
-                    _ -> {
-                        let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, sk);
-                        match !w0.ok {
-                            true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
+                    _ ->
+                        match tid == |md|::IDENTITY_INDEX_ABSENT {
+                            true -> |md|::EncodeResult {
+                                    status: |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
+                                    next_offset: off
+                                },
                             _ -> {
-                                let w1: |cb|::WriteResult = |cb|::write_u32(buf, w0.next_pos, pos);
-                                match !w1.ok {
+                                let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, sk);
+                                match !w0.ok {
                                     true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
                                     _ -> {
-                                        let w2: |cb|::WriteResult = |cb|::write_u32(buf, w1.next_pos, tid);
-                                        match !w2.ok {
+                                        let w1: |cb|::WriteResult = |cb|::write_u32(buf, w0.next_pos, pos);
+                                        match !w1.ok {
                                             true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
-                                            _ -> loop_enc(buf, w2.next_pos, formals, i + 1u64)
+                                            _ -> {
+                                                let w2: |cb|::WriteResult = |cb|::write_u32(buf, w1.next_pos, tid);
+                                                match !w2.ok {
+                                                    true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
+                                                    _ -> loop_enc(buf, w2.next_pos, formals, i + 1u64)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
                 }
             },
             _ -> |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: off }

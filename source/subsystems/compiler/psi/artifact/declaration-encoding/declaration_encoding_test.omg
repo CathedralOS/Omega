@@ -17,8 +17,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -204,6 +203,8 @@ public machine test_wire_primitives_and_bounds()
     let bad_utf8: [u8; 6] = [2u8, 0u8, 0u8, 0u8, 255u8, 254u8];
     mutable rd_utf8: |w|::WireReader = |w|::reader_new();
     require_true(|w|::read_string_span(@mutable rd_utf8, @bad_utf8[..]).status == |err|::CODEC_ERR_INVALID_UTF8);
+    let bad_utf8_text: [u8; 2] = [255u8, 254u8];
+    require_true(|w|::write_string(@mutable wr, @mutable buf[..], @bad_utf8_text[..]) == |err|::CODEC_ERR_INVALID_UTF8);
 }
 
 public machine test_declaration_record_roundtrips_and_crash_routes()

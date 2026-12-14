@@ -12,8 +12,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -128,5 +126,20 @@ public machine test_loan_graph_coordinates_and_rejections()
     assert_eq_u32(
         |sw|::validate_loan_coordinates(0u64, @value_links_ok[..], @supplier_links[..], @input_links_bad[..], @loans_ok[..], @live_vals[..]),
         |sw|::ERR_NONCANONICAL
+    );
+
+    // Unknown capture_kind / resource / backing_kind / loans_kind tags reject with ERR_INVALID_TAG.
+    let loans_bad_tag: [|sw|::SuspensionLoanRec; 1] = [|sw|::SuspensionLoanRec { capture_kind: 99u8, capture_live_value: 0u32, capture_route_span: empty_span, backing_kind: |sw|::BACK_UNRESOLVED, backing_live_value: 0u32, backing_output_loan: empty_h, resource: |sw|::RES_DIRECT_ROOT, parent: empty_h, suppliers: empty_span, inputs: empty_span, active_at_call: false }];
+    let no_links: [|sw|::WireHandle; 0] = [];
+    assert_eq_u32(
+        |sw|::validate_loan_coordinates(0u64, @value_links_ok[..], @supplier_links[..], @no_links[..], @loans_bad_tag[..], @live_vals[..]),
+        |sw|::ERR_INVALID_TAG
+    );
+
+    let live_bad_loans_kind: [|sw|::SuspensionLiveValueRec; 1] = [|sw|::SuspensionLiveValueRec { place_kind: |sw|::PLACE_STRUCTURAL, storage: |sw|::STORAGE_PARAMETER, loans_kind: 9u8, loans_span: empty_span }];
+    let no_loans_empty: [|sw|::SuspensionLoanRec; 0] = [];
+    assert_eq_u32(
+        |sw|::validate_loan_coordinates(0u64, @no_links[..], @supplier_links[..], @no_links[..], @no_loans_empty[..], @live_bad_loans_kind[..]),
+        |sw|::ERR_INVALID_TAG
     );
 }
