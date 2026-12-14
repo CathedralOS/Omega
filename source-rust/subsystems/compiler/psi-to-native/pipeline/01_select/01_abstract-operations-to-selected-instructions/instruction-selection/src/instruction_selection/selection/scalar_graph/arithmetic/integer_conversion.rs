@@ -4,6 +4,12 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use legalized_operations::LegalizedScalarInstruction;
 use semantic_vocabulary::ValueId;
 
+const ALIAS_SAME_TYPE_BIT: u8 = 1;
+const ALIAS_CROSS_TYPE_BIT: u8 = 2;
+const ALIAS_BOTH_BITS: u8 = ALIAS_SAME_TYPE_BIT | ALIAS_CROSS_TYPE_BIT;
+const VALUES_PER_BYTE: usize = 4;
+const DENSE_ALIAS_LIMIT: usize = 65_536;
+
 /// Tracks results whose 64-bit carrier representation is already held by an
 /// existing virtual register (no-op `IntegerWiden` / `IntegerExactCast`,
 /// subslice/element-view lengths, and register-fragment scalar field reads)
@@ -16,51 +22,50 @@ use semantic_vocabulary::ValueId;
 /// `let b: u8 = buf[pos]; let cls = TABLE[b as u64]; if b == ...`, or
 /// reading multiple fields from a register-backed record into stores and ALU
 /// expressions).
-const DENSE_ALIAS_LIMIT: usize = 65_536;
-const ALIAS_SAME_TYPE_BIT: u8 = 1;
-const ALIAS_CROSS_TYPE_BIT: u8 = 2;
-const ALIAS_BOTH_BITS: u8 = ALIAS_SAME_TYPE_BIT | ALIAS_CROSS_TYPE_BIT;
-
 #[derive(Default)]
 pub(crate) struct ConversionAliasPlan {
-    /// Dense 2-bit state per `ValueId` (`bit 0 = same_type_aliasable`,
-    /// `bit 1 = cross_type_aliasable`) for O(1) rejection and lookup.
+    /// Four two-bit permissions per byte. Value 1 occupies the low two bits.
     states: Vec<u8>,
-    /// Rare fallback for sparse `ValueId >= DENSE_ALIAS_LIMIT`.
     overflow: Vec<(ValueId, u8)>,
+}
+
+fn dense_position(value: ValueId, byte_count: usize) -> Option<(usize, u32)> {
+    let offset = value.get() - 1;
+    let byte = offset / VALUES_PER_BYTE as u64;
+    (byte < byte_count as u64)
+        .then_some((byte as usize, (offset % VALUES_PER_BYTE as u64) as u32 * 2))
 }
 
 impl ConversionAliasPlan {
     #[inline]
+    fn overflow_slot(&self, value: ValueId) -> Option<usize> {
+        self.overflow
+            .binary_search_by_key(&value, |&(identity, _)| identity)
+            .ok()
+    }
+
+    #[inline]
+    fn reject(&mut self, value: ValueId, bits: u8) -> bool {
+        let (state, mask) = if let Some((byte, shift)) = dense_position(value, self.states.len()) {
+            (&mut self.states[byte], bits << shift)
+        } else if let Some(slot) = self.overflow_slot(value) {
+            (&mut self.overflow[slot].1, bits)
+        } else {
+            return false;
+        };
+        let changed = *state & mask != 0;
+        *state &= !mask;
+        changed
+    }
+
+    #[inline]
     fn reject_cross_type(&mut self, value: ValueId) {
-        let idx = value.get() as usize;
-        if idx < self.states.len() {
-            self.states[idx] &= !ALIAS_CROSS_TYPE_BIT;
-        } else if !self.overflow.is_empty()
-            && idx >= DENSE_ALIAS_LIMIT
-            && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
-        {
-            self.overflow[slot].1 &= !ALIAS_CROSS_TYPE_BIT;
-        }
+        self.reject(value, ALIAS_CROSS_TYPE_BIT);
     }
 
     #[inline]
     fn reject_both(&mut self, value: ValueId) -> bool {
-        let idx = value.get() as usize;
-        if idx < self.states.len() {
-            let previous = self.states[idx];
-            self.states[idx] = 0;
-            previous != 0
-        } else if !self.overflow.is_empty()
-            && idx >= DENSE_ALIAS_LIMIT
-            && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
-        {
-            let previous = self.overflow[slot].1;
-            self.overflow[slot].1 = 0;
-            previous != 0
-        } else {
-            false
-        }
+        self.reject(value, ALIAS_BOTH_BITS)
     }
 
     pub(crate) fn analyze(
@@ -68,6 +73,15 @@ impl ConversionAliasPlan {
         pinned_values: &[ValueId],
         required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
     ) -> Self {
+        // Allow up to eight dense values per instruction, as in ValueSlots.
+        // A sparse result ID in a small function must not size the entire table.
+        let instruction_count: usize = source
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
+        let byte_limit =
+            instruction_count.saturating_mul(8).min(DENSE_ALIAS_LIMIT) / VALUES_PER_BYTE;
         let mut plan = Self::default();
         let mut remaining_aliasable: usize = 0;
         for block in &source.blocks {
@@ -115,25 +129,25 @@ impl ConversionAliasPlan {
                         continue;
                     }
                 }
-                let idx = result.value.get() as usize;
-                if idx < DENSE_ALIAS_LIMIT {
-                    if idx >= plan.states.len() {
-                        plan.states.resize(idx + 1, 0);
+                if let Some((byte, shift)) = dense_position(result.value, byte_limit) {
+                    if byte >= plan.states.len() {
+                        plan.states.resize(byte + 1, 0);
                     }
-                    if plan.states[idx] == 0 {
+                    let mask = ALIAS_BOTH_BITS << shift;
+                    if plan.states[byte] & mask == 0 {
                         remaining_aliasable += 1;
                     }
-                    plan.states[idx] = ALIAS_BOTH_BITS;
+                    plan.states[byte] |= mask;
                 } else {
                     plan.overflow.push((result.value, ALIAS_BOTH_BITS));
                 }
             }
         }
         if !plan.overflow.is_empty() {
-            if !plan.overflow.is_sorted_by_key(|(id, _)| *id) {
-                plan.overflow.sort_unstable_by_key(|(id, _)| *id);
+            if !plan.overflow.is_sorted_by_key(|(value, _)| *value) {
+                plan.overflow.sort_unstable_by_key(|(value, _)| *value);
             }
-            plan.overflow.dedup_by_key(|(id, _)| *id);
+            plan.overflow.dedup_by_key(|(value, _)| *value);
             remaining_aliasable += plan.overflow.len();
         }
         if remaining_aliasable == 0 {
@@ -206,16 +220,16 @@ impl ConversionAliasPlan {
                     | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
                     | LegalizedScalarInstructionKind::ElementViewWrite { .. }
                     | LegalizedScalarInstructionKind::ByteSequenceWrite { .. } => {
-                        instruction.visit_scalar_operands(&mut |v| {
-                            plan.reject_cross_type(v);
+                        instruction.visit_scalar_operands(&mut |value| {
+                            plan.reject_cross_type(value);
                         });
                     }
                     // Every other instruction (normalized foreign calls,
                     // representation views, float conversions, atomics,
                     // interrupt ops, etc.) rejects all aliased scalar operands.
                     _ => {
-                        instruction.visit_scalar_operands(&mut |v| {
-                            if plan.reject_both(v) {
+                        instruction.visit_scalar_operands(&mut |value| {
+                            if plan.reject_both(value) {
                                 remaining_aliasable -= 1;
                             }
                         });
@@ -225,8 +239,8 @@ impl ConversionAliasPlan {
                     }
                 }
             }
-            super::integer_arithmetic::visit_terminator_values(&block.terminator, &mut |v| {
-                if plan.reject_both(v) {
+            super::integer_arithmetic::visit_terminator_values(&block.terminator, &mut |value| {
+                if plan.reject_both(value) {
                     remaining_aliasable -= 1;
                 }
             });
@@ -239,16 +253,11 @@ impl ConversionAliasPlan {
 
     #[inline]
     fn state(&self, value: ValueId) -> u8 {
-        let idx = value.get() as usize;
-        if idx < self.states.len() {
-            self.states[idx]
-        } else if !self.overflow.is_empty()
-            && idx >= DENSE_ALIAS_LIMIT
-            && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
-        {
-            self.overflow[slot].1
+        if let Some((byte, shift)) = dense_position(value, self.states.len()) {
+            (self.states[byte] >> shift) & ALIAS_BOTH_BITS
         } else {
-            0
+            self.overflow_slot(value)
+                .map_or(0, |slot| self.overflow[slot].1)
         }
     }
 
@@ -339,6 +348,27 @@ mod tests {
         OperationId, ValueId,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn packed_alias_rejections_preserve_adjacent_permissions() {
+        let mut plan = ConversionAliasPlan {
+            states: vec![255, 195],
+            ..Default::default()
+        };
+        let value = |raw| ValueId::new(raw).unwrap();
+        plan.reject_cross_type(value(2));
+        assert!(plan.reject_both(value(3)));
+        assert!(plan.reject_both(value(4)));
+        assert!(!plan.reject_both(value(4)));
+        assert!(!plan.reject_both(value((1 << 32) + 1)));
+        assert_eq!(plan.states, [7, 195]);
+        assert!(plan.can_alias(value(1)));
+        assert!(plan.can_alias_same_type(value(2)));
+        assert!(!plan.can_alias(value(2)));
+        assert!(plan.can_alias(value(5)));
+        assert!(plan.can_alias(value(8)));
+        assert!(!plan.can_alias(value(9)));
+    }
 
     #[test]
     fn conversion_alias_plan_allows_pure_scalar_uses_and_rejects_return_boundary() {
@@ -565,8 +595,8 @@ mod tests {
         let dst_place = PlaceId::new(2).unwrap();
         let v_stored = ValueId::new(1).unwrap();
         let v_returned = ValueId::new(2).unwrap();
-        let v_len = ValueId::new(3).unwrap();
-        let v_pinned = ValueId::new(4).unwrap();
+        let v_len = ValueId::new(u64::MAX).unwrap();
+        let v_pinned = ValueId::new(65_535).unwrap();
         let effect = EffectLink {
             input: 0,
             output: 0,
@@ -689,6 +719,8 @@ mod tests {
             &[v_pinned],
         );
         let plan = ConversionAliasPlan::analyze(&function, &[v_pinned], &required);
+        assert_eq!(plan.states, [1]);
+        assert_eq!(plan.overflow.len(), 2);
         assert!(plan.can_alias_same_type(v_stored));
         assert!(!plan.can_alias(v_stored));
         assert!(plan.can_alias_same_type(v_len));
