@@ -156,68 +156,104 @@ public machine test_duplicate_bindings()
     assert_true(!|dld|::has_duplicate_pattern_binding(source, @earlier[0u64..0u64], repeated));
 }
 
-public machine test_compound_assignment_targets_and_retired_root_receiver()
+machine node(
+    kind: u8,
+    receiver: u32,
+    index: u32
+) -> |dld|::ExprNodeDescriptor {
+    |dld|::ExprNodeDescriptor {
+        kind: kind,
+        has_application: false,
+        first_child: receiver,
+        second_child: index
+    }
+}
+
+public machine test_compound_assignment_targets()
     satisfies Stage01DestructuringAndLocalDataTests::run
     crashes? Trap
 {
-    // Node 0: Name `arr`
-    // Node 1: Member `arr.items`
-    // Node 2: Integer `0`
-    // Node 3: Indexed `arr.items[0]`
-    // Node 4: Call `compute_index()` (unstable index)
-    // Node 5: Indexed `arr.items[compute_index()]`
-    // Node 6: Name `foo::<T>` (with static application -> invalid target)
-    let nodes: [|dld|::ExprNodeDescriptor; 7] = [
-        |dld|::ExprNodeDescriptor {
-            kind: |dld|::EXPR_KIND_NAME,
-            has_application: false,
-            first_child: |dld|::PLACE_INVALID_NODE,
-            second_child: |dld|::PLACE_INVALID_NODE
-        },
-        |dld|::ExprNodeDescriptor {
-            kind: |dld|::EXPR_KIND_MEMBER,
-            has_application: false,
-            first_child: 0u32,
-            second_child: |dld|::PLACE_INVALID_NODE
-        },
-        |dld|::ExprNodeDescriptor {
-            kind: |dld|::EXPR_KIND_INTEGER,
-            has_application: false,
-            first_child: |dld|::PLACE_INVALID_NODE,
-            second_child: |dld|::PLACE_INVALID_NODE
-        },
-        |dld|::ExprNodeDescriptor {
-            kind: |dld|::EXPR_KIND_INDEXED,
-            has_application: false,
-            first_child: 1u32,
-            second_child: 2u32
-        },
-        |dld|::ExprNodeDescriptor {
-            kind: |dld|::EXPR_KIND_CALL,
-            has_application: false,
-            first_child: |dld|::PLACE_INVALID_NODE,
-            second_child: |dld|::PLACE_INVALID_NODE
-        },
-        |dld|::ExprNodeDescriptor {
-            kind: |dld|::EXPR_KIND_INDEXED,
-            has_application: false,
-            first_child: 1u32,
-            second_child: 4u32
-        },
+    let nodes: [|dld|::ExprNodeDescriptor; 16] = [
+        node(|dld|::EXPR_KIND_NAME, 0u32, 0u32),
+        node(|dld|::EXPR_KIND_MEMBER, 1u32, 0u32),
+        node(|dld|::EXPR_KIND_INTEGER, 0u32, 0u32),
+        node(|dld|::EXPR_KIND_INDEXED, 2u32, 3u32),
+        node(|dld|::EXPR_KIND_CALL, 0u32, 0u32),
+        node(|dld|::EXPR_KIND_INDEXED, 2u32, 5u32),
         |dld|::ExprNodeDescriptor {
             kind: |dld|::EXPR_KIND_NAME,
             has_application: true,
-            first_child: |dld|::PLACE_INVALID_NODE,
-            second_child: |dld|::PLACE_INVALID_NODE
-        }
+            first_child: 0u32,
+            second_child: 0u32
+        },
+        node(|dld|::EXPR_KIND_INDEXED, 1u32, 0u32),
+        node(|dld|::EXPR_KIND_INDEXED, 1u32, 4u32),
+        node(|dld|::EXPR_KIND_MEMBER, 4u32, 0u32),
+        node(|dld|::EXPR_KIND_INDEXED, 1u32, 10u32),
+        node(|dld|::EXPR_KIND_MEMBER, 12u32, 0u32),
+        node(|dld|::EXPR_KIND_MEMBER, 17u32, 0u32),
+        node(|dld|::EXPR_KIND_INDEXED, 1u32, 15u32),
+        node(|dld|::EXPR_KIND_BOOLEAN, 0u32, 0u32),
+        node(|dld|::EXPR_KIND_INDEXED, 1u32, 7u32)
     ];
+    mutable pending: [u32; 16];
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], |dld|::PLACE_INVALID_NODE, @mutable pending[..]));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 1u32, @mutable pending[..]));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 2u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 3u32, @mutable pending[..]));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 4u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 5u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 6u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 7u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 8u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 9u32, @mutable pending[..]));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 10u32, @mutable pending[..]));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 11u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 12u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 13u32, @mutable pending[..]));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 14u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 15u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 16u32, @mutable pending[..]));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 17u32, @mutable pending[..]));
+}
 
-    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 0u32));
-    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 1u32));
-    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 3u32));
-    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 5u32));
-    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 6u32));
+machine build_nested_indices(
+    nodes: @mutable [|dld|::ExprNodeDescriptor],
+    next: u64
+)
+    requires nodes.length == 41u64, next <= nodes.length
+    terminates by nodes.length - next
+{
+    transition next < nodes.length {
+        false -> {},
+        true -> {
+            nodes[next] = match next % 2u64 == 1u64 {
+                true -> node(|dld|::EXPR_KIND_MEMBER, next as u32, 0u32),
+                false -> node(|dld|::EXPR_KIND_INDEXED, 1u32, next as u32)
+            };
+            build_nested_indices(nodes, next + 1u64)
+        }
+    }
+}
 
+public machine test_deep_member_indices()
+    satisfies Stage01DestructuringAndLocalDataTests::run
+    crashes? Trap
+{
+    // Twenty layers of items[previous.key] exceed the old worklist capacity.
+    mutable nodes: [|dld|::ExprNodeDescriptor; 41];
+    nodes[0u64] = node(|dld|::EXPR_KIND_NAME, 0u32, 0u32);
+    build_nested_indices(@mutable nodes[..], 1u64);
+    mutable pending: [u32; 41];
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 41u32, @mutable pending[..]));
+    nodes[0u64] = node(|dld|::EXPR_KIND_CALL, 0u32, 0u32);
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 41u32, @mutable pending[..]));
+}
+
+public machine test_retired_root_receiver()
+    satisfies Stage01DestructuringAndLocalDataTests::run
+    crashes? Trap
+{
     let retired_call: |dld|::CallDescriptor = |dld|::CallDescriptor {
         is_call: true,
         target_is_static: false,

@@ -33,10 +33,8 @@ public const EXPR_KIND_MEMBER: u8 = 4u8;
 public const EXPR_KIND_INDEXED: u8 = 5u8;
 public const EXPR_KIND_CALL: u8 = 6u8;
 
-public const PLACE_INVALID_NODE: u32 = 4294967295u32;
-
-const CHECK_MODE_TARGET: u8 = 0u8;
-const CHECK_MODE_INDEX: u8 = 1u8;
+// Expression handles are one-based. A default handle has no node.
+public const PLACE_INVALID_NODE: u32 = 0u32;
 
 public data ExprNodeDescriptor [copy] {
     kind: u8;
@@ -216,131 +214,67 @@ public machine has_duplicate_pattern_binding(
     |cm|::contains_spelling(source, earlier, candidate)
 }
 
-machine validate_target_worklist_loop(
+// A member index needs its receiver checked as a place. Save only the
+// collection to resume after that check. All other steps use constant space.
+machine validate_place(
     nodes: @[ExprNodeDescriptor],
-    pending_nodes: @mutable [u32],
-    pending_modes: @mutable [u8],
-    pending_count: u64,
-    steps_remaining: u64
+    current: u32,
+    pending_collections: @mutable [u32],
+    depth: u64,
+    remaining: u64
 ) -> bool
-    requires pending_nodes.length == pending_modes.length, pending_count <= pending_nodes.length
-    terminates by steps_remaining
+    requires depth <= pending_collections.length
+    terminates by remaining
 {
-    transition pending_count > 0u64 {
-        false -> true,
-        true ->
-            match steps_remaining > 0u64 {
-                false -> false,
-                true -> {
-                    let top_index: u64 = pending_count - 1u64;
-                    let node_position: u64 = pending_nodes[top_index] as u64;
-                    let mode: u8 = pending_modes[top_index];
-                    match node_position < nodes.length {
+    let handle: u64 = current as u64;
+    transition remaining > 0u64 && handle > 0u64 && handle <= nodes.length {
+        false -> false,
+        true -> {
+            let node: ExprNodeDescriptor = nodes[handle - 1u64];
+            transition {
+                node.kind == EXPR_KIND_NAME && !node.has_application ->
+                    match depth > 0u64 {
+                        false -> true,
+                        true -> {
+                            let collection: u32 = pending_collections[depth - 1u64];
+                            validate_place(nodes, collection, pending_collections, depth - 1u64, remaining - 1u64)
+                        }
+                    },
+                node.kind == EXPR_KIND_MEMBER -> validate_place(nodes, node.first_child, pending_collections, depth, remaining - 1u64),
+                node.kind == EXPR_KIND_INDEXED -> {
+                    let index_handle: u64 = node.second_child as u64;
+                    match index_handle > 0u64 && index_handle <= nodes.length {
                         false -> false,
                         true -> {
-                            let node: ExprNodeDescriptor = nodes[node_position];
-                            match mode == CHECK_MODE_TARGET {
-                                true ->
-                                    match {
-                                        node.kind == EXPR_KIND_NAME ->
-                                            match !node.has_application {
-                                                false -> false,
-                                                true -> validate_target_worklist_loop(nodes, pending_nodes, pending_modes, top_index, steps_remaining - 1u64)
-                                            },
-                                        node.kind == EXPR_KIND_MEMBER -> {
-                                            pending_nodes[top_index] = node.first_child;
-                                            pending_modes[top_index] = CHECK_MODE_TARGET;
-                                            validate_target_worklist_loop(nodes, pending_nodes, pending_modes, pending_count, steps_remaining - 1u64)
-                                        },
-                                        node.kind == EXPR_KIND_INDEXED ->
-                                            match pending_count < pending_nodes.length {
-                                                false -> false,
-                                                true -> {
-                                                    pending_nodes[top_index] = node.first_child;
-                                                    pending_modes[top_index] = CHECK_MODE_TARGET;
-                                                    pending_nodes[pending_count] = node.second_child;
-                                                    pending_modes[pending_count] = CHECK_MODE_INDEX;
-                                                    validate_target_worklist_loop(
-                                                        nodes,
-                                                        pending_nodes,
-                                                        pending_modes,
-                                                        pending_count + 1u64,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                }
-                                            },
-                                        _ -> false
-                                    },
-                                false ->
-                                    match {
-                                        node.kind == EXPR_KIND_BOOLEAN || node.kind == EXPR_KIND_INTEGER ->
-                                            validate_target_worklist_loop(nodes, pending_nodes, pending_modes, top_index, steps_remaining - 1u64),
-                                        node.kind == EXPR_KIND_NAME ->
-                                            match !node.has_application {
-                                                false -> false,
-                                                true -> validate_target_worklist_loop(nodes, pending_nodes, pending_modes, top_index, steps_remaining - 1u64)
-                                            },
-                                        node.kind == EXPR_KIND_MEMBER -> {
-                                            pending_nodes[top_index] = node.first_child;
-                                            pending_modes[top_index] = CHECK_MODE_TARGET;
-                                            validate_target_worklist_loop(nodes, pending_nodes, pending_modes, pending_count, steps_remaining - 1u64)
-                                        },
-                                        _ -> false
-                                    }
+                            let index: ExprNodeDescriptor = nodes[index_handle - 1u64];
+                            match {
+                                index.kind == EXPR_KIND_BOOLEAN || index.kind == EXPR_KIND_INTEGER || (index.kind == EXPR_KIND_NAME && !index.has_application) ->
+                                    validate_place(nodes, node.first_child, pending_collections, depth, remaining - 1u64),
+                                index.kind == EXPR_KIND_MEMBER && depth < pending_collections.length -> {
+                                    pending_collections[depth] = node.first_child;
+                                    validate_place(nodes, index.first_child, pending_collections, depth + 1u64, remaining - 1u64)
+                                },
+                                _ -> false
                             }
                         }
                     }
-                }
+                },
+                _ -> false
             }
+        }
     }
 }
 
-// Mirrors `copy_compound_assignment_target` structural eligibility iteratively without node clones.
+// Mirrors copy_compound_assignment_target over a syntax tree. Each step
+// visits a target once, so the tree size bounds traversal even for cycles.
 public machine is_valid_compound_assignment_target(
     nodes: @[ExprNodeDescriptor],
-    root_node: u32
-) -> bool {
-    mutable pending_nodes: [u32; 16] = [
-        root_node,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable pending_modes: [u8; 16] = [
-        CHECK_MODE_TARGET,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let step_budget: u64 = match nodes.length < 18446744073709551615u64 {
-        true -> nodes.length + 1u64,
-        false -> nodes.length
-    };
-    validate_target_worklist_loop(nodes, @mutable pending_nodes[..], @mutable pending_modes[..], 1u64, step_budget)
+    root_node: u32,
+    pending_collections: @mutable [u32]
+) -> bool
+    requires nodes.length <= pending_collections.length
+{
+    validate_place(nodes, root_node, pending_collections, 0u64, nodes.length)
 }
 
 // Mirrors `reject_retired_root_receiver` cheap-first predicate ordering.

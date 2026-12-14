@@ -177,8 +177,10 @@ fn parse_statement_handle<'tokens, 'source>(
                 PunctuationKind::PercentEqual => ("%=", BinaryOperator::Modulo),
                 _ => unreachable!("matched compound assignment operator"),
             };
-            let read_target = copy_compound_assignment_target(syntax_trees, expression)
-                .ok_or_else(|| input.error_here("compound assignment target must be a place"))?;
+            let read_target = copy_compound_assignment_target(syntax_trees, expression);
+            if !read_target.is_valid() {
+                return Err(input.error_here("compound assignment target must be a place"));
+            }
             let operator_span = input.current_source_span();
             let input = input.take_punctuation(punctuation, label)?;
             let (right, input) = parse_expression_handle(syntax_trees, input)?;
