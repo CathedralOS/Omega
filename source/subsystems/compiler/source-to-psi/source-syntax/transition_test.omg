@@ -365,7 +365,10 @@ public machine test_match_block_keeps_pending_transition_subjects_separate()
     let outer: |flow|::TableDispatch = file.roots.tables.statements.dispatches.items[1];
     check(inner.subjects.start.arena_index == 1 && inner.subjects.count == 2);
     check(outer.subjects.start.arena_index == 3 && outer.subjects.count == 3);
-    check(file.roots.tables.statements.dispatches.subjects[2].arena_index == 1);
+    let first: u64 = file.roots.tables.statements.dispatches.subjects[2].arena_index as u64;
+    let nested: u64 = file.roots.tables.statements.dispatches.subjects[0].arena_index as u64;
+    check(first > 0 && first < nested && first <= file.roots.tables.expressions.nodes.length && (file.roots.tables.expressions.nodes[first - 1] in |values|::ExpressionNode::Call));
+    check(first == (file.roots.tables.expressions.subjects[3].subject.arena_index as u64));
     check(file.roots.tables.expressions.subject_count == 6);
     check(file.roots.tables.statements.dispatches.patterns[1].capture.arena_index == 5);
     check(file.roots.tables.statements.dispatches.patterns[4].capture.arena_index == 5);
