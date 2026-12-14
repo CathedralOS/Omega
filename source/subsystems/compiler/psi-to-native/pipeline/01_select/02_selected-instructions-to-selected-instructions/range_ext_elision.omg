@@ -17,7 +17,10 @@ Mirrors `source-rust/` `#10731` (`cleanup_passes::eliminate_redundant_extensions
   `OP_CAST`.
 - Elides provably redundant low-bit `OP_BIT_AND` masks and redundant `OP_CAST`
   extensions by forwarding `dst -> src` across all uses and turning the
-  redundant instruction into `OP_NOP`.
+  redundant instruction into `OP_NOP`. Unlike the Rust pass, which forwards
+  untyped virtual registers, this pass rewrites typed Psi operands, and emitters
+  read `ir.vals[arg].type_id` (for example a compare's signedness). A cast is
+  therefore forwarded only when source and result share the same carrier.
 */
 
 use {compiler_psi}/psi.omg;
@@ -644,7 +647,8 @@ public machine eliminate_redundant_extensions(
                         let fits_u: bool = !dst_sig && dst_w > 0 && dst_w <= 64 && cb[a] != UNKNOWN_BITS && (cb[a] as u64) <= dst_w;
                         let fits_s: bool = dst_sig && dst_w > 0 && dst_w <= 64 && sb[a] != UNKNOWN_BITS && (sb[a] as u64) <= dst_w;
                         let same_carrier: bool = src_ty == ins.type_id || (src_w == dst_w && src_w > 0 && !|psi|::is_signed_type(src_ty) == !dst_sig);
-                        match (fits_u || fits_s) && (same_carrier || (dst_w >= src_w && src_w > 0)) {
+                        // Forwarding `d -> a` retypes every use of `d`, so a widening cast must stay.
+                        match (fits_u || fits_s) && same_carrier {
                             true -> {
                                 alias[d] = a as u16;
                                 cb[d] = cb[a];
@@ -729,10 +733,9 @@ public machine eliminate_redundant_extensions(
         imm_kind: u8,
         imm: u64
     ) -> u64 {
-        transition imm_kind {
-            1 -> resolve_alias(alias, imm), // IMM_VAL
-            2 -> {
-                // IMM_VAL_HI8_OPT
+        transition {
+            imm_kind == |intr|::IMM_VAL -> resolve_alias(alias, imm),
+            imm_kind == |intr|::IMM_VAL_HI8_OPT -> {
                 let ohi: u64 = imm >> 8;
                 let nhi: u64 = resolve_alias(alias, ohi);
                 match nhi != ohi && nhi < 65536 {
@@ -740,7 +743,7 @@ public machine eliminate_redundant_extensions(
                     _ -> imm
                 }
             },
-            3 ->
+            imm_kind == |intr|::IMM_SIMD_PK_VAL2 ->
                 match |psi|::simd_pk_shape(imm & 255) == 4 {
                     true -> {
                         let ohi: u64 = imm >> 8;
@@ -752,8 +755,8 @@ public machine eliminate_redundant_extensions(
                     },
                     _ -> imm
                 },
-            4 -> {
-                // IMM_SUBSLICE_VALS: `(imm >> 16) & 65535` and `imm & 65535`
+            imm_kind == |intr|::IMM_SUBSLICE_VALS -> {
+                // `(imm >> 16) & 65535` and `imm & 65535`
                 let ohi: u64 = (imm >> 16) & 65535;
                 let olo: u64 = imm & 65535;
                 let nhi: u64 = resolve_alias(alias, ohi);
@@ -805,10 +808,10 @@ public machine eliminate_redundant_extensions(
             true -> rewrite_call_args(ir, alias, ins.arg0, ins.arg1, 0),
             _ -> {}
         };
-        match sh.arg1_kind {
-            6 -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0), // OPD_CALL_ARGS_CALL
-            8 -> rewrite_call_args(ir, alias, ins.arg1, 2, 0), // OPD_CALL_ARGS_CAS
-            9 -> rewrite_call_args(ir, alias, ins.arg1, ins.imm & 255, 0), // OPD_CALL_ARGS_IND
+        transition {
+            sh.arg1_kind == |intr|::OPD_CALL_ARGS_CALL -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0),
+            sh.arg1_kind == |intr|::OPD_CALL_ARGS_CAS -> rewrite_call_args(ir, alias, ins.arg1, 2, 0),
+            sh.arg1_kind == |intr|::OPD_CALL_ARGS_IND -> rewrite_call_args(ir, alias, ins.arg1, ins.imm & 255, 0),
             _ -> {}
         }
     }

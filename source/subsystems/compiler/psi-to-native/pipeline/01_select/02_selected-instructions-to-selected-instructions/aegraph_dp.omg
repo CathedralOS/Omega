@@ -26,6 +26,7 @@ use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/psi_constants.omg;
 use representations/operation-evidence/value_ranges.omg as vr;
+use representations/psi_value_ranges.omg as psi_ranges;
 use {selected_aegraph_dp_extract}/cost_model.omg as cm;
 use {selected_aegraph_dp_extract}/dp_extract.omg as dp;
 use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_cost.omg as aec;
@@ -1026,9 +1027,12 @@ public machine optimize_aegraph_dp_with_ranges(
         }
     }
 
-    // Seed `g.val_ranges` from `MachineValueRanges` across `OP_READ` (param -> val),
-    // `OP_SIMD_SPLAT` (scalar -> vec), and `SIMD_PK_VPMOVZXBW` (u8x8 -> i16x8 [0, 255])
-    // so cross-barrier / cross-block SSA definitions preserve proved intervals.
+    // Seed `g.val_ranges` from `MachineValueRanges` across `OP_READ` (immutable
+    // entry parameter place -> val), `OP_SIMD_SPLAT` (scalar -> vec), and
+    // `SIMD_PK_VPMOVZXBW` (u8x8 -> i16x8 [0, 255]) so cross-barrier / cross-block
+    // SSA definitions preserve proved intervals. `ranges.params` is keyed by entry
+    // `PlaceId`, never by `ValId`, and a mutable parameter may be rewritten before
+    // it is read, so only a direct read of an immutable parameter carries a range.
     machine seed_ranges_from_ir(
         ir: @|psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
@@ -1044,16 +1048,17 @@ public machine optimize_aegraph_dp_with_ranges(
                 let ins: |psi|::Inst = ir.insts[i];
                 match !erased && ins.dst > 0 && ins.dst < 1024 {
                     true -> {
-                        let direct: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.dst);
-                        match direct.valid {
-                            true -> ae_set_val_range(g, ins.dst, direct),
-                            _ -> {}
-                        };
                         match ins.op {
                             2u8 -> {
-                                let pr: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.arg0);
-                                match pr.valid {
-                                    true -> ae_set_val_range(g, ins.dst, pr),
+                                let parameter_place: u64 = |psi_ranges|::immutable_parameter_place(ir, ins.dst);
+                                match parameter_place > 0 {
+                                    true -> {
+                                        let parameter_range: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, parameter_place);
+                                        match parameter_range.valid {
+                                            true -> ae_set_val_range(g, ins.dst, parameter_range),
+                                            _ -> {}
+                                        };
+                                    },
                                     _ -> {}
                                 };
                             },
@@ -1628,6 +1633,39 @@ machine ae_opt_block_core(
         }
     }
 
+    // Interpret a normalized constant word as the exact integer its carrier denotes.
+    machine carrier_integer(
+        bits: u64,
+        ty: u16
+    ) -> |vr|::I128 {
+        transition |psi|::is_signed_type(ty) && bits >= 9223372036854775808u64 {
+            true -> |vr|::I128 { hi: -1i64, lo: bits },
+            _ -> |vr|::i128_from_u64(bits)
+        }
+    }
+
+    // A non-wrapping (exact, saturating or trapping) scalar may fold only when
+    // both operands and the exact result lie inside the carrier; otherwise the
+    // runtime trap or saturation must survive, so the fold fails closed.
+    machine exact_fold_in_carrier(
+        kind: u8,
+        lhs_bits: u64,
+        rhs_bits: u64,
+        ty: u16
+    ) -> bool {
+        let carrier: |vr|::OptValueRange = |psi_ranges|::carrier_range(ty);
+        let lhs: |vr|::I128 = carrier_integer(lhs_bits, ty);
+        let rhs: |vr|::I128 = carrier_integer(rhs_bits, ty);
+        let exact: |vr|::OptI128 = match kind {
+            3u8 -> |vr|::i128_checked_add(lhs, rhs),
+            4u8 -> |vr|::i128_checked_sub(lhs, rhs),
+            5u8 -> |vr|::i128_checked_mul(lhs, rhs),
+            _ -> |vr|::OptI128 { some: false, value: |vr|::i128_from_u64(0u64) }
+        };
+        carrier.some && exact.some && |vr|::i128_le(carrier.value.min, lhs) && |vr|::i128_le(lhs, carrier.value.max) && |vr|::i128_le(carrier.value.min, rhs)
+            && |vr|::i128_le(rhs, carrier.value.max) && |vr|::i128_le(carrier.value.min, exact.value) && |vr|::i128_le(exact.value, carrier.value.max)
+    }
+
     machine saturate_scalar(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
@@ -1654,7 +1692,9 @@ machine ae_opt_block_core(
             _ -> 0
         };
         let w: u64 = |psi|::int_bit_width(ty);
-        let can_fold_c: bool = has_lc && has_rc && w >= 1u64 && w <= 64u64;
+        // `flags == 1` marks wrapping arithmetic; every other policy keeps its
+        // overflow behaviour unless the exact result provably fits.
+        let can_fold_c: bool = has_lc && has_rc && w >= 1u64 && w <= 64u64 && (flags == 1u8 || exact_fold_in_carrier(kind, lc_val, rc_val, ty));
         let same_child: bool = lec > 0u16 && lec == rec;
         let is_x64: bool = caps.arch == |tp|::ARCH_X86_64;
         let is_arm64: bool = caps.arch == |tp|::ARCH_AARCH64;
