@@ -125,6 +125,7 @@ public data RegAllocPlan {
     callee_saved_count: u8; // popcount of callee_saved_mask
     callee_saved_fp_count: u8; // popcount of callee_saved_fp_mask (0..=8)
     backedge_count: u8; // <= 8
+    backedge_overflow_max_src: u16; // max src_i of any backedge beyond slot 8 (0 = no overflow)
     call_count: u8; // <= 16 (16 = saturated >=16)
     ipra_narrowed_calls: u8; // count of direct internal call sites narrowed by IPRA
     cold_call_blocks_discounted: u8; // count of conditional cold-call loop blocks discounted
@@ -862,6 +863,7 @@ machine plan_regalloc_core(
     |peep|::extend_backedges(
         ir,
         plan.backedge_count,
+        plan.backedge_overflow_max_src,
         @plan.backedge_src,
         @plan.backedge_dst,
         @plan.val_def,
@@ -939,6 +941,7 @@ machine plan_regalloc_core(
         plan.callee_saved_count = 0;
         plan.callee_saved_fp_count = 0;
         plan.backedge_count = 0;
+        plan.backedge_overflow_max_src = 0;
         plan.call_count = 0;
         plan.ipra_narrowed_calls = 0;
         plan.cold_call_blocks_discounted = 0;
@@ -1513,12 +1516,22 @@ machine plan_regalloc_core(
         plan: @mutable RegAllocPlan
     ) {
         let cnt: u64 = plan.backedge_count as u64;
-        match cnt < 8 && dst_i > 0 {
-            true -> {
-                plan.backedge_src[cnt] = src_i;
-                plan.backedge_dst[cnt] = dst_i;
-                plan.backedge_count = (cnt + 1) as u8;
-            },
+        match dst_i > 0 {
+            true ->
+                match cnt < 8 {
+                    true -> {
+                        plan.backedge_src[cnt] = src_i;
+                        plan.backedge_dst[cnt] = dst_i;
+                        plan.backedge_count = (cnt + 1) as u8;
+                    },
+                    _ ->
+                        match src_i > plan.backedge_overflow_max_src {
+                            true -> {
+                                plan.backedge_overflow_max_src = src_i;
+                            },
+                            _ -> {}
+                        }
+                },
             _ -> {}
         };
     }

@@ -1069,9 +1069,13 @@ public machine detect_foldable_consts(
 }
 
 // Pass 3: Backedge live-interval extension for Vals and Places.
+// Iterates recorded backedges to a fixpoint (handling overlapping/irreducible
+// loops) and conservatively extends intervals up to `backedge_overflow_max_src`
+// if more than 8 backedges were encountered.
 public machine extend_backedges(
     ir: @|psi|::TerminalMachine,
     backedge_count: u8,
+    backedge_overflow_max_src: u16,
     backedge_src: @[u16; 8],
     backedge_dst: @[u16; 8],
     val_def: @[u16; 1024],
@@ -1079,7 +1083,40 @@ public machine extend_backedges(
     place_first_use: @[u16; 128],
     place_last_use: @mutable [u16; 128]
 ) {
-    walk_be(ir, 0, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use);
+    match backedge_overflow_max_src > 0 {
+        true -> {
+            ext_vals_overflow(ir, 1, backedge_overflow_max_src, val_def, val_last_use);
+            ext_places_overflow(ir, 1, backedge_overflow_max_src, place_first_use, place_last_use);
+        },
+        _ -> {}
+    };
+    fixpoint_be(ir, 0, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use);
+
+    machine fixpoint_be(
+        ir: @|psi|::TerminalMachine,
+        pass: u64,
+        backedge_count: u8,
+        backedge_src: @[u16; 8],
+        backedge_dst: @[u16; 8],
+        val_def: @[u16; 1024],
+        val_last_use: @mutable [u16; 1024],
+        place_first_use: @[u16; 128],
+        place_last_use: @mutable [u16; 128]
+    )
+        requires pass <= 8
+        terminates by 8 - pass
+    {
+        transition pass < 8 && backedge_count > 0 {
+            true -> {
+                let changed: bool = walk_be(ir, 0, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use, false);
+                match changed {
+                    true -> fixpoint_be(ir, pass + 1, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use),
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
 
     machine walk_be(
         ir: @|psi|::TerminalMachine,
@@ -1090,8 +1127,9 @@ public machine extend_backedges(
         val_def: @[u16; 1024],
         val_last_use: @mutable [u16; 1024],
         place_first_use: @[u16; 128],
-        place_last_use: @mutable [u16; 128]
-    )
+        place_last_use: @mutable [u16; 128],
+        changed: bool
+    ) -> bool
         requires edge_idx <= 8
         terminates by 8 - edge_idx
     {
@@ -1099,11 +1137,22 @@ public machine extend_backedges(
             true -> {
                 let src_i: u16 = backedge_src[edge_idx];
                 let dst_i: u16 = backedge_dst[edge_idx];
-                ext_vals(ir, 1, src_i, dst_i, val_def, val_last_use);
-                ext_places(ir, 1, src_i, dst_i, place_first_use, place_last_use);
-                walk_be(ir, edge_idx + 1, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use)
+                let vc: bool = ext_vals(ir, 1, src_i, dst_i, val_def, val_last_use, false);
+                let pc: bool = ext_places(ir, 1, src_i, dst_i, place_first_use, place_last_use, false);
+                walk_be(
+                    ir,
+                    edge_idx + 1,
+                    backedge_count,
+                    backedge_src,
+                    backedge_dst,
+                    val_def,
+                    val_last_use,
+                    place_first_use,
+                    place_last_use,
+                    changed || vc || pc
+                )
             },
-            _ -> {}
+            _ -> changed
         }
     }
 
@@ -1112,6 +1161,59 @@ public machine extend_backedges(
         v: u64,
         src_i: u16,
         dst_i: u16,
+        val_def: @[u16; 1024],
+        val_last_use: @mutable [u16; 1024],
+        changed: bool
+    ) -> bool
+        requires v <= 1024
+        terminates by 1024 - v
+    {
+        transition v <= ir.val_count && v < 1024 {
+            true -> {
+                let d: u16 = val_def[v];
+                let u: u16 = val_last_use[v];
+                let do_ext: bool = d > 0 && d <= dst_i && u >= dst_i && src_i > u;
+                val_last_use[v] = match do_ext {
+                    true -> src_i,
+                    _ -> u
+                };
+                ext_vals(ir, v + 1, src_i, dst_i, val_def, val_last_use, changed || do_ext)
+            },
+            _ -> changed
+        }
+    }
+
+    machine ext_places(
+        ir: @|psi|::TerminalMachine,
+        p: u64,
+        src_i: u16,
+        dst_i: u16,
+        place_first_use: @[u16; 128],
+        place_last_use: @mutable [u16; 128],
+        changed: bool
+    ) -> bool
+        requires p <= 128
+        terminates by 128 - p
+    {
+        transition p <= ir.place_count && p < 128 {
+            true -> {
+                let fu: u16 = place_first_use[p];
+                let lu: u16 = place_last_use[p];
+                let do_ext: bool = fu > 0 && fu <= src_i && lu >= dst_i && src_i > lu;
+                place_last_use[p] = match do_ext {
+                    true -> src_i,
+                    _ -> lu
+                };
+                ext_places(ir, p + 1, src_i, dst_i, place_first_use, place_last_use, changed || do_ext)
+            },
+            _ -> changed
+        }
+    }
+
+    machine ext_vals_overflow(
+        ir: @|psi|::TerminalMachine,
+        v: u64,
+        max_src: u16,
         val_def: @[u16; 1024],
         val_last_use: @mutable [u16; 1024]
     )
@@ -1122,21 +1224,20 @@ public machine extend_backedges(
             true -> {
                 let d: u16 = val_def[v];
                 let u: u16 = val_last_use[v];
-                val_last_use[v] = match d > 0 && d <= dst_i && u >= dst_i && src_i > u {
-                    true -> src_i,
+                val_last_use[v] = match d > 0 && d <= max_src && u < max_src {
+                    true -> max_src,
                     _ -> u
                 };
-                ext_vals(ir, v + 1, src_i, dst_i, val_def, val_last_use)
+                ext_vals_overflow(ir, v + 1, max_src, val_def, val_last_use)
             },
             _ -> {}
         }
     }
 
-    machine ext_places(
+    machine ext_places_overflow(
         ir: @|psi|::TerminalMachine,
         p: u64,
-        src_i: u16,
-        dst_i: u16,
+        max_src: u16,
         place_first_use: @[u16; 128],
         place_last_use: @mutable [u16; 128]
     )
@@ -1147,11 +1248,11 @@ public machine extend_backedges(
             true -> {
                 let fu: u16 = place_first_use[p];
                 let lu: u16 = place_last_use[p];
-                place_last_use[p] = match fu > 0 && fu <= src_i && lu >= dst_i && src_i > lu {
-                    true -> src_i,
+                place_last_use[p] = match fu > 0 && fu <= max_src && lu < max_src {
+                    true -> max_src,
                     _ -> lu
                 };
-                ext_places(ir, p + 1, src_i, dst_i, place_first_use, place_last_use)
+                ext_places_overflow(ir, p + 1, max_src, place_first_use, place_last_use)
             },
             _ -> {}
         }

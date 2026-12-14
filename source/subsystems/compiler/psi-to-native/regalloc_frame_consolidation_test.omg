@@ -326,6 +326,47 @@ machine test_regalloc_peephole_and_ipra_clobber_twins(
     // Negative twin: force live Val 1 across the call into clobbered RAX (0) -> refused!
     bufs.plan.val_reg[1u64] = 0u8;
     require_ok(!|ipra_stage|::verify_ipra_plan(@bufs.ir, @bufs.plan));
+
+    // Backedge fixpoint & overflow soundness twins:
+    // 1. Overlapping backedges (edge 0: dst=10..src=20, edge 1: dst=2..src=15) extend val 1 (def=1, last_use=5)
+    //    transitively to 20 via pass 1 (5 -> 15) and pass 2 (15 -> 20).
+    // 2. Overflowed backedges (`backedge_overflow_max_src = 40`) conservatively extend val 2 (def=12, last_use=14) to 40.
+    bufs.ir.val_count = 2u64;
+    bufs.ir.place_count = 0u64;
+    bufs.plan.backedge_count = 2u8;
+    bufs.plan.backedge_src[0u64] = 20u16;
+    bufs.plan.backedge_dst[0u64] = 10u16;
+    bufs.plan.backedge_src[1u64] = 15u16;
+    bufs.plan.backedge_dst[1u64] = 2u16;
+    bufs.plan.val_def[1u64] = 1u16;
+    bufs.plan.val_last_use[1u64] = 5u16;
+    bufs.plan.val_def[2u64] = 12u16;
+    bufs.plan.val_last_use[2u64] = 14u16;
+    |peep|::extend_backedges(
+        @bufs.ir,
+        bufs.plan.backedge_count,
+        0u16,
+        @bufs.plan.backedge_src,
+        @bufs.plan.backedge_dst,
+        @bufs.plan.val_def,
+        @mutable bufs.plan.val_last_use,
+        @bufs.plan.place_first_use,
+        @mutable bufs.plan.place_last_use
+    );
+    require_ok(bufs.plan.val_last_use[1u64] == 20u16 && bufs.plan.val_last_use[2u64] == 14u16);
+
+    |peep|::extend_backedges(
+        @bufs.ir,
+        bufs.plan.backedge_count,
+        40u16,
+        @bufs.plan.backedge_src,
+        @bufs.plan.backedge_dst,
+        @bufs.plan.val_def,
+        @mutable bufs.plan.val_last_use,
+        @bufs.plan.place_first_use,
+        @mutable bufs.plan.place_last_use
+    );
+    require_ok(bufs.plan.val_last_use[1u64] == 40u16 && bufs.plan.val_last_use[2u64] == 40u16);
 }
 
 // 4. Consolidated `post_alloc_sched` AArch64 `ldp` barrier & x86-64 span scheduler positive & negative twins.
