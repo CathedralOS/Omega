@@ -13,6 +13,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../expressions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types_and_cast_entries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pattern_rows" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pattern_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../parameters_and_properties" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../destructuring_and_local_data" }));
