@@ -1360,6 +1360,64 @@ public data ElfImportPatchResult [copy] {
     refused_issuer_decl: u64;
 }
 
+// Resolve before a file-local declaration number can be reused. Both
+// writers must check the concrete call's contract even for a template import.
+public const NO_ELF_IMPORT: u8 = 255;
+
+public data ElfImportSite [copy] {
+    ok: bool;
+    slot: u8;
+    refused_issuer_decl: u64;
+}
+
+public machine import_site(
+    out: @|obuf|::OutputBuffer,
+    fixup: |obuf|::Fixup,
+    program: @|pops|::ProgramArena,
+    decls: @[u64; 32],
+    count: u64
+) -> ElfImportSite {
+    let callee: u64 = fixup.target_id as u64;
+    let pos: u64 = fixup.patch_pos as u64;
+    let ordinary: ElfImportSite = ElfImportSite { ok: true, slot: NO_ELF_IMPORT, refused_issuer_decl: 0 };
+    transition {
+        count > ELF_MAX_IMPORTS -> ElfImportSite { ok: false, slot: NO_ELF_IMPORT, refused_issuer_decl: 0 },
+        count == 0 || fixup.kind != |obuf|::FIXUP_CALL || callee == 0 || callee >= |arena|::MAX_DECLS -> ordinary,
+        callee < |arena|::MAX_DECLS && out.decl_emitted[callee] == 1 -> ordinary,
+        _ -> {
+            let direct: u8 = find_import(decls, count, callee, 0);
+            let requirement: u64 = |pops|::foreign_binding_requirement(program, callee);
+            let slot: u8 = match direct == NO_ELF_IMPORT && requirement != callee {
+                true -> find_import(decls, count, requirement, 0),
+                _ -> direct
+            };
+            transition {
+                slot == NO_ELF_IMPORT -> ordinary,
+                callee < |arena|::MAX_DECLS && out.decl_needs_result_issuer[callee] -> ElfImportSite { ok: false, slot: slot, refused_issuer_decl: callee },
+                pos > 0 && pos <= 65532 && pos + 4 <= out.len && (out.bytes[pos - 1] == 232 || out.bytes[pos - 1] == 233) ->
+                    ElfImportSite { ok: true, slot: slot, refused_issuer_decl: 0 },
+                _ -> ElfImportSite { ok: false, slot: slot, refused_issuer_decl: 0 }
+            }
+        }
+    }
+
+    machine find_import(
+        decls: @[u64; 32],
+        count: u64,
+        decl: u64,
+        i: u64
+    ) -> u8
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
+    {
+        transition {
+            i >= count || i >= ELF_MAX_IMPORTS -> NO_ELF_IMPORT,
+            i < ELF_MAX_IMPORTS && decls[i] == decl -> i as u8,
+            _ -> find_import(decls, count, decl, i + 1)
+        }
+    }
+}
+
 public machine collect_elf_import_patches(
     out: @mutable |obuf|::OutputBuffer,
     bindings: @mutable ElfImportBindings,
@@ -1383,52 +1441,15 @@ public machine collect_elf_import_patches(
         requires fixup_index < |obuf|::OUT_MAX_FIXUPS
     {
         let fixup: |obuf|::Fixup = out.fixups[fixup_index];
-        let offset: u64 = fixup.patch_pos as u64;
-        let slot: u8 = match fixup.kind == |obuf|::FIXUP_CALL {
-            true -> {
-                let callee: u64 = fixup.target_id as u64;
-                let direct_slot: u8 = find_import(bindings, callee, 0);
-                let requirement: u64 = |pops|::foreign_binding_requirement(program, callee);
-                match direct_slot == 255 && requirement != callee {
-                    true -> find_import(bindings, requirement, 0),
-                    _ -> direct_slot
-                }
-            },
-            _ -> 255
-        };
+        let site: ElfImportSite = import_site(out, fixup, program, @bindings.decls, bindings.spec.import_count as u64);
         transition {
-            slot == 255 || is_emitted(out, fixup.target_id as u64) -> collect_elf_import_patches(out, bindings, program, fixup_index + 1),
-            // A raw ELF locator carries no issuer evidence for a qualified result.
-            fixup.target_id < |arena|::MAX_DECLS && out.decl_needs_result_issuer[fixup.target_id] ->
-                ElfImportPatchResult { ok: false, refused_issuer_decl: fixup.target_id as u64 },
-            offset > 0 && offset <= 65532 && offset + 4 <= out.len && (out.bytes[offset - 1] == 232 || out.bytes[offset - 1] == 233) && elf_link_add_call_patch(@mutable bindings.spec, (offset - 1) as u32, slot) -> {
+            !site.ok -> ElfImportPatchResult { ok: false, refused_issuer_decl: site.refused_issuer_decl },
+            site.slot == NO_ELF_IMPORT -> collect_elf_import_patches(out, bindings, program, fixup_index + 1),
+            fixup.patch_pos > 0 && elf_link_add_call_patch(@mutable bindings.spec, fixup.patch_pos - 1u32, site.slot) -> {
                 out.fixups[fixup_index].kind = |obuf|::FIXUP_ELF_IMPORT;
                 collect_elf_import_patches(out, bindings, program, fixup_index + 1)
             },
             _ -> ElfImportPatchResult { ok: false, refused_issuer_decl: 0 }
-        }
-    }
-    machine is_emitted(
-        out: @|obuf|::OutputBuffer,
-        decl: u64
-    ) -> bool {
-        decl < |arena|::MAX_DECLS && out.decl_emitted[decl] == 1
-    }
-    machine find_import(
-        bindings: @ElfImportBindings,
-        decl: u64,
-        i: u64
-    ) -> u8
-        requires i <= ELF_MAX_IMPORTS
-        terminates by ELF_MAX_IMPORTS - i
-    {
-        transition i < (bindings.spec.import_count as u64) && i < ELF_MAX_IMPORTS {
-            true ->
-                match bindings.decls[i] == decl {
-                    true -> i as u8,
-                    _ -> find_import(bindings, decl, i + 1)
-                },
-            _ -> 255
         }
     }
 }

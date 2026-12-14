@@ -20,6 +20,7 @@ use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/executable_output.omg;
 use cli/stream_code.omg;
+use cli/stream_elf.omg;
 use cli/command_spec.omg as cli_spec;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
@@ -455,7 +456,7 @@ public machine os_handle_run_loaded_deferred(
         mutable ef: |sa_cor|::ExclFacts;
         mutable publication: |cli|::PsiPublication;
         let retain_layouts: bool = (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
-            && pol.elf_imports.spec.import_count == 0;
+            && pol.bindings.elf_imports.spec.import_count == 0;
         ts.ok = true;
         ts.err_pos = 0;
         ir.ok = true;
@@ -503,8 +504,17 @@ public machine os_handle_run_loaded_deferred(
             true -> install_live_code_layouts(@mutable publication.layouts.output, pm),
             _ -> {}
         };
-        match ok && (pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0) {
-            true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count, @pol.elf_imports),
+        match ok && (pol.bindings.nat_ffi_count > 0 || pol.bindings.elf_imports.spec.import_count > 0) {
+            true ->
+                |cln_ir|::rewrite_psi_mod_nat_ffi(
+                    src,
+                    pm,
+                    prog,
+                    @pol.bindings.nat_ffi_req_did,
+                    @pol.bindings.nat_ffi_sym,
+                    pol.bindings.nat_ffi_count,
+                    @pol.bindings.elf_imports
+                ),
             _ -> {}
         };
         transition {
@@ -1053,10 +1063,15 @@ machine link_build(
     };
     let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_WINDOWS_X86_64 || eff_target == |cli|::TGT_MACOS_X86_64;
     let base_ok: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
-    let patched: bool = base_ok && blocks? |stream_code|::patch_calls(
+    let elf: |elf64|::Elf64LinkedLayout = match base_ok && link.has_elf_calls && eff_target == |cli|::TGT_LINUX_X86_64 {
+        true -> |elf64|::compute_elf64_linked_layout(@pol.bindings.elf_imports.spec, link.out_view.len),
+        _ -> |elf64|::elf_fail_linked_layout()
+    };
+    let patched: bool = base_ok && (!link.has_elf_calls || elf.ok) && blocks? |stream_code|::patch_calls(
         code,
         @link.out_view,
         is_x64,
+        @elf,
         @fix_kind[..],
         @fix_pos[..],
         @fix_target[..],
@@ -1081,8 +1096,17 @@ machine link_build(
             |lr_hlp|::report_err_simple("build", path, "streaming build: call-fixup patching failed");
             1
         },
-        eff_target == |cli|::TGT_LINUX_X86_64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(path, image, @link.out_view, code, link.main_code_off, false),
-        eff_target == |cli|::TGT_LINUX_ARM64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(path, image, @link.out_view, code, link.main_code_off, true),
+        eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_LINUX_ARM64 ->
+            blocks? |stream_elf|::write_image(
+                path,
+                image,
+                @link.out_view,
+                code,
+                link.main_code_off,
+                eff_target == |cli|::TGT_LINUX_ARM64,
+                @pol.bindings.elf_imports.spec,
+                @elf
+            ),
         eff_target == |cli|::TGT_MACOS_ARM64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(path, image, @link.out_view, code, link.main_code_off, false),
         eff_target == |cli|::TGT_WINDOWS_X86_64 ->
             blocks? |lr_pol|::emit_linked_pe64_leaf(

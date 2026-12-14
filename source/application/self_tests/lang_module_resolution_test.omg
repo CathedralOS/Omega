@@ -1,3 +1,4 @@
+use cli/native_bindings.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -2274,11 +2275,39 @@ machine streamed_build_provider(
         name_len: 3,
         ..
     };
+    mutable bindings: |native_bindings|::NativeBindings;
+    mutable imports: [u64; 32];
     declarations.provider_members[0].boundary_file = 0;
-    |stream_providers|::bind(src, @pool, prog, @declarations, @mutable providers);
+    |stream_providers|::bind(src, @pool, prog, @declarations, @bindings, @mutable imports, @mutable providers);
     |fix|::require_true(prog.decl_count == 3 && !|arena|::lookup_provider(@providers, 1, 0).found && !|arena|::lookup_provider(@providers, 2, 0).found);
+    // A native requirement is keyed by the original file and operation.
+    // It can be selected after both declaration IDs have been reused.
+    let build_src: @[u8] = "use api.omg; use {omega}/language/core/process/external_binding.omg as native; machine build(b: @mutable BuildPlan) { Build::bind_native::<|api|::Required::get>(b, linux_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: \"libc.so.6\", symbol: \"getpid\", version: \"GLIBC_2.2.5\" } }); }";
+    mutable config: |sa_cor|::BuildConfig;
+    mutable native_providers: |ptab|::ProviderTable;
+    |fix|::require_true(|cli|::parse_build_file_policies(build_src, ts, @mutable config, @mutable native_providers));
+    |arena|::reset_providers(@mutable native_providers, |cli|::TGT_LINUX_X86_64);
+    |native_bindings|::resolve(build_src, @config, src, prog, @mutable native_providers, @declarations, @mutable bindings);
+    |fix|::require_true(bindings.elf_imports.spec.import_count == 1 && bindings.stream[0].slot == 1 && bindings.stream[0].operation == 1 && native_providers.count == 0);
+    |fix|::require_true(|sa_cor|::span_eq(
+        @bindings.elf_imports.spec.pool[..],
+        bindings.elf_imports.spec.imp_name_off[0] as u64,
+        bindings.elf_imports.spec.imp_name_len[0] as u64,
+        "getpid"
+    ));
+    imports[0] = 23;
+    native_providers.active_target = |cli|::TGT_LINUX_ARM64;
+    |stream_providers|::bind(src, @pool, prog, @declarations, @bindings, @mutable imports, @mutable native_providers);
+    |fix|::require_true(imports[0] == 0 && native_providers.count == 0 && prog.sat_row_count == 0);
+    native_providers.active_target = |cli|::TGT_LINUX_X86_64;
+    |stream_providers|::bind(src, @pool, prog, @declarations, @bindings, @mutable imports, @mutable native_providers);
+    |fix|::require_true(imports[0] == 3 && native_providers.count == 1 && native_providers.slot_decl[1] == 2 && prog.sat_row_count == 1 && prog.sat_rows[1].trait_op_decl == 3);
+    |native_bindings|::bind_requirement(prog, @mutable native_providers, 2, 3, |cli|::TGT_LINUX_X86_64);
+    |fix|::require_true(!native_providers.ok && native_providers.err_code == |arena|::CHK_BOUNDARY_UNBOUND && prog.sat_row_count == 1);
+    bindings.elf_imports.spec.import_count = 0;
+    prog.sat_row_count = 0;
     declarations.provider_members[0].boundary_file = ((|arena|::PKG_ROOT as u64) << 32) | (path as u64);
-    |stream_providers|::bind(src, @pool, prog, @declarations, @mutable providers);
+    |stream_providers|::bind(src, @pool, prog, @declarations, @bindings, @mutable imports, @mutable providers);
     let resolved: |ptab|::ProviderLookupRes = |arena|::lookup_provider(@providers, 2, 0);
     |fix|::require_true(prog.ok && resolved.found && resolved.prov_decl == 4 && prog.decls[4].file_id == 2);
     |fix|::require_true(prog.sat_row_count == 1 && prog.sat_rows[1].trait_op_decl == 3 && prog.sat_rows[1].impl_decl == 5 && prog.decls[5].parent_decl == 4);
