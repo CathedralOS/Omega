@@ -150,6 +150,11 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
         first_storage.data_type_parameters,
         pure_body,
     )?;
+    machine_parameter_requirements::validate_native_callback_binders(
+        &lowerer.symbol_resolved_trees,
+        first_roots.traits,
+    )
+    .map_err(|diagnostic| vec![diagnostic])?;
     normalize_trait_machine_requirement_arguments(
         &mut lowerer.symbol_resolved_trees,
         first_roots.conformances,

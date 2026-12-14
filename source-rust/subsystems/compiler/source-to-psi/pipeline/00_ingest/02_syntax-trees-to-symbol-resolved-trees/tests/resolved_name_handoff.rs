@@ -24,9 +24,17 @@ fn resolved(files: &[(&str, &str)]) -> SymbolResolvedTrees {
 }
 
 fn resolved_in(
-    mut sources: crate::source_inputs::SourceMap,
+    sources: crate::source_inputs::SourceMap,
     files: &[(&str, &str)],
 ) -> SymbolResolvedTrees {
+    resolve(request_in(sources, files))
+        .unwrap_or_else(|refusal| panic!("resolution refused: {refusal:?}"))
+}
+
+fn request_in(
+    mut sources: crate::source_inputs::SourceMap,
+    files: &[(&str, &str)],
+) -> ResolutionRequest {
     let mut syntax = syntax_trees::SyntaxTrees::default();
     for (path, text) in files {
         let source = sources
@@ -45,13 +53,12 @@ fn resolved_in(
             .unwrap_or_else(|error| panic!("{path} does not parse: {}", error.message));
         syntax.extend_from(&unit);
     }
-    resolve(ResolutionRequest {
+    ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
         top_level_bindings: Vec::new(),
         retained_base: None,
-    })
-    .unwrap_or_else(|refusal| panic!("resolution refused: {refusal:?}"))
+    }
 }
 
 /// What a name selects: its kind, its path, and where the selected
@@ -311,6 +318,101 @@ fn a_file_alias_may_use_a_builtin_type_spelling_without_competing_with_the_type(
             )],
             "{import}"
         );
+    }
+}
+
+#[test]
+fn native_callback_binders_require_the_selected_operation_even_without_a_provider() {
+    use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind};
+    let handler = ("handler.omg", "public trait Handler { machine run(); }");
+    let registrar = |bound: &str| {
+        format!(
+            "use handler.omg as h; trait Handler {{ machine run(); }}
+         boundary trait Registrar {{ machine install<const Selected: {bound}>(
+             native callback entry from Selected) reaches none; }}"
+        )
+    };
+    let main = registrar("|h|::Handler::run");
+    let program = resolved(&[("main.omg", &main), handler]);
+    let owner = program
+        .traits
+        .iter()
+        .find(|owner| owner.is_boundary)
+        .unwrap();
+    let operation = &program.trait_machine_signatures(owner.machines)[0];
+    let TypeParameterKind::Machine {
+        contract: MachineParameterContract::Nominal { requirement, .. },
+    } = program.data_type_parameters(operation.type_parameters)[0].kind
+    else {
+        panic!("expected a nominal callback");
+    };
+    assert_eq!(
+        program
+            .symbols
+            .symbol_source_span(requirement)
+            .unwrap()
+            .source_id
+            .0,
+        1
+    );
+
+    for bound in ["|h|::Missing::run", "|missing|::Handler::run", "u64"] {
+        let main = registrar(bound);
+        let errors = resolve(request_in(
+            Default::default(),
+            &[("main.omg", &main), handler],
+        ))
+        .unwrap_err();
+        let error = &errors[0];
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Resolution(
+                diagnostics::ResolutionRefusalKind::InvalidRequirementReference
+            )),
+            "{errors:?}"
+        );
+        let span = error.source_span.unwrap().span;
+        assert_eq!(&main[span.start..span.end], bound);
+    }
+}
+
+#[test]
+fn native_callback_positions_use_distinct_local_binders_and_names() {
+    use diagnostics::ResolutionRefusalKind::{DuplicateParameter, InvalidRequirementReference};
+    let registrar = |parameters: &str| {
+        format!(
+            "trait Handler {{ machine run(); }}
+         boundary trait Registrar {{ machine install<const A: Handler::run, const B: Handler::run>(
+             {parameters}) reaches none; }}"
+        )
+    };
+    resolved(&[(
+        "main.omg",
+        &registrar("native callback first from B, x: u8, native callback last from A"),
+    )]);
+    for (parameters, kind, site) in [
+        (
+            "native callback entry from Missing",
+            InvalidRequirementReference,
+            "Missing",
+        ),
+        (
+            "native callback first from A, native callback last from A",
+            DuplicateParameter,
+            "A",
+        ),
+        ("x: u8, native callback x from B", DuplicateParameter, "x"),
+    ] {
+        let main = registrar(parameters);
+        let errors = resolve(super::source_request(&main)).unwrap_err();
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Resolution(kind)),
+            "{errors:?}"
+        );
+        let span = errors[0].source_span.unwrap().span;
+        assert_eq!(span.start, main.rfind(site).unwrap());
+        assert_eq!(&main[span.start..span.end], site);
     }
 }
 
