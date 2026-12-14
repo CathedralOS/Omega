@@ -18,6 +18,10 @@ pub fn constant_runtime_index(machine: &TerminalMachine, index: ValueId) -> Opti
     let OperationKind::IntegerConstant { value } = producer.kind else {
         return None;
     };
+    runtime_index_value(value)
+}
+
+fn runtime_index_value(value: IntegerValue) -> Option<u64> {
     match value {
         IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
         IntegerValue::Signed(value) => u64::try_from(value).ok(),
@@ -33,37 +37,116 @@ pub(crate) fn runtime_index_bound(
     if integer_type.is_address() {
         return None;
     }
-    let subject = ScalarTerm::value(index, index_type);
-    let mut conjuncts = Vec::with_capacity(2);
-    if integer_type.sign() == IntegerSign::Signed {
-        conjuncts.push(Proposition::LessOrEqual(
-            ScalarTerm::integer(integer_type, IntegerValue::Signed(0)).ok()?,
-            subject.clone(),
-        ));
-    }
     let extent_value = match integer_type.sign() {
         IntegerSign::Signed => IntegerValue::Signed(i128::from(extent)),
         IntegerSign::Unsigned => IntegerValue::Unsigned(u128::from(extent)),
     };
-    if integer_type.admits(extent_value) {
-        conjuncts.push(Proposition::LessThan(
-            subject,
+    // When the extent exceeds the carrier, every nonnegative index fits.
+    let upper = if integer_type.admits(extent_value) {
+        Some(Proposition::LessThan(
+            ScalarTerm::value(index, index_type),
             ScalarTerm::integer(integer_type, extent_value).ok()?,
-        ));
+        ))
+    } else {
+        None
+    };
+    if integer_type.sign() == IntegerSign::Unsigned {
+        return Some(upper.unwrap_or(Proposition::Truth));
     }
-    Some(match conjuncts.len() {
-        0 => Proposition::Truth,
-        1 => conjuncts.pop().expect("one conjunct"),
-        _ => Proposition::Conjunction(conjuncts),
+    let lower = Proposition::LessOrEqual(
+        ScalarTerm::integer(integer_type, IntegerValue::Signed(0)).ok()?,
+        ScalarTerm::value(index, index_type),
+    );
+    Some(match upper {
+        Some(upper) => Proposition::Conjunction(vec![lower, upper]),
+        None => lower,
     })
 }
 
 pub fn runtime_index_selects(value: IntegerValue, extent: u64) -> Option<u64> {
-    let selected = match value {
-        IntegerValue::Unsigned(value) => u64::try_from(value).ok()?,
-        IntegerValue::Signed(value) => u64::try_from(value).ok()?,
+    runtime_index_value(value).filter(|&selected| selected < extent)
+}
+
+#[test]
+fn runtime_index_selection_preserves_the_full_integer() {
+    use IntegerValue::{Signed, Unsigned};
+
+    let maximum = u128::from(u64::MAX);
+    assert_eq!(runtime_index_selects(Signed(-1), u64::MAX), None);
+    assert_eq!(runtime_index_selects(Signed(0), 0), None);
+    assert_eq!(runtime_index_selects(Unsigned(0), 1), Some(0));
+    assert_eq!(runtime_index_selects(Unsigned(7), 7), None);
+    assert_eq!(
+        runtime_index_selects(Signed(1_i128 << 63), u64::MAX),
+        Some(1_u64 << 63)
+    );
+    assert_eq!(runtime_index_value(Unsigned(maximum)), Some(u64::MAX));
+    assert_eq!(runtime_index_selects(Unsigned(maximum), u64::MAX), None);
+    assert_eq!(runtime_index_selects(Unsigned(maximum + 1), 1), None);
+    assert_eq!(runtime_index_selects(Signed(1_i128 << 64), 1), None);
+}
+
+#[test]
+fn runtime_index_bounds_keep_only_representable_comparisons() {
+    use IntegerSign::{Signed, Unsigned};
+    use semantic_vocabulary::{IntegerType, MachineId, WidthParameter};
+
+    let index = ValueId::new((1_u64 << 32) + 7).unwrap();
+    let bound = |integer, extent| runtime_index_bound(index, ScalarType::Integer(integer), extent);
+    let subject = |integer| ScalarTerm::value(index, ScalarType::Integer(integer));
+    let lower = |integer| {
+        Proposition::LessOrEqual(
+            ScalarTerm::integer(integer, IntegerValue::Signed(0)).unwrap(),
+            subject(integer),
+        )
     };
-    (selected < extent).then_some(selected)
+    let upper = |integer, limit| {
+        Proposition::LessThan(
+            subject(integer),
+            ScalarTerm::integer(integer, limit).unwrap(),
+        )
+    };
+
+    let byte = IntegerType::new(Unsigned, 8).unwrap();
+    assert_eq!(
+        bound(byte, 255),
+        Some(upper(byte, IntegerValue::Unsigned(255)))
+    );
+    assert_eq!(bound(byte, 256), Some(Proposition::Truth));
+    let bit = IntegerType::new(Signed, 1).unwrap();
+    assert_eq!(
+        bound(bit, 0),
+        Some(Proposition::Conjunction(vec![
+            lower(bit),
+            upper(bit, IntegerValue::Signed(0)),
+        ]))
+    );
+    assert_eq!(bound(bit, 1), Some(lower(bit)));
+    let word = IntegerType::new(Signed, 64).unwrap();
+    assert_eq!(bound(word, 1_u64 << 63), Some(lower(word)));
+    for integer in [
+        IntegerType::new(Signed, 65).unwrap(),
+        IntegerType::unbounded(Signed),
+    ] {
+        assert_eq!(
+            bound(integer, u64::MAX),
+            Some(Proposition::Conjunction(vec![
+                lower(integer),
+                upper(integer, IntegerValue::Signed(i128::from(u64::MAX))),
+            ]))
+        );
+    }
+    let width = WidthParameter {
+        owner: MachineId::new(1).unwrap(),
+        value: index,
+    };
+    assert_eq!(
+        bound(IntegerType::parameterized(Unsigned, width), 8),
+        Some(Proposition::Truth)
+    );
+    assert_eq!(bound(IntegerType::parameterized(Signed, width), 8), None);
+    assert_eq!(bound(IntegerType::address(64).unwrap(), 8), None);
+    assert_eq!(runtime_index_bound(index, ScalarType::Boolean, 8), None);
 }
 
 pub fn structural_paths_select_same_location(
