@@ -283,6 +283,18 @@ public machine os_handle_source_parse_leaf(
             };
             let found: u16 = prog.err_token;
             match {
+                prog.err_parse == |ptab|::PARSE_CONSTANT_POLICY && prog.err_pos <= end && end <= src.length -> {
+                    |stderr_svc|::ErrorConsole::write(@src[prog.err_pos..end]);
+                    // Rust consumes a right shift's suffix separately from the operator span.
+                    match prog.err_pos < end && end < src.length && src[prog.err_pos] == 62 {
+                        true -> {
+                            let suffix: [u8; 1] = [src[end]];
+                            |stderr_svc|::ErrorConsole::write(@suffix[..]);
+                        },
+                        _ -> {}
+                    };
+                    |stderr_svc|::ErrorConsole::write("` is not available in a constant expression yet; use it in executable machine code");
+                },
                 found == |lex|::TOK_STRING -> |stderr_svc|::ErrorConsole::write(", found string literal"),
                 (found != |lex|::TOK_EOF || prog.err_kind == |ptab|::CHK_EXPECT_INDEX_CLOSE) && prog.err_pos <= end && end <= src.length -> {
                     let label: @[u8] = match {
