@@ -903,10 +903,9 @@ public machine tok_kind(
         terminates?
     {
         transition {
-            // Declaration scanning owns the data keyword. A machine body
-            // can bind, borrow and project a local named data.
-            kind == |lex|::TOK_DATA -> (|lex|::TOK_IDENT),
-            kind == |lex|::TOK_BOUNDARY && i < ts.count && i < |lex|::TOK_LAST && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN -> (|lex|::TOK_IDENT),
+            // The declaration index consumes these modifiers. In a body
+            // they name values, including receivers of projections.
+            kind == |lex|::TOK_DATA || kind == |lex|::TOK_BOUNDARY -> (|lex|::TOK_IDENT),
             kind == |lex|::TOK_BLOCK || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPEND || kind == |lex|::TOK_SUSPENDS ->
                 match i < ts.count && i < |lex|::TOK_LAST && starts_acknowledgement(ts.tokens[i + 1].kind) {
                     true -> kind,
