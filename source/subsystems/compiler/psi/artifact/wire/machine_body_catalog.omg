@@ -1051,10 +1051,11 @@ machine decode_single_operation(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let operation_id_status: u8 = |wire|::read_id(reader, bytes).status;
-    let reach_status: u8 = match operation_id_status == |codec|::CODEC_OK {
+    let operation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let matched_before: u64 = sites.matched;
+    let reach_status: u8 = match operation.status == |codec|::CODEC_OK {
         true -> skip_optional_u32_flag(reader, bytes),
-        false -> operation_id_status
+        false -> operation.status
     };
     let contract_status: u8 = match reach_status == |codec|::CODEC_OK {
         true -> skip_optional_id_flag(reader, bytes),
@@ -1067,6 +1068,10 @@ machine decode_single_operation(
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
         true -> decode_operation_kind(reader, bytes, keys, sites),
         false -> result_status
+    };
+    match keys.length > 0 && kind_status == |codec|::CODEC_OK {
+        true -> |evidence|::observe_operation(sites, operation.value, matched_before),
+        false -> {}
     };
     match kind_status == |codec|::CODEC_OK {
         true -> skip_optional_id_flag(reader, bytes),

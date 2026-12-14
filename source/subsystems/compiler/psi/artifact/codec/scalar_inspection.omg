@@ -119,7 +119,7 @@ machine close_scalar(
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
         layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        // One operand per key still cannot prove site ID uniqueness, types or goal equality.
+        // Unique execution sites still require type and goal equality checks.
         layout.seal_count != 0 -> Inspection::UnsupportedShape,
         !|mod_insp|::validate_declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
