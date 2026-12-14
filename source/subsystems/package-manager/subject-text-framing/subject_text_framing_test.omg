@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -213,6 +212,61 @@ public machine test_reader_fast_copy_and_single_pass_number()
     assert_true(borrowed.err == |fr|::ERR_OK);
     assert_true(|fr|::bytes32_eq(borrowed.bytes, ascii6));
     assert_true(r_borrow.budget_used == 0u64 && r_borrow.pass2_decodes == 0u64);
+
+    // Oversized reader_new and writer_verifying fail closed instead of clamping to 160.
+    let r_over: |fr|::ReaderState = |fr|::reader_new(w.buf, 161u64, 160u64, 512u64);
+    assert_true(r_over.err == |fr|::ERR_RECORD_LIMIT);
+    let w_over_ver: |fr|::WriterState = |fr|::writer_verifying(160u64, w.buf, 161u64, 512u64);
+    assert_true(w_over_ver.err == |fr|::ERR_RECORD_LIMIT);
+
+    // Oversized Bytes32.len (> 32) fails closed in writer_append_b32 and writer_quoted_field.
+    mutable w_b32: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let bad_b32: |fr|::Bytes32 = |fr|::Bytes32 { bytes: label.bytes, len: 33u64 };
+    |fr|::writer_append_b32(@mutable w_b32, bad_b32);
+    assert_true(w_b32.err == |fr|::ERR_RECORD_LIMIT);
+
+    // ASCII form-feed (\x0c) is accepted as whitespace and numbers > 1e9 parse up to u64::MAX.
+    mutable buf_u32: [u8; 160] = |fr|::zero160();
+    // "\x0c4294967295" (11 bytes)
+    buf_u32[0u64] = 12u8;
+    buf_u32[1u64] = 52u8;
+    buf_u32[2u64] = 50u8;
+    buf_u32[3u64] = 57u8;
+    buf_u32[4u64] = 52u8;
+    buf_u32[5u64] = 57u8;
+    buf_u32[6u64] = 54u8;
+    buf_u32[7u64] = 55u8;
+    buf_u32[8u64] = 50u8;
+    buf_u32[9u64] = 57u8;
+    buf_u32[10u64] = 53u8;
+    mutable r_u32: |fr|::ReaderState = |fr|::reader_new(buf_u32, 11u64, 160u64, 512u64);
+    let n_u32: |fr|::NumberResult = |fr|::reader_number(@mutable r_u32, 4294967295u64);
+    assert_true(n_u32.err == |fr|::ERR_OK && n_u32.value == 4294967295u64);
+
+    // 18446744073709551616 overflows u64 -> ERR_COUNT_OVERFLOW.
+    mutable buf_ovf: [u8; 160] = |fr|::zero160();
+    buf_ovf[0u64] = 49u8;
+    buf_ovf[1u64] = 56u8;
+    buf_ovf[2u64] = 52u8;
+    buf_ovf[3u64] = 52u8;
+    buf_ovf[4u64] = 54u8;
+    buf_ovf[5u64] = 55u8;
+    buf_ovf[6u64] = 52u8;
+    buf_ovf[7u64] = 52u8;
+    buf_ovf[8u64] = 48u8;
+    buf_ovf[9u64] = 55u8;
+    buf_ovf[10u64] = 51u8;
+    buf_ovf[11u64] = 55u8;
+    buf_ovf[12u64] = 48u8;
+    buf_ovf[13u64] = 57u8;
+    buf_ovf[14u64] = 53u8;
+    buf_ovf[15u64] = 53u8;
+    buf_ovf[16u64] = 49u8;
+    buf_ovf[17u64] = 54u8;
+    buf_ovf[18u64] = 49u8;
+    buf_ovf[19u64] = 54u8;
+    mutable r_ovf: |fr|::ReaderState = |fr|::reader_new(buf_ovf, 20u64, 160u64, 512u64);
+    assert_true(|fr|::reader_number(@mutable r_ovf, 18446744073709551615u64).err == |fr|::ERR_COUNT_OVERFLOW);
 }
 
 public machine test_source_resolution_and_request_roundtrip()
@@ -256,4 +310,64 @@ public machine test_source_resolution_and_request_roundtrip()
     assert_true(|fr|::bytes32_eq(r_req.record.alias_name, req.alias_name));
     assert_true(r.pass2_decodes == 0u64);
     assert_true(|fr|::reader_finish(@mutable r) == |fr|::ERR_OK);
+
+    // Git resolution and Git request round-trip cleanly instead of being rewritten as local/path.
+    let git_res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
+        kind: |sr|::RES_GIT,
+        commit: [1u8, 2u8, 3u8, 4u8],
+        tree: [5u8, 6u8, 7u8, 8u8],
+        content: [18u8, 52u8, 171u8, 205u8]
+    };
+    let git_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_GIT,
+        field_a: b32_4(114u8, 101u8, 112u8, 111u8),
+        field_b: b32_4(109u8, 97u8, 105u8, 110u8),
+        selection_kind: |sr|::SEL_ROOT,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: false,
+        alias_name: |fr|::empty_bytes32()
+    };
+    mutable wg: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    |sr|::write_resolution(@mutable wg, git_res);
+    |sr|::write_request(@mutable wg, git_req);
+    assert_true(|fr|::writer_finish(@mutable wg) == |fr|::ERR_OK);
+    mutable rg: |fr|::ReaderState = |fr|::reader_new(wg.buf, wg.position, 160u64, 512u64);
+    let rg_res: |sr|::ReadResolutionResult = |sr|::read_resolution(@mutable rg);
+    assert_true(rg_res.err == |fr|::ERR_OK && rg_res.kind == |sr|::RES_GIT);
+    let rg_req: |sr|::ReadDepRequestResult = |sr|::read_request(@mutable rg, 32u64);
+    assert_true(rg_req.err == |fr|::ERR_OK && rg_req.record.kind == |sr|::REQ_GIT);
+    assert_true(|fr|::bytes32_eq(rg_req.record.field_b, git_req.field_b));
+
+    // Unknown resolution kind and unknown request kind fail closed.
+    mutable w_bad_res: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let bad_res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
+        kind: 99u64,
+        commit: [0u8, 0u8, 0u8, 0u8],
+        tree: [0u8, 0u8, 0u8, 0u8],
+        content: [18u8, 52u8, 171u8, 205u8]
+    };
+    |sr|::write_resolution(@mutable w_bad_res, bad_res);
+    assert_true(w_bad_res.err == |fr|::ERR_UNEXPECTED_FIELD);
+
+    mutable w_bad_req: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let bad_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: 99u64,
+        field_a: b32_4(108u8, 105u8, 98u8, 49u8),
+        field_b: |fr|::empty_bytes32(),
+        selection_kind: |sr|::SEL_ROOT,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: false,
+        alias_name: |fr|::empty_bytes32()
+    };
+    |sr|::write_request(@mutable w_bad_req, bad_req);
+    assert_true(w_bad_req.err == |fr|::ERR_UNEXPECTED_FIELD);
+
+    // Invalid hex in resolution row is rejected with ERR_INVALID_HEX.
+    mutable w_bad_hex: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    |fr|::writer_row1(@mutable w_bad_hex, b32_4(114u8, 101u8, 115u8, 111u8), b32_4(90u8, 90u8, 90u8, 90u8));
+    // Construct "resolution workspace \"ZZZZ\"\n" directly from valid workspace buffer by mutating hex digit to 'Z'.
+    mutable bad_hex_buf: [u8; 160] = w.buf;
+    bad_hex_buf[22u64] = 90u8;
+    mutable r_bad_hex: |fr|::ReaderState = |fr|::reader_new(bad_hex_buf, w.position, 160u64, 512u64);
+    assert_true(|sr|::read_resolution(@mutable r_bad_hex).err == |fr|::ERR_INVALID_HEX);
 }

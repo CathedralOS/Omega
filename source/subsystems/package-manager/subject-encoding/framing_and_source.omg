@@ -9,6 +9,7 @@ public const ENC_ERR_FIELD_LIMIT: u64 = 2u64;
 public const ENC_ERR_COUNT_RANGE: u64 = 3u64;
 public const ENC_ERR_IDENTITY_BOUNDS: u64 = 4u64;
 public const ENC_ERR_NON_UTF8: u64 = 5u64;
+public const ENC_ERR_INVALID_TAG: u64 = 6u64;
 
 // Lineage wire tags (exact match to encoding/source.rs)
 public const TAG_LIN_GITHUB: u8 = 0u8;
@@ -661,8 +662,7 @@ machine bump_lineage_validations(
         true -> {
             enc.lineage_validations = cur_v + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -693,19 +693,26 @@ machine validate_lineage_once(
                 false -> {
                     transition (t == TAG_LIN_GIT) {
                         true -> {
-                            let ru: u64 = validate_opt_user(lineage.has_user, lineage.seg0_len, max_id);
-                            transition (ru != ENC_OK) {
+                            transition (lineage.transport > TAG_TRANSPORT_SCP_LIKE) {
                                 true -> {
-                                    ru
+                                    ENC_ERR_INVALID_TAG
                                 },
                                 false -> {
-                                    let rh: u64 = check_id_len(lineage.seg1_len, max_id);
-                                    transition (rh != ENC_OK) {
+                                    let ru: u64 = validate_opt_user(lineage.has_user, lineage.seg0_len, max_id);
+                                    transition (ru != ENC_OK) {
                                         true -> {
-                                            rh
+                                            ru
                                         },
                                         false -> {
-                                            check_id_len(lineage.seg2_len, max_id)
+                                            let rh: u64 = check_id_len(lineage.seg1_len, max_id);
+                                            transition (rh != ENC_OK) {
+                                                true -> {
+                                                    rh
+                                                },
+                                                false -> {
+                                                    check_id_len(lineage.seg2_len, max_id)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -724,7 +731,14 @@ machine validate_lineage_once(
                                     }
                                 },
                                 false -> {
-                                    check_id_len(lineage.seg0_len, max_id)
+                                    transition (t == TAG_LIN_WORKSPACE || t == TAG_LIN_BUNDLED) {
+                                        true -> {
+                                            check_id_len(lineage.seg0_len, max_id)
+                                        },
+                                        false -> {
+                                            ENC_ERR_INVALID_TAG
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -904,33 +918,40 @@ public machine encode_resolution(
     let t: u8 = res.tag;
     transition (t == TAG_RES_GIT) {
         true -> {
-            _ = encoder_byte(enc, TAG_RES_GIT);
-            let s0: u64 = encoder_scratch(enc, res.git_hex_len);
-            transition (s0 != ENC_OK) {
+            transition (res.git_hex_len != 40u64 && res.git_hex_len != 64u64) {
                 true -> {
-                    s0
+                    ENC_ERR_IDENTITY_BOUNDS
                 },
                 false -> {
-                    let b0: u64 = encoder_bytes_bounded(enc, res.git_hex_len, res.commit_fill, 64u64);
-                    transition (b0 != ENC_OK) {
+                    _ = encoder_byte(enc, TAG_RES_GIT);
+                    let s0: u64 = encoder_scratch(enc, res.git_hex_len);
+                    transition (s0 != ENC_OK) {
                         true -> {
-                            b0
+                            s0
                         },
                         false -> {
-                            let s1: u64 = encoder_scratch(enc, res.git_hex_len);
-                            transition (s1 != ENC_OK) {
+                            let b0: u64 = encoder_bytes_bounded(enc, res.git_hex_len, res.commit_fill, 64u64);
+                            transition (b0 != ENC_OK) {
                                 true -> {
-                                    s1
+                                    b0
                                 },
                                 false -> {
-                                    let b1: u64 = encoder_bytes_bounded(enc, res.git_hex_len, res.tree_fill, 64u64);
-                                    transition (b1 != ENC_OK) {
+                                    let s1: u64 = encoder_scratch(enc, res.git_hex_len);
+                                    transition (s1 != ENC_OK) {
                                         true -> {
-                                            b1
+                                            s1
                                         },
                                         false -> {
-                                            _ = encoder_fixed_fill(enc, 4u64, res.content_byte);
-                                            ENC_OK
+                                            let b1: u64 = encoder_bytes_bounded(enc, res.git_hex_len, res.tree_fill, 64u64);
+                                            transition (b1 != ENC_OK) {
+                                                true -> {
+                                                    b1
+                                                },
+                                                false -> {
+                                                    _ = encoder_fixed_fill(enc, 4u64, res.content_byte);
+                                                    ENC_OK
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -941,9 +962,16 @@ public machine encode_resolution(
             }
         },
         false -> {
-            _ = encoder_byte(enc, t);
-            _ = encoder_fixed_fill(enc, 4u64, res.content_byte);
-            ENC_OK
+            transition (t == TAG_RES_WORKSPACE || t == TAG_RES_EXTERNAL_LOCAL || t == TAG_RES_BUNDLED) {
+                true -> {
+                    _ = encoder_byte(enc, t);
+                    _ = encoder_fixed_fill(enc, 4u64, res.content_byte);
+                    ENC_OK
+                },
+                false -> {
+                    ENC_ERR_INVALID_TAG
+                }
+            }
         }
     }
 }

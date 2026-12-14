@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -172,6 +171,55 @@ public machine test_root_and_source_identity_validation()
     };
     assert_true(|req|::validate_root_request(ws_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::VALID_OK);
     assert_true(|req|::validate_root_request(ws_root, |req|::NAV_MEMBER, 64u64, 64u64, @mutable b) == |req|::ERR_ROOT_WS_NON_ROOT_NAV);
+
+    // Unknown lineage kind, nav kind, root role, and root request kind fail closed.
+    let bad_lin: |req|::SourceLineageInfo = make_lineage(6u64, 10u64, 0u64, 0u64);
+    assert_true(|req|::validate_source_lineage(bad_lin, 64u64) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|req|::validate_package_navigation(bundled_src, 2u64) == |req|::ERR_UNKNOWN_KIND);
+
+    let bad_role_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: 99u64,
+        request_kind: |req|::ROOT_REQ_BUNDLED,
+        name_id: 100u64,
+        locator_len: 0u64,
+        revision_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64,
+        ws_root_lineage: bundled_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 0u64,
+        member_path_len: 0u64,
+        member_path_id: 0u64,
+        requested_ws_root_len: 0u64,
+        source_context_id: 0u64,
+        selected: bundled_src
+    };
+    assert_true(|req|::validate_root_request(bad_role_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::ERR_UNKNOWN_KIND);
+
+    let bad_rk_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: |req|::ROLE_PACKAGE,
+        request_kind: 99u64,
+        name_id: 100u64,
+        locator_len: 0u64,
+        revision_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64,
+        ws_root_lineage: bundled_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 0u64,
+        member_path_len: 0u64,
+        member_path_id: 0u64,
+        requested_ws_root_len: 0u64,
+        source_context_id: 0u64,
+        selected: bundled_src
+    };
+    assert_true(|req|::validate_root_request(bad_rk_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::ERR_UNKNOWN_KIND);
 }
 
 public machine test_dependency_request_and_selection_validation()
@@ -217,10 +265,28 @@ public machine test_dependency_request_and_selection_validation()
     assert_true(|req|::validate_dependency_selection_kind(path_req, lib1_lin, |req|::RES_BUNDLED, 11u64, lib2_src, |req|::NAV_ROOT, @mutable b) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
 
     let git_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITLAB, 55u64, 0u64, 0u64);
+    let gh_lin_same_id: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITHUB, 55u64, 0u64, 0u64);
     let git_src_same: |req|::SourceIdentityInfo = make_source_id(201u64, git_lin, |req|::RES_GIT, 550u64);
     let git_src_other: |req|::SourceIdentityInfo = make_source_id(202u64, git_lin, |req|::RES_GIT, 551u64);
     assert_true(|req|::validate_dependency_selection_kind(path_req, git_lin, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable b) == |req|::VALID_OK);
     assert_true(|req|::validate_dependency_selection_kind(path_req, git_lin, |req|::RES_GIT, 550u64, git_src_other, |req|::NAV_MEMBER, @mutable b) == |req|::ERR_DEP_GIT_PATH_ESCAPE);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, gh_lin_same_id, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable b) == |req|::ERR_DEP_GIT_PATH_ESCAPE);
+
+    let bad_dep_kind_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+        kind: 99u64,
+        has_explicit_alias: 0u64,
+        explicit_alias_len: 0u64,
+        name_id: 0u64,
+        primary_len: 12u64,
+        secondary_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64
+    };
+    assert_true(|req|::validate_dependency_request(bad_dep_kind_req, 64u64) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|req|::validate_dependency_selection_kind(bad_dep_kind_req, git_lin, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable b) == |req|::ERR_UNKNOWN_KIND);
 
     let git_dep_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
         kind: |req|::DEP_REQ_GIT,
@@ -410,6 +476,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         maximum_request_bytes: 64u64
     };
     assert_true(|scb|::validate_recovery_limits(summary.canonical_bytes_len, 3u64, 3u64, 2u64, tight) == |scb|::ERR_RECORD_BYTES_LIMIT);
+    assert_true(|scb|::validate_recovery_limits(64u64, 0u64, 0u64, 0u64, bounded) == |scb|::ERR_PACKAGE_LIMIT);
 
     mutable single_pkgs: [|scb|::ResolvedPackageEntry; 16] = [
         |scb|::ResolvedPackageEntry {
@@ -435,6 +502,19 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         p0
     ];
     mutable single_deps: [|scb|::ResolvedDepRequestEntry; 16] = [d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0];
+    let empty_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
+        @mutable single_pkgs,
+        0u64,
+        @mutable single_deps,
+        0u64,
+        @mutable navs,
+        @mutable projs,
+        0u64,
+        0u64,
+        bounded
+    );
+    assert_true(empty_summary.status == |scb|::ERR_PACKAGE_LIMIT);
+
     let single_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
         @mutable single_pkgs,
         1u64,
