@@ -1,6 +1,8 @@
 // Psi wire format constants, structs, and low-level LEB128/buffer encoding helpers.
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_psi}/semantics/integer_operations.omg as integers;
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/float/float_operations.omg as float_ops;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -9,6 +11,7 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {wire}/codec_bytes.omg as wire_bytes;
 use {wire}/cursor.omg as wire_cursor;
+use {interpreter_storage_access}/authorization.omg as storage_auth;
 use native_provider_abi.omg as provider_abi;
 use scalar-operations/boolean_and_float_ops.omg as comparisons;
 use scalar-operations/float_result_policy.omg as floats;
@@ -1318,15 +1321,16 @@ public machine atomic_order_ok(
     event: u64,
     order: u64
 ) -> bool {
-    match event {
-        1 -> order == 0 || order == 1 || order == 4,
-        2 -> order == 0 || order == 2 || order == 4,
-        3 -> order <= 4,
-        4 -> order <= 4,
-        5 -> order <= 4,
-        6 -> order <= 4,
-        _ -> false
-    }
+    let op_kind: u8 = match event {
+        1 -> |storage_auth|::OP_ATOMIC_LOAD,
+        2 -> |storage_auth|::OP_ATOMIC_STORE,
+        3 -> |storage_auth|::OP_ATOMIC_FETCH_ADD,
+        4 -> |storage_auth|::OP_ATOMIC_SWAP,
+        5 -> |storage_auth|::OP_ATOMIC_CAS,
+        6 -> |storage_auth|::OP_ATOMIC_CAS,
+        _ -> 255u8
+    };
+    op_kind != 255u8 && order <= 4 && |storage_auth|::validate_operation_ordering(op_kind, order as u8, |storage_auth|::ORD_NO_ORDERING)
 }
 
 data FieldSearchStack [copy] {
@@ -2100,10 +2104,6 @@ public data U128 [copy] {
     hi: u64;
     lo: u64;
 }
-public data Norm53 [copy] {
-    m: u64;
-    e: i64;
-}
 
 public machine shl_w(
     x: u64,
@@ -2389,103 +2389,20 @@ public machine pack_f32_rne(
 public machine ieee_f32_to_f64(
     a_in: u64
 ) -> u64 {
-    let a: u64 = a_in & 4294967295u64;
-    let s63: u64 = shl_w((a >> 31) & 1, 63);
-    let exp: u64 = (a >> 23) & 255;
-    let frac: u64 = a & 8388607u64;
-    transition {
-        exp == 255 && frac != 0 -> (F64_QNAN | s63 | shl_w(frac, 29)),
-        exp == 255 -> (s63 | F64_PINF),
-        exp == 0 && frac == 0 -> s63,
-        exp == 0 -> norm_sub(s63, frac, -126, 74),
-        _ -> (s63 | shl_w(exp + 896, 52) | shl_w(frac, 29))
-    }
-    machine norm_sub(
-        s63: u64,
-        f: u64,
-        e: i64,
-        rem: u64
-    ) -> u64
-        requires e >= -200, e <= 1023
-        terminates by rem
-    {
-        transition (f & 8388608u64) == 0 && f != 0 && e > - 200 && rem > 0 {
-            true -> norm_sub(s63, shl_w(f, 1), e - 1, rem - 1),
-            _ -> (s63 | shl_w((e + 1023) as u64, 52) | shl_w(f & 8388607u64, 29))
-        }
+    let bits: u64 = |flt|::to_bits(|float_ops|::F64::from_f32(|flt|::from_bits((a_in & 4294967295u64) as u32)));
+    match f64_is_nan(bits) {
+        true -> F64_QNAN,
+        _ -> bits
     }
 }
 
 public machine ieee_f64_to_f32(
     a: u64
 ) -> u64 {
-    let s31: u64 = shl_w((a >> 63) & 1, 31);
-    let exp: u64 = (a >> 52) & 2047;
-    let frac: u64 = a & 4503599627370495u64;
-    transition {
-        exp == 2047 && frac != 0 -> (F32_QNAN | s31 | ((frac >> 29) & 4194303u64)),
-        exp == 2047 -> (s31 | F32_PINF),
-        exp == 0 -> s31,
-        _ -> round_f32(s31, (exp as i64) - 1023, 4503599627370496u64 | frac)
-    }
-    machine round_f32(
-        s31: u64,
-        e: i64,
-        sig53: u64
-    ) -> u64 {
-        transition {
-            e > 127 -> (s31 | F32_PINF),
-            e >= -126 -> do_n(s31, e, sig53),
-            e >= -150 -> do_s(s31, e, sig53),
-            _ -> s31
-        }
-    }
-    machine do_n(
-        s31: u64,
-        e: i64,
-        sig53: u64
-    ) -> u64
-        requires e >= -126, e <= 127
-    {
-        let m0: u64 = sig53 >> 29;
-        let g: u64 = (sig53 >> 28) & 1;
-        let rs: bool = (sig53 & 268435455u64) != 0;
-        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
-            true -> 1,
-            _ -> 0
-        };
-        let m1: u64 = add_w(m0, inc);
-        let ovf: bool = m1 >= 16777216u64;
-        let mf: u64 = match ovf {
-            true -> m1 >> 1,
-            _ -> m1
-        };
-        let ef: i64 = match ovf {
-            true -> e + 1,
-            _ -> e
-        };
-        transition ef > 127 {
-            true -> (s31 | F32_PINF),
-            _ -> (s31 | shl_w((ef + 127) as u64, 23) | (mf & 8388607u64))
-        }
-    }
-    machine do_s(
-        s31: u64,
-        e: i64,
-        sig53: u64
-    ) -> u64
-        requires e >= -150, e < -126
-    {
-        let sh: u64 = (29 + (-126 - e)) as u64; // 30..53
-        let m0: u64 = sig53 >> sh;
-        let gsh: u64 = sh - 1;
-        let g: u64 = (sig53 >> gsh) & 1;
-        let rs: bool = (sig53 & sub_w(shl_w(1u64, gsh), 1)) != 0;
-        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
-            true -> 1,
-            _ -> 0
-        };
-        s31 | add_w(m0, inc)
+    let bits: u64 = |flt|::to_bits(|float_ops|::F32::from_f64(|flt|::from_bits(a))) as u64;
+    match f32_is_nan(bits) {
+        true -> F32_QNAN,
+        _ -> bits
     }
 }
 
@@ -3386,26 +3303,11 @@ public machine psi_read_exec_mem(
     dst: @mutable [u8]
 ) -> u64 {
     transition addr <= PSI_MAX_MEM && len <= PSI_MAX_MEM - addr && len <= dst.length {
-        true -> walk(st, addr, len, dst, 0),
+        true -> {
+            _ = |wire_bytes|::write_bytes(dst, 0, @st.mem[addr..addr + len]);
+            len
+        },
         _ -> 0
-    }
-    machine walk(
-        st: @PsiExecState,
-        addr: u64,
-        len: u64,
-        dst: @mutable [u8],
-        i: u64
-    ) -> u64
-        requires addr <= PSI_MAX_MEM, len <= PSI_MAX_MEM - addr, len <= dst.length, i <= len
-        terminates by len - i
-    {
-        transition i < len {
-            true -> {
-                dst[i] = st.mem[addr + i];
-                walk(st, addr, len, dst, i + 1)
-            },
-            _ -> len
-        }
     }
 }
 
@@ -3417,25 +3319,10 @@ public machine psi_write_exec_mem(
     len: u64
 ) -> u64 {
     transition addr <= PSI_MAX_MEM && len <= PSI_MAX_MEM - addr && len <= src.length {
-        true -> walk(st, addr, src, len, 0),
+        true -> {
+            _ = |wire_bytes|::write_bytes(@mutable st.mem[..], addr, src[0..len]);
+            len
+        },
         _ -> 0
-    }
-    machine walk(
-        st: @mutable PsiExecState,
-        addr: u64,
-        src: @[u8],
-        len: u64,
-        i: u64
-    ) -> u64
-        requires addr <= PSI_MAX_MEM, len <= PSI_MAX_MEM - addr, len <= src.length, i <= len
-        terminates by len - i
-    {
-        transition i < len {
-            true -> {
-                st.mem[addr + i] = src[i];
-                walk(st, addr, src, len, i + 1)
-            },
-            _ -> len
-        }
     }
 }

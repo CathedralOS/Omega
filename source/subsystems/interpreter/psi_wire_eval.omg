@@ -1,5 +1,6 @@
 // Psi wire instruction decoder and interpreter step helpers.
-use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/float/float_operations.omg as float_ops;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
@@ -8,6 +9,7 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_psi}/sync-executable/producer.omg as sync_profile;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
+use {wire}/codec_bytes.omg as wire_bytes;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_progress.omg as progress;
 use execution_layouts.omg as layouts;
@@ -2884,285 +2886,37 @@ public machine copy_call_params(
     }
 }
 
-// --- M15 Pure Bit-Level IEEE 754 f32/f64 & 128-bit SIMD Execution Engine ---
+// --- IEEE 754 f32/f64 Arithmetic & Conversions via `{omega}/language/core/float` ---
+
+machine canonical_f64_bits(
+    value: f64
+) -> u64 {
+    let bits: u64 = |flt|::to_bits(value);
+    match |pw_cod|::f64_is_nan(bits) {
+        true -> |pw_cod|::F64_QNAN,
+        _ -> bits
+    }
+}
 
 public machine ieee_f64_add(
     a: u64,
     b: u64
 ) -> u64 {
-    let sa: u64 = (a >> 63) & 1;
-    let sb: u64 = (b >> 63) & 1;
-    let ea_raw: u64 = (a >> 52) & 2047;
-    let eb_raw: u64 = (b >> 52) & 2047;
-    let fa: u64 = a & 4503599627370495u64;
-    let fb: u64 = b & 4503599627370495u64;
-    transition {
-        |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) -> |pw_cod|::F64_QNAN,
-        ea_raw == 2047 && eb_raw == 2047 ->
-            match sa == sb {
-                true -> a,
-                _ -> |pw_cod|::F64_QNAN
-            },
-        ea_raw == 2047 -> a,
-        eb_raw == 2047 -> b,
-        |pw_cod|::f64_is_zero(a) && |pw_cod|::f64_is_zero(b) ->
-            match sa == 1 && sb == 1 {
-                true -> 9223372036854775808u64,
-                _ -> 0u64
-            },
-        |pw_cod|::f64_is_zero(a) -> b,
-        |pw_cod|::f64_is_zero(b) -> a,
-        _ -> add_fin(sa, ea_raw, fa, sb, eb_raw, fb)
-    }
-    machine add_fin(
-        sa: u64,
-        ea_r: u64,
-        fa: u64,
-        sb: u64,
-        eb_r: u64,
-        fb: u64
-    ) -> u64
-        requires ea_r <= 2047, eb_r <= 2047
-    {
-        let ea: i64 = |pw_cod|::decode_f64_exp(ea_r);
-        let eb: i64 = |pw_cod|::decode_f64_exp(eb_r);
-        let ma_raw: u64 = match ea_r == 0 {
-            true -> fa,
-            _ -> (4503599627370496u64 | fa)
-        };
-        let ma: u64 = |pw_cod|::shl_w(ma_raw, 10);
-        let mb_raw: u64 = match eb_r == 0 {
-            true -> fb,
-            _ -> (4503599627370496u64 | fb)
-        };
-        let mb: u64 = |pw_cod|::shl_w(mb_raw, 10);
-        transition ea > eb || (ea == eb && ma >= mb) {
-            true -> align_add(sa, ea, ma, sb, eb, mb),
-            _ -> align_add(sb, eb, mb, sa, ea, ma)
-        }
-    }
-    machine align_add(
-        s1: u64,
-        e1: i64,
-        m1: u64,
-        s2: u64,
-        e2: i64,
-        m2: u64
-    ) -> u64
-        requires e1 < 100000
-    {
-        let diff: i64 = match e1 >= -2000 && e1 <= 2000 && e2 >= -2000 && e2 <= 2000 && e1 >= e2 {
-            true -> e1 - e2,
-            _ -> 100
-        };
-        let m2_hi: u64 = match diff == 0 {
-            true -> m2,
-            _ ->
-                match diff > 0 && diff < 64 {
-                    true -> (m2 >>(diff as u64)),
-                    _ -> 0u64
-                }
-        };
-        let m2_lo: u64 = match diff > 0 && diff < 64 {
-            true -> |pw_cod|::shl_w(m2, (64 - diff) as u64),
-            _ -> 0u64
-        };
-        let st: bool = diff >= 64 && m2 != 0;
-        let e1_next: i64 = e1 + 1;
-        transition s1 == s2 {
-            true -> do_same(s1, e1_next, m1, m2_hi, m2_lo, st),
-            _ -> do_diff(s1, e1_next, m1, m2_hi, m2_lo, st)
-        }
-    }
-    machine do_same(
-        s1: u64,
-        e1_next: i64,
-        m1: u64,
-        m2_hi: u64,
-        m2_lo: u64,
-        st: bool
-    ) -> u64 {
-        let sum: u64 = |pw_cod|::add_w(m1, m2_hi);
-        |pw_cod|::pack_f64_rne(s1, e1_next, sum, m2_lo, st)
-    }
-    machine do_diff(
-        s1: u64,
-        e1_next: i64,
-        m1: u64,
-        m2_hi: u64,
-        m2_lo: u64,
-        st: bool
-    ) -> u64 {
-        let borrow: u64 = match m2_lo != 0 || st {
-            true -> 1,
-            _ -> 0
-        };
-        let lo_res: u64 = |pw_cod|::sub_w(0u64, m2_lo);
-        let lo_adj: u64 = match st {
-            true -> |pw_cod|::sub_w(lo_res, 1),
-            _ -> lo_res
-        };
-        let hi_sub: u64 = |pw_cod|::sub_w(|pw_cod|::sub_w(m1, m2_hi), borrow);
-        transition hi_sub == 0 && lo_adj == 0 && !st {
-            true -> 0u64,
-            _ -> |pw_cod|::pack_f64_rne(s1, e1_next, hi_sub, lo_adj, st)
-        }
-    }
+    canonical_f64_bits(|flt|::from_bits(a) + |flt|::from_bits(b))
 }
 
 public machine ieee_f64_mul(
     a: u64,
     b: u64
 ) -> u64 {
-    let sa: u64 = (a >> 63) & 1;
-    let sb: u64 = (b >> 63) & 1;
-    let sr: u64 = sa ^ sb;
-    let s63: u64 = |pw_cod|::shl_w(sr, 63);
-    let ea_r: u64 = (a >> 52) & 2047;
-    let eb_r: u64 = (b >> 52) & 2047;
-    let fa: u64 = a & 4503599627370495u64;
-    let fb: u64 = b & 4503599627370495u64;
-    transition {
-        |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) -> |pw_cod|::F64_QNAN,
-        (ea_r == 2047 && |pw_cod|::f64_is_zero(b)) || (eb_r == 2047 && |pw_cod|::f64_is_zero(a)) -> |pw_cod|::F64_QNAN,
-        ea_r == 2047 || eb_r == 2047 -> (s63 | |pw_cod|::F64_PINF),
-        |pw_cod|::f64_is_zero(a) || |pw_cod|::f64_is_zero(b) -> s63,
-        _ -> mul_fin(sr, ea_r, fa, eb_r, fb)
-    }
-    machine mul_fin(
-        sr: u64,
-        ea_r: u64,
-        fa: u64,
-        eb_r: u64,
-        fb: u64
-    ) -> u64
-        requires ea_r <= 2047, eb_r <= 2047
-    {
-        let ea: i64 = |pw_cod|::decode_f64_exp(ea_r);
-        let eb: i64 = |pw_cod|::decode_f64_exp(eb_r);
-        let ma_raw: u64 = match ea_r == 0 {
-            true -> fa,
-            _ -> (4503599627370496u64 | fa)
-        };
-        let ma: u64 = |pw_cod|::shl_w(ma_raw, 11);
-        let mb_raw: u64 = match eb_r == 0 {
-            true -> fb,
-            _ -> (4503599627370496u64 | fb)
-        };
-        let mb: u64 = |pw_cod|::shl_w(mb_raw, 11);
-        let p: |pw_cod|::U128 = |pw_cod|::mul_u64_full(ma, mb);
-        |pw_cod|::pack_f64_rne(sr, ea + eb + 1, p.hi, p.lo, false)
-    }
+    canonical_f64_bits(|flt|::from_bits(a) * |flt|::from_bits(b))
 }
 
 public machine ieee_f64_div(
     a: u64,
     b: u64
 ) -> u64 {
-    let sa: u64 = (a >> 63) & 1;
-    let sb: u64 = (b >> 63) & 1;
-    let sr: u64 = sa ^ sb;
-    let s63: u64 = |pw_cod|::shl_w(sr, 63);
-    let ea_r: u64 = (a >> 52) & 2047;
-    let eb_r: u64 = (b >> 52) & 2047;
-    let fa: u64 = a & 4503599627370495u64;
-    let fb: u64 = b & 4503599627370495u64;
-    transition {
-        |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) -> |pw_cod|::F64_QNAN,
-        (ea_r == 2047 && eb_r == 2047) || (|pw_cod|::f64_is_zero(a) && |pw_cod|::f64_is_zero(b)) -> |pw_cod|::F64_QNAN,
-        ea_r == 2047 || |pw_cod|::f64_is_zero(b) -> (s63 | |pw_cod|::F64_PINF),
-        eb_r == 2047 || |pw_cod|::f64_is_zero(a) -> s63,
-        _ -> div_fin(sr, ea_r, fa, eb_r, fb)
-    }
-    machine div_fin(
-        sr: u64,
-        ea_r: u64,
-        fa: u64,
-        eb_r: u64,
-        fb: u64
-    ) -> u64
-        requires ea_r <= 2047, eb_r <= 2047
-    {
-        let ea: i64 = match ea_r == 0 {
-            true -> -1022,
-            _ -> (ea_r as i64) - 1023
-        };
-        let eb: i64 = match eb_r == 0 {
-            true -> -1022,
-            _ -> (eb_r as i64) - 1023
-        };
-        let ma0: u64 = match ea_r == 0 {
-            true -> fa,
-            _ -> (4503599627370496u64 | fa)
-        };
-        let mb0: u64 = match eb_r == 0 {
-            true -> fb,
-            _ -> (4503599627370496u64 | fb)
-        };
-        let na: |pw_cod|::Norm53 = norm53(ma0, ea);
-        let nb: |pw_cod|::Norm53 = norm53(mb0, eb);
-        let er: i64 = match na.e >= -10000 && na.e <= 10000 && nb.e >= -10000 && nb.e <= 10000 {
-            true -> na.e - nb.e,
-            _ -> 0
-        };
-        div_loop(sr, er, na.m, nb.m, 0, 0)
-    }
-    machine norm53(
-        m: u64,
-        e: i64
-    ) -> |pw_cod|::Norm53 {
-        walk(m, e, 0)
-        machine walk(
-            m: u64,
-            e: i64,
-            steps: u64
-        ) -> |pw_cod|::Norm53
-            requires steps <= 64
-            terminates by 64 - steps
-        {
-            transition (m & 4503599627370496u64) == 0 && m != 0 && steps < 64 && e > - 10000 {
-                true -> walk(|pw_cod|::shl_w(m, 1), e - 1, steps + 1),
-                _ -> |pw_cod|::Norm53 { m: m, e: e }
-            }
-        }
-    }
-    machine div_loop(
-        sr: u64,
-        er: i64,
-        rem: u64,
-        den: u64,
-        q: u64,
-        i: u64
-    ) -> u64
-        requires i <= 56
-        terminates by 2 * (56 - i) + 1
-    {
-        transition i < 56 {
-            true -> step_d(sr, er, rem, den, q, i),
-            _ -> |pw_cod|::pack_f64_rne(sr, er, |pw_cod|::shl_w(q, 8), 0, rem != 0)
-        }
-    }
-    machine step_d(
-        sr: u64,
-        er: i64,
-        rem: u64,
-        den: u64,
-        q: u64,
-        i: u64
-    ) -> u64
-        requires i < 56
-        terminates by 2 * (56 - i)
-    {
-        let bit: u64 = match rem >= den {
-            true -> 1,
-            _ -> 0
-        };
-        let nrem: u64 = match rem >= den {
-            true -> |pw_cod|::shl_w(rem - den, 1),
-            _ -> |pw_cod|::shl_w(rem, 1)
-        };
-        div_loop(sr, er, nrem, den, |pw_cod|::shl_w(q, 1) | bit, i + 1)
-    }
+    canonical_f64_bits(|flt|::from_bits(a) / |flt|::from_bits(b))
 }
 
 // Single-rounding IEEE 754 f64 FMA (a * b + c) using exact 106-bit product!
@@ -3395,40 +3149,22 @@ public machine ieee_int_to_f64(
     v: u64,
     is_signed: bool
 ) -> u64 {
-    let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
-    let mag_w: u64 in |numeric_policy|::Wrapping = match neg {
-        true -> (0u64 as + |numeric_policy|::Wrapping) - (v as + |numeric_policy|::Wrapping),
-        _ -> (v as + |numeric_policy|::Wrapping)
+    let val: f64 = match is_signed {
+        true -> |float_ops|::F64::from_i64(|wire_bytes|::i64_from_u64_bits(v)),
+        _ -> |float_ops|::F64::from_u64(v)
     };
-    let mag: u64 = mag_w as - |numeric_policy|::Wrapping;
-    let sign: u64 = match neg {
-        true -> 1,
-        _ -> 0
-    };
-    transition mag == 0 {
-        true -> 0u64,
-        _ -> |pw_cod|::pack_f64_rne(sign, 63, mag, 0, false)
-    }
+    |flt|::to_bits(val)
 }
 
 public machine ieee_int_to_f32(
     v: u64,
     is_signed: bool
 ) -> u64 {
-    let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
-    let mag_w: u64 in |numeric_policy|::Wrapping = match neg {
-        true -> (0u64 as + |numeric_policy|::Wrapping) - (v as + |numeric_policy|::Wrapping),
-        _ -> (v as + |numeric_policy|::Wrapping)
+    let val: f32 = match is_signed {
+        true -> |float_ops|::F32::from_i64(|wire_bytes|::i64_from_u64_bits(v)),
+        _ -> |float_ops|::F32::from_u64(v)
     };
-    let mag: u64 = mag_w as - |numeric_policy|::Wrapping;
-    let sign: u64 = match neg {
-        true -> 1,
-        _ -> 0
-    };
-    transition mag == 0 {
-        true -> 0u64,
-        _ -> |pw_cod|::pack_f32_rne(sign, 63, mag, 0, false)
-    }
+    |flt|::to_bits(val) as u64
 }
 
 public machine reset_psi_summary(
