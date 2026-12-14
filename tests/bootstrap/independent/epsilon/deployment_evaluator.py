@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
 from conformance.vectors import epsilon_literal_index_cases
 from independent.construct import digest
-from independent.epsilon.wide_output import replace_member
+from independent.epsilon.wide_output import compact_construction_support, replace_member
 from interpreted.delta.interpreter import checked_evaluator, evaluator_deployment_cases, source_payload_case
 
 
@@ -27,6 +27,8 @@ def deployment_input_gamma(program, limit):
     # Keep the checked Delta subject and its output budget. Only the complete
     # generated application input guard is replaced at this optional edge.
     helper = (ROOT / "bootstrap/delta/compiler/support/construction.gamma").read_bytes()
+    if helper not in program:
+        helper = compact_construction_support(ROOT / "bootstrap/delta/compiler", helper)
     replacement = replace_member(helper, b"(lt 8388608 (input))", f"(lt {limit} (input))".encode("ascii"))
     return replace_member(program, helper, replacement)
 

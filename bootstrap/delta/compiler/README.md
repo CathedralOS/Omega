@@ -58,6 +58,21 @@ require_gamma_evaluator_identity && require_delta_compiler_identity
 A digest identifies the exact bytes being compiled, not compiler correctness;
 historical stress runs pin their own closure digests.
 
+## Compact construction ropes
+
+For a packed construction build, pass `--compact-ropes` to
+[`delta_literal_compiler.py`](../../../tests/bootstrap/independent/delta_literal_compiler.py).
+This variant puts the [rope operations](literal-words/rope.gamma) in the bound
+fourth member with the literal decoder and the construction adapter. Profile 2
+skips the ordinary rope members in both sizing and emission. Profile 1 still
+uses the original three members.
+
+The length distinguishes empty values, single bytes and larger trees. Joining
+with an empty value returns the other operand, so an ordinary branch always
+has two nonempty children. Only the input adapter can create a longer node
+with an empty left child. Indexing and output both recognize this marker as
+the sealed input. A singleton needs one Gamma pair and a join needs two.
+
 ## Run the application profile checks
 
 Build the native Delta and Gamma tools on Linux x86-64 and test both profiles
