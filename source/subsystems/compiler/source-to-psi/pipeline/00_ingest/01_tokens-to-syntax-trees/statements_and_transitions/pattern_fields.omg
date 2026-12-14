@@ -1,0 +1,259 @@
+// statements/destructuring.rs::named_rows and patterns/positional.rs.
+// Both spellings append to the match-field page covered by the sequence checkpoint.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
+use {source_parser_patterns}/positional.omg as pos;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/expressions/values.omg;
+
+public data Issue [copy] {
+    case MissingBrace;
+    case FieldTest;
+    case FieldSeparator;
+    case FieldRest;
+    case Duplicate(name: |tokens|::TokenSpan);
+    case PositionRest;
+    case Single;
+    case InvalidComponent;
+    case ComponentSeparator;
+    case MissingComponent;
+}
+
+public data Result [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case ExpectedIdentifier(site: |input|::ParserCursor);
+    case Refused(issue: Issue, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine location(
+    source_id: u32,
+    written: |tokens|::TokenSpan
+) -> |spans|::SyntaxSourceSpan {
+    |spans|::SyntaxSourceSpan {
+        source_id: source_id as u64,
+        span: |spans|::SyntaxSpan { start: written.start as u64, end: written.end as u64 }
+    }
+}
+
+machine append(
+    table: @mutable |values|::ExpressionTable,
+    selector: |semantics|::PatternSelector,
+    member: |ids|::Identifier,
+    action: |values|::MatchFieldAction
+) -> bool {
+    let slot: u32 = table.match_field_count;
+    transition slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
+        false -> false,
+        true -> {
+            table.match_fields[slot as u64] = |values|::TableMatchField {
+                component: |semantics|::PATTERN_COMPONENT_FIELDS,
+                selector: selector,
+                member: member,
+                action: action
+            };
+            table.match_field_count = slot + 1u32;
+            true
+        }
+    }
+}
+
+public machine positional(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    mutable rows: [|pos|::PositionalFieldRow; 128];
+    transition stream.finished && opening.pos <= opening.end && opening.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        false -> Result::Incomplete,
+        true -> {
+            let parsed: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(stream, source, opening.pos, opening.end, @mutable rows[..]);
+            mutable site: |input|::ParserCursor = opening;
+            site.pos = parsed.next_pos;
+            transition parsed.status {
+                |pos|::POS_OK -> {
+                    transition parsed.row_len <= rows.length && publish(@rows[..parsed.row_len], 0, site.source_id, generation, table) {
+                        true -> Result::Parsed { rest: site },
+                        false -> Result::Incomplete
+                    }
+                },
+                |pos|::POS_ERR_TOO_MANY_COMPONENTS -> Result::Incomplete,
+                _ -> {
+                    let issue: Issue = match parsed.status {
+                        |pos|::POS_ERR_REST_NOT_LAST -> Issue::PositionRest,
+                        |pos|::POS_ERR_SINGLE_NAME_NO_COMMA -> Issue::Single,
+                        |pos|::POS_ERR_DUPLICATE_BINDING -> Issue::Duplicate { name: |tokens|::stream_span(stream, site.pos) },
+                        |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE -> Issue::ComponentSeparator,
+                        |pos|::POS_ERR_EXPECTED_CLOSE -> Issue::MissingComponent,
+                        _ -> Issue::InvalidComponent
+                    };
+                    Result::Refused { issue: issue, site: site }
+                }
+            }
+        }
+    }
+}
+
+machine publish(
+    rows: @[|pos|::PositionalFieldRow],
+    index: u64,
+    source_id: u32,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index < rows.length {
+        false -> true,
+        true -> {
+            let row: |pos|::PositionalFieldRow = rows[index];
+            let span: |spans|::SyntaxSourceSpan = location(source_id, row.written);
+            let written: |ids|::Identifier = |ids|::ident_source_backed(generation, span);
+            // A position has a source extent but no member name.
+            let member: |ids|::Identifier = match row.selector.tag == |semantics|::PATTERN_SELECTOR_REST {
+                true -> written,
+                false -> |ids|::Identifier { kind: |ids|::IDENT_KIND_OWNED, source_span: span, .. }
+            };
+            let action: |values|::MatchFieldAction = match row.action_kind == |pos|::ACTION_BIND {
+                true -> |values|::MatchFieldAction::Bind { binding: written },
+                false -> |values|::MatchFieldAction::Waive
+            };
+            transition append(table, row.selector, member, action) {
+                true -> publish(rows, index + 1, source_id, generation, table),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine named(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    mutable bindings: [|tokens|::TokenSpan; 128];
+    transition |input|::cursor_code(stream, opening) == |input|::PUNCT_LEFT_BRACE {
+        false -> Result::Refused { issue: Issue::MissingBrace, site: opening },
+        true -> fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, @mutable bindings[..], 0, 0)
+    }
+}
+
+machine fields(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    bindings: @mutable [|tokens|::TokenSpan],
+    bound: u64,
+    count: u64
+) -> Result
+    requires bound <= count && count <= bindings.length
+    terminates by bindings.length - count
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
+        code == |pos|::PUNCT_DOT_DOT -> {
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let close: |input|::ParserCursor = match |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA {
+                true -> |input|::cursor_advance(stream, after),
+                false -> after
+            };
+            let marker: |ids|::Identifier = |ids|::ident_source_backed(generation, location(cursor.source_id, |tokens|::stream_span(stream, cursor.pos)));
+            let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, .. };
+            transition {
+                |input|::cursor_code(stream, close) != |input|::PUNCT_RIGHT_BRACE -> Result::Refused { issue: Issue::FieldRest, site: close },
+                !append(table, selector, marker, |values|::MatchFieldAction::Waive) -> Result::Incomplete,
+                _ -> Result::Parsed { rest: |input|::cursor_advance(stream, close) }
+            }
+        },
+        count >= bindings.length -> Result::Incomplete,
+        _ -> {
+            transition field(source, stream, cursor, generation, table, bindings, bound) {
+                Field::Stop { result } -> result,
+                Field::Parsed { rest, binds } -> {
+                    let next: u8 = |input|::cursor_code(stream, rest);
+                    let used: u64 = match binds {
+                        true -> bound + 1,
+                        false -> bound
+                    };
+                    transition next {
+                        |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                        |input|::PUNCT_COMMA -> fields(source, stream, |input|::cursor_advance(stream, rest), generation, table, bindings, used, count + 1),
+                        _ -> Result::Refused { issue: Issue::FieldSeparator, site: rest }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Field [copy] {
+    case Stop(result: Result);
+    case Parsed(rest: |input|::ParserCursor, binds: bool);
+}
+
+machine field(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    bindings: @mutable [|tokens|::TokenSpan],
+    bound: u64
+) -> Field
+    requires bound < bindings.length
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { .. } -> Field::Stop { result: Result::ExpectedIdentifier { site: cursor } },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let rename: bool = code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS;
+            let binding: |input|::ParserCursor = match rename {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> cursor
+            };
+            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, binding.pos);
+            let binds: bool = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+            transition {
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Field::Stop {
+                        result: Result::Refused { issue: Issue::FieldTest, site: rest }
+                    },
+                !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) ->
+                    Field::Stop { result: Result::ExpectedIdentifier { site: binding } },
+                binds && |locals|::has_duplicate_pattern_binding(source, @bindings[..bound], name) ->
+                    Field::Stop {
+                        result: Result::Refused { issue: Issue::Duplicate { name: name }, site: cursor }
+                    },
+                _ -> {
+                    let action: |values|::MatchFieldAction = match binds {
+                        true -> {
+                            bindings[bound] = name;
+                            |values|::MatchFieldAction::Bind {
+                                binding: |ids|::ident_source_backed(generation, location(cursor.source_id, name))
+                            }
+                        },
+                        false -> |values|::MatchFieldAction::Waive
+                    };
+                    let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, .. };
+                    transition append(table, selector, member, action) {
+                        true -> Field::Parsed { rest: |input|::cursor_advance(stream, binding), binds: binds },
+                        false -> Field::Stop { result: Result::Incomplete }
+                    }
+                }
+            }
+        }
+    }
+}

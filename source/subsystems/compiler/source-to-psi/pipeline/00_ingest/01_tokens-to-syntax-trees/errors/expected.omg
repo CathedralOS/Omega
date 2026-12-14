@@ -12,6 +12,7 @@ use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_statements_and_transitions}/transition_blocks.omg as blocks;
+use {stage01_statements_and_transitions}/pattern_fields.omg as fields;
 use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
@@ -48,6 +49,7 @@ data Reason [copy] {
     case MissingLocalType;
     case RetiredLetMutable;
     case RetiredProofPackage;
+    case Pattern(issue: |fields|::Issue);
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
@@ -641,6 +643,7 @@ public machine error_message(
         Reason::MutableInput -> |src|::append_bytes(out, 0, "a parameter is an immutable input; declare a writable local with `mutable name: T`"),
         Reason::RetiredSelf -> |src|::append_bytes(out, 0, "`self` receivers are retired; declare an explicit named parameter and type"),
         Reason::DuplicateErased -> |src|::append_bytes(out, 0, "duplicate binding property `erased`"),
+        Reason::Pattern { issue } -> pattern_message(source, issue, out),
         Reason::MissingLocalType -> |src|::append_bytes(out, 0, "a named local must declare its type"),
         Reason::RetiredLetMutable -> |src|::append_bytes(out, 0, "declare a writable local with `mutable name: T`"),
         Reason::RetiredProofPackage ->
@@ -917,6 +920,43 @@ public machine parameter_error(
     }
 }
 
+machine pattern_message(
+    source: @[u8],
+    issue: |fields|::Issue,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition issue {
+        |fields|::Issue::Duplicate { name } -> {
+            let a: u64 = |src|::append_bytes(out, 0, "pattern binding `");
+            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));
+            |src|::append_bytes(out, b, "` is introduced more than once in this pattern")
+        },
+        |fields|::Issue::MissingBrace -> |src|::append_bytes(out, 0, "expected `{` to open the fields of this data pattern"),
+        |fields|::Issue::FieldTest ->
+            |src|::append_bytes(out, 0, "a `let` pattern binds or waives each field and cannot test its value; use a `match` arm for a pattern that can fail"),
+        |fields|::Issue::FieldSeparator -> |src|::append_bytes(out, 0, "expected `,` or `}` after a field of this data pattern"),
+        |fields|::Issue::FieldRest ->
+            |src|::append_bytes(out, 0, "`..` waives the fields this pattern does not mention, so it is the last thing in the pattern"),
+        |fields|::Issue::PositionRest -> |src|::append_bytes(out, 0, "`..` waives the remaining components, so it is the last thing in a positional pattern"),
+        |fields|::Issue::Single ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a single name in parentheses is not a positional pattern; use `(name,)` for a 1-field record or `let name: T = ...` to bind the value"
+            ),
+        |fields|::Issue::InvalidComponent ->
+            |src|::append_bytes(
+                out,
+                0,
+                "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value"
+            ),
+        |fields|::Issue::ComponentSeparator -> |src|::append_bytes(out, 0, "expected `,` or `)` after a positional pattern component"),
+        |fields|::Issue::MissingComponent -> |src|::append_bytes(out, 0, "expected a positional pattern component or `)`")
+    }
+}
+
 public machine statement_error(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -930,6 +970,8 @@ public machine statement_error(
                 _ -> parameter_error(stream, cursor, error)
             }
         },
+        |body|::Issue::Pattern { issue as problem } -> here(stream, cursor, Reason::Pattern { issue: problem }),
+        |body|::Issue::PatternType { error } -> type_error(stream, cursor, error),
         |body|::Issue::MissingLocalType -> here(stream, cursor, Reason::MissingLocalType),
         |body|::Issue::RetiredLetMutable -> here(stream, cursor, Reason::RetiredLetMutable),
         |body|::Issue::RetiredProofPackage -> here(stream, cursor, Reason::RetiredProofPackage),

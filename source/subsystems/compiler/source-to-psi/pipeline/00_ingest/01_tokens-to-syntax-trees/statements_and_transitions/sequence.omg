@@ -3,6 +3,8 @@
 use statements.omg as dispatch;
 use transition_blocks.omg as blocks;
 use proof_outputs.omg;
+use pattern_fields.omg;
+use pattern_let.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
 use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/types.omg;
@@ -29,6 +31,8 @@ public data Issue [copy] {
     case MissingLocalType;
     case RetiredLetMutable;
     case RetiredProofPackage;
+    case Pattern(issue: |pattern_fields|::Issue);
+    case PatternType(error: |refs|::TypeError);
     case UnknownCause(name: |tokens|::TokenSpan);
     case Expression(error: |expressions|::ExpressionError);
     case DiscardNonCall;
@@ -624,7 +628,8 @@ machine local_or_expression(
         false -> ExpressionStep::Stop { result: Result::Incomplete },
         true -> {
             let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |locals|::classify_let_statement_head(source, stream, cursor.pos, cursor.end) {
+            let form: u8 = |locals|::classify_let_statement_head(source, stream, cursor.pos, cursor.end);
+            transition form {
                 |locals|::LET_FORM_NONE -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
                 |locals|::LET_FORM_RETIRED_PROOF_PACKAGE -> refused(Issue::RetiredProofPackage, cursor),
                 |locals|::LET_FORM_RETIRED_LET_MUTABLE -> refused(Issue::RetiredLetMutable, name),
@@ -637,9 +642,55 @@ machine local_or_expression(
                             terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::ProofOutputBindingStatement { value: value })
                     }
                 },
+                |locals|::LET_FORM_POSITIONAL_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, form),
+                |locals|::LET_FORM_NAMED_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, form),
+                |locals|::LET_FORM_TYPED_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, form),
                 |locals|::LET_FORM_ORDINARY_LOCAL ->
                     parse_local_data(source, stream, name, generation, table, |input|::cursor_code(stream, cursor) != |locals|::KW_LET),
                 _ -> ExpressionStep::Stop { result: Result::Incomplete }
+            }
+        }
+    }
+}
+
+machine parse_data_pattern_let(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    form: u8
+) -> ExpressionStep {
+    let head: |refs|::TypeResult = match form == |locals|::LET_FORM_TYPED_DESTRUCTURE {
+        true -> |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::WithoutDomainSuffix, table),
+        false -> |refs|::TypeResult::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor }
+    };
+    transition head {
+        |refs|::TypeResult::Refused { error, site } -> refused(Issue::PatternType { error: error }, site),
+        |refs|::TypeResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+        |refs|::TypeResult::Parsed { handle, rest } -> {
+            let first: u32 = table.expressions.match_field_count;
+            let fields: |pattern_fields|::Result = match form == |locals|::LET_FORM_POSITIONAL_DESTRUCTURE {
+                true -> |pattern_fields|::positional(source, stream, rest, generation, @mutable table.expressions),
+                false -> |pattern_fields|::named(source, stream, rest, generation, @mutable table.expressions)
+            };
+            transition fields {
+                |pattern_fields|::Result::ExpectedIdentifier { site } -> refused(Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, site),
+                |pattern_fields|::Result::Refused { issue, site } -> refused(Issue::Pattern { issue: issue }, site),
+                |pattern_fields|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+                |pattern_fields|::Result::Parsed { rest as equal } -> {
+                    transition |input|::cursor_code(stream, equal) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
+                        true -> {
+                            let pattern: Assignment = Assignment::Pattern {
+                                first: first,
+                                end: table.expressions.match_field_count,
+                                head: handle
+                            };
+                            need(equal, |spans|::PageHandle { .. }, pattern)
+                        },
+                        false -> refused(Issue::Expected { code: |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL }, equal)
+                    }
+                }
             }
         }
     }
@@ -750,6 +801,7 @@ data Assignment [copy] {
     case Statement;
     case Target(frame: |blocks|::Dispatch);
     case Initialize(binding: |flow|::TableLocalData);
+    case Pattern(first: u32, end: u32, head: |spans|::PageHandle);
     case Direct;
     case Discard;
     case Compound(left: |spans|::PageHandle, infix: |operators|::Infix);
@@ -766,9 +818,27 @@ machine assignment(
     form: Assignment,
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
-) -> ExpressionStep {
+) -> ExpressionStep
+    crashes? Trap
+{
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, equal);
     transition form {
+        Assignment::Pattern { first, end, head } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
+                false -> refused(Issue::Expected { code: |input|::PUNCT_SEMICOLON }, rest),
+                true -> {
+                    let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
+                    let span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: region.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+                    };
+                    transition |pattern_let|::bind(table, first, end, head, handle, span) {
+                        true -> ExpressionStep::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                        false -> ExpressionStep::Stop { result: Result::Incomplete }
+                    }
+                }
+            }
+        },
         Assignment::Initialize { binding } -> {
             mutable local: |flow|::TableLocalData = binding;
             local.initial_value = handle;
