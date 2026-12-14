@@ -181,6 +181,36 @@ machine evidence_only()
     require_true(image.bytes[10] == 170 && image.bytes[11] == 15);
 }
 
+machine erased_cycle_entry()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    start_worker(@mutable body);
+    _ = |psi|::push_val(@mutable body, |psi|::Val { type_id: |psi|::TY_U32, kind: |psi|::VAL_OP_RESULT, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_HAVOC_INT, type_id: |psi|::TY_U32, dst: 1,.. }, 0);
+    end_worker(@mutable body);
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.inst_flags[1] = |psi|::INST_ERASED;
+    require_true(|evidence|::target_rows(@prog, @body));
+    body.insts[1].type_id = |psi|::TY_U64;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.vals[1].type_id = |psi|::TY_U64;
+    require_true(|evidence|::target_rows(@prog, @body));
+    body.insts[1].arg0 = 1;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.insts[1].arg0 = 0;
+    body.vals[1].def_inst = 2;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.vals[1].def_inst = 1;
+    body.insts[1].dst = 0;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.insts[1].dst = 1;
+    body.insts[1].op = 182;
+    require_true(!|evidence|::target_rows(@prog, @body));
+}
+
 machine target_separation()
     satisfies ProducerTests::run
     crashes? Trap
@@ -222,7 +252,9 @@ machine target_separation()
     // Both a reserved gap and a future opcode must fail even in erased rows.
     body.insts[2].op = 107;
     require_true(!|evidence|::target_rows(@prog, @body));
-    body.insts[2].op = 181;
+    body.insts[2].op = |psi|::OP_HAVOC_INT;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.insts[2].op = 182;
     require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[2].op = |psi|::OP_TASK_CONTROL;
     body.insts[2].imm = 257;

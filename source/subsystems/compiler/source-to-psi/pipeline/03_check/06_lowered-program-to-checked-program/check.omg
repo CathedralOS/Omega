@@ -328,9 +328,7 @@ machine check_havoc_int(
 ) -> bool {
     let dst: u64 = ins.dst;
     let ty: u16 = ins.type_id;
-    transition idx > 0 && idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 && ins.arg0 == 0 && ins.arg1 == 0 && ins.imm == 0
-            && (ty == |psi|::TY_U32 || ty == |psi|::TY_U64) && dst > 0 && dst <= ir.val_count && dst < |psi|::MAX_VALS && ir.vals[dst].type_id == ty
-            && ir.vals[dst].kind == |psi|::VAL_OP_RESULT && ir.vals[dst].def_inst == idx {
+    transition dst < |psi|::MAX_VALS && |psi|::valid_erased_havoc(ir, idx, ins) {
         true -> {
             cs.val_erased[dst] = 1;
             cs.any_erased = 1;

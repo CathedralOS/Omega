@@ -1533,6 +1533,26 @@ public const OP_FSQRT: u8 = 180; // same-width binary32/binary64 square root, ne
 public const OP_INT_BIT_OP: u8 = 179; // dst = ValId (TY_U64|TY_U32), arg0 = ValId (same width), imm = BITOP_* (0=ctz, 1=clz, 2=bswap)
 public const OP_HAVOC_INT: u8 = 181; // INST_ERASED: fresh ValId spanning the entire unsigned register type, no inputs
 
+// An assembly cycle starts a new proof for each unsigned register.
+// Its fresh value must disappear before execution. The checker and
+// both publication routes must agree on the defining row.
+public machine valid_erased_havoc(
+    body: @TerminalMachine,
+    index: u64,
+    ins: Inst
+) -> bool {
+    transition index > 0 && index <= body.inst_count && index < MAX_INSTS {
+        true -> {
+            let dst: u64 = ins.dst;
+            let ty: u16 = ins.type_id;
+            ins.op == OP_HAVOC_INT && (body.inst_flags[index] & INST_ERASED) != 0 && ins.arg0 == 0 && ins.arg1 == 0 && ins.imm == 0
+                && (ty == TY_U32 || ty == TY_U64) && dst > 0 && dst <= body.val_count && dst < MAX_VALS && body.vals[dst].type_id == ty
+                && body.vals[dst].kind == VAL_OP_RESULT && body.vals[dst].def_inst == index
+        },
+        _ -> false
+    }
+}
+
 // Scalar integer bit-count / byte-order / rotate opcodes for OP_INT_BIT_OP (matches wire tag 155):
 public const BITOP_CTZ: u64 = 0; // trailing_zeros_u64 / trailing_zeros_u32
 public const BITOP_CLZ: u64 = 1; // leading_zeros_u64 / leading_zeros_u32
