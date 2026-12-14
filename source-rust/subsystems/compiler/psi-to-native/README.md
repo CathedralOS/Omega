@@ -43,19 +43,19 @@ Rust keeps stage tests with the crate that implements the transformation. The
 [Omega backend build](../../../../source/subsystems/compiler/psi-to-native/build.omg)
 registers the matching test groups. Tests import local stage modules from that
 package, so a test can exercise several stages without adding a dependency on
-the backend itself. Use `--group` to run a focused comparison from the repository root.
+the backend itself. Pass the full group path to `--group` from the repository root.
 
 ```sh
-omega build --compare-tests --group SelectParityTests::run source/subsystems/compiler/psi-to-native/build.omg
+omega build --compare-tests --group driver::select_parity::SelectParityTests::run source/subsystems/compiler/psi-to-native/build.omg
 ```
 
 | Rust test command | Omega test group |
 | --- | --- |
-| `mbx test -p admitted-native-inputs-to-abstract-operations --lib loop_fusion` | `LoopFusionTests::run` |
-| `mbx test -p target-operations-to-selected-instructions --lib scoped_ranges` | `ScopedRangesTests::run` |
-| `mbx test -p target-operations-to-selected-instructions --lib auto_vectorize` | `AutoVecTests::run` |
-| `mbx test -p selected-instructions-to-selected-instructions --lib aegraph` | `AegraphV2aWave6Tests::run` |
-| `mbx test -p selected-form-encoding-to-resolved-layout --lib post_alloc_opt` | `PostAllocOptTests::run` |
+| `mbx test -p admitted-native-inputs-to-abstract-operations --lib loop_fusion` | `pipeline::00_admit::00_admitted-native-inputs-to-abstract-operations::tests::LoopFusionTests::run` |
+| `mbx test -p target-operations-to-selected-instructions --lib scoped_ranges` | `pipeline::01_select::01_abstract-operations-to-selected-instructions::tests::ScopedRangesTests::run` |
+| `mbx test -p target-operations-to-selected-instructions --lib auto_vectorize` | `pipeline::01_select::01_abstract-operations-to-selected-instructions::tests::AutoVecTests::run` |
+| `mbx test -p selected-instructions-to-selected-instructions --lib aegraph` | `pipeline::01_select::02_selected-instructions-to-selected-instructions::tests::AegraphV2aWave6Tests::run` |
+| `mbx test -p selected-form-encoding-to-resolved-layout --lib post_alloc_opt` | `pipeline::03_emit::04_bound-framed-machine-to-image::tests::PostAllocOptTests::run` |
 
 ## Stage map
 
