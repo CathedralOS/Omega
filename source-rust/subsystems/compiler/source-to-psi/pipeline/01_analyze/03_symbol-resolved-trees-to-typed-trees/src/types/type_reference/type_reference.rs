@@ -108,6 +108,19 @@ pub(crate) fn lower_static_parameter_type_reference_into_table(
     lowerer: &mut Lowerer,
     type_reference: &resolved::types::TypeReference,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    // A const binder needs a type before specialization. Diagnose the
+    // written name here, before typed identifiers lose their spans.
+    if let Some(name) =
+        super::undeclared_type_names::unresolved_name(lowerer.source_trees, type_reference, true)
+        && name.is_source_backed()
+        && !crate::source_symbols::is_builtin_type_spelling(name.as_str())
+    {
+        return Err(Diagnostic::error(format!(
+            "cannot resolve `{name}` as the type of a const parameter"
+        ))
+        .with_refusal_kind(TypingRefusalKind::InvalidConstArgument)
+        .with_source_span(name.source_span()));
+    }
     lower_declared_operand_with_retention(
         lowerer.source_trees,
         Some(&lowerer.generic_origins),

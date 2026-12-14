@@ -314,6 +314,48 @@ fn const_implementation_and_callable_info_parameters_resolve_on_data_and_traits(
 }
 
 #[test]
+fn const_parameter_types_report_the_unresolved_name_in_the_declaring_file() {
+    let handler = (31, "handler.omg", "public trait Handler { machine run(); }");
+    let registrar = |bound: &str| {
+        format!(
+            "use handler.omg as h;
+         boundary trait Registrar {{ machine install<const Selected: {bound}>() reaches none; }}"
+        )
+    };
+    for bound in ["u64", "|h|::Handler", "|h|::Handler::run", "[u8; 2]"] {
+        packages(&[(31, "main.omg", &registrar(bound)), handler], &[])
+            .unwrap_or_else(|error| panic!("{bound}: {error}"));
+    }
+    for (bound, name) in [
+        ("Missing", "Missing"),
+        ("|h|::Other::run", "|h|::Other::run"),
+        ("|absent|::Handler", "|absent|::Handler"),
+        ("Missing<u8>", "Missing"),
+        ("[Missing; 2]", "Missing"),
+        ("@Missing", "Missing"),
+    ] {
+        let main = registrar(bound);
+        let error = packages_diagnostic(&[(31, "main.omg", &main), handler], &[])
+            .expect_err("an unbound const parameter type must not reach signature checking");
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(TypingRefusalKind::InvalidConstArgument)),
+            "{bound}: {error:?}"
+        );
+        let span = error.source_span.unwrap().span;
+        assert_eq!(&main[span.start..span.end], name);
+    }
+    let builtin = packages_diagnostic(&[(31, "main.omg", &registrar("u0")), handler], &[])
+        .expect_err("a malformed builtin keeps its own diagnostic");
+    assert_eq!(
+        builtin.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::InvalidBuiltinTypeSpelling
+        ))
+    );
+}
+
+#[test]
 fn const_trait_schema_parameter_does_not_materialize_runtime_operation_record() {
     let static_only = r#"
 public trait OpenPolicy {
