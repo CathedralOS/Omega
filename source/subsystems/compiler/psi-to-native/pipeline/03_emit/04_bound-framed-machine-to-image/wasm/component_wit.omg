@@ -12,6 +12,7 @@ use {backend_wasm}/component_model.omg as cm;
 use {backend_wasm}/leb128.omg as leb;
 use {backend_wasm}/wit_kebab_and_render.omg as wit;
 use {compiler_foundation}/arena_slab.omg as slab;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/codec.omg as wasm_codec;
 use representations/target_program.omg as tp;
 
 // Component section IDs:
@@ -57,40 +58,6 @@ public machine wasm_val_to_cprim(
 
 // --- OutputView & scratch-section `{backend_wasm}` adapters ---
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a && result <= b
-{
-    match a <= b {
-        true -> a,
-        _ -> b
-    }
-}
-
-machine view_fail(
-    v: @mutable |slab|::OutputView
-) -> bool {
-    v.ok = false;
-    v.err_code = |slab|::SLAB_ERR_CAPACITY;
-    false
-}
-
-machine commit_enc(
-    v: @mutable |slab|::OutputView,
-    res: |leb|::EncodeResult,
-    lim: u64
-) -> bool {
-    match res.status == |leb|::CODEC_OK && res.next_cursor <= lim {
-        true -> {
-            v.len = res.next_cursor;
-            true
-        },
-        _ -> view_fail(v)
-    }
-}
-
 machine commit_rel(
     v: @mutable |slab|::OutputView,
     base: u64,
@@ -102,35 +69,7 @@ machine commit_rel(
             v.len = base + res.next_cursor;
             true
         },
-        _ -> view_fail(v)
-    }
-}
-
-machine sb_u8(
-    sb: @mutable [u8],
-    r: |leb|::EncodeResult,
-    byte_v: u8
-) -> |leb|::EncodeResult {
-    match r.status == |leb|::CODEC_OK && r.next_cursor < sb.length {
-        true -> {
-            sb[r.next_cursor] = byte_v;
-            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: r.next_cursor + 1u64 }
-        },
-        _ -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                next_cursor: r.next_cursor
-            }
-    }
-}
-
-machine sb_u32(
-    sb: @mutable [u8],
-    r: |leb|::EncodeResult,
-    val: u32
-) -> |leb|::EncodeResult {
-    match r.status == |leb|::CODEC_OK {
-        true -> |leb|::encode_u32(sb, r.next_cursor, val),
-        _ -> r
+        _ -> |wasm_codec|::view_fail(v)
     }
 }
 
@@ -142,25 +81,6 @@ machine sb_name(
     match r.status == |leb|::CODEC_OK {
         true -> |leb|::encode_name_bytes(sb, r.next_cursor, s),
         _ -> r
-    }
-}
-
-machine sb_pool_name(
-    sb: @mutable [u8],
-    r: |leb|::EncodeResult,
-    pool: @[u8],
-    off: u64,
-    len: u64
-) -> |leb|::EncodeResult {
-    match r.status == |leb|::CODEC_OK && off <= pool.length && len <= pool.length - off {
-        false -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                next_cursor: r.next_cursor
-            },
-        _ -> {
-            let end: u64 = off + len;
-            |leb|::encode_name_bytes(sb, r.next_cursor, @pool[off..end])
-        }
     }
 }
 
@@ -225,26 +145,6 @@ machine sb_canon_lift(
     }
 }
 
-machine emit_sec_res(
-    ov: @mutable |slab|::OutputView,
-    ob: @mutable [u8],
-    sec_id: u8,
-    r: |leb|::EncodeResult,
-    sb: @[u8]
-) -> bool {
-    let lim: u64 = min_u64(ov.cap, ob.length);
-    let pos: u64 = ov.len;
-    let slen: u64 = r.next_cursor;
-    match r.status == |leb|::CODEC_OK && slen <= sb.length && slen <= 0xFFFFFFFFu64 {
-        false -> view_fail(ov),
-        _ ->
-            match ov.ok && pos <= lim {
-                true -> commit_enc(ov, |leb|::encode_section(@mutable ob[0u64..lim], pos, sec_id, @sb[0u64..slen]), lim),
-                _ -> view_fail(ov)
-            }
-    }
-}
-
 machine normalize_pool_kebab(
     pool: @[u8],
     off: u64,
@@ -280,16 +180,20 @@ public machine encode_wasi_p2_component(
     wit_b: @mutable [u8]
 ) -> bool {
     // 1. Magic `\0asm` + Component version `\x0d\x00\x01\x00`
-    let lim: u64 = min_u64(out_v.cap, out_b.length);
+    let lim: u64 = |wasm_codec|::min_u64(out_v.cap, out_b.length);
     let pos0: u64 = out_v.len;
     let hdr_ok: bool = match out_v.ok && pos0 <= lim {
-        true -> commit_enc(out_v, |cm|::encode_component_header(@mutable out_b[0u64..lim], pos0), lim),
-        _ -> view_fail(out_v)
+        true -> |wasm_codec|::commit_enc(out_v, |cm|::encode_component_header(@mutable out_b[0u64..lim], pos0), lim),
+        _ -> |wasm_codec|::view_fail(out_v)
     };
 
     // 2. CoreModule section (sec_id = 1) directly streaming `core_b[0..core_len]`.
     let pos1: u64 = out_v.len;
-    let mod_ok: bool = hdr_ok && pos1 <= lim && commit_enc(out_v, |cm|::encode_core_module_section(@mutable out_b[0u64..lim], pos1, core_b, core_len), lim);
+    let mod_ok: bool = hdr_ok && pos1 <= lim && |wasm_codec|::commit_enc(
+        out_v,
+        |cm|::encode_core_module_section(@mutable out_b[0u64..lim], pos1, core_b, core_len),
+        lim
+    );
 
     // 3. Emit Application (`wasi:cli/run@0.2.0`) or SharedLibrary (WIT functions + `.wit`).
     match !mod_ok {
@@ -312,6 +216,22 @@ public machine encode_wasi_p2_component(
                     }
                 }
             }
+        }
+    }
+
+    machine find_func_type_for_export(
+        wprog: @|tp|::WasmProgramTable,
+        func_idx: u32
+    ) -> u32 {
+        match func_idx >= wprog.import_count {
+            true -> {
+                let rel: u32 = func_idx - wprog.import_count;
+                match rel < 64u32 {
+                    true -> wprog.funcs[rel].type_idx,
+                    _ -> 0u32
+                }
+            },
+            _ -> 0u32
         }
     }
 
@@ -359,17 +279,17 @@ public machine encode_wasi_p2_component(
         r: |leb|::EncodeResult,
         ft: |tp|::WasmFuncType
     ) -> |leb|::EncodeResult {
-        mutable cur: |leb|::EncodeResult = sb_u8(sb, r, 0x40u8);
-        cur = sb_u32(sb, cur, ft.param_count as u32);
+        mutable cur: |leb|::EncodeResult = |wasm_codec|::push_sb_u8(sb, r, 0x40u8);
+        cur = |wasm_codec|::push_sb_u32(sb, cur, ft.param_count as u32);
         cur = push_wp(sb, cur, ft, 0u8);
         match ft.result_count > 0u8 {
             true -> {
-                cur = sb_u8(sb, cur, 0u8);
+                cur = |wasm_codec|::push_sb_u8(sb, cur, 0u8);
                 sb_val_type(sb, cur, |cm|::ComponentValType { is_primitive: true, prim_byte: wasm_val_to_cprim(ft.results[0]), type_index: 0u32 })
             },
             _ -> {
-                cur = sb_u8(sb, cur, 1u8);
-                sb_u8(sb, cur, 0u8)
+                cur = |wasm_codec|::push_sb_u8(sb, cur, 1u8);
+                |wasm_codec|::push_sb_u8(sb, cur, 0u8)
             }
         }
 
@@ -414,17 +334,17 @@ public machine encode_wasi_p2_component(
                 // 1. CSEC_COMP_TYPE (7): `icnt` component function types (`0..icnt-1`).
                 let r_ct0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, icnt);
                 let r_ct: |leb|::EncodeResult = push_imp_ftypes(wprog, icnt, sb, r_ct0, 0u32);
-                let ok_ct: bool = emit_sec_res(ov, ob, CSEC_COMP_TYPE, r_ct, @sb[..]);
+                let ok_ct: bool = |wasm_codec|::emit_sec_res(ov, ob, CSEC_COMP_TYPE, r_ct, @sb[..]);
 
                 // 2. CSEC_IMPORT (10): `icnt` Kebab component function imports (`comp_func 0..icnt-1`).
                 let r_im0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, icnt);
                 let r_im: |leb|::EncodeResult = push_imp_defs(wprog, icnt, sb, r_im0, 0u32);
-                let ok_im: bool = ok_ct && emit_sec_res(ov, ob, CSEC_IMPORT, r_im, @sb[..]);
+                let ok_im: bool = ok_ct && |wasm_codec|::emit_sec_res(ov, ob, CSEC_IMPORT, r_im, @sb[..]);
 
                 // 3. CSEC_CANONICAL (8): lower `comp_func 0..icnt-1` -> `core_func 0..icnt-1`.
                 let r_ca0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, icnt);
                 let r_ca: |leb|::EncodeResult = push_imp_lowers(icnt, sb, r_ca0, 0u32);
-                let ok_ca: bool = ok_im && emit_sec_res(ov, ob, CSEC_CANONICAL, r_ca, @sb[..]);
+                let ok_ca: bool = ok_im && |wasm_codec|::emit_sec_res(ov, ob, CSEC_CANONICAL, r_ca, @sb[..]);
 
                 // 4. CSEC_CORE_INSTANCE (2): group imports by distinct module name into `FromExports`.
                 let uniq_mods: u32 = emit_import_core_instances(wprog, icnt, ok_ca, ov, ob, sb);
@@ -639,7 +559,7 @@ public machine encode_wasi_p2_component(
         let uniq: u32 = count_uniq_import_mods(wprog, icnt, 0u32, 0u32);
         let r_ci0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, uniq);
         let r_ci: |leb|::EncodeResult = walk_mods(wprog, icnt, sb, r_ci0, 0u32);
-        let ok: bool = ok_prev && uniq > 0u32 && emit_sec_res(ov, ob, CSEC_CORE_INSTANCE, r_ci, @sb[..]);
+        let ok: bool = ok_prev && uniq > 0u32 && |wasm_codec|::emit_sec_res(ov, ob, CSEC_CORE_INSTANCE, r_ci, @sb[..]);
         match ok {
             true -> uniq,
             _ -> 0xFFFFFFFFu32
@@ -661,8 +581,8 @@ public machine encode_wasi_p2_component(
                     let r1: |leb|::EncodeResult = match is_first_import_of_mod(wprog, i, 0u32) {
                         true -> {
                             let ecnt: u32 = count_mod_exports(wprog, icnt, i, 0u32, 0u32);
-                            mutable cur: |leb|::EncodeResult = sb_u8(sb, r, 1u8);
-                            cur = sb_u32(sb, cur, ecnt);
+                            mutable cur: |leb|::EncodeResult = |wasm_codec|::push_sb_u8(sb, r, 1u8);
+                            cur = |wasm_codec|::push_sb_u32(sb, cur, ecnt);
                             emit_mod_exps(wprog, icnt, i, sb, cur, 0u32)
                         },
                         _ -> r
@@ -693,9 +613,15 @@ public machine encode_wasi_p2_component(
                         let same: bool = pool_spans_eq(@wprog.name_pool[..], a.mod_off as u64, a.mod_len as u64, b.mod_off as u64, b.mod_len as u64);
                         let r1: |leb|::EncodeResult = match same {
                             true -> {
-                                mutable cur: |leb|::EncodeResult = sb_pool_name(sb, r, @wprog.name_pool[..], b.name_off as u64, b.name_len as u64);
-                                cur = sb_u8(sb, cur, 0u8);
-                                sb_u32(sb, cur, j)
+                                mutable cur: |leb|::EncodeResult = |wasm_codec|::push_sb_pool_name(
+                                    sb,
+                                    r,
+                                    @wprog.name_pool[..],
+                                    b.name_off as u64,
+                                    b.name_len as u64
+                                );
+                                cur = |wasm_codec|::push_sb_u8(sb, cur, 0u8);
+                                |wasm_codec|::push_sb_u32(sb, cur, j)
                             },
                             _ -> r
                         };
@@ -717,11 +643,11 @@ public machine encode_wasi_p2_component(
         sb: @mutable [u8]
     ) -> bool {
         mutable cur: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, 1u32);
-        cur = sb_u8(sb, cur, 0u8);
-        cur = sb_u32(sb, cur, 0u32);
-        cur = sb_u32(sb, cur, uniq_mods);
+        cur = |wasm_codec|::push_sb_u8(sb, cur, 0u8);
+        cur = |wasm_codec|::push_sb_u32(sb, cur, 0u32);
+        cur = |wasm_codec|::push_sb_u32(sb, cur, uniq_mods);
         let r1: |leb|::EncodeResult = push_inst_args(wprog, wprog.import_count, sb, cur, 0u32, 0u32);
-        emit_sec_res(ov, ob, CSEC_CORE_INSTANCE, r1, @sb[..])
+        |wasm_codec|::emit_sec_res(ov, ob, CSEC_CORE_INSTANCE, r1, @sb[..])
 
         machine push_inst_args(
             wprog: @|tp|::WasmProgramTable,
@@ -741,9 +667,15 @@ public machine encode_wasi_p2_component(
                     let imp: |tp|::WasmImportEntry = wprog.imports[i];
                     let r1: |leb|::EncodeResult = match first {
                         true -> {
-                            mutable cur: |leb|::EncodeResult = sb_pool_name(sb, r, @wprog.name_pool[..], imp.mod_off as u64, imp.mod_len as u64);
-                            cur = sb_u8(sb, cur, |cm|::CORE_SORT_INSTANCE);
-                            sb_u32(sb, cur, inst_k)
+                            mutable cur: |leb|::EncodeResult = |wasm_codec|::push_sb_pool_name(
+                                sb,
+                                r,
+                                @wprog.name_pool[..],
+                                imp.mod_off as u64,
+                                imp.mod_len as u64
+                            );
+                            cur = |wasm_codec|::push_sb_u8(sb, cur, |cm|::CORE_SORT_INSTANCE);
+                            |wasm_codec|::push_sb_u32(sb, cur, inst_k)
                         },
                         _ -> r
                     };
@@ -780,44 +712,44 @@ public machine encode_wasi_p2_component(
                 };
                 mutable r_al: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, 1u32);
                 r_al = sb_alias_export(sb, r_al, core_fn_sort, main_inst, @run_nm[..]);
-                let ok_al: bool = emit_sec_res(ov, ob, CSEC_ALIAS, r_al, @sb[..]);
+                let ok_al: bool = |wasm_codec|::emit_sec_res(ov, ob, CSEC_ALIAS, r_al, @sb[..]);
 
                 // Section 7 (ComponentType): Result(None, None), FuncType([], Some(TypeIdx)), InstanceType
                 let r_nm: [u8; 3] = "run";
                 mutable r_ct: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, 3u32);
-                r_ct = sb_u8(sb, r_ct, 0x6Au8);
-                r_ct = sb_u8(sb, r_ct, 0u8);
-                r_ct = sb_u8(sb, r_ct, 0u8);
-                r_ct = sb_u8(sb, r_ct, 0x40u8);
-                r_ct = sb_u32(sb, r_ct, 0u32);
-                r_ct = sb_u8(sb, r_ct, 0u8);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 0x6Au8);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 0u8);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 0u8);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 0x40u8);
+                r_ct = |wasm_codec|::push_sb_u32(sb, r_ct, 0u32);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 0u8);
                 r_ct = sb_val_type(sb, r_ct, |cm|::ComponentValType { is_primitive: false, prim_byte: 0u8, type_index: base_ct });
-                r_ct = sb_u8(sb, r_ct, 0x42u8);
-                r_ct = sb_u32(sb, r_ct, 2u32);
-                r_ct = sb_u8(sb, r_ct, 2u8);
-                r_ct = sb_u8(sb, r_ct, |cm|::COMP_SORT_TYPE);
-                r_ct = sb_u8(sb, r_ct, |cm|::ALIAS_TARGET_OUTER);
-                r_ct = sb_u32(sb, r_ct, 1u32);
-                r_ct = sb_u32(sb, r_ct, base_ct + 1u32);
-                r_ct = sb_u8(sb, r_ct, 4u8);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 0x42u8);
+                r_ct = |wasm_codec|::push_sb_u32(sb, r_ct, 2u32);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 2u8);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, |cm|::COMP_SORT_TYPE);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, |cm|::ALIAS_TARGET_OUTER);
+                r_ct = |wasm_codec|::push_sb_u32(sb, r_ct, 1u32);
+                r_ct = |wasm_codec|::push_sb_u32(sb, r_ct, base_ct + 1u32);
+                r_ct = |wasm_codec|::push_sb_u8(sb, r_ct, 4u8);
                 r_ct = sb_extern_name(sb, r_ct, |cm|::EXTERN_NAME_KEBAB, @r_nm[..]);
                 r_ct = sb_extern_desc(sb, r_ct, |cm|::ComponentExternDesc { desc_kind: |cm|::EXTERN_DESC_FUNC, target_index: 0u32, type_bound_kind: 0u8 });
-                let ok_ct: bool = ok_al && emit_sec_res(ov, ob, CSEC_COMP_TYPE, r_ct, @sb[..]);
+                let ok_ct: bool = ok_al && |wasm_codec|::emit_sec_res(ov, ob, CSEC_COMP_TYPE, r_ct, @sb[..]);
 
                 // Section 8 (Canonical): Lift(core_func=base_core_f, opts=[], type_idx=base_ct+1)
                 let no_opts: [|cm|::ComponentCanonOpt; 1] = [|cm|::ComponentCanonOpt { opt_kind: 0u8, item_index: 0u32 }];
                 mutable r_ca: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, 1u32);
                 r_ca = sb_canon_lift(sb, r_ca, base_core_f, @no_opts[..], 0u64, base_ct + 1u32);
-                let ok_ca: bool = ok_ct && emit_sec_res(ov, ob, CSEC_CANONICAL, r_ca, @sb[..]);
+                let ok_ca: bool = ok_ct && |wasm_codec|::emit_sec_res(ov, ob, CSEC_CANONICAL, r_ca, @sb[..]);
 
                 // Section 5 (ComponentInstance): FromExports([ (Kebab("run"), Func, base_cf) ])
                 mutable r_in: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, 1u32);
-                r_in = sb_u8(sb, r_in, 1u8);
-                r_in = sb_u32(sb, r_in, 1u32);
+                r_in = |wasm_codec|::push_sb_u8(sb, r_in, 1u8);
+                r_in = |wasm_codec|::push_sb_u32(sb, r_in, 1u32);
                 r_in = sb_extern_name(sb, r_in, |cm|::EXTERN_NAME_KEBAB, @r_nm[..]);
-                r_in = sb_u8(sb, r_in, |cm|::COMP_SORT_FUNC);
-                r_in = sb_u32(sb, r_in, base_cf);
-                let ok_inst: bool = ok_ca && emit_sec_res(ov, ob, CSEC_COMP_INSTANCE, r_in, @sb[..]);
+                r_in = |wasm_codec|::push_sb_u8(sb, r_in, |cm|::COMP_SORT_FUNC);
+                r_in = |wasm_codec|::push_sb_u32(sb, r_in, base_cf);
+                let ok_inst: bool = ok_ca && |wasm_codec|::emit_sec_res(ov, ob, CSEC_COMP_INSTANCE, r_in, @sb[..]);
 
                 // Section 11 (Export): Interface("wasi:cli/run@0.2.0"), CompInstance 0, ty=Instance(base_ct+2)
                 let iface_nm: [u8; 18] = "wasi:cli/run@0.2.0";
@@ -832,7 +764,7 @@ public machine encode_wasi_p2_component(
                     true -> |cm|::encode_component_export(sb, r_ex0.next_cursor, |cm|::EXTERN_NAME_INTERFACE, @iface_nm[..], inst_sort, 0u32, true, inst_desc),
                     _ -> r_ex0
                 };
-                ok_inst && emit_sec_res(ov, ob, CSEC_EXPORT, r_ex, @sb[..])
+                ok_inst && |wasm_codec|::emit_sec_res(ov, ob, CSEC_EXPORT, r_ex, @sb[..])
             }
         }
     }
@@ -899,12 +831,12 @@ public machine encode_wasi_p2_component(
                             _ -> r_al
                         };
                         r_al = alias_wit_funcs(wprog, main_inst, sb, r_al, 0u32);
-                        let ok_al: bool = emit_sec_res(ov, ob, CSEC_ALIAS, r_al, @sb[..]);
+                        let ok_al: bool = |wasm_codec|::emit_sec_res(ov, ob, CSEC_ALIAS, r_al, @sb[..]);
 
                         // Section 7 (ComponentType): one FuncType per WIT export (`base_ct + k`)
                         let r_ct0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, wit_cnt);
                         let r_ct: |leb|::EncodeResult = emit_wit_ftypes(wprog, sb, r_ct0, 0u32);
-                        let ok_ct: bool = ok_al && emit_sec_res(ov, ob, CSEC_COMP_TYPE, r_ct, @sb[..]);
+                        let ok_ct: bool = ok_al && |wasm_codec|::emit_sec_res(ov, ob, CSEC_COMP_TYPE, r_ct, @sb[..]);
 
                         // Section 8 (Canonical): Lift each aliased core func with StringUtf8 + Memory(0) [+ Realloc]
                         let fn_core_base: u32 = base_core_f + match has_realloc {
@@ -913,12 +845,12 @@ public machine encode_wasi_p2_component(
                         };
                         let r_ca0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, wit_cnt);
                         let r_ca: |leb|::EncodeResult = emit_wit_lifts(wit_cnt, fn_core_base, base_ct, has_realloc, base_core_f, sb, r_ca0, 0u32);
-                        let ok_ca: bool = ok_ct && emit_sec_res(ov, ob, CSEC_CANONICAL, r_ca, @sb[..]);
+                        let ok_ca: bool = ok_ct && |wasm_codec|::emit_sec_res(ov, ob, CSEC_CANONICAL, r_ca, @sb[..]);
 
                         // Section 11 (Export): Kebab(name), CompFunc (base_cf + k)
                         let r_ex0: |leb|::EncodeResult = |leb|::encode_u32(sb, 0u64, wit_cnt);
                         let r_ex: |leb|::EncodeResult = emit_wit_exports(wprog, base_cf, sb, r_ex0, 0u32, 0u32);
-                        ok_ca && emit_sec_res(ov, ob, CSEC_EXPORT, r_ex, @sb[..])
+                        ok_ca && |wasm_codec|::emit_sec_res(ov, ob, CSEC_EXPORT, r_ex, @sb[..])
                     }
                 }
         }
@@ -969,22 +901,6 @@ public machine encode_wasi_p2_component(
                         _ -> r1
                     }
                 }
-            }
-        }
-
-        machine find_func_type_for_export(
-            wprog: @|tp|::WasmProgramTable,
-            func_idx: u32
-        ) -> u32 {
-            match func_idx >= wprog.import_count {
-                true -> {
-                    let rel: u32 = func_idx - wprog.import_count;
-                    match rel < 64u32 {
-                        true -> wprog.funcs[rel].type_idx,
-                        _ -> 0u32
-                    }
-                },
-                _ -> 0u32
             }
         }
 
@@ -1121,10 +1037,10 @@ public machine encode_wasi_p2_component(
         wv: @mutable |slab|::OutputView,
         wb: @mutable [u8]
     ) -> bool {
-        let lim: u64 = min_u64(wv.cap, wb.length);
+        let lim: u64 = |wasm_codec|::min_u64(wv.cap, wb.length);
         let pos: u64 = wv.len;
         match wv.ok && pos <= lim {
-            false -> view_fail(wv),
+            false -> |wasm_codec|::view_fail(wv),
             _ -> {
                 let pkg: [u8; 9] = "component";
                 mutable kscr: [u8; 32];
@@ -1139,7 +1055,7 @@ public machine encode_wasi_p2_component(
         wb: @mutable [u8]
     ) -> bool {
         let ok_hdr: bool = view_write_wit_header(wv, wb);
-        let lim: u64 = min_u64(wv.cap, wb.length);
+        let lim: u64 = |wasm_codec|::min_u64(wv.cap, wb.length);
         let pos: u64 = wv.len;
         let ok_run: bool = ok_hdr && wv.ok && pos <= lim && commit_rel(wv, pos, |wit|::render_wit_export_run(@mutable wb[pos..lim], 0u64), lim);
         let ftr: [u8; 2] = "}\n";
@@ -1186,16 +1102,7 @@ public machine encode_wasi_p2_component(
             ) -> bool {
                 let pfx: [u8; 9] = "  export ";
                 let mid: [u8; 7] = ": func(";
-                let tidx: u32 = match ex.index >= wprog.import_count {
-                    true -> {
-                        let rel: u32 = ex.index - wprog.import_count;
-                        match rel < 64u32 {
-                            true -> wprog.funcs[rel].type_idx,
-                            _ -> 0u32
-                        }
-                    },
-                    _ -> 0u32
-                };
+                let tidx: u32 = find_func_type_for_export(wprog, ex.index);
                 mutable kbuf: [u8; 256];
                 let klen: u64 = normalize_pool_kebab(@wprog.name_pool[..], ex.name_off as u64, ex.name_len as u64, @mutable kbuf[..]);
                 let ok0: bool = klen > 0u64 && klen <= 256u64 && |slab|::out_view_append_slice(wv, wb, @pfx[..], 9u64) && |slab|::out_view_append_slice(
@@ -1218,12 +1125,12 @@ public machine encode_wasi_p2_component(
                     |tp|::WASM_VAL_F64 -> |wit|::WIT_KIND_F64,
                     _ -> |wit|::WIT_KIND_S32
                 };
-                let lim: u64 = min_u64(wv.cap, wb.length);
+                let lim: u64 = |wasm_codec|::min_u64(wv.cap, wb.length);
                 let pos: u64 = wv.len;
                 let empty_rec: [u8; 1] = [0u8];
                 match wv.ok && pos <= lim {
                     true -> commit_rel(wv, pos, |wit|::write_wit_type_syntax(kind, @empty_rec[..], @mutable wb[pos..lim], 0u64), lim),
-                    _ -> view_fail(wv)
+                    _ -> |wasm_codec|::view_fail(wv)
                 }
             }
 
