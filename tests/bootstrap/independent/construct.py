@@ -53,6 +53,7 @@ CLI_PACKAGES = (
     ('build_input_trees', 'source/subsystems/compiler/build/inputs/trees', 0),
     ('build_inputs_declarations_and_library', 'source/subsystems/compiler/build/inputs/build-declarations-and-library', 0),
     ('build_planning', 'source/subsystems/compiler/build/planning', 0),
+    ('cli_argument_policies', 'source/application/cli_argument_policies', 0),
     ('cli_subcommand_arguments', 'source/application/cli_subcommand_arguments', 0),
     ('compiler_build_inputs_anonymous_owner', 'source/subsystems/compiler/build/inputs/anonymous-owner', 0),
     ('control_graph', 'source/subsystems/compiler/psi/semantics/control-graph', 0),
@@ -127,11 +128,11 @@ CLI_PACKAGES = (
 )
 CLI_DEPENDENCIES = {
     'omega': ('backend_target', 'build_input_trees', 'build_inputs_declarations_and_library',
-        'build_planning', 'cli_subcommand_arguments', 'compiler_build_inputs_anonymous_owner', 'compiler_foundation',
+        'build_planning', 'cli_argument_policies', 'cli_subcommand_arguments', 'compiler_build_inputs_anonymous_owner', 'compiler_foundation',
         'compiler_psi', 'compiler_psi_to_native', 'compiler_source_to_psi',
         'execution_policy', 'omega_bignum', 'omega_interpreter', 'omega_package_manager',
         'omega_source', 'package_manager_local_capture_policy_and_identity', 'pm_bundled_build_store',
-        'psi_artifact_codec', 'psi_artifact_wire', 'source_admission', 'source_acquisition_selection',
+        'psi_artifact_codec', 'psi_artifact_wire', 'psi_publication_records', 'source_admission', 'source_acquisition_selection',
         'system', 'wire',),
     'compiler_foundation': ('wire',),
     'compiler_psi': ('compiler_foundation', 'omega_source_text', 'psi_default_integer_layouts', 'psi_semantics_module_analyses', 'wire',),

@@ -1,11 +1,36 @@
-use commands/source.omg as source_command;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/virtual_memory.omg as vm;
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
+use commands/inspect.omg as inspect_cmd;
+use commands/source.omg as source_command;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vm;
+
+machine inspect_usage_message(
+    reason: |args|::InspectUsageReason
+) -> @[u8] {
+    match reason {
+        |args|::InspectUsageReason::DuplicateArtifact -> "duplicate --artifact",
+        |args|::InspectUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
+        |args|::InspectUsageReason::DuplicateHelp -> "duplicate --help",
+        |args|::InspectUsageReason::DuplicateOutput -> "duplicate --output",
+        |args|::InspectUsageReason::DuplicateMachine -> "duplicate --machine",
+        |args|::InspectUsageReason::DuplicateTarget -> "duplicate --target",
+        |args|::InspectUsageReason::MultipleProfiles -> "choose one observation profile action",
+        |args|::InspectUsageReason::MissingValue -> "missing option value",
+        |args|::InspectUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
+        |args|::InspectUsageReason::UnknownFlag -> "unknown option",
+        |args|::InspectUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |args|::InspectUsageReason::ArtifactMixedWithSource -> "--artifact cannot be combined with source inspection arguments",
+        |args|::InspectUsageReason::ProfileRequiresArtifact -> "observation profile inspection requires --artifact",
+        |args|::InspectUsageReason::MaxBytesRequiresArtifact -> "--max-psi-input-bytes requires --artifact for Psi inspection",
+        |args|::InspectUsageReason::MissingRootPath -> "missing root Omega source path",
+        |args|::InspectUsageReason::SourceModeGivenPsiFile -> "inspect a saved .psi artifact with omega psi inspect --artifact <file>",
+        |args|::InspectUsageReason::MissingMachine -> "missing --machine <qualified>"
+    }
+}
 
 public machine run()
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -46,6 +71,45 @@ public machine run()
             |err|::ErrorConsole::write_line("`");
             |usage|::source(true);
             |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::PsiHelp -> {
+            |usage|::psi_inspect(false);
+        },
+        |args|::Invocation::MissingPsi -> {
+            |err|::ErrorConsole::write_line("missing psi command");
+            |usage|::psi_inspect(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::UnknownPsi { length } -> {
+            |err|::ErrorConsole::write("unknown psi command `");
+            match length <= argument.length {
+                true -> {
+                    |err|::ErrorConsole::write(@argument[0..length]);
+                },
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("`");
+            |usage|::psi_inspect(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::InspectHelp -> {
+            |usage|::psi_inspect(false);
+        },
+        |args|::Invocation::InspectUsage { reason } -> {
+            |err|::ErrorConsole::write_line(inspect_usage_message(reason));
+            |usage|::psi_inspect(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes } -> {
+            transition length <= argument.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                true -> {
+                    blocks? |inspect_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes);
+                }
+            }
         },
         |args|::Invocation::ReadError -> {
             |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");

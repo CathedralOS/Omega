@@ -12,11 +12,16 @@ source command selection. [arguments/usage.omg](arguments/usage.omg)
 carries the Rust command synopses.
 
 The hosted entry currently handles top-level help, source help, source
-command errors and `source parse`. Each argument has 4096 bytes of storage.
+command errors, `source parse`, and live
+`psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]` artifact
+validation and reporting. Each argument has 4096 bytes of storage.
 [commands/source.omg](commands/source.omg) reads through EOF and validates
 UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg)
 then lexes the input into the compact stream and passes it to Stage 01.
 Encoding and lexical errors report the byte range, line and byte column.
+[commands/inspect.omg](commands/inspect.omg) allocates its inspection
+workspace in OS virtual memory so artifact inspection runs cleanly under
+Linux's default 8 MiB stack limit.
 
 Only a complete parse succeeds. Stage 01 currently accepts package declarations,
 file imports and trivia. It checks imports across the whole file after parsing.
@@ -30,6 +35,8 @@ Run these from the repository root with the Rust compiler on PATH.
 ```sh
 omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/build.omg
 /tmp/omega-app/omega-program source parse --help
+/tmp/omega-app/omega-program psi inspect --help
+/tmp/omega-app/omega-program psi inspect --artifact <saved.psi>
 omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
 ```
 
