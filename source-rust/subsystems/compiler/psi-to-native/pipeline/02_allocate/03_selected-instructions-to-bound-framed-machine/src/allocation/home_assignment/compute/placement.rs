@@ -296,7 +296,15 @@ fn preferred_view(
     let outlooks = if domain_affinities.is_empty() {
         Vec::new()
     } else {
-        partner_outlooks(domain_index, viable, active, homes, affinities, conflicts)
+        partner_outlooks(
+            domain_index,
+            viable,
+            active,
+            homes,
+            affinities,
+            conflicts,
+            physical,
+        )
     };
     let mut stolen_by_pool = vec![0usize; pool.len()];
     for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
@@ -306,12 +314,19 @@ fn preferred_view(
         let neighbor_affinities = affinities.get_domain_affinities(neighbor);
         let rev_pair = pair.reversed();
         for affinity in neighbor_affinities {
-            if let Some(view) = homes.get(affinity.partner.0 as usize).copied().flatten()
-                && let Ok(pool_idx) = pool.binary_search(&view)
-                && viable[neighbor].binary_search(&view).is_ok()
-                && conflicts.conflicts_with_pair(rev_pair, view, view)
-            {
-                stolen_by_pool[pool_idx] += usize::from(affinity.weight);
+            if let Some(partner_view) = homes.get(affinity.partner.0 as usize).copied().flatten() {
+                let target_view = if viable[neighbor].binary_search(&partner_view).is_ok() {
+                    Some(partner_view)
+                } else {
+                    matching_cross_class_view(physical, partner_view, &viable[neighbor])
+                };
+                if let Some(neighbor_view) = target_view {
+                    for (pool_idx, &candidate_view) in pool.iter().enumerate() {
+                        if conflicts.conflicts_with_pair(rev_pair, neighbor_view, candidate_view) {
+                            stolen_by_pool[pool_idx] += usize::from(affinity.weight);
+                        }
+                    }
+                }
             }
         }
     }
@@ -329,15 +344,22 @@ fn preferred_view(
     for (pool_idx, &view) in pool.iter().enumerate() {
         let mut guaranteed = 0usize;
         for affinity in domain_affinities {
-            if homes.get(affinity.partner.0 as usize).copied().flatten() == Some(view) {
+            if let Some(partner_view) = homes.get(affinity.partner.0 as usize).copied().flatten()
+                && affinity_views_match(physical, view, partner_view)
+            {
                 guaranteed += usize::from(affinity.weight);
             }
         }
         let mut votes = 0usize;
         for &(partner_domain, ref outlook) in &outlooks {
-            if viable[partner_domain].binary_search(&view).is_ok() {
-                votes +=
-                    (outlook.assigned_count(view) + outlook.pending).saturating_sub(outlook.peak);
+            let matched_partner_view = if viable[partner_domain].binary_search(&view).is_ok() {
+                Some(view)
+            } else {
+                matching_cross_class_view(physical, view, &viable[partner_domain])
+            };
+            if let Some(partner_view) = matched_partner_view {
+                votes += (outlook.assigned_count(partner_view) + outlook.pending)
+                    .saturating_sub(outlook.peak);
             }
         }
         let stolen = stolen_by_pool[pool_idx];
@@ -422,6 +444,44 @@ impl PartnerOutlook {
     }
 }
 
+/// Two register views match for zero-byte copy/bridge coalescing when they are
+/// identical or when they are cross-class subregister/superregister aliases
+/// sharing their base register unit (for example AArch64 `dN` and `qN`, where
+/// `Float64ToVector128` / `Vector128ToFloat64` elide to 0 bytes at the same
+/// physical register index).
+#[inline]
+fn affinity_views_match(
+    physical: &ValidatedPhysicalRegisterModel,
+    candidate: RegisterViewId,
+    partner: RegisterViewId,
+) -> bool {
+    if candidate == partner {
+        return true;
+    }
+    let views = &physical.model().views;
+    let (Some(candidate_view), Some(partner_view)) = (
+        views.get(usize::from(candidate.0)),
+        views.get(usize::from(partner.0)),
+    ) else {
+        return false;
+    };
+    candidate_view.class != partner_view.class
+        && !candidate_view.units.is_empty()
+        && candidate_view.units.first() == partner_view.units.first()
+}
+
+#[inline]
+fn matching_cross_class_view(
+    physical: &ValidatedPhysicalRegisterModel,
+    source: RegisterViewId,
+    candidates: &[RegisterViewId],
+) -> Option<RegisterViewId> {
+    candidates
+        .iter()
+        .copied()
+        .find(|&candidate| affinity_views_match(physical, candidate, source))
+}
+
 fn partner_outlooks(
     domain_index: usize,
     viable: &[Vec<RegisterViewId>],
@@ -429,6 +489,7 @@ fn partner_outlooks(
     homes: &[Option<RegisterViewId>],
     affinities: &PreparedAffinities,
     conflicts: &PreparedConflicts,
+    physical: &ValidatedPhysicalRegisterModel,
 ) -> Vec<(usize, PartnerOutlook)> {
     let mut outlooks: Vec<(usize, PartnerOutlook)> = Vec::new();
     for affinity in affinities.get_domain_affinities(domain_index) {
@@ -456,7 +517,13 @@ fn partner_outlooks(
     for (partner_domain, outlook) in &mut outlooks {
         for affinity in affinities.get_domain_affinities(*partner_domain) {
             if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten() {
-                outlook.increment_assigned(home, usize::from(affinity.weight));
+                if viable[*partner_domain].binary_search(&home).is_ok() {
+                    outlook.increment_assigned(home, usize::from(affinity.weight));
+                } else if let Some(matched) =
+                    matching_cross_class_view(physical, home, &viable[*partner_domain])
+                {
+                    outlook.increment_assigned(matched, usize::from(affinity.weight));
+                }
             }
         }
     }

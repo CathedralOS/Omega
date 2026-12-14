@@ -332,8 +332,10 @@ machine build(builder: @mutable BuildPlan) {
         let text = String::from_utf8_lossy(&disasm.stdout);
         let mut found_clean_fill = false;
         for section in text.split("_omega_terminal_machine_").skip(1) {
+            let packed_store_pair =
+                section.matches("str\tq").count() == 2 || section.matches("stp\tq").count() == 1;
             if section.matches("dup.8h").count() == 2
-                && section.matches("str\tq").count() == 2
+                && packed_store_pair
                 && !section.contains("strh")
                 && !section.contains("sub\tsp, sp")
             {
@@ -343,7 +345,7 @@ machine build(builder: @mutable BuildPlan) {
         }
         assert!(
             found_clean_fill,
-            "expected fill_vec_thresh to emit 2x dup.8h + 2x str q with 0 strh and 0-byte stack frame:\n{text}"
+            "expected fill_vec_thresh to emit 2x dup.8h + (2x str q or 1x stp q) with 0 strh and 0-byte stack frame:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let bin = scratch.path().join("out-linux-x86_64/omega-program");

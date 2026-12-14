@@ -156,15 +156,23 @@ mod tests {
     };
 
     fn run_zeroed_u8_array(length: u64) -> Vec<SelectedInstructionKind> {
-        run_zeroed_u8_array_with_vector_policy(length, true)
+        run_zeroed_u8_array_for_target(NativeTarget::host(), length, true)
     }
 
     fn run_zeroed_u8_array_with_vector_policy(
         length: u64,
         allow_vector128_copy: bool,
     ) -> Vec<SelectedInstructionKind> {
+        run_zeroed_u8_array_for_target(NativeTarget::host(), length, allow_vector128_copy)
+    }
+
+    fn run_zeroed_u8_array_for_target(
+        target: NativeTarget,
+        length: u64,
+        allow_vector128_copy: bool,
+    ) -> Vec<SelectedInstructionKind> {
         let mut kinds = Vec::new();
-        with_builder(NativeTarget::host(), |builder, _| {
+        with_builder(target, |builder, _| {
             builder.allow_vector128_copy = allow_vector128_copy;
             let block_id = BlockId::new(1).unwrap();
             builder.open_block = Some(OpenBlock {
@@ -239,7 +247,7 @@ mod tests {
                 ownership: Vec::new(),
             };
             let call_plan = evaluate_call_plan(
-                CallingPolicy::native_for_target(NativeTarget::host()),
+                CallingPolicy::native_for_target(target),
                 &CallSignature {
                     parameters: Vec::new(),
                     result: None,
@@ -278,11 +286,9 @@ mod tests {
                     }),
                 }],
             };
-            let geometries = NativeGeometries::new(
-                std::iter::once(function.native_layout_inputs()),
-                NativeTarget::host(),
-            )
-            .unwrap();
+            let geometries =
+                NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
+                    .unwrap();
             let (decl, inputs) = function.native_layout_inputs();
             let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
             establish(&source, &row, builder).unwrap();
@@ -333,18 +339,20 @@ mod tests {
 
     #[test]
     fn u8x64_and_256b_zero_init_select_packed_256_byte_stores() {
-        let kinds48 = run_zeroed_u8_array(48);
+        // x86-64 supports 256-bit zero stores (`PackedStore256`) with a 128-bit
+        // tail for 48B; AArch64 NEON maxes out at 128-bit (`PackedStore128`).
+        let kinds48 = run_zeroed_u8_array_for_target(NativeTarget::linux_x64(), 48, true);
         assert!(
             kinds48
                 .iter()
                 .any(|k| matches!(k, SelectedInstructionKind::PackedMaterializeZero256)),
-            "48-byte array zero-init must materialize 256-bit zero vector: {kinds48:?}"
+            "48-byte array zero-init on x86_64 must materialize 256-bit zero vector: {kinds48:?}"
         );
         assert!(
             kinds48
                 .iter()
                 .any(|k| matches!(k, SelectedInstructionKind::PackedMaterializeZero)),
-            "48-byte array zero-init must materialize 128-bit zero vector for 16B tail: {kinds48:?}"
+            "48-byte array zero-init on x86_64 must materialize 128-bit zero vector for 16B tail: {kinds48:?}"
         );
         let offsets48_256: Vec<u32> = kinds48
             .iter()
@@ -363,12 +371,12 @@ mod tests {
         assert_eq!(offsets48_256, vec![0]);
         assert_eq!(offsets48_128, vec![32]);
 
-        let kinds64 = run_zeroed_u8_array(64);
+        let kinds64 = run_zeroed_u8_array_for_target(NativeTarget::linux_x64(), 64, true);
         assert!(
             !kinds64
                 .iter()
                 .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
-            "64-byte array zero-init must unroll PackedStore256: {kinds64:?}"
+            "64-byte array zero-init on x86_64 must unroll PackedStore256: {kinds64:?}"
         );
         let offsets64: Vec<u32> = kinds64
             .iter()
@@ -379,12 +387,12 @@ mod tests {
             .collect();
         assert_eq!(offsets64, vec![0, 32]);
 
-        let kinds256 = run_zeroed_u8_array(256);
+        let kinds256 = run_zeroed_u8_array_for_target(NativeTarget::linux_x64(), 256, true);
         assert!(
             !kinds256
                 .iter()
                 .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
-            "256-byte array zero-init must unroll PackedStore256: {kinds256:?}"
+            "256-byte array zero-init on x86_64 must unroll PackedStore256: {kinds256:?}"
         );
         let offsets256: Vec<u32> = kinds256
             .iter()
@@ -394,6 +402,34 @@ mod tests {
             })
             .collect();
         assert_eq!(offsets256, (0..8).map(|i| i * 32).collect::<Vec<_>>());
+
+        for (length, expected_stores) in [(48u64, 3u32), (64, 4), (256, 16)] {
+            let kinds_arm =
+                run_zeroed_u8_array_for_target(NativeTarget::macos_arm64(), length, true);
+            assert!(
+                !kinds_arm
+                    .iter()
+                    .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+                "{length}-byte array zero-init on macos_arm64 must unroll PackedStore128: {kinds_arm:?}"
+            );
+            assert!(
+                kinds_arm
+                    .iter()
+                    .any(|k| matches!(k, SelectedInstructionKind::PackedMaterializeZero)),
+                "{length}-byte array zero-init on macos_arm64 must materialize 128-bit zero vector: {kinds_arm:?}"
+            );
+            let offsets_arm: Vec<u32> = kinds_arm
+                .iter()
+                .filter_map(|k| match *k {
+                    SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                offsets_arm,
+                (0..expected_stores).map(|i| i * 16).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

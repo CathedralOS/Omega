@@ -450,6 +450,8 @@ impl BlockEntry {
                 match instruction.kind {
                     crate::SelectedInstructionKind::CopyI64
                     | crate::SelectedInstructionKind::CopyFloat64
+                    | crate::SelectedInstructionKind::Float64ToVector128
+                    | crate::SelectedInstructionKind::Vector128ToFloat64
                     | crate::SelectedInstructionKind::PackedCopy128Reg
                     | crate::SelectedInstructionKind::PackedCopy512Reg
                     | crate::SelectedInstructionKind::PackedCopy256Reg => {
@@ -1602,9 +1604,25 @@ mod span_tests {
                         op(3, 33, RegisterOperandAccess::Def),
                     ],
                 ),
+                inst(
+                    5,
+                    SelectedInstructionKind::Float64ToVector128,
+                    vec![
+                        op(0, 40, RegisterOperandAccess::Use),
+                        op(1, 41, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    6,
+                    SelectedInstructionKind::Vector128ToFloat64,
+                    vec![
+                        op(0, 42, RegisterOperandAccess::Use),
+                        op(1, 43, RegisterOperandAccess::Def),
+                    ],
+                ),
             ],
             terminator: SelectedTerminator::Return {
-                instruction: inst(5, SelectedInstructionKind::ReturnUnit, vec![]),
+                instruction: inst(7, SelectedInstructionKind::ReturnUnit, vec![]),
                 psi_return_edge: EdgeId::new(1).unwrap(),
             },
         }]
@@ -1618,7 +1636,15 @@ mod span_tests {
             .collect();
         assert_eq!(
             pairs,
-            vec![(0, 1, 2), (1, 3, 4), (2, 12, 13), (3, 20, 23), (4, 30, 33)]
+            vec![
+                (0, 1, 2),
+                (1, 3, 4),
+                (2, 12, 13),
+                (3, 20, 23),
+                (4, 30, 33),
+                (5, 40, 41),
+                (6, 42, 43),
+            ]
         );
     }
 }

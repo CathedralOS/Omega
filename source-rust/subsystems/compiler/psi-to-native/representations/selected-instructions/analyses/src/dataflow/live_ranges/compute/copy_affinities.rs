@@ -72,6 +72,8 @@ pub(super) fn derive(
             match instruction.kind {
                 SelectedInstructionKind::CopyI64
                 | SelectedInstructionKind::CopyFloat64
+                | SelectedInstructionKind::Float64ToVector128
+                | SelectedInstructionKind::Vector128ToFloat64
                 | SelectedInstructionKind::PackedCopy128Reg
                 | SelectedInstructionKind::PackedCopy512Reg
                 | SelectedInstructionKind::PackedCopy256Reg => {
