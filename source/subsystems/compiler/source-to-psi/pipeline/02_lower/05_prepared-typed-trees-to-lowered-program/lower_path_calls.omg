@@ -511,12 +511,12 @@ public machine lower_path_call(
 {
     let builtin: u8 = classify_path_call_kind(src, base_s, base_l, op_s, op_l);
     let is_con: bool = builtin >= 2 && builtin <= 7;
-    let con_bnd_did: u64 = match is_con || (builtin != 0 && prog.native_callback_count > 0) {
+    let con_bnd_did: u64 = match is_con || (builtin != 0 && prog.has_native_callbacks) {
         true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
         _ -> 0
     };
     // A matching builtin spelling cannot replace a declared native argument.
-    let pk: u8 = match prog.native_callback_count > 0 && con_bnd_did > 0 && |lcor|::needs_callback_placement(
+    let pk: u8 = match prog.has_native_callbacks && con_bnd_did > 0 && |lcor|::needs_callback_placement(
             prog,
             |lcor|::find_boundary_req_op(src, prog, con_bnd_did, op_s, op_l)
         ) {

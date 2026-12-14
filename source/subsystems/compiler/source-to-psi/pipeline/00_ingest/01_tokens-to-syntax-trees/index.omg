@@ -7,6 +7,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_types.omg as ityp;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_layouts.omg as ilay;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_decls.omg as idcl;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/index_callbacks.omg as callbacks;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_contracts.omg as icon;
 
 public machine lifecycle_example(
@@ -1352,16 +1353,7 @@ public machine scan_declarations(
 ) -> bool
     terminates?
 {
-    scan_declarations_mode(src, ts, false, prog) && check_summary_parameters(prog)
-}
-
-// A streamed summary cannot yet preserve the callback binder and requirement.
-// Refuse before the source arena is reused and the native positions are lost.
-machine check_summary_parameters(
-    prog: @mutable |pops|::ProgramArena
-) -> bool {
-    let pos: u64 = prog.native_callbacks[1].name_start;
-    prog.native_callback_count == 0 || |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, pos)
+    scan_declarations_mode(src, ts, false, prog)
 }
 
 machine scan_declarations_mode(
@@ -1916,7 +1908,7 @@ public machine scan_stream_item(
     requires item_s < item_e, item_e <= src.length
     terminates?
 {
-    scan_stream_item_mode(src, item_s, item_e, ts, false, prog) && check_summary_parameters(prog)
+    scan_stream_item_mode(src, item_s, item_e, ts, false, prog)
 }
 
 machine scan_stream_item_mode(
@@ -2174,8 +2166,17 @@ machine finish_stream_file_batch_scoped(
 ) -> bool
     terminates?
 {
-    transition resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(src, prog) && resolve_file_semantics(src, prog, !collecting)
-            && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(src, prog, collecting, entries, buckets, next_chain) {
+    // A callback may refer to a requirement declared in a later item.
+    // Bind it before this batch's source and generic parameters expire.
+    transition resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(src, prog) && |callbacks|::resolve_native_parameters(src, prog)
+            && resolve_file_semantics(src, prog, !collecting) && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(
+            src,
+            prog,
+            collecting,
+            entries,
+            buckets,
+            next_chain
+        ) {
         true -> {
             prog.ok = true;
             true

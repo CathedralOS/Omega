@@ -148,7 +148,8 @@ public machine resolve_native_parameters(
                     _ -> 0
                 };
                 transition {
-                    did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS -> {
+                    did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && op < |ptab|::MAX_TRAIT_OPS -> {
+                        prog.trait_ops[op].first_callback = first as u16;
                         let signature: |ptab|::Decl = prog.decls[did];
                         walk(src, prog, signature, op, first, first, 0, 0)
                     },
