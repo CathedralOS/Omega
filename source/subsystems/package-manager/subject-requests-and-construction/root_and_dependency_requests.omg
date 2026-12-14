@@ -61,6 +61,7 @@ public const ERR_DEP_BUNDLED_PATH_ESCAPE: u64 = 21u64;
 public const ERR_DEP_PATH_NAV_INVALID: u64 = 22u64;
 public const ERR_DEP_GIT_PATH_ESCAPE: u64 = 23u64;
 public const ERR_DEP_GIT_MISMATCH: u64 = 24u64;
+public const ERR_UNKNOWN_KIND: u64 = 25u64;
 
 public data RecoveryBudget [copy] {
     maximum_bytes: u64;
@@ -370,7 +371,14 @@ public machine validate_source_lineage(
                                     }
                                 },
                                 false -> {
-                                    validate_identity_string(s0, maximum_identity_bytes)
+                                    transition (kind == LINEAGE_BUNDLED || kind == LINEAGE_WORKSPACE) {
+                                        true -> {
+                                            validate_identity_string(s0, maximum_identity_bytes)
+                                        },
+                                        false -> {
+                                            ERR_UNKNOWN_KIND
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -436,7 +444,14 @@ public machine validate_package_navigation(
             }
         },
         false -> {
-            VALID_OK
+            transition (nav_kind == NAV_ROOT) {
+                true -> {
+                    VALID_OK
+                },
+                false -> {
+                    ERR_UNKNOWN_KIND
+                }
+            }
         }
     }
 }
@@ -539,101 +554,56 @@ public machine validate_root_request(
             ERR_ROOT_WORKSPACE_ROLE
         },
         false -> {
-            transition (rk == ROOT_REQ_BUNDLED) {
+            transition (role != ROLE_PACKAGE && role != ROLE_TEST) {
                 true -> {
-                    transition (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || nav_kind != NAV_ROOT) {
-                        true -> {
-                            ERR_ROOT_BUNDLED_MISMATCH
-                        },
-                        false -> {
-                            VALID_OK
-                        }
-                    }
+                    ERR_UNKNOWN_KIND
                 },
                 false -> {
-                    transition (rk == ROOT_REQ_GIT) {
+                    transition (rk == ROOT_REQ_BUNDLED) {
                         true -> {
-                            let r_loc: u64 = validate_request_bytes(root.locator_len, maximum_request_bytes);
-                            transition (r_loc != VALID_OK) {
+                            transition (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || nav_kind != NAV_ROOT) {
                                 true -> {
-                                    r_loc
+                                    ERR_ROOT_BUNDLED_MISMATCH
                                 },
                                 false -> {
-                                    let r_rev: u64 = validate_request_bytes(root.revision_len, maximum_request_bytes);
-                                    transition (r_rev != VALID_OK) {
-                                        true -> {
-                                            r_rev
-                                        },
-                                        false -> {
-                                            let r_git: u64 = charge_git_request(
-                                                root.locator_len,
-                                                root.revision_len,
-                                                root.git_req_recovery_bytes,
-                                                root.git_req_valid,
-                                                budget
-                                            );
-                                            transition (r_git != VALID_OK) {
-                                                true -> {
-                                                    r_git
-                                                },
-                                                false -> {
-                                                    transition (root.git_req_lineage_id != sel_lin_id || sel_res_kind != RES_GIT) {
-                                                        true -> {
-                                                            ERR_ROOT_GIT_MISMATCH
-                                                        },
-                                                        false -> {
-                                                            validate_git_selection(root.selection_kind, root.selection_name_id, sel_name, nav_kind)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    VALID_OK
                                 }
                             }
                         },
                         false -> {
-                            transition (rk == ROOT_REQ_WORKSPACE_MEMBER) {
+                            transition (rk == ROOT_REQ_GIT) {
                                 true -> {
-                                    let r_ws_lin: u64 = validate_source_lineage(root.ws_root_lineage, maximum_identity_bytes);
-                                    transition (r_ws_lin != VALID_OK) {
+                                    let r_loc: u64 = validate_request_bytes(root.locator_len, maximum_request_bytes);
+                                    transition (r_loc != VALID_OK) {
                                         true -> {
-                                            r_ws_lin
+                                            r_loc
                                         },
                                         false -> {
-                                            let r_mp: u64 = validate_request_bytes(root.member_path_len, maximum_request_bytes);
-                                            transition (r_mp != VALID_OK) {
+                                            let r_rev: u64 = validate_request_bytes(root.revision_len, maximum_request_bytes);
+                                            transition (r_rev != VALID_OK) {
                                                 true -> {
-                                                    r_mp
+                                                    r_rev
                                                 },
                                                 false -> {
-                                                    let r_wr: u64 = validate_request_bytes(root.requested_ws_root_len, maximum_request_bytes);
-                                                    transition (r_wr != VALID_OK) {
+                                                    let r_git: u64 = charge_git_request(
+                                                        root.locator_len,
+                                                        root.revision_len,
+                                                        root.git_req_recovery_bytes,
+                                                        root.git_req_valid,
+                                                        budget
+                                                    );
+                                                    transition (r_git != VALID_OK) {
                                                         true -> {
-                                                            r_wr
+                                                            r_git
                                                         },
                                                         false -> {
-                                                            transition (root.ws_root_valid == 0u64) {
+                                                            transition (is_git_lineage_kind(sel_lin_kind) == 0u64 || root.git_req_lineage_id != sel_lin_id
+                                                                    || sel_res_kind != RES_GIT) {
                                                                 true -> {
-                                                                    ERR_ROOT_WS_INVALID_SOURCE
+                                                                    ERR_ROOT_GIT_MISMATCH
                                                                 },
                                                                 false -> {
-                                                                    transition (sel_lin_kind != LINEAGE_WORKSPACE || sel_aux != root.ws_identity_id
-                                                                            || sel_aux2 != root.member_path_id || sel_res_kind != RES_WORKSPACE) {
-                                                                        true -> {
-                                                                            ERR_ROOT_WS_MISMATCH
-                                                                        },
-                                                                        false -> {
-                                                                            transition (nav_kind != NAV_ROOT) {
-                                                                                true -> {
-                                                                                    ERR_ROOT_WS_NON_ROOT_NAV
-                                                                                },
-                                                                                false -> {
-                                                                                    VALID_OK
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
+                                                                    validate_git_selection(root.selection_kind, root.selection_name_id, sel_name, nav_kind)
                                                                 }
                                                             }
                                                         }
@@ -644,25 +614,86 @@ public machine validate_root_request(
                                     }
                                 },
                                 false -> {
-                                    let r_ext: u64 = validate_request_bytes(root.requested_ws_root_len, maximum_request_bytes);
-                                    transition (r_ext != VALID_OK) {
+                                    transition (rk == ROOT_REQ_WORKSPACE_MEMBER) {
                                         true -> {
-                                            r_ext
-                                        },
-                                        false -> {
-                                            transition (sel_lin_kind != LINEAGE_EXTERNAL_LOCAL || sel_aux != root.source_context_id || sel_res_kind != RES_EXTERNAL_LOCAL) {
+                                            let r_ws_lin: u64 = validate_source_lineage(root.ws_root_lineage, maximum_identity_bytes);
+                                            transition (r_ws_lin != VALID_OK) {
                                                 true -> {
-                                                    ERR_ROOT_EXT_MISMATCH
+                                                    r_ws_lin
                                                 },
                                                 false -> {
-                                                    transition (nav_kind != NAV_ROOT) {
+                                                    let r_mp: u64 = validate_request_bytes(root.member_path_len, maximum_request_bytes);
+                                                    transition (r_mp != VALID_OK) {
                                                         true -> {
-                                                            ERR_ROOT_EXT_NON_ROOT_NAV
+                                                            r_mp
                                                         },
                                                         false -> {
-                                                            VALID_OK
+                                                            let r_wr: u64 = validate_request_bytes(root.requested_ws_root_len, maximum_request_bytes);
+                                                            transition (r_wr != VALID_OK) {
+                                                                true -> {
+                                                                    r_wr
+                                                                },
+                                                                false -> {
+                                                                    transition (root.ws_root_valid == 0u64) {
+                                                                        true -> {
+                                                                            ERR_ROOT_WS_INVALID_SOURCE
+                                                                        },
+                                                                        false -> {
+                                                                            transition (sel_lin_kind != LINEAGE_WORKSPACE || sel_aux != root.ws_identity_id
+                                                                                    || sel_aux2 != root.member_path_id || sel_res_kind != RES_WORKSPACE) {
+                                                                                true -> {
+                                                                                    ERR_ROOT_WS_MISMATCH
+                                                                                },
+                                                                                false -> {
+                                                                                    transition (nav_kind != NAV_ROOT) {
+                                                                                        true -> {
+                                                                                            ERR_ROOT_WS_NON_ROOT_NAV
+                                                                                        },
+                                                                                        false -> {
+                                                                                            VALID_OK
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (rk == ROOT_REQ_EXTERNAL_LOCAL) {
+                                                true -> {
+                                                    let r_ext: u64 = validate_request_bytes(root.requested_ws_root_len, maximum_request_bytes);
+                                                    transition (r_ext != VALID_OK) {
+                                                        true -> {
+                                                            r_ext
+                                                        },
+                                                        false -> {
+                                                            transition (sel_lin_kind != LINEAGE_EXTERNAL_LOCAL || sel_aux != root.source_context_id
+                                                                    || sel_res_kind != RES_EXTERNAL_LOCAL) {
+                                                                true -> {
+                                                                    ERR_ROOT_EXT_MISMATCH
+                                                                },
+                                                                false -> {
+                                                                    transition (nav_kind != NAV_ROOT) {
+                                                                        true -> {
+                                                                            ERR_ROOT_EXT_NON_ROOT_NAV
+                                                                        },
+                                                                        false -> {
+                                                                            VALID_OK
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    ERR_UNKNOWN_KIND
                                                 }
                                             }
                                         }
@@ -681,23 +712,30 @@ public machine validate_dependency_request(
     request: DependencySourceRequest,
     maximum_request_bytes: u64
 ) -> u64 {
-    transition (request.has_explicit_alias == 1u64 && request.explicit_alias_len == 0u64) {
+    transition (request.kind != DEP_REQ_BUNDLED && request.kind != DEP_REQ_PATH && request.kind != DEP_REQ_GIT) {
         true -> {
-            ERR_DEP_EMPTY_ALIAS
+            ERR_UNKNOWN_KIND
         },
         false -> {
-            let r0: u64 = validate_request_bytes(request.primary_len, maximum_request_bytes);
-            transition (r0 != VALID_OK) {
+            transition (request.has_explicit_alias == 1u64 && request.explicit_alias_len == 0u64) {
                 true -> {
-                    r0
+                    ERR_DEP_EMPTY_ALIAS
                 },
                 false -> {
-                    transition (request.kind == DEP_REQ_GIT) {
+                    let r0: u64 = validate_request_bytes(request.primary_len, maximum_request_bytes);
+                    transition (r0 != VALID_OK) {
                         true -> {
-                            validate_request_bytes(request.secondary_len, maximum_request_bytes)
+                            r0
                         },
                         false -> {
-                            VALID_OK
+                            transition (request.kind == DEP_REQ_GIT) {
+                                true -> {
+                                    validate_request_bytes(request.secondary_len, maximum_request_bytes)
+                                },
+                                false -> {
+                                    VALID_OK
+                                }
+                            }
                         }
                     }
                 }
@@ -760,13 +798,20 @@ public machine validate_dependency_selection_kind(
                                     }
                                 },
                                 false -> {
-                                    transition (requester_lineage.lineage_id != sel_lin_id || requester_res_kind != sel_res_kind || requester_res_id != sel_res_id
-                                            || selected_nav != NAV_MEMBER) {
+                                    transition (is_git_lineage_kind(sel_lin_kind) == 0u64) {
                                         true -> {
-                                            ERR_DEP_GIT_PATH_ESCAPE
+                                            ERR_UNKNOWN_KIND
                                         },
                                         false -> {
-                                            VALID_OK
+                                            transition (requester_lineage.kind != sel_lin_kind || requester_lineage.lineage_id != sel_lin_id || sel_res_kind != RES_GIT
+                                                    || requester_res_kind != sel_res_kind || requester_res_id != sel_res_id || selected_nav != NAV_MEMBER) {
+                                                true -> {
+                                                    ERR_DEP_GIT_PATH_ESCAPE
+                                                },
+                                                false -> {
+                                                    VALID_OK
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -775,26 +820,33 @@ public machine validate_dependency_selection_kind(
                     }
                 },
                 false -> {
-                    let r_git: u64 = charge_git_request(
-                        request.primary_len,
-                        request.secondary_len,
-                        request.git_req_recovery_bytes,
-                        request.git_req_valid,
-                        budget
-                    );
-                    transition (r_git != VALID_OK) {
+                    transition (rk == DEP_REQ_GIT) {
                         true -> {
-                            r_git
-                        },
-                        false -> {
-                            transition (request.git_req_lineage_id != sel_lin_id || sel_res_kind != RES_GIT) {
+                            let r_git: u64 = charge_git_request(
+                                request.primary_len,
+                                request.secondary_len,
+                                request.git_req_recovery_bytes,
+                                request.git_req_valid,
+                                budget
+                            );
+                            transition (r_git != VALID_OK) {
                                 true -> {
-                                    ERR_DEP_GIT_MISMATCH
+                                    r_git
                                 },
                                 false -> {
-                                    validate_git_selection(request.selection_kind, request.selection_name_id, sel_name, selected_nav)
+                                    transition (is_git_lineage_kind(sel_lin_kind) == 0u64 || request.git_req_lineage_id != sel_lin_id || sel_res_kind != RES_GIT) {
+                                        true -> {
+                                            ERR_DEP_GIT_MISMATCH
+                                        },
+                                        false -> {
+                                            validate_git_selection(request.selection_kind, request.selection_name_id, sel_name, selected_nav)
+                                        }
+                                    }
                                 }
                             }
+                        },
+                        false -> {
+                            ERR_UNKNOWN_KIND
                         }
                     }
                 }

@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -104,6 +103,59 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         seg2_fill: 0u8
     };
     assert_true(|fs|::encode_source_lineage(@mutable enc, bad_ext, 64u64) == |fs|::ENC_ERR_NON_UTF8);
+
+    // Unknown lineage tag, unknown Git transport, unknown resolution tag, and bad Git OID length fail closed.
+    let bad_lin_tag: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
+        tag: 6u8,
+        transport: 0u8,
+        has_user: false,
+        has_port: false,
+        port: 0u16,
+        utf8_valid: true,
+        digest_byte: 1u8,
+        seg0_len: 4u64,
+        seg0_fill: 97u8,
+        seg1_len: 0u64,
+        seg1_fill: 0u8,
+        seg2_len: 0u64,
+        seg2_fill: 0u8
+    };
+    assert_true(|fs|::encode_source_lineage(@mutable enc, bad_lin_tag, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
+
+    let bad_transport: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
+        tag: |fs|::TAG_LIN_GIT,
+        transport: 3u8,
+        has_user: false,
+        has_port: false,
+        port: 0u16,
+        utf8_valid: true,
+        digest_byte: 0u8,
+        seg0_len: 0u64,
+        seg0_fill: 0u8,
+        seg1_len: 4u64,
+        seg1_fill: 104u8,
+        seg2_len: 5u64,
+        seg2_fill: 114u8
+    };
+    assert_true(|fs|::encode_source_lineage(@mutable enc, bad_transport, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
+
+    let bad_res_tag: |fs|::EncResolution = |fs|::EncResolution {
+        tag: 4u8,
+        git_hex_len: 0u64,
+        commit_fill: 0u8,
+        tree_fill: 0u8,
+        content_byte: 0u8
+    };
+    assert_true(|fs|::encode_resolution(@mutable enc, bad_res_tag) == |fs|::ENC_ERR_INVALID_TAG);
+
+    let bad_git_oid: |fs|::EncResolution = |fs|::EncResolution {
+        tag: |fs|::TAG_RES_GIT,
+        git_hex_len: 7u64,
+        commit_fill: 97u8,
+        tree_fill: 98u8,
+        content_byte: 0u8
+    };
+    assert_true(|fs|::encode_resolution(@mutable enc, bad_git_oid) == |fs|::ENC_ERR_IDENTITY_BOUNDS);
 }
 
 public machine test_subject_selection_and_envelope_encoding()
@@ -184,6 +236,53 @@ public machine test_subject_selection_and_envelope_encoding()
     assert_true(|sse|::encode_reach(@mutable enc2, @svc_lens, 2u64, 64u64) == |fs|::ENC_OK);
     // 23 + 4 (count) + (4 + 3) + (4 + 5) = 43 bytes
     assert_true(enc2.len == 43u64);
+
+    // Reach service_count > 8 fails closed without writing a mismatched header count.
+    assert_true(|sse|::encode_reach(@mutable enc2, @svc_lens, 9u64, 64u64) == |fs|::ENC_ERR_COUNT_RANGE);
+    assert_true(enc2.len == 43u64);
+
+    // Unknown dependency tag, root request tag, and role tag fail closed.
+    let bad_dep: |sse|::EncDepRequest = |sse|::EncDepRequest {
+        tag: 9u8,
+        has_alias: false,
+        alias_len: 0u64,
+        alias_fill: 0u8,
+        primary_len: 4u64,
+        primary_fill: 97u8,
+        secondary_len: 0u64,
+        secondary_fill: 0u8,
+        selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 }
+    };
+    assert_true(|sse|::encode_dependency_request(@mutable enc2, bad_dep, limits) == |fs|::ENC_ERR_INVALID_TAG);
+    assert_true(enc2.len == 43u64);
+
+    let bad_root_tag: |sse|::EncRootSelection = |sse|::EncRootSelection {
+        request_tag: 9u8,
+        role_tag: 0u8,
+        primary_len: 4u64,
+        primary_fill: 99u8,
+        secondary_len: 0u64,
+        secondary_fill: 0u8,
+        digest_byte: 0u8,
+        ws_root_lineage: bundled_lin,
+        selection: root.selection,
+        selected: root.selected
+    };
+    assert_true(|sse|::encode_root_selection(@mutable enc2, bad_root_tag, limits) == |fs|::ENC_ERR_INVALID_TAG);
+
+    let bad_role_tag: |sse|::EncRootSelection = |sse|::EncRootSelection {
+        request_tag: |sse|::TAG_ROOT_BUNDLED,
+        role_tag: 4u8,
+        primary_len: 4u64,
+        primary_fill: 99u8,
+        secondary_len: 0u64,
+        secondary_fill: 0u8,
+        digest_byte: 0u8,
+        ws_root_lineage: bundled_lin,
+        selection: root.selection,
+        selected: root.selected
+    };
+    assert_true(|sse|::encode_root_selection(@mutable enc2, bad_role_tag, limits) == |fs|::ENC_ERR_INVALID_TAG);
 
     // Zero-allocation counting encoder matches exact byte length and enforces record limits
     // without reserving capacity or charging allocation budget.

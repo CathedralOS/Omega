@@ -349,7 +349,7 @@ public machine validate_recovery_limits(
             ERR_RECORD_BYTES_LIMIT
         },
         false -> {
-            transition (package_count > max_pkg) {
+            transition (package_count == 0u64 || package_count > max_pkg) {
                 true -> {
                     ERR_PACKAGE_LIMIT
                 },
@@ -447,7 +447,7 @@ public machine assemble_resolved_subject(
     let max_rec: u64 = bounded.maximum_record_bytes;
     let max_pkg: u64 = bounded.maximum_packages;
     let max_dep: u64 = bounded.maximum_dependency_requests;
-    transition (pkg_count > 16u64 || pkg_count > max_pkg) {
+    transition (pkg_count == 0u64 || pkg_count > 16u64 || pkg_count > max_pkg) {
         true -> {
             make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
         },
