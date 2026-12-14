@@ -149,33 +149,6 @@ machine refuse_visibility(
     }
 }
 
-machine refuse_retired_boundary(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    after: |input|::ParserCursor
-) -> ParseResult {
-    transition after.pos < after.end {
-        false -> ParseResult::Incomplete,
-        true -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
-            let start: u64 = span.start as u64;
-            let end: u64 = span.end as u64;
-            transition start < end && end <= source.length {
-                false -> ParseResult::Incomplete,
-                true -> {
-                    let bword: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), @source[start..end]);
-                    transition {
-                        bword == |items|::BOUNDARY_ITEM_RETIRED_REQUIREMENT ->
-                            ParseResult::Refused { error: |expected|::retired_boundary_requirement(start, end) },
-                        bword == |items|::BOUNDARY_ITEM_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_boundary_operator(start, end) },
-                        _ -> ParseResult::Incomplete
-                    }
-                }
-            }
-        }
-    }
-}
-
 data DefinitionResult [copy] {
     case Parsed(root: Root, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
@@ -218,7 +191,7 @@ machine parse_definition(
             }
         },
         _ -> {
-            transition |records|::parse_data_definition(source, stream, cursor, generation, visible, clauses, tables) {
+            transition |records|::parse_data_definition(source, stream, cursor, generation, visible, word == |items|::ITEM_WORD_BOUNDARY, clauses, tables) {
                 |records|::DataResult::Parsed { item, rest } -> DefinitionResult::Parsed { root: Root::Data { item: item }, rest: rest },
                 |records|::DataResult::Refused { error } -> DefinitionResult::Refused { error: error },
                 |records|::DataResult::Incomplete -> DefinitionResult::Incomplete
@@ -253,15 +226,19 @@ machine parse_input_items(
             let visible: bool = keyword.pos != cursor.pos;
             let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, keyword), spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
-            let boundary_trait: bool = word == |items|::ITEM_WORD_BOUNDARY && after.pos < after.end && |input|::cursor_code(stream, after) == |tokens|::KIND_IDENTIFIER
-                && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "trait");
-            let boundary_machine: bool = word == |items|::ITEM_WORD_BOUNDARY && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
+            let boundary: bool = word == |items|::ITEM_WORD_BOUNDARY;
+            let next_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
+            let next_word: @[u8] = |text|::spelling(source, next_span);
+            let kind: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), next_word);
+            let boundary_trait: bool = boundary && kind == |items|::BOUNDARY_ITEM_TRAIT && |keywords|::lexeme_equals(next_word, "trait");
+            let boundary_machine: bool = boundary && kind == |items|::BOUNDARY_ITEM_MACHINE;
+            let boundary_data: bool = boundary && kind == |items|::BOUNDARY_ITEM_DATA;
+            let head: |input|::ParserCursor = match boundary {
+                true -> |input|::cursor_advance(stream, after),
+                false -> after
+            };
             transition {
                 word == |items|::ITEM_WORD_MACHINE || boundary_machine -> {
-                    let head: |input|::ParserCursor = match boundary_machine {
-                        true -> |input|::cursor_advance(stream, after),
-                        false -> after
-                    };
                     transition |machine_items|::parse(
                             source,
                             stream,
@@ -287,12 +264,12 @@ machine parse_input_items(
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
+                boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     let parsed: DefinitionResult = parse_definition(
                         source,
                         stream,
-                        after,
+                        head,
                         generation,
                         visible,
                         word,
@@ -366,10 +343,6 @@ machine parse_input_items(
                     }
                 },
                 word == |items|::ITEM_WORD_TRAIT || boundary_trait -> {
-                    let head: |input|::ParserCursor = match boundary_trait {
-                        true -> |input|::cursor_advance(stream, after),
-                        false -> after
-                    };
                     transition |tc|::parse_trait(
                             source,
                             stream,
@@ -400,7 +373,15 @@ machine parse_input_items(
                         |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_BOUNDARY -> refuse_retired_boundary(source, stream, after),
+                boundary && kind == |items|::BOUNDARY_ITEM_RETIRED_REQUIREMENT ->
+                    ParseResult::Refused {
+                        error: |expected|::retired_boundary_requirement(next_span.start as u64, next_span.end as u64)
+                    },
+                boundary && kind == |items|::BOUNDARY_ITEM_RETIRED_OPERATOR ->
+                    ParseResult::Refused {
+                        error: |expected|::retired_boundary_operator(next_span.start as u64, next_span.end as u64)
+                    },
+                boundary -> ParseResult::Incomplete,
                 word == |items|::ITEM_WORD_RETIRED_ABI -> ParseResult::Refused { error: |expected|::retired_abi(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_TARGET -> ParseResult::Refused { error: |expected|::retired_target(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_INVARIANT -> ParseResult::Refused { error: |expected|::retired_invariant(start, end) },

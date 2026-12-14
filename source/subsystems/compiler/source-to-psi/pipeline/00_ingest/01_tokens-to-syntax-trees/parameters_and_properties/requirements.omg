@@ -1,0 +1,50 @@
+// parameters/requirements.rs. A requires clause that starts with the
+// machine keyword is a retired contract. Other clauses stay on the cursor.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case Qualified;
+    case Removed(name: |spans|::SyntaxSpan, satisfies_trait: bool);
+}
+
+public data Result [copy] {
+    case Absent;
+    case Identifier(refusal: |input|::ParseRefusal);
+    case Refused(issue: Issue, site: |input|::ParserCursor);
+}
+
+public machine parse_machine_parameter_contracts(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> Result {
+    let keyword: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Absent,
+        !|keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "requires") -> Result::Absent,
+        _ -> {
+            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, keyword), generation) {
+                |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
+                        true -> Result::Refused { issue: Issue::Qualified, site: rest },
+                        false ->
+                            Result::Refused {
+                                issue: Issue::Removed {
+                                    name: member.source_span.span,
+                                    satisfies_trait: |keywords|::lexeme_equals(word, "satisfies")
+                                },
+                                site: cursor
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,7 @@
 // contracts/clauses.rs and contracts/effects.rs. Keep keyword sites in the
 // file page and dispatch only on the token at the current cursor.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
@@ -19,6 +20,7 @@ use ranking.omg;
 use conformance.omg;
 
 public data Issue [copy] {
+    case Contract(detail: |requirements|::Issue);
     case NamedRequires;
     case MissingFactTerminator;
     case MissingFactSeparator;
@@ -396,7 +398,13 @@ machine take_clause(
                 |services|::Result::Incomplete -> Step::Incomplete
             }
         },
-        word == |effects|::CLAUSE_WORD_REQUIRES -> Step::Taken { kind: |syntax|::ClauseKind::Requires, rest: after },
+        word == |effects|::CLAUSE_WORD_REQUIRES -> {
+            transition |requirements|::parse_machine_parameter_contracts(source, stream, cursor, item.path.start.generation) {
+                |requirements|::Result::Identifier { refusal } -> Step::Identifier { refusal: refusal },
+                |requirements|::Result::Refused { issue, site } -> Step::Invalid { issue: Issue::Contract { detail: issue }, at: site },
+                |requirements|::Result::Absent -> Step::Taken { kind: |syntax|::ClauseKind::Requires, rest: after }
+            }
+        },
         word == |effects|::CLAUSE_WORD_ENSURES -> Step::Taken { kind: |syntax|::ClauseKind::Ensures, rest: after },
         word == |effects|::CLAUSE_WORD_CRASHES -> {
             item.declares_no_crash_route = false;

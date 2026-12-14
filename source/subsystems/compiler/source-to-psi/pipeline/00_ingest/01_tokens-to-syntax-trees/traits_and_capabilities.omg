@@ -2,6 +2,7 @@
 // The caller consumes visibility and the leading `trait`, `boundary trait`, or
 // `capability` keyword. Refinements, requires clauses,
 // and trait fields still require their own declaration forms.
+use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_machines_and_math_bindings}/facts.omg;
@@ -72,7 +73,14 @@ public machine parse_trait(
                     };
                     transition {
                         code == PUNCT_LESS || code == PUNCT_EQUAL -> TraitResult::Incomplete,
-                        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(spelling, "requires") -> TraitResult::Incomplete,
+                        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(spelling, "requires") -> {
+                            transition |requirements|::parse_machine_parameter_contracts(source, stream, after_header, generation) {
+                                |requirements|::Result::Identifier { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
+                                |requirements|::Result::Refused { issue, site } ->
+                                    TraitResult::Refused { error: |expected|::requirement_error(stream, site, issue) },
+                                |requirements|::Result::Absent -> TraitResult::Incomplete
+                            }
+                        },
                         code == |input|::PUNCT_LEFT_BRACE -> {
                             let initial: |declarations|::TraitDefinition = |declarations|::TraitDefinition {
                                 name: member,
