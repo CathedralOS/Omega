@@ -156,18 +156,3 @@ public machine test_resident_reference_plan()
     check_plan(owner, @fields[..], result, shared, roles, @domains[..], @plans[..1u64], |references|::RESIDENT_STATUS_PLAN_NOT_UNIQUE, 0u64);
     check_plan(owner, @fields[..], result, shared, roles, @domains[..], @duplicates[..], |references|::RESIDENT_STATUS_PLAN_NOT_UNIQUE, 0u64);
 }
-
-public machine test_resident_and_local_claim_disjointness_bitset()
-    satisfies PsiSemanticsResidentReferencesTests::run
-    crashes? Trap
-    reaches none
-{
-    let resident_ok: [u64; 3] = [195u64, 1u64, 64u64];
-    let local_ok: [u64; 2] = [2u64, 196u64];
-    let resident_dup: [u64; 3] = [64u64, 5u64, 64u64];
-    let local_conflict: [u64; 2] = [2u64, 195u64];
-
-    require_true(|references|::validate_resident_and_local_claim_disjointness(@resident_ok[..], @local_ok[..]) == |references|::RESIDENT_CLAIMS_OK);
-    require_true(|references|::validate_resident_and_local_claim_disjointness(@resident_dup[..], @local_ok[..]) == |references|::RESIDENT_CLAIMS_DUPLICATE);
-    require_true(|references|::validate_resident_and_local_claim_disjointness(@resident_ok[..], @local_conflict[..]) == |references|::RESIDENT_CLAIMS_LOCAL_CONFLICT);
-}

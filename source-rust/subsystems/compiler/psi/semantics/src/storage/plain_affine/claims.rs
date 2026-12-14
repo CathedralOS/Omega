@@ -278,11 +278,57 @@ impl ClaimsState {
         }
         Ok(())
     }
+    fn claim_slot(&self, identity: ClaimId) -> Result<usize, Error> {
+        if let Ok(slot) = usize::try_from(identity.get() - 1)
+            && self.claim_ids.get(slot) == Some(&identity)
+        {
+            return Ok(slot);
+        }
+        self.claim_ids
+            .binary_search(&identity)
+            .map_err(|_| Error::malformed("claim transport names an undeclared identity"))
+    }
+
+    pub(super) fn check_resident_claims(
+        &self,
+        installed: impl Iterator<Item = ClaimId>,
+        words: &mut Box<[u64]>,
+    ) -> Result<(), Error> {
+        let mut installed = installed.peekable();
+        if installed.peek().is_none() {
+            return Ok(());
+        }
+        // Slots are dense even when published claim identities are sparse.
+        let word_count = self.claim_ids.len().div_ceil(64);
+        if words.len() == word_count {
+            words.fill(0);
+        } else {
+            *words = vec![0; word_count].into_boxed_slice();
+        }
+        let mut local_overlap = false;
+        for identity in installed {
+            let slot = self.claim_slot(identity)?;
+            let word = &mut words[slot / 64];
+            let mask = 1u64 << (slot % 64);
+            if *word & mask != 0 {
+                return Err(Error::malformed(
+                    "two resident fields hold the same logical claim",
+                ));
+            }
+            *word |= mask;
+            // Duplicate residents take precedence over a local overlap.
+            local_overlap |= self.claims[slot].is_some();
+        }
+        if local_overlap {
+            return Err(Error::malformed(
+                "a logical claim is live in both resident and local storage",
+            ));
+        }
+        Ok(())
+    }
+
     fn put(&mut self, claim: ClaimLocation) -> Result<(), Error> {
-        let slot = self
-            .claim_ids
-            .binary_search(&claim.identity)
-            .map_err(|_| Error::malformed("claim transport names an undeclared identity"))?;
+        let slot = self.claim_slot(claim.identity)?;
         if self.claims[slot].is_some() {
             return Err(Error::malformed(
                 "claim transport duplicates a live identity",
@@ -985,6 +1031,8 @@ pub(super) enum FieldCustody<'a> {
 }
 
 pub(super) struct Flow<'types> {
+    // Reused across operations and blocks, outside the cloned frontier.
+    pub(super) resident_claim_words: Box<[u64]>,
     mode: Mode,
     catalogues: Catalogues<'types>,
     fresh_results: Vec<OperationClaims>,
@@ -1436,6 +1484,7 @@ impl<'types> Flow<'types> {
         }
         Ok((
             Self {
+                resident_claim_words: Box::default(),
                 mode,
                 catalogues: cache,
                 fresh_results,
@@ -2713,6 +2762,61 @@ mod claims_plan_table_tests {
         assert_eq!(plan.call_frontier(absent), None);
         assert_eq!(plan.released_claim_at(absent), None);
         assert!(!plan.call_is_unreachable(absent));
+    }
+
+    #[test]
+    fn resident_claims_use_roster_slots_and_reuse_words_after_errors() {
+        let claim = |raw| ClaimId::new(raw).unwrap();
+        let sparse = claim(u64::MAX);
+        let place = PlaceId::new(1).unwrap();
+        let mut state = ClaimsState {
+            claim_ids: (1..=64).map(claim).chain([claim(256), sparse]).collect(),
+            place_ids: Arc::from([place]),
+            claims: vec![None; 66],
+            ..Default::default()
+        };
+        let mut words = Box::default();
+        let installed = [claim(1), claim(64), claim(256), sparse];
+        state
+            .check_resident_claims([].into_iter(), &mut words)
+            .unwrap();
+        assert!(words.is_empty());
+        state
+            .check_resident_claims(installed.into_iter(), &mut words)
+            .unwrap();
+        assert_eq!(words.len(), 2);
+        let storage = words.as_ptr();
+        state
+            .put(ClaimLocation {
+                identity: sparse,
+                place,
+                path: Vec::new(),
+            })
+            .unwrap();
+        assert!(matches!(
+            state.check_resident_claims(installed.into_iter(), &mut words),
+            Err(Error::Malformed {
+                detail: "a logical claim is live in both resident and local storage",
+                ..
+            })
+        ));
+        assert!(matches!(
+            state.check_resident_claims([sparse, claim(256), sparse].into_iter(), &mut words),
+            Err(Error::Malformed {
+                detail: "two resident fields hold the same logical claim",
+                ..
+            })
+        ));
+        assert!(
+            state
+                .check_resident_claims([claim(65)].into_iter(), &mut words)
+                .is_err()
+        );
+        state.retire_assembly_disposed(place);
+        state
+            .check_resident_claims(installed.into_iter(), &mut words)
+            .unwrap();
+        assert_eq!(storage, words.as_ptr());
     }
 
     #[test]

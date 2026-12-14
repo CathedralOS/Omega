@@ -2,8 +2,6 @@
 // (source-rust/.../storage/plain_affine/regions/resident.rs).
 
 public const RES_OK: u64 = 0u64;
-public const RES_ERR_DUPLICATE_CLAIM: u64 = 1u64;
-public const RES_ERR_LIVE_CONFLICT: u64 = 2u64;
 public const RES_ERR_MEET_DISAGREE: u64 = 3u64;
 public const RES_ERR_UNRESTORED: u64 = 4u64;
 public const RES_ERR_MALFORMED_SCHEMA: u64 = 5u64;
@@ -31,8 +29,6 @@ public data ResidentSlot [copy] {
 public data ResidentEntry [copy] {
     slot: ResidentSlot;
     is_vacant: bool;
-    has_claim: bool;
-    claim_id: u64;
 }
 
 public data ResidentOpSpec [copy] {
@@ -48,24 +44,6 @@ public data ResidentOpSpec [copy] {
     value_is_linear: bool;
     value_discardable: bool;
     nominal_ancestors_ok: bool;
-}
-
-machine bit_get(
-    mask: u64,
-    slot: u64
-) -> bool
-    requires slot < 32u64
-{
-    ((mask >> slot) & 1u64) != 0u64
-}
-
-machine bit_set(
-    mask: u64,
-    slot: u64
-) -> u64
-    requires slot < 32u64
-{
-    mask | (1u64 << slot)
 }
 
 /// 1:1 port of `Slot::same_location`.
@@ -95,49 +73,6 @@ public machine location_agrees(
     b_slot: ResidentSlot
 ) -> bool {
     a_exclusive == b_exclusive && slot_same_location(a_slot, b_slot)
-}
-
-machine check_claims_loop(
-    entries: @[ResidentEntry],
-    idx: u64,
-    installed_mask: u64,
-    live_local_mask: u64
-) -> u64
-    requires idx <= entries.length
-    terminates by entries.length - idx
-{
-    transition (idx < entries.length) {
-        false -> {
-            transition ((installed_mask & live_local_mask) != 0u64) {
-                true -> RES_ERR_LIVE_CONFLICT,
-                false -> RES_OK
-            }
-        },
-        true -> {
-            let e: ResidentEntry = entries[idx];
-            let cid: u64 = e.claim_id;
-            transition (!e.is_vacant && e.has_claim && cid < 32u64) {
-                false -> check_claims_loop(entries, idx + 1u64, installed_mask, live_local_mask),
-                true -> {
-                    transition (bit_get(installed_mask, cid)) {
-                        true -> RES_ERR_DUPLICATE_CLAIM,
-                        false -> check_claims_loop(entries, idx + 1u64, bit_set(installed_mask, cid), live_local_mask)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 1:1 port of `Contents::check_claims`.
-public machine check_resident_claims(
-    entries: @[ResidentEntry],
-    live_local_claims_mask: u64
-) -> u64 {
-    transition (entries.length == 0u64) {
-        true -> RES_OK,
-        false -> check_claims_loop(entries, 0u64, 0u64, live_local_claims_mask)
-    }
 }
 
 machine expose_loop(

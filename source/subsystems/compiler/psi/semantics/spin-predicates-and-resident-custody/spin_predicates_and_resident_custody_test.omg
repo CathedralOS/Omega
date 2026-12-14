@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -118,7 +117,7 @@ public machine test_stable_word_partition_decides_contradictory_retry()
     assert_true(|opd|::decide_stable_word(@nodes[..], g3, @tests_overlap[..], 0u64, 100u64) == |opd|::OBS_UNPROVED);
 }
 
-public machine test_resident_custody_claims_and_operation_gates()
+public machine test_resident_custody_and_operation_gates()
     satisfies SpinPredicatesAndResidentCustodyTests::run
     crashes? Trap
 {
@@ -143,19 +142,12 @@ public machine test_resident_custody_claims_and_operation_gates()
     assert_true(|rc|::location_agrees(true, s1, true, s1));
     assert_true(!|rc|::location_agrees(true, s1, false, s1));
 
-    // Resident claims: distinct claims ok, duplicate rejected, live-local overlap rejected.
     mutable entries: [|rc|::ResidentEntry; 2];
-    entries[0u64] = |rc|::ResidentEntry { slot: s1, is_vacant: false, has_claim: true, claim_id: 2u64 };
-    entries[1u64] = |rc|::ResidentEntry { slot: s2, is_vacant: true, has_claim: false, claim_id: 0u64 };
-    assert_true(|rc|::check_resident_claims(@entries[..], 1u64) == |rc|::RES_OK);
-    assert_true(|rc|::check_resident_claims(@entries[..], 4u64) == |rc|::RES_ERR_LIVE_CONFLICT);
+    entries[0u64] = |rc|::ResidentEntry { slot: s1, is_vacant: false };
+    entries[1u64] = |rc|::ResidentEntry { slot: s2, is_vacant: true };
     // Exposing owner 1 path 10 hits vacant s2 => RES_ERR_UNRESTORED!
     assert_true(|rc|::resident_expose_check(@entries[..], 1u64, 10u64, true) == |rc|::RES_ERR_UNRESTORED);
     assert_true(|rc|::resident_expose_check(@entries[..], 2u64, 10u64, true) == |rc|::RES_OK);
-
-    // Duplicate installed claim across two slots.
-    entries[1u64] = |rc|::ResidentEntry { slot: s2, is_vacant: false, has_claim: true, claim_id: 2u64 };
-    assert_true(|rc|::check_resident_claims(@entries[..], 0u64) == |rc|::RES_ERR_DUPLICATE_CLAIM);
 
     // Resident operation validation gates (mirroring `resident_operation` unit test).
     let base_write: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {

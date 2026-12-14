@@ -89,35 +89,15 @@ impl Contents {
             .map(|position| self.0.remove(position).1)
     }
 
-    pub(super) fn check_claims(&self, locals: &claims::ClaimsState) -> Result<(), Error> {
-        if self.0.is_empty() {
-            return Ok(());
-        }
-        let mut installed: arena::IdSet<semantic_vocabulary::ClaimId> = arena::IdSet::new();
-        for (_, field) in &self.0 {
-            if let Field::Installed(bindings) = field {
-                if bindings.is_empty() {
-                    continue;
-                }
-                for binding in bindings {
-                    if !installed.insert(binding.claim) {
-                        return Err(Error::malformed(
-                            "two resident fields hold the same logical claim",
-                        ));
-                    }
-                }
-            }
-        }
-        if !installed.is_empty()
-            && locals
-                .live()
-                .any(|binding| installed.contains(binding.identity))
-        {
-            return Err(Error::malformed(
-                "a logical claim is live in both resident and local storage",
-            ));
-        }
-        Ok(())
+    pub(super) fn installed_claims(&self) -> impl Iterator<Item = semantic_vocabulary::ClaimId> {
+        self.0
+            .iter()
+            .filter_map(|(_, field)| match field {
+                Field::Vacant => None,
+                Field::Installed(bindings) => Some(bindings),
+            })
+            .flatten()
+            .map(|binding| binding.claim)
     }
 
     pub(super) fn collect_runtime_selectors(&self, output: &mut Vec<semantic_vocabulary::ValueId>) {
