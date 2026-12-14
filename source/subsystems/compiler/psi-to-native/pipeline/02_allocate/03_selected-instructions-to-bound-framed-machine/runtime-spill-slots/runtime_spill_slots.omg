@@ -79,7 +79,7 @@ machine propagate_succs_loop(
         true -> {
             let dst: u64 = succ_targets[edge_idx];
             match dst < entry_masks.length {
-                false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_head, q_count),
+                false -> QueuePushResult { ok: false, count: q_count },
                 true -> {
                     let prev: u64 = entry_masks[dst];
                     let merged: u64 = prev | out_mask;
@@ -146,7 +146,7 @@ machine reaching_worklist_loop(
             };
             let rem_count: u64 = q_count - 1u64;
             transition blk < entry_masks.length {
-                false -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, next_head, rem_count, steps_left - 1u64),
+                false -> false,
                 true -> {
                     queued[blk] = false;
                     let def_id: u32 = last_def[blk];
@@ -159,9 +159,14 @@ machine reaching_worklist_loop(
                             };
                             let start: u64 = succ_offsets[blk];
                             let end: u64 = succ_offsets[blk + 1u64];
-                            let pushed: QueuePushResult = match start < end && end <= succ_targets.length {
-                                true -> propagate_succs_loop(succ_targets, start, end, out_mask, last_def, entry_masks, queued, queue, next_head, rem_count),
-                                false -> QueuePushResult { ok: true, count: rem_count }
+                            let pushed: QueuePushResult = match start <= end && end <= succ_targets.length {
+                                false -> QueuePushResult { ok: false, count: rem_count },
+                                true ->
+                                    match start < end {
+                                        true ->
+                                            propagate_succs_loop(succ_targets, start, end, out_mask, last_def, entry_masks, queued, queue, next_head, rem_count),
+                                        false -> QueuePushResult { ok: true, count: rem_count }
+                                    }
                             };
                             transition pushed.ok {
                                 true ->
@@ -225,7 +230,8 @@ machine seed_reaching_queue_loop(
 
 // Computes 64-bit reaching-definition entry masks via ring-buffer BFS worklist
 // (`slot/reaching.rs`). Returns false (fail-closed) when a definition id exceeds
-// the 64-bit mask width, the worklist overflows, or `budget` expires before convergence.
+// the 64-bit mask width, a CFG/CSR edge is malformed, the worklist overflows,
+// or `budget` expires before convergence.
 public machine compute_reaching_entries(
     last_def: @[u32],
     succ_offsets: @[u64],
@@ -330,7 +336,11 @@ public machine merge_reaching_mask(
     ensures result <= parent.length
 {
     let n: u64 = parent.length;
-    match mask == 0u64 {
+    let out_of_range: bool = match n < 64u64 {
+        true -> (mask >> n) != 0u64,
+        false -> false
+    };
+    match mask == 0u64 || out_of_range {
         true -> n,
         false -> merge_mask_loop(parent, mask, 0u64, false, n)
     }
@@ -392,29 +402,20 @@ machine step_block_slot_events_loop(
         false -> BlockSlotStepResult { ok: true, exit_state: cur_state },
         true -> {
             let ev: SlotTimelineEvent = events[idx];
-            match ev.kind == EVENT_EXISTING_STORE {
-                true -> step_block_slot_events_loop(events, idx + 1u64, STATE_EXISTING),
-                false -> {
-                    match ev.kind == EVENT_NEW_STORE {
-                        true -> step_block_slot_events_loop(events, idx + 1u64, STATE_NEW),
-                        false -> {
-                            match ev.kind == EVENT_EXISTING_LOAD {
-                                true -> {
-                                    match cur_state == STATE_NEW || cur_state == STATE_CONFLICT {
-                                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
-                                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
-                                    }
-                                },
-                                false -> {
-                                    match cur_state == STATE_EXISTING || cur_state == STATE_CONFLICT {
-                                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
-                                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            match ev.kind {
+                0u8 -> step_block_slot_events_loop(events, idx + 1u64, STATE_EXISTING),
+                2u8 -> step_block_slot_events_loop(events, idx + 1u64, STATE_NEW),
+                1u8 ->
+                    match cur_state == STATE_NEW || cur_state == STATE_CONFLICT {
+                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
+                    },
+                3u8 ->
+                    match cur_state == STATE_EXISTING || cur_state == STATE_CONFLICT {
+                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
+                    },
+                _ -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT }
             }
         }
     }
@@ -424,7 +425,10 @@ public machine check_block_slot_interference(
     entry_state: u8,
     events: @[SlotTimelineEvent]
 ) -> BlockSlotStepResult {
-    step_block_slot_events_loop(events, 0u64, entry_state)
+    match entry_state != STATE_NONE && entry_state != STATE_EXISTING && entry_state != STATE_NEW {
+        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+        false -> step_block_slot_events_loop(events, 0u64, entry_state)
+    }
 }
 
 public data WindowPositionEntry [copy] {

@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -248,6 +247,42 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
         @mutable use_blocks[..]
     );
     assert_true(param_bad.status == |ad|::ERR_UNSUPPORTED_USE);
+
+    // Negative twin: zero-capacity out_use_blocks must fail closed (ERR_BUDGET_EXCEEDED) instead of bypassing dominance checks!
+    let cap_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        victim,
+        copy_i64,
+        copy_i64,
+        @operands[..],
+        @no_edges[..],
+        @no_refs[..],
+        2u64,
+        @dom[..],
+        8u64,
+        10u64,
+        11u64,
+        @mutable use_blocks[0u64..0u64]
+    );
+    assert_true(cap_bad.status == |ad|::ERR_BUDGET_EXCEEDED);
+
+    // Negative twin: unknown scalar_kind (>= 4) must be rejected instead of falling through as SCALAR_INT.
+    mutable bad_kind_victim: |ad|::VictimSpec = victim;
+    bad_kind_victim.scalar_kind = 99u64;
+    let kind_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        bad_kind_victim,
+        copy_i64,
+        copy_i64,
+        @operands[..],
+        @no_edges[..],
+        @no_refs[..],
+        2u64,
+        @dom_all[..],
+        8u64,
+        10u64,
+        11u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(kind_bad.status == |ad|::ERR_UNSUPPORTED_VALUE);
 }
 
 // Test 3: Post-def rewrite updates dominated uses & edge bindings and shifts only settlements > def_idx.

@@ -129,6 +129,45 @@ public machine test_reaching_definitions_and_union_find_windows()
     require_ok(rep == 0u64);
     require_ok(|sl|::uf_find(@parent[..], 0u64) == |sl|::uf_find(@parent[..], 1u64));
     require_ok(|sl|::uf_find(@parent[..], 2u64) == 2u64);
+
+    // Fail-closed: OOB successor target in CFG must return false instead of dropping edge.
+    let oob_tgt: [u64; 5] = [99u64, 2u64, 3u64, 3u64, 4u64];
+    require_ok(!|sl|::compute_reaching_entries(
+        @last_def[..],
+        @succ_offsets[..],
+        @oob_tgt[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+
+    // Fail-closed: corrupt CSR offsets (start > end or end > succ_targets.length) must return false.
+    let bad_off_inv: [u64; 6] = [2u64, 1u64, 3u64, 4u64, 5u64, 5u64];
+    require_ok(!|sl|::compute_reaching_entries(
+        @last_def[..],
+        @bad_off_inv[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+    let bad_off_oob: [u64; 6] = [0u64, 99u64, 3u64, 4u64, 5u64, 5u64];
+    require_ok(!|sl|::compute_reaching_entries(
+        @last_def[..],
+        @bad_off_oob[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+
+    // Fail-closed: mask with set bit >= parent.length returns parent.length without mutating parent.
+    mutable parent_oob: [u64; 3] = [0u64, 1u64, 2u64];
+    let bad_rep: u64 = |sl|::merge_reaching_mask(@mutable parent_oob[..], 11u64); // bits 0, 1, 3 (3 >= 3)
+    require_ok(bad_rep == 3u64 && parent_oob[0u64] == 0u64 && parent_oob[1u64] == 1u64 && parent_oob[2u64] == 2u64);
 }
 
 public machine test_flat_sorted_block_loads_lookup()
@@ -180,6 +219,17 @@ public machine test_block_slot_sharing_interference()
     let entry_bad: [|sl|::SlotTimelineEvent; 1] = [|sl|::SlotTimelineEvent { inst_idx: 2u64, kind: |sl|::EVENT_NEW_LOAD }];
     let entry_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_EXISTING, @entry_bad[..]);
     require_ok(!entry_res.ok);
+
+    // Fail-closed: STATE_CONFLICT or unknown entry_state fails even on empty events.
+    let conf_entry: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_CONFLICT, @entry_bad[0u64..0u64]);
+    require_ok(!conf_entry.ok && conf_entry.exit_state == |sl|::STATE_CONFLICT);
+    let unk_entry: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(99u8, @entry_bad[0u64..0u64]);
+    require_ok(!unk_entry.ok && unk_entry.exit_state == |sl|::STATE_CONFLICT);
+
+    // Fail-closed: unknown event kind (>= 4) fails instead of falling through to EVENT_NEW_LOAD.
+    let unk_ev: [|sl|::SlotTimelineEvent; 1] = [|sl|::SlotTimelineEvent { inst_idx: 2u64, kind: 99u8 }];
+    let unk_ev_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_NONE, @unk_ev[..]);
+    require_ok(!unk_ev_res.ok && unk_ev_res.exit_state == |sl|::STATE_CONFLICT);
 }
 
 public machine test_csr_window_position_bucketing()

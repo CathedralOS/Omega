@@ -187,34 +187,41 @@ machine names_structurally_step(
     }
 }
 
+data RecordUseBlockResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine record_use_block_step(
     use_blocks: @mutable [u64],
     len: u64,
     block_idx: u64,
     idx: u64
-) -> u64
-    requires idx <= len
+) -> RecordUseBlockResult
+    requires idx <= len && len <= use_blocks.length
+    ensures result.len <= use_blocks.length
     terminates by len - idx
 {
-    match idx < len && idx < use_blocks.length {
+    match idx < len {
         true ->
             match use_blocks[idx] == block_idx {
-                true -> len,
+                true -> RecordUseBlockResult { ok: true, len: len },
                 false -> record_use_block_step(use_blocks, len, block_idx, idx + 1u64)
             },
         false ->
             match len < use_blocks.length {
                 true -> {
                     use_blocks[len] = block_idx;
-                    len + 1u64
+                    RecordUseBlockResult { ok: true, len: len + 1u64 }
                 },
-                false -> len
+                false -> RecordUseBlockResult { ok: false, len: len }
             }
     }
 }
 
 data UseScanResult [copy] {
     ok: bool;
+    overflow: bool;
     uses: u64;
     use_blocks_len: u64;
 }
@@ -229,11 +236,17 @@ machine scan_operand_uses_step(
     use_blocks_len: u64,
     uses: u64
 ) -> UseScanResult
-    requires idx <= operands.length
+    requires idx <= operands.length && use_blocks_len <= use_blocks.length
+    ensures result.use_blocks_len <= use_blocks.length
     terminates by operands.length - idx
 {
     match idx < operands.length {
-        false -> UseScanResult { ok: true, uses: uses, use_blocks_len: use_blocks_len },
+        false -> UseScanResult {
+                ok: true,
+                overflow: false,
+                uses: uses,
+                use_blocks_len: use_blocks_len
+            },
         true -> {
             let op: SplitOperandRow = operands[idx];
             match op.vreg != victim.vreg {
@@ -244,10 +257,33 @@ machine scan_operand_uses_step(
                         false -> {
                             let after_def: bool = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
                             match !after_def || !rebindable_use(op, victim.reg_class) {
-                                true -> UseScanResult { ok: false, uses: uses, use_blocks_len: use_blocks_len },
+                                true -> UseScanResult {
+                                        ok: false,
+                                        overflow: false,
+                                        uses: uses,
+                                        use_blocks_len: use_blocks_len
+                                    },
                                 false -> {
-                                    let next_ub: u64 = record_use_block_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
-                                    scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, next_ub, sat_add_u64(uses, 1u64))
+                                    let rec: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
+                                    match !rec.ok {
+                                        true -> UseScanResult {
+                                                ok: false,
+                                                overflow: true,
+                                                uses: uses,
+                                                use_blocks_len: rec.len
+                                            },
+                                        false ->
+                                            scan_operand_uses_step(
+                                                operands,
+                                                idx + 1u64,
+                                                victim,
+                                                def_block,
+                                                def_instr,
+                                                use_blocks,
+                                                rec.len,
+                                                sat_add_u64(uses, 1u64)
+                                            )
+                                    }
                                 }
                             }
                         }
@@ -265,24 +301,48 @@ machine scan_edge_uses_step(
     use_blocks_len: u64,
     uses: u64
 ) -> UseScanResult
-    requires idx <= edges.length
+    requires idx <= edges.length && use_blocks_len <= use_blocks.length
+    ensures result.use_blocks_len <= use_blocks.length
     terminates by edges.length - idx
 {
     match idx < edges.length {
-        false -> UseScanResult { ok: true, uses: uses, use_blocks_len: use_blocks_len },
+        false -> UseScanResult {
+                ok: true,
+                overflow: false,
+                uses: uses,
+                use_blocks_len: use_blocks_len
+            },
         true -> {
             let e: EdgeBindingRow = edges[idx];
             match e.parameter_vreg == victim.vreg {
-                true -> UseScanResult { ok: false, uses: uses, use_blocks_len: use_blocks_len },
+                true -> UseScanResult {
+                        ok: false,
+                        overflow: false,
+                        uses: uses,
+                        use_blocks_len: use_blocks_len
+                    },
                 false ->
                     match e.argument_vreg != victim.vreg {
                         true -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, use_blocks_len, uses),
                         false ->
                             match e.semantic_value != victim.source_value || e.semantic_scalar_kind != victim.scalar_kind {
-                                true -> UseScanResult { ok: false, uses: uses, use_blocks_len: use_blocks_len },
+                                true -> UseScanResult {
+                                        ok: false,
+                                        overflow: false,
+                                        uses: uses,
+                                        use_blocks_len: use_blocks_len
+                                    },
                                 false -> {
-                                    let next_ub: u64 = record_use_block_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
-                                    scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, next_ub, sat_add_u64(uses, 1u64))
+                                    let rec: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
+                                    match !rec.ok {
+                                        true -> UseScanResult {
+                                                ok: false,
+                                                overflow: true,
+                                                uses: uses,
+                                                use_blocks_len: rec.len
+                                            },
+                                        false -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, rec.len, sat_add_u64(uses, 1u64))
+                                    }
                                 }
                             }
                     }
@@ -342,7 +402,12 @@ public machine admit_def_split(
         false ->
             match victim.scalar_kind == SCALAR_FLOAT {
                 true -> copy_row_supports_class(copy_f64, victim.reg_class),
-                false -> !victim.int_is_address && victim.int_bits >= 1u64 && victim.int_bits <= 64u64 && copy_row_supports_class(copy_i64, victim.reg_class)
+                false ->
+                    match victim.scalar_kind == SCALAR_INT {
+                        true ->
+                            !victim.int_is_address && victim.int_bits >= 1u64 && victim.int_bits <= 64u64 && copy_row_supports_class(copy_i64, victim.reg_class),
+                        false -> false
+                    }
             }
     };
     let copy_kind: u64 = match victim.scalar_kind == SCALAR_FLOAT {
@@ -376,7 +441,11 @@ public machine admit_def_split(
                                         0u64
                                     );
                                     match !op_scan.ok {
-                                        true -> split_err(ERR_UNSUPPORTED_USE),
+                                        true ->
+                                            match op_scan.overflow {
+                                                true -> split_err(ERR_BUDGET_EXCEEDED),
+                                                false -> split_err(ERR_UNSUPPORTED_USE)
+                                            },
                                         false -> {
                                             let edge_scan: UseScanResult = scan_edge_uses_step(
                                                 edges,
@@ -387,7 +456,11 @@ public machine admit_def_split(
                                                 op_scan.uses
                                             );
                                             match !edge_scan.ok {
-                                                true -> split_err(ERR_UNSUPPORTED_USE),
+                                                true ->
+                                                    match edge_scan.overflow {
+                                                        true -> split_err(ERR_BUDGET_EXCEEDED),
+                                                        false -> split_err(ERR_UNSUPPORTED_USE)
+                                                    },
                                                 false ->
                                                     match edge_scan.uses == 0u64 {
                                                         true -> split_err(ERR_UNSUPPORTED_VALUE),
