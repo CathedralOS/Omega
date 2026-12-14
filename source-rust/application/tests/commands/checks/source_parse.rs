@@ -223,3 +223,82 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
         "expected diagnostic on stderr for invalid 250-deep typed binary chain"
     );
 }
+
+// Set OMEGA_HOSTED_CLI to the native build of source/application/build.omg.
+// Give both parsers the same file name so locations and diagnostics compare
+// byte for byte. The Rust CLI must satisfy the expected outcome independently.
+#[test]
+fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
+    let dir = TemporaryDirectory::create("source-parse-expressions", false).unwrap();
+    let path = dir.path().join("expressions.omg");
+    let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
+        .map(fs::canonicalize)
+        .transpose()
+        .expect("resolve OMEGA_HOSTED_CLI");
+    let run = |compiler: &std::path::Path| {
+        Command::new(compiler)
+            .args(["source", "parse"])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let compare = |source: &str, diagnostic: Option<&str>| {
+        fs::write(&path, source).unwrap();
+        let reference = run(std::path::Path::new(env!("CARGO_BIN_EXE_omega")));
+        assert_eq!(
+            reference.status.code(),
+            Some(i32::from(diagnostic.is_some())),
+            "{source}: {reference:?}"
+        );
+        assert!(reference.stdout.is_empty(), "{source}: {reference:?}");
+        if let Some(message) = diagnostic {
+            let stderr = String::from_utf8_lossy(&reference.stderr);
+            assert!(stderr.contains(message), "{source}: {stderr}");
+            assert!(stderr.contains("(bytes "), "{source}: {stderr}");
+        } else {
+            assert!(reference.stderr.is_empty(), "{source}: {reference:?}");
+        }
+        if let Some(compiler) = hosted.as_deref() {
+            let actual = run(compiler);
+            assert_eq!(actual, reference, "{source}");
+        }
+    };
+
+    for source in [
+        "machine f() { (a < b) == c || d && e }",
+        "machine f() { x.y = (a + b).c * d.e; }",
+        "machine f() { a.b[1 + 2..=n * 3][..] }",
+        "machine f() { [1, [2, 3], utf16\"X\", []] }",
+        "machine f() { 1.e0; .5E+2f32; 0xFF_0au64 }",
+        "data Buffer = [u8; (N + 1) * 2];",
+        "data Length = [u8; [1, 2][0]];",
+    ] {
+        compare(source, None);
+    }
+    compare(&format!("data Big = [u8; {}u8];", "1".repeat(4096)), None);
+    for op in ["+=", "-=", "*=", "/=", "%="] {
+        compare(&format!("machine f() {{ a.b[i.x] {op} 2 * 3; }}"), None);
+        compare(
+            &format!("machine f() {{ a[i + 1] {op} ; }}"),
+            Some("compound assignment target must be a place"),
+        );
+    }
+    for op in ["+%", "-|", "*!", "/%", "%|", "<<!", ">>%", ">>|", ">>!"] {
+        compare(&format!("machine f() {{ x {op} 2 }}"), None);
+        compare(
+            &format!("data Buffer = [u8; (n {op} 1)];"),
+            Some(&format!("the policy operator `{op}`")),
+        );
+    }
+    for (source, message) in [
+        ("machine f() { a < b + c == d }", "cannot be chained"),
+        ("machine f() { f<T>(x) }", "generic call"),
+        ("machine f() { a > > b }", "expected expression"),
+        ("machine f() { [1, 2][1..=] }", "requires an end expression"),
+        ("machine f() { a.b + c. }", "expected identifier"),
+        ("machine f() { a[1] *= ; }", "expected expression"),
+        ("machine f() { x += y }", "expected `;`"),
+    ] {
+        compare(source, Some(message));
+    }
+}
