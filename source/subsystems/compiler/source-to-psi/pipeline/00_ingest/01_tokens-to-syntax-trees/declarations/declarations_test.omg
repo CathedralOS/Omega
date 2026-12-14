@@ -1,4 +1,8 @@
-use item_dispatch.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use item_dispatch.omg as items;
 use traits_and_conformances.omg;
 
 public trait Stage01DeclarationsTests {
@@ -23,84 +27,169 @@ public machine test_top_level_and_boundary_item_dispatch()
     satisfies Stage01DeclarationsTests::run
     crashes? Trap
 {
-    let public_word: [u8; 6] = [112u8, 117u8, 98u8, 108u8, 105u8, 99u8];
-    let machine_word: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
-    let boundary_word: [u8; 8] = [98u8, 111u8, 117u8, 110u8, 100u8, 97u8, 114u8, 121u8];
-    let proposition_word: [u8; 11] = [
-        112u8,
-        114u8,
-        111u8,
-        112u8,
-        111u8,
-        115u8,
-        105u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8
-    ];
-    let requirement_word: [u8; 11] = [
-        114u8,
-        101u8,
-        113u8,
-        117u8,
-        105u8,
-        114u8,
-        101u8,
-        109u8,
-        101u8,
-        110u8,
-        116u8
-    ];
-    let operator_word: [u8; 8] = [111u8, 112u8, 101u8, 114u8, 97u8, 116u8, 111u8, 114u8];
-    let trait_word: [u8; 5] = [116u8, 114u8, 97u8, 105u8, 116u8];
-    let asm_word: [u8; 3] = [97u8, 115u8, 109u8];
+    let identifier: u8 = |tokens|::KIND_IDENTIFIER;
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC), "public") == |items|::ITEM_WORD_PUBLIC);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_LET), "let") == |items|::ITEM_WORD_LET);
+    assert_true(|items|::classify_top_level_item_word(identifier, "boundary") == |items|::ITEM_WORD_BOUNDARY);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_DATA), "data") == |items|::ITEM_WORD_DATA);
+    assert_true(|items|::classify_top_level_item_word(identifier, "package") == |items|::ITEM_WORD_PACKAGE);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_USE), "use") == |items|::ITEM_WORD_USE);
+    assert_true(|items|::classify_top_level_item_word(identifier, "domain") == |items|::ITEM_WORD_DOMAIN);
+    assert_true(|items|::classify_top_level_item_word(identifier, "const") == |items|::ITEM_WORD_CONST);
+    assert_true(|items|::classify_top_level_item_word(identifier, "proposition") == |items|::ITEM_WORD_PROPOSITION);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_MACHINE), "machine") == |items|::ITEM_WORD_MACHINE);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_CAPABILITY), "capability") == |items|::ITEM_WORD_CAPABILITY);
+    assert_true(|items|::classify_top_level_item_word(identifier, "measure") == |items|::ITEM_WORD_MEASURE);
+    assert_true(|items|::classify_top_level_item_word(identifier, "trait") == |items|::ITEM_WORD_TRAIT);
+    assert_true(|items|::classify_top_level_item_word(identifier, "asm") == |items|::ITEM_WORD_ASM);
+    assert_true(|items|::classify_top_level_item_word(identifier, "abi") == |items|::ITEM_WORD_RETIRED_ABI);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_TARGET), "target") == |items|::ITEM_WORD_RETIRED_TARGET);
+    assert_true(|items|::classify_top_level_item_word(identifier, "invariant") == |items|::ITEM_WORD_RETIRED_INVARIANT);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_LIBRARY), "library") == |items|::ITEM_WORD_RETIRED_LIBRARY);
+    assert_true(|items|::classify_top_level_item_word(identifier, "operator") == |items|::ITEM_WORD_RETIRED_OPERATOR);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_HOST), "host") == |items|::ITEM_WORD_RETIRED_HOST);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_PLATFORM), "platform") == |items|::ITEM_WORD_RETIRED_PLATFORM);
+    assert_true(|items|::classify_top_level_item_word(identifier, "satisfies") == |items|::ITEM_WORD_RETIRED_SATISFIES);
+    assert_true(|items|::classify_top_level_item_word(identifier, "module") == |items|::ITEM_WORD_RETIRED_MODULE);
+    assert_true(|items|::classify_top_level_item_word(identifier, "trait_") == |items|::ITEM_WORD_OTHER);
+    assert_true(|items|::classify_top_level_item_word(|tokens|::KIND_STRING_LITERAL, "const") == |items|::ITEM_WORD_OTHER);
+    assert_true(|items|::classify_boundary_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_LET), "let") == |items|::BOUNDARY_ITEM_LET);
+    assert_true(|items|::classify_boundary_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_DATA), "data") == |items|::BOUNDARY_ITEM_DATA);
+    assert_true(|items|::classify_boundary_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_MACHINE), "machine") == |items|::BOUNDARY_ITEM_MACHINE);
+    assert_true(|items|::classify_boundary_item_word(identifier, "requirement") == |items|::BOUNDARY_ITEM_RETIRED_REQUIREMENT);
+    assert_true(|items|::classify_boundary_item_word(identifier, "operator") == |items|::BOUNDARY_ITEM_RETIRED_OPERATOR);
+    assert_true(|items|::classify_boundary_item_word(identifier, "trait") == |items|::BOUNDARY_ITEM_TRAIT);
+}
 
-    assert_true(|item_dispatch|::classify_top_level_item_word(@public_word[0u64..6u64]) == |item_dispatch|::ITEM_WORD_PUBLIC);
-    assert_true(|item_dispatch|::classify_top_level_item_word(@machine_word[0u64..7u64]) == |item_dispatch|::ITEM_WORD_MACHINE);
-    assert_true(|item_dispatch|::classify_top_level_item_word(@boundary_word[0u64..8u64]) == |item_dispatch|::ITEM_WORD_BOUNDARY);
-    assert_true(|item_dispatch|::classify_top_level_item_word(@proposition_word[0u64..11u64]) == |item_dispatch|::ITEM_WORD_PROPOSITION);
-    assert_true(|item_dispatch|::classify_top_level_item_word(@asm_word[0u64..3u64]) == |item_dispatch|::ITEM_WORD_ASM);
-    assert_true(|item_dispatch|::classify_top_level_item_word(@operator_word[0u64..8u64]) == |item_dispatch|::ITEM_WORD_RETIRED_OPERATOR);
-    assert_true(|item_dispatch|::classify_boundary_item_word(@requirement_word[0u64..11u64]) == |item_dispatch|::BOUNDARY_ITEM_RETIRED_REQUIREMENT);
-    assert_true(|item_dispatch|::classify_boundary_item_word(@operator_word[0u64..8u64]) == |item_dispatch|::BOUNDARY_ITEM_RETIRED_OPERATOR);
-    assert_true(|item_dispatch|::classify_boundary_item_word(@machine_word[0u64..7u64]) == |item_dispatch|::BOUNDARY_ITEM_MACHINE);
-    assert_true(|item_dispatch|::classify_boundary_item_word(@trait_word[0u64..5u64]) == |item_dispatch|::BOUNDARY_ITEM_TRAIT);
+machine push(
+    stream: @mutable |tokens|::CompactTokenStream,
+    code: u8,
+    start: u32
+)
+    crashes? Trap
+{
+    assert_true(|tokens|::stream_push_raw(stream, code, start));
+}
+
+machine check_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: u64,
+    end: u64,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> assert_true(|items|::named_implementation_prefix(source, stream, start, end) == expected),
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 public machine test_named_implementation_prefix_scanner()
     satisfies Stage01DeclarationsTests::run
     crashes? Trap
 {
-    let direct_satisfies: [u32; 1] = [|item_dispatch|::PREFIX_TOKEN_SATISFIES];
-    // `< T, [u8; 4] > satisfies`
-    let generic_satisfies: [u32; 7] = [
-        |item_dispatch|::PREFIX_TOKEN_LESS,
-        |item_dispatch|::PREFIX_TOKEN_OTHER,
-        |item_dispatch|::PREFIX_TOKEN_LEFT_OPERAND_GROUP,
-        |item_dispatch|::PREFIX_TOKEN_OTHER,
-        |item_dispatch|::PREFIX_TOKEN_RIGHT_OPERAND_GROUP,
-        |item_dispatch|::PREFIX_TOKEN_GREATER,
-        |item_dispatch|::PREFIX_TOKEN_SATISFIES
-    ];
-    // `< T > ;` (not followed by satisfies)
-    let generic_without_satisfies: [u32; 4] = [
-        |item_dispatch|::PREFIX_TOKEN_LESS,
-        |item_dispatch|::PREFIX_TOKEN_OTHER,
-        |item_dispatch|::PREFIX_TOKEN_GREATER,
-        |item_dispatch|::PREFIX_TOKEN_STOP_DELIMITER
-    ];
-    // `< T {` (stopped by brace before closing `>`)
-    let stopped_early: [u32; 3] = [
-        |item_dispatch|::PREFIX_TOKEN_LESS,
-        |item_dispatch|::PREFIX_TOKEN_OTHER,
-        |item_dispatch|::PREFIX_TOKEN_STOP_DELIMITER
-    ];
+    mutable stream: |tokens|::CompactTokenStream;
+    let source: @[u8] = "Name/*gap*/satisfies Name<T,F<U>> /* gap */ satisfies Name<[T;(a>b)]> satisfies";
+    |tokens|::stream_init(@mutable stream, 79u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
+    push(@mutable stream, |tokens|::KIND_COMMENT_BLOCK, 4u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 20u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 21u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 25u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 26u32);
+    push(@mutable stream, |delimiters|::COMMA, 27u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 28u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 29u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 30u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 31u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 32u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 33u32);
+    push(@mutable stream, |tokens|::KIND_COMMENT_BLOCK, 34u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 43u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 44u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 53u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 54u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 58u32);
+    push(@mutable stream, |delimiters|::LEFT_BRACKET, 59u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 60u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON, 61u32);
+    push(@mutable stream, |delimiters|::LEFT_PAREN, 62u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 63u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 64u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 65u32);
+    push(@mutable stream, |delimiters|::RIGHT_PAREN, 66u32);
+    push(@mutable stream, |delimiters|::RIGHT_BRACKET, 67u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 68u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 69u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 70u32);
+    |tokens|::stream_finish(@mutable stream);
+    check_prefix(source, @stream, 0u64, 3u64, true);
+    check_prefix(source, @stream, 0u64, 2u64, false);
+    check_prefix(source, @stream, 3u64, 17u64, true);
+    check_prefix(source, @stream, 3u64, 16u64, false);
+    check_prefix(source, @stream, 17u64, 32u64, true);
+    check_prefix(source, @stream, 17u64, 31u64, false);
+}
 
-    assert_true(|item_dispatch|::matches_named_implementation_tail(@direct_satisfies[0u64..1u64]));
-    assert_true(|item_dispatch|::matches_named_implementation_tail(@generic_satisfies[0u64..7u64]));
-    assert_true(!|item_dispatch|::matches_named_implementation_tail(@generic_without_satisfies[0u64..4u64]));
-    assert_true(!|item_dispatch|::matches_named_implementation_tail(@stopped_early[0u64..3u64]));
+public machine test_named_implementation_prefix_rejections()
+    satisfies Stage01DeclarationsTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    let source: @[u8] = "machine satisfies Name<T>satisfies_more Name<T;U>satisfies Name<T{}>satisfies Name<T)>satisfies Name<T<U>satisfies";
+    |tokens|::stream_init(@mutable stream, 114u32);
+    push(@mutable stream, |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE, 0u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 7u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 17u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 18u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 22u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 23u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 24u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 25u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 39u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 40u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 44u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 45u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON, 46u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 47u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 48u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 49u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 58u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 59u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 63u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 64u32);
+    push(@mutable stream, |delimiters|::LEFT_BRACE, 65u32);
+    push(@mutable stream, |delimiters|::RIGHT_BRACE, 66u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 67u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 68u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 77u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 78u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 82u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 83u32);
+    push(@mutable stream, |delimiters|::RIGHT_PAREN, 84u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 85u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 86u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 95u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 96u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 100u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 101u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 102u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 103u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 104u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 105u32);
+    |tokens|::stream_finish(@mutable stream);
+    check_prefix(source, @stream, 0u64, 3u64, false);
+    check_prefix(source, @stream, 3u64, 9u64, false);
+    check_prefix(source, @stream, 9u64, 17u64, false);
+    check_prefix(source, @stream, 17u64, 25u64, false);
+    check_prefix(source, @stream, 25u64, 32u64, false);
+    check_prefix(source, @stream, 32u64, 40u64, false);
 }
 
 public machine test_trait_body_and_refinement_classification()

@@ -12,10 +12,12 @@ use crate::declarations::propositions::parse_proposition_definition;
 use crate::declarations::traits::parse_trait_definition;
 use crate::expressions::parse::parse_proof_fact_expression_handle;
 use crate::token_input::cursor::{Input, ParseResult};
+use crate::token_input::delimiters::{
+    LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
+};
 use syntax_trees::SyntaxTrees;
-use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{Item, MathematicalDefinition};
-use tokens::{KeywordKind, PunctuationKind};
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 pub(crate) enum ParsedDeclaration {
     Item(Item),
@@ -29,11 +31,10 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
         Some("public") => starts_following_item(syntax_trees, input.restarted_after_first()),
         Some("machine" | "data" | "use" | "let" | "capability") => true,
         Some("module" | "package" | "const" | "proposition" | "measure" | "trait") => {
-            input.restarted_after_first().at_name_like()
-                || named_implementation_prefix(input).is_some()
+            input.restarted_after_first().at_name_like() || named_implementation_prefix(input)
         }
         Some("domain") => {
-            if named_implementation_prefix(input).is_some() {
+            if named_implementation_prefix(input) {
                 return true;
             }
             let checkpoint = syntax_trees.append_checkpoint();
@@ -43,10 +44,8 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
             syntax_trees.rewind_appended(checkpoint);
             following_item
         }
-        Some("boundary") => {
-            named_implementation_prefix(input).is_some() || starts_boundary_item(input)
-        }
-        Some(_) => named_implementation_prefix(input).is_some(),
+        Some("boundary") => named_implementation_prefix(input) || starts_boundary_item(input),
+        Some(_) => named_implementation_prefix(input),
         None => false,
     }
 }
@@ -61,52 +60,40 @@ pub(crate) fn starts_boundary_item(input: Input<'_, '_>) -> bool {
     )
 }
 
-pub(crate) fn named_implementation_prefix<'tokens, 'source>(
-    input: Input<'tokens, 'source>,
-) -> Option<(Identifier, Input<'tokens, 'source>)> {
-    if !input.at_identifier() {
-        return None;
-    }
-    let (name, rest) = input.take_identifier().ok()?;
-    named_implementation_prefix_after(name, rest)
-}
+// At a fact boundary only a complete prefix through `satisfies` starts an
+// implementation. Angles and semicolons inside operand groups are ordinary
+// tokens, but a top-level brace starts a body and ends the search.
+pub(crate) fn named_implementation_prefix(input: Input<'_, '_>) -> bool {
+    const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+    const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
+    const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
 
-fn named_implementation_prefix_after<'tokens, 'source>(
-    name: Identifier,
-    rest: Input<'tokens, 'source>,
-) -> Option<(Identifier, Input<'tokens, 'source>)> {
-    if rest.at_contextual("satisfies") {
-        return Some((name, rest));
+    if !input.at_identifier() {
+        return false;
     }
-    if !rest.at_punctuation(PunctuationKind::Less) {
-        return None;
-    }
-    let mut angle_depth = 0usize;
+    let rest = input.after_raw_prefix(1);
+    let [LESS, parameters @ ..] = rest.compact_kinds() else {
+        return rest.at_contextual("satisfies");
+    };
+    let mut angle_depth = 1usize;
     let mut operand_depth = 0usize;
-    for (token_index, token) in rest.iter_tokens().enumerate() {
-        match token.punctuation() {
-            Some(PunctuationKind::LeftParen | PunctuationKind::LeftBracket) => {
-                operand_depth += 1;
-            }
-            Some(PunctuationKind::RightParen | PunctuationKind::RightBracket) => {
-                operand_depth = operand_depth.checked_sub(1)?;
-            }
+    for (offset, &code) in parameters.iter().enumerate() {
+        match code {
+            LEFT_PAREN | LEFT_BRACKET => operand_depth += 1,
+            RIGHT_PAREN | RIGHT_BRACKET if operand_depth == 0 => return false,
+            RIGHT_PAREN | RIGHT_BRACKET => operand_depth -= 1,
             _ if operand_depth != 0 => continue,
-            Some(PunctuationKind::Less) => angle_depth += 1,
-            Some(PunctuationKind::Greater) => angle_depth = angle_depth.checked_sub(1)?,
-            Some(
-                PunctuationKind::Semicolon
-                | PunctuationKind::LeftBrace
-                | PunctuationKind::RightBrace,
-            ) => return None,
-            _ => continue,
-        }
-        if angle_depth == 0 && operand_depth == 0 {
-            let after = rest.restarted_from(token_index + 1);
-            return after.at_contextual("satisfies").then_some((name, rest));
+            LESS => angle_depth += 1,
+            GREATER if angle_depth == 1 => {
+                // Include the opening angle and this closer in the raw count.
+                return rest.after_raw_prefix(offset + 2).at_contextual("satisfies");
+            }
+            GREATER => angle_depth -= 1,
+            SEMICOLON | LEFT_BRACE | RIGHT_BRACE => return false,
+            _ => {}
         }
     }
-    None
+    false
 }
 
 fn has_target_machine_prefix_after(rest: Input<'_, '_>) -> bool {
@@ -356,13 +343,12 @@ fn parse_declared_item<'tokens, 'source>(
                 "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`",
             ));
         }
-        if let Some((alias, rest)) = named_implementation_prefix_after(alias.clone(), rest) {
-            return crate::declarations::conformances::parse_conformance(syntax_trees, alias, rest);
-        }
-        if matches!(
-            rest.first_punctuation(),
-            Some(PunctuationKind::Colon | PunctuationKind::Less)
-        ) {
+        // Here the declaration is committed. Let parse_conformance read
+        // the parameters once and diagnose a missing or misplaced clause.
+        if rest.at_punctuation(PunctuationKind::Less)
+            || rest.at_punctuation(PunctuationKind::Colon)
+            || rest.at_contextual("satisfies")
+        {
             return crate::declarations::conformances::parse_conformance(syntax_trees, alias, rest);
         }
     }

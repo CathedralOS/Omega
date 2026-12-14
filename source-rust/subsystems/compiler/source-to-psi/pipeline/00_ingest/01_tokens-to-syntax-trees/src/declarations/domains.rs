@@ -276,7 +276,7 @@ fn starts_domain_successor(input: Input<'_, '_>, word: Option<&str>) -> bool {
                 | "module"
                 | "package"
         )
-    ) || crate::declarations::items::named_implementation_prefix(input).is_some()
+    ) || crate::declarations::items::named_implementation_prefix(input)
 }
 
 fn parse_domain_alias<'tokens, 'source>(

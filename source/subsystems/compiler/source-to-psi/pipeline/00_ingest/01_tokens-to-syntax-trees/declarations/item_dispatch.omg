@@ -1,7 +1,10 @@
 // Stage 01 top-level item dispatch, boundary item classification, and named implementation prefix scanning.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/items.rs.
 
-use {omega}/language/core/math/nat.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 
 public const ITEM_WORD_OTHER: u32 = 0u32;
 public const ITEM_WORD_PUBLIC: u32 = 1u32;
@@ -35,426 +38,162 @@ public const BOUNDARY_ITEM_MACHINE: u32 = 3u32;
 public const BOUNDARY_ITEM_RETIRED_REQUIREMENT: u32 = 4u32;
 public const BOUNDARY_ITEM_RETIRED_OPERATOR: u32 = 5u32;
 
-public const PREFIX_TOKEN_OTHER: u32 = 0u32;
-public const PREFIX_TOKEN_LESS: u32 = 1u32;
-public const PREFIX_TOKEN_GREATER: u32 = 2u32;
-public const PREFIX_TOKEN_LEFT_OPERAND_GROUP: u32 = 3u32;
-public const PREFIX_TOKEN_RIGHT_OPERAND_GROUP: u32 = 4u32;
-public const PREFIX_TOKEN_STOP_DELIMITER: u32 = 5u32;
-public const PREFIX_TOKEN_SATISFIES: u32 = 6u32;
-
-// Single-lookup classification of top-level item starter words.
+// The lexer has already classified reserved words. Only contextual
+// identifiers need a spelling check.
 public machine classify_top_level_item_word(
-    word_bytes: @[u8]
+    code: u8,
+    word: @[u8]
 ) -> u32 {
-    transition word_bytes.length == 3u64 {
-        true -> {
-            transition word_bytes[0u64] == 108u8 {
-                true -> {
-                    let is_let: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 116u8;
-                    match is_let {
-                        true -> ITEM_WORD_LET,
-                        false -> ITEM_WORD_OTHER
+    transition {
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC -> ITEM_WORD_PUBLIC,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_LET -> ITEM_WORD_LET,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA -> ITEM_WORD_DATA,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE -> ITEM_WORD_USE,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> ITEM_WORD_MACHINE,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_CAPABILITY -> ITEM_WORD_CAPABILITY,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TARGET -> ITEM_WORD_RETIRED_TARGET,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_LIBRARY -> ITEM_WORD_RETIRED_LIBRARY,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_HOST -> ITEM_WORD_RETIRED_HOST,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_PLATFORM -> ITEM_WORD_RETIRED_PLATFORM,
+        code != |tokens|::KIND_IDENTIFIER -> ITEM_WORD_OTHER,
+        _ -> {
+            match word.length {
+                3u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "asm") -> ITEM_WORD_ASM,
+                        |keywords|::lexeme_equals(word, "abi") -> ITEM_WORD_RETIRED_ABI,
+                        _ -> ITEM_WORD_OTHER
                     }
                 },
-                false -> {
-                    transition word_bytes[0u64] == 117u8 {
-                        true -> {
-                            let is_use: bool = word_bytes[1u64] == 115u8 && word_bytes[2u64] == 101u8;
-                            match is_use {
-                                true -> ITEM_WORD_USE,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        },
-                        false -> {
-                            transition word_bytes[0u64] == 97u8 {
-                                true -> {
-                                    transition word_bytes[1u64] == 115u8 {
-                                        true -> {
-                                            match word_bytes[2u64] == 109u8 {
-                                                true -> ITEM_WORD_ASM,
-                                                false -> ITEM_WORD_OTHER
-                                            }
-                                        },
-                                        false -> {
-                                            let is_abi: bool = word_bytes[1u64] == 98u8 && word_bytes[2u64] == 105u8;
-                                            match is_abi {
-                                                true -> ITEM_WORD_RETIRED_ABI,
-                                                false -> ITEM_WORD_OTHER
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> ITEM_WORD_OTHER
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
-            transition word_bytes.length == 4u64 {
-                true -> {
-                    transition word_bytes[0u64] == 100u8 {
-                        true -> {
-                            let is_data: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8 && word_bytes[3u64] == 97u8;
-                            match is_data {
-                                true -> ITEM_WORD_DATA,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        },
-                        false -> {
-                            let is_host: bool = word_bytes[0u64] == 104u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 116u8;
-                            match is_host {
-                                true -> ITEM_WORD_RETIRED_HOST,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        }
+                5u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "const") -> ITEM_WORD_CONST,
+                        |keywords|::lexeme_equals(word, "trait") -> ITEM_WORD_TRAIT,
+                        _ -> ITEM_WORD_OTHER
                     }
                 },
-                false -> {
-                    transition word_bytes.length == 5u64 {
-                        true -> {
-                            transition word_bytes[0u64] == 99u8 {
-                                true -> {
-                                    let is_const: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 116u8;
-                                    match is_const {
-                                        true -> ITEM_WORD_CONST,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                },
-                                false -> {
-                                    let is_trait: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 105u8
-                                        && word_bytes[4u64] == 116u8;
-                                    match is_trait {
-                                        true -> ITEM_WORD_TRAIT,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition word_bytes.length == 6u64 {
-                                true -> {
-                                    transition word_bytes[0u64] == 112u8 {
-                                        true -> {
-                                            let is_public: bool = word_bytes[1u64] == 117u8 && word_bytes[2u64] == 98u8 && word_bytes[3u64] == 108u8
-                                                && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 99u8;
-                                            match is_public {
-                                                true -> ITEM_WORD_PUBLIC,
-                                                false -> ITEM_WORD_OTHER
-                                            }
-                                        },
-                                        false -> {
-                                            transition word_bytes[0u64] == 100u8 {
-                                                true -> {
-                                                    let is_domain: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 109u8 && word_bytes[3u64] == 97u8
-                                                        && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8;
-                                                    match is_domain {
-                                                        true -> ITEM_WORD_DOMAIN,
-                                                        false -> ITEM_WORD_OTHER
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition word_bytes[0u64] == 116u8 {
-                                                        true -> {
-                                                            let is_target: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 114u8 && word_bytes[3u64] == 103u8
-                                                                && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 116u8;
-                                                            match is_target {
-                                                                true -> ITEM_WORD_RETIRED_TARGET,
-                                                                false -> ITEM_WORD_OTHER
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            let is_module: bool = word_bytes[0u64] == 109u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 100u8
-                                                                && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 108u8 && word_bytes[5u64] == 101u8;
-                                                            match is_module {
-                                                                true -> ITEM_WORD_RETIRED_MODULE,
-                                                                false -> ITEM_WORD_OTHER
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> classify_long_top_level_item_word(word_bytes)
-                            }
-                        }
+                6u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "domain") -> ITEM_WORD_DOMAIN,
+                        |keywords|::lexeme_equals(word, "module") -> ITEM_WORD_RETIRED_MODULE,
+                        _ -> ITEM_WORD_OTHER
                     }
-                }
+                },
+                7u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "package") -> ITEM_WORD_PACKAGE,
+                        |keywords|::lexeme_equals(word, "measure") -> ITEM_WORD_MEASURE,
+                        _ -> ITEM_WORD_OTHER
+                    }
+                },
+                8u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "boundary") -> ITEM_WORD_BOUNDARY,
+                        |keywords|::lexeme_equals(word, "operator") -> ITEM_WORD_RETIRED_OPERATOR,
+                        _ -> ITEM_WORD_OTHER
+                    }
+                },
+                9u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "invariant") -> ITEM_WORD_RETIRED_INVARIANT,
+                        |keywords|::lexeme_equals(word, "satisfies") -> ITEM_WORD_RETIRED_SATISFIES,
+                        _ -> ITEM_WORD_OTHER
+                    }
+                },
+                11u64 -> {
+                    transition {
+                        |keywords|::lexeme_equals(word, "proposition") -> ITEM_WORD_PROPOSITION,
+                        _ -> ITEM_WORD_OTHER
+                    }
+                },
+                _ -> ITEM_WORD_OTHER
             }
         }
     }
 }
 
-machine classify_long_top_level_item_word(
-    word_bytes: @[u8]
-) -> u32 {
-    transition word_bytes.length == 7u64 {
-        true -> {
-            transition word_bytes[0u64] == 109u8 {
-                true -> {
-                    transition word_bytes[1u64] == 97u8 {
-                        true -> {
-                            let is_machine: bool = word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8
-                                && word_bytes[6u64] == 101u8;
-                            match is_machine {
-                                true -> ITEM_WORD_MACHINE,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        },
-                        false -> {
-                            let is_measure: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 117u8
-                                && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8;
-                            match is_measure {
-                                true -> ITEM_WORD_MEASURE,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition word_bytes[0u64] == 112u8 {
-                        true -> {
-                            let is_package: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 107u8 && word_bytes[4u64] == 97u8
-                                && word_bytes[5u64] == 103u8 && word_bytes[6u64] == 101u8;
-                            match is_package {
-                                true -> ITEM_WORD_PACKAGE,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        },
-                        false -> {
-                            let is_library: bool = word_bytes[0u64] == 108u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 98u8 && word_bytes[3u64] == 114u8
-                                && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 121u8;
-                            match is_library {
-                                true -> ITEM_WORD_RETIRED_LIBRARY,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
-            transition word_bytes.length == 8u64 {
-                true -> {
-                    transition word_bytes[0u64] == 98u8 {
-                        true -> {
-                            let is_boundary: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 117u8 && word_bytes[3u64] == 110u8 && word_bytes[4u64] == 100u8
-                                && word_bytes[5u64] == 97u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 121u8;
-                            match is_boundary {
-                                true -> ITEM_WORD_BOUNDARY,
-                                false -> ITEM_WORD_OTHER
-                            }
-                        },
-                        false -> {
-                            transition word_bytes[0u64] == 111u8 {
-                                true -> {
-                                    let is_operator: bool = word_bytes[1u64] == 112u8 && word_bytes[2u64] == 101u8 && word_bytes[3u64] == 114u8
-                                        && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 111u8 && word_bytes[7u64] == 114u8;
-                                    match is_operator {
-                                        true -> ITEM_WORD_RETIRED_OPERATOR,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                },
-                                false -> {
-                                    let is_platform: bool = word_bytes[0u64] == 112u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 97u8
-                                        && word_bytes[3u64] == 116u8 && word_bytes[4u64] == 102u8 && word_bytes[5u64] == 111u8 && word_bytes[6u64] == 114u8
-                                        && word_bytes[7u64] == 109u8;
-                                    match is_platform {
-                                        true -> ITEM_WORD_RETIRED_PLATFORM,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition word_bytes.length == 9u64 {
-                        true -> {
-                            transition word_bytes[0u64] == 105u8 {
-                                true -> {
-                                    let is_invariant: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 97u8
-                                        && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 97u8 && word_bytes[7u64] == 110u8
-                                        && word_bytes[8u64] == 116u8;
-                                    match is_invariant {
-                                        true -> ITEM_WORD_RETIRED_INVARIANT,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                },
-                                false -> {
-                                    let is_satisfies: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8
-                                        && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 115u8 && word_bytes[5u64] == 102u8 && word_bytes[6u64] == 105u8
-                                        && word_bytes[7u64] == 101u8 && word_bytes[8u64] == 115u8;
-                                    match is_satisfies {
-                                        true -> ITEM_WORD_RETIRED_SATISFIES,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition word_bytes.length == 10u64 {
-                                true -> {
-                                    let is_capability: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 112u8
-                                        && word_bytes[3u64] == 97u8 && word_bytes[4u64] == 98u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 108u8
-                                        && word_bytes[7u64] == 105u8 && word_bytes[8u64] == 116u8 && word_bytes[9u64] == 121u8;
-                                    match is_capability {
-                                        true -> ITEM_WORD_CAPABILITY,
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                },
-                                false -> {
-                                    transition word_bytes.length == 11u64 {
-                                        true -> {
-                                            let is_proposition: bool = word_bytes[0u64] == 112u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 111u8
-                                                && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 111u8 && word_bytes[5u64] == 115u8 && word_bytes[6u64] == 105u8
-                                                && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 105u8 && word_bytes[9u64] == 111u8 && word_bytes[10u64] == 110u8;
-                                            match is_proposition {
-                                                true -> ITEM_WORD_PROPOSITION,
-                                                false -> ITEM_WORD_OTHER
-                                            }
-                                        },
-                                        false -> ITEM_WORD_OTHER
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Classify the word immediately following `boundary` in a declaration header.
+// As in parse_boundary_item, the trait parser diagnoses an unknown head.
 public machine classify_boundary_item_word(
-    word_bytes: @[u8]
+    code: u8,
+    word: @[u8]
 ) -> u32 {
-    let base_kind: u32 = classify_top_level_item_word(word_bytes);
-    transition base_kind == ITEM_WORD_LET {
-        true -> BOUNDARY_ITEM_LET,
-        false -> {
-            transition base_kind == ITEM_WORD_DATA {
-                true -> BOUNDARY_ITEM_DATA,
-                false -> {
-                    transition base_kind == ITEM_WORD_MACHINE {
-                        true -> BOUNDARY_ITEM_MACHINE,
-                        false -> {
-                            transition base_kind == ITEM_WORD_RETIRED_OPERATOR {
-                                true -> BOUNDARY_ITEM_RETIRED_OPERATOR,
-                                false -> {
-                                    transition word_bytes.length == 11u64 {
-                                        true -> {
-                                            let is_requirement: bool = word_bytes[0u64] == 114u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8
-                                                && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8
-                                                && word_bytes[7u64] == 109u8 && word_bytes[8u64] == 101u8 && word_bytes[9u64] == 110u8 && word_bytes[10u64] == 116u8;
-                                            match is_requirement {
-                                                true -> BOUNDARY_ITEM_RETIRED_REQUIREMENT,
-                                                false -> BOUNDARY_ITEM_TRAIT
-                                            }
-                                        },
-                                        false -> BOUNDARY_ITEM_TRAIT
-                                    }
-                                }
-                            }
-                        }
-                    }
+    transition {
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_LET -> BOUNDARY_ITEM_LET,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA -> BOUNDARY_ITEM_DATA,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> BOUNDARY_ITEM_MACHINE,
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "requirement") -> BOUNDARY_ITEM_RETIRED_REQUIREMENT,
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "operator") -> BOUNDARY_ITEM_RETIRED_OPERATOR,
+        _ -> BOUNDARY_ITEM_TRAIT
+    }
+}
+
+const LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+const GREATER: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+const SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
+
+// Like declarations/items.rs, look through generic parameters only at a
+// possible declaration boundary. The caller retains the original cursor.
+public machine named_implementation_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: u64,
+    end: u64
+) -> bool
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let name: u64 = |tokens|::next_semantic(kinds, start);
+    transition |tokens|::code_at(kinds, name) == |tokens|::KIND_IDENTIFIER {
+        false -> false,
+        true -> {
+            let rest: u64 = |tokens|::following(kinds, name);
+            let clause: u64 = match rest < end && kinds[rest] == LESS {
+                true -> after_parameters(kinds, rest + 1u64, 1u64, 0u64),
+                false -> rest
+            };
+            transition |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
+                false -> false,
+                true -> {
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, clause);
+                    let first: u64 = span.start as u64;
+                    let limit: u64 = span.end as u64;
+                    first < limit && limit <= source.length && |keywords|::lexeme_equals(@source[first..limit], "satisfies")
                 }
             }
         }
     }
 }
 
-// Check whether tokens immediately following a leading identifier form a named implementation
-// prefix: either `satisfies ...` or `<balanced generic parameters> satisfies ...`.
-public machine matches_named_implementation_tail(
-    token_kinds: @[u32]
-) -> bool {
-    let token_count: u64 = token_kinds.length;
-    transition token_count == 0u64 {
-        true -> false,
-        false -> {
-            transition token_kinds[0u64] == PREFIX_TOKEN_SATISFIES {
-                true -> true,
-                false -> {
-                    transition token_kinds[0u64] != PREFIX_TOKEN_LESS {
-                        true -> false,
-                        false -> scan_generic_prefix(token_kinds, token_count, 1u64, 1u64, 0u64)
+// Operand groups protect comparisons and array lengths. A brace or
+// semicolon outside them ends the search before the following declaration.
+machine after_parameters(
+    kinds: @[u8],
+    index: u64,
+    angle_depth: u64,
+    operand_depth: u64
+) -> u64
+    requires index <= kinds.length && angle_depth <= index && operand_depth <= index
+    terminates by kinds.length - index
+{
+    transition index < kinds.length {
+        false -> kinds.length,
+        true -> {
+            let code: u8 = kinds[index];
+            let next: u64 = index + 1u64;
+            transition {
+                code == |delimiters|::LEFT_PAREN || code == |delimiters|::LEFT_BRACKET -> after_parameters(kinds, next, angle_depth, operand_depth + 1u64),
+                code == |delimiters|::RIGHT_PAREN || code == |delimiters|::RIGHT_BRACKET -> {
+                    match operand_depth > 0u64 {
+                        true -> after_parameters(kinds, next, angle_depth, operand_depth - 1u64),
+                        false -> kinds.length
                     }
-                }
-            }
-        }
-    }
-
-    machine scan_generic_prefix(
-        token_kinds: @[u32],
-        token_count: u64,
-        token_index: u64,
-        angle_depth: u64,
-        operand_depth: u64
-    ) -> bool
-        requires token_count == token_kinds.length
-        requires token_index <= token_count
-        requires angle_depth <= token_index
-        requires operand_depth <= token_index
-        terminates by (token_count - token_index) -> |nat|::Nat::Descending
-    {
-        transition token_index >= token_count {
-            true -> false,
-            false -> {
-                let current_kind: u32 = token_kinds[token_index];
-                let next_index: u64 = token_index + 1u64;
-                transition current_kind == PREFIX_TOKEN_LEFT_OPERAND_GROUP {
-                    true -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, operand_depth + 1u64),
-                    false -> {
-                        transition current_kind == PREFIX_TOKEN_RIGHT_OPERAND_GROUP {
-                            true -> {
-                                transition operand_depth == 0u64 {
-                                    true -> false,
-                                    false -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, operand_depth - 1u64)
-                                }
-                            },
-                            false -> {
-                                transition operand_depth != 0u64 {
-                                    true -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, operand_depth),
-                                    false -> {
-                                        transition current_kind == PREFIX_TOKEN_LESS {
-                                            true -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth + 1u64, 0u64),
-                                            false -> {
-                                                transition current_kind == PREFIX_TOKEN_GREATER {
-                                                    true -> {
-                                                        transition angle_depth == 0u64 {
-                                                            true -> false,
-                                                            false -> {
-                                                                let remaining_angles: u64 = angle_depth - 1u64;
-                                                                transition remaining_angles == 0u64 {
-                                                                    true -> {
-                                                                        next_index < token_count && token_kinds[next_index] == PREFIX_TOKEN_SATISFIES
-                                                                    },
-                                                                    false -> scan_generic_prefix(token_kinds, token_count, next_index, remaining_angles, 0u64)
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                    false -> {
-                                                        transition current_kind == PREFIX_TOKEN_STOP_DELIMITER {
-                                                            true -> false,
-                                                            false -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, 0u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                },
+                operand_depth != 0u64 -> after_parameters(kinds, next, angle_depth, operand_depth),
+                code == LESS -> after_parameters(kinds, next, angle_depth + 1u64, 0u64),
+                code == GREATER && angle_depth > 1u64 -> after_parameters(kinds, next, angle_depth - 1u64, 0u64),
+                code == GREATER -> |tokens|::following(kinds, index),
+                code == SEMICOLON || code == |delimiters|::LEFT_BRACE || code == |delimiters|::RIGHT_BRACE -> kinds.length,
+                _ -> after_parameters(kinds, next, angle_depth, 0u64)
             }
         }
     }
