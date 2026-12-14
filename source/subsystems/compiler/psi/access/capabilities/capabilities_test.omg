@@ -15,8 +15,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -37,86 +36,91 @@ machine access_mode_at(
 }
 
 machine expected_covers(
-    avail: u64,
-    req: u64
+    available_index: u64,
+    requested_index: u64
 ) -> bool
-    requires avail < 4u64
-    requires req < 4u64
+    requires available_index < 4u64
+    requires requested_index < 4u64
 {
-    match avail {
+    match available_index {
         0u64 -> true,
-        1u64 -> req == 1u64,
-        2u64 -> req != 0u64,
-        _ -> req == 3u64
+        1u64 -> requested_index == 1u64,
+        2u64 -> requested_index != 0u64,
+        _ -> requested_index == 3u64
     }
 }
 
 machine expected_admits(
-    avail: u64,
-    req: u64
+    available_index: u64,
+    requested_index: u64
 ) -> bool
-    requires avail < 4u64
-    requires req < 4u64
+    requires available_index < 4u64
+    requires requested_index < 4u64
 {
-    match avail {
-        0u64 -> req != 0u64,
-        1u64 -> req == 1u64,
-        2u64 -> req != 0u64,
-        _ -> req == 3u64
+    match available_index {
+        0u64 -> requested_index != 0u64,
+        1u64 -> requested_index == 1u64,
+        2u64 -> requested_index != 0u64,
+        _ -> requested_index == 3u64
     }
 }
 
 machine expected_admits_referent(
-    avail: u64,
-    req: u64
+    available_index: u64,
+    requested_index: u64
 ) -> bool
-    requires avail < 4u64
-    requires req < 4u64
+    requires available_index < 4u64
+    requires requested_index < 4u64
 {
-    match avail {
+    match available_index {
         0u64 -> false,
-        1u64 -> req == 1u64,
-        2u64 -> req != 0u64,
-        _ -> req == 3u64
+        1u64 -> requested_index == 1u64,
+        2u64 -> requested_index != 0u64,
+        _ -> requested_index == 3u64
     }
 }
 
 machine check_matrix_inner(
-    avail: u64,
-    req: u64
+    available_index: u64,
+    requested_index: u64
 ) -> bool
-    requires avail < 4u64
-    requires req <= 4u64
-    terminates by 4u64 - req
+    requires available_index < 4u64
+    requires requested_index <= 4u64
+    terminates by 4u64 - requested_index
 {
-    transition req == 4u64 {
+    transition requested_index == 4u64 {
         true -> true,
         false -> {
-            let a: |caps|::StructuralAccess = access_mode_at(avail);
-            let r: |caps|::StructuralAccess = access_mode_at(req);
-            let ok_covers: bool = |caps|::structural_access_covers(a, r) == expected_covers(avail, req);
-            let ok_admits: bool = |caps|::access_admits(r, a) == expected_admits(avail, req);
-            let ok_ref: bool = |caps|::access_admits_referent(r, a) == expected_admits_referent(avail, req);
-            transition ok_covers && ok_admits && ok_ref {
+            let available: |caps|::StructuralAccess = access_mode_at(available_index);
+            let requested: |caps|::StructuralAccess = access_mode_at(requested_index);
+            let available_tag: u8 = (available_index + 1) as u8;
+            let requested_tag: u8 = (requested_index + 1) as u8;
+            let covers: bool = |caps|::structural_access_covers(available, requested) == expected_covers(available_index, requested_index);
+            let loan: bool = expected_admits(available_index, requested_index);
+            let referent: bool = expected_admits_referent(available_index, requested_index);
+            let typed: bool = |caps|::access_admits(requested, available) == loan && |caps|::access_admits_referent(requested, available) == referent;
+            let packed_loan: bool = |caps|::access_tag_admits(requested_tag, available_tag) == loan;
+            let packed_referent: bool = |caps|::access_tag_admits_referent(requested_tag, available_tag) == referent;
+            transition covers && typed && packed_loan && packed_referent {
                 false -> false,
-                true -> check_matrix_inner(avail, req + 1u64)
+                true -> check_matrix_inner(available_index, requested_index + 1u64)
             }
         }
     }
 }
 
 machine check_matrix_outer(
-    avail: u64
+    available_index: u64
 ) -> bool
-    requires avail <= 4u64
-    terminates by 4u64 - avail
+    requires available_index <= 4u64
+    terminates by 4u64 - available_index
 {
-    transition avail == 4u64 {
+    transition available_index == 4u64 {
         true -> true,
         false -> {
-            transition check_matrix_inner(avail, 0u64) {
+            transition check_matrix_inner(available_index, 0u64) {
                 false -> false,
-                true -> check_matrix_outer(avail + 1u64)
+                true -> check_matrix_outer(available_index + 1u64)
             }
         }
     }
@@ -136,6 +140,10 @@ machine access_matrix_and_predicates_test()
         && |caps|::is_nonlinear_multiplicity(|caps|::StructuralMultiplicity::Unrestricted) && |caps|::is_nonlinear_multiplicity(|caps|::StructuralMultiplicity::Affine)
         && !|caps|::is_nonlinear_multiplicity(|caps|::StructuralMultiplicity::Linear);
     require_true(matrix_ok && pred_ok);
+    require_true(!|caps|::access_tag_admits(0, |caps|::ACCESS_OWNED));
+    require_true(!|caps|::access_tag_admits(|caps|::ACCESS_SHARED_BORROW, 255));
+    require_true(!|caps|::access_tag_admits_referent(255, |caps|::ACCESS_MUTABLE_BORROW));
+    require_true(!|caps|::access_tag_admits_referent(|caps|::ACCESS_WRITE_ONLY_BORROW, 0));
 }
 
 machine cleanup_actions_test()

@@ -55,7 +55,7 @@ public machine test_retained_projection_extent()
     require_true(retained.status == |dr|::ERR_OK && retained.count == 3 && retained.extent == |dr|::EXTENT_PROJECTED);
     require_true(path[0].segment.payload == 7 && path[1].kind == |dr|::PROJ_ELEMENT);
     require_true(path[2].kind == |dr|::PROJ_EXACT && path[2].segment.payload == 7);
-    let shared: u64 = |dr|::ACCESS_SHARED_BORROW;
+    let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
     let projected: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_INCOMING_CONTENTS, false, false, retained, false, shared);
     require_true(projected.status == |dr|::ERR_OK && projected.extent == |dr|::EXTENT_PROJECTED);
 
@@ -121,7 +121,7 @@ public machine test_literal_regions()
     let leaf: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 2 };
     let index_path: |dr|::ResultPath = |dr|::ResultPath { start: 4, len: 1 };
     let field_path: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 1 };
-    let shared: u64 = |dr|::ACCESS_SHARED_BORROW;
+    let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
     mutable regions: [|dr|::DynamicRegionRow; 2] = [
         |dr|::DynamicRegionRow {
             path: |dr|::ResultPath { start: 2, len: 2 },
@@ -214,6 +214,56 @@ public machine test_unresolved_slots_require_exact_resolved_view_paths()
     require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, wide, @segments[..], @none[..0], 1) == |dr|::ERR_INVALID_RESULT_PATH);
 }
 
+public machine test_reference_storage_and_referent_access()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    let owned: u8 = |dr|::ACCESS_OWNED;
+    let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
+    let writable: u8 = |dr|::ACCESS_MUTABLE_BORROW;
+    let write_only: u8 = |dr|::ACCESS_WRITE_ONLY_BORROW;
+    mutable loan: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
+        extent: |dr|::EXTENT_WITHIN_REGION,
+        parameter_access: owned,
+        input_access: owned,
+        path_accessible: true,
+        ..
+    };
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_EXCEEDS_ACCESS);
+    loan.input_access = 0;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_EXCEEDS_ACCESS);
+    loan.input_access = write_only;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    loan.parameter_access = writable;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    loan.parameter_access = write_only;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    loan.input_access = shared;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_EXCEEDS_ACCESS);
+
+    // Crossing a stored reference requires permission to read the carrier.
+    loan.extent = |dr|::EXTENT_PROJECTED;
+    loan.endpoint_is_reference = true;
+    loan.stored_admits = true;
+    loan.stored_ceiling_access = write_only;
+    loan.input_access = write_only;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_PATH_INACCESSIBLE);
+    loan.parameter_access = writable;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    loan.input_access = shared;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_CHANGES_REFERENT);
+    loan.stored_ceiling_access = owned;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_CHANGES_REFERENT);
+    loan.stored_ceiling_access = writable;
+    loan.input_access = owned;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_CHANGES_REFERENT);
+    loan.input_access = shared;
+    loan.path_accessible = false;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_PATH_INACCESSIBLE);
+    loan.extent = 0;
+    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_NON_STATIC);
+}
+
 public machine test_unknown_contents_extent_and_escape_checks()
     satisfies DescriptorRegionsTests::run
     crashes? Trap
@@ -275,12 +325,12 @@ public machine test_unknown_contents_extent_and_escape_checks()
     // reference inside the parameter appends Referent and passes.
     let owned_escape: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
         extent: |dr|::EXTENT_PROJECTED,
-        param_access: |dr|::ACCESS_OWNED,
+        parameter_access: |dr|::ACCESS_OWNED,
         input_access: |dr|::ACCESS_SHARED_BORROW,
         endpoint_admits: true,
-        endpoint_is_ref: false,
+        endpoint_is_reference: false,
         stored_admits: false,
-        stored_ceiling_access: 0u64,
+        stored_ceiling_access: 0u8,
         path_has_referent: false,
         path_accessible: true
     };
@@ -288,10 +338,10 @@ public machine test_unknown_contents_extent_and_escape_checks()
 
     let owned_via_ref: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
         extent: |dr|::EXTENT_PROJECTED,
-        param_access: |dr|::ACCESS_OWNED,
+        parameter_access: |dr|::ACCESS_OWNED,
         input_access: |dr|::ACCESS_SHARED_BORROW,
         endpoint_admits: false,
-        endpoint_is_ref: true,
+        endpoint_is_reference: true,
         stored_admits: true,
         stored_ceiling_access: |dr|::ACCESS_MUTABLE_BORROW,
         path_has_referent: false,

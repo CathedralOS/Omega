@@ -166,3 +166,46 @@ public machine access_admits_referent(
         _ -> access_admits(requested, referent)
     }
 }
+
+// One-based tags for packed descriptor rows. Zero represents an absent
+// ceiling and never grants access. Keep loan policy on StructuralAccess.
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED_BORROW: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
+
+machine decode_access(
+    tag: u8
+) -> StructuralAccess
+    requires tag >= ACCESS_OWNED, tag <= ACCESS_WRITE_ONLY_BORROW
+{
+    transition {
+        tag == ACCESS_OWNED -> StructuralAccess::Owned,
+        tag == ACCESS_SHARED_BORROW -> StructuralAccess::SharedBorrow,
+        tag == ACCESS_MUTABLE_BORROW -> StructuralAccess::MutableBorrow,
+        _ -> StructuralAccess::WriteOnlyBorrow
+    }
+}
+
+public machine access_tag_admits(
+    requested: u8,
+    granted: u8
+) -> bool {
+    transition {
+        requested < ACCESS_OWNED || requested > ACCESS_WRITE_ONLY_BORROW -> false,
+        granted < ACCESS_OWNED || granted > ACCESS_WRITE_ONLY_BORROW -> false,
+        _ -> access_admits(decode_access(requested), decode_access(granted))
+    }
+}
+
+public machine access_tag_admits_referent(
+    requested: u8,
+    referent: u8
+) -> bool {
+    transition {
+        requested < ACCESS_OWNED || requested > ACCESS_WRITE_ONLY_BORROW -> false,
+        referent < ACCESS_OWNED || referent > ACCESS_WRITE_ONLY_BORROW -> false,
+        _ -> access_admits_referent(decode_access(requested), decode_access(referent))
+    }
+}

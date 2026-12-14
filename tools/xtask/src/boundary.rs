@@ -1529,6 +1529,23 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         ],
         "the artifact codec must stay below its source and execution consumers",
     ),
+    // Both analyses consume the same loan policy. Neither supplies
+    // authority to the other or to the capability definitions.
+    (
+        "source/subsystems/compiler/psi/access/capabilities",
+        &["omega"],
+        "access capabilities must remain independent of their analysis consumers",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/descriptor-regions",
+        &["omega", "psi_access_capabilities"],
+        "descriptor regions may only depend on omega and access capabilities",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/reference-views",
+        &["omega", "psi_access_capabilities"],
+        "reference views may only depend on omega and access capabilities",
+    ),
     // Invocation owners belong to machines. Descriptor and access analyses
     // consume them independently and cannot depend on one another.
     (
@@ -1707,6 +1724,18 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "compiler_math_kernel",
     ),
     ("source/subsystems/compiler/psi", "compiler_psi"),
+    (
+        "source/subsystems/compiler/psi/access/capabilities",
+        "psi_access_capabilities",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/descriptor-regions",
+        "descriptor_regions",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/reference-views",
+        "psi_semantics_reference_views",
+    ),
     (
         "source/subsystems/compiler/psi/machines/calls",
         "psi_machine_calls",
@@ -3481,6 +3510,48 @@ mod tests {
                 }
             }
         };
+        for (consumer, name) in [
+            ("descriptor-regions", "descriptor_regions"),
+            ("reference-views", "psi_semantics_reference_views"),
+        ] {
+            let owner = format!("psi/semantics/{consumer}");
+            check(
+                &owner,
+                "psi_access_capabilities",
+                "../../access/capabilities",
+                true,
+            );
+            check(
+                &owner,
+                "compiler_source_to_psi",
+                "../../../source-to-psi",
+                false,
+            );
+            check(
+                "psi/access/capabilities",
+                name,
+                &format!("../../semantics/{consumer}"),
+                false,
+            );
+        }
+        check(
+            "psi/semantics/descriptor-regions",
+            "psi_semantics_reference_views",
+            "../reference-views",
+            false,
+        );
+        check(
+            "psi/semantics/reference-views",
+            "descriptor_regions",
+            "../descriptor-regions",
+            false,
+        );
+        check(
+            "psi/semantics/access-ram",
+            "psi_access_capabilities",
+            "../../access/capabilities",
+            false,
+        );
         for (consumer, name) in [
             ("access-ram", "psi_semantics_access_ram"),
             ("descriptor-results-core", "descriptor_results_core"),

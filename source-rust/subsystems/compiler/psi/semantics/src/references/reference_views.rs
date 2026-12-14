@@ -151,15 +151,20 @@ pub fn descriptor_reborrow_shapes_match(
     destination: &StructuralTypeShape,
     requested_access: StructuralAccess,
 ) -> bool {
+    if !descriptor_geometry_matches(source, destination) || !requested_access.admits(source_access)
+    {
+        return false;
+    }
     let source_ceiling = descriptor_declared_access(source).flatten();
-    let destination_ceiling = descriptor_declared_access(destination).flatten();
-    descriptor_geometry_matches(source, destination)
-        && requested_access.admits(source_access)
-        && source_occurrence_access
-            .or(source_ceiling)
-            .is_some_and(|access| requested_access.admits_referent(access))
-        && source_ceiling.is_none_or(|access| requested_access.admits_referent(access))
-        && destination_ceiling.is_none_or(|access| requested_access.admits_referent(access))
+    let admits = |access| requested_access.admits_referent(access);
+    // At least one source must authorize the loan. Each supplied ceiling
+    // independently restricts it, including the destination's declaration.
+    (source_occurrence_access.is_some() || source_ceiling.is_some())
+        && source_occurrence_access.is_none_or(admits)
+        && source_ceiling.is_none_or(admits)
+        && descriptor_declared_access(destination)
+            .flatten()
+            .is_none_or(admits)
 }
 
 /// Finds the shared descriptor backing a mutability upgrade, checking that
