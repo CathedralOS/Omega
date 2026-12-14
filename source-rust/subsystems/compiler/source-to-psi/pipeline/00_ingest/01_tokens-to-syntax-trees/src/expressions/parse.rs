@@ -1568,7 +1568,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 self.match_arms(syntax_trees, state, input)
             }
             MatchPhase::Condition => {
-                self.match_after_pattern(syntax_trees, state, ParsedRow::guard(Some(value)), input)
+                self.match_after_pattern(syntax_trees, state, ParsedRow::guard(value), input)
             }
             MatchPhase::Value(row) => self.match_arm(syntax_trees, state, row, value, input),
         }
@@ -1588,7 +1588,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     return self.match_after_pattern(
                         syntax_trees,
                         state,
-                        ParsedRow::guard(None),
+                        ParsedRow::guard(ExpressionHandle::invalid()),
                         input.take_contextual("_")?,
                     );
                 }
@@ -1658,13 +1658,12 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         let value = rewrite_row_bindings(syntax_trees, value, &row.bindings);
-        let guard = row.guard.unwrap_or_default();
         let patterns = syntax_trees
             .expressions
             .insert_match_patterns(row.patterns.into_vec().into_iter().map(|slot| slot.pattern));
         self.pending_arms.push(TableMatchArm {
             patterns,
-            guard,
+            guard: row.guard,
             value,
             source_span: state.arm_start.source_span_until(rest),
         });

@@ -36,20 +36,16 @@ public machine classify_transition_arm_target(
     }
 }
 
-// Decide whether a transition arm's row guard attaches to a single destructure pattern
-// or stays on the dispatch row (for tuple rows and non-destructure patterns).
+// Expression handles use arena index zero for an absent guard.
+// Only a single destructure owns its guard. Tuple guards follow all tests.
 public machine classify_transition_guard_placement(
-    has_guard: bool,
+    guard_arena_index: u32,
     pattern_slot_count: u32,
     single_slot_is_destructure: bool
 ) -> u32 {
-    transition !has_guard {
-        true -> GUARD_PLACEMENT_NONE,
-        false -> {
-            transition pattern_slot_count == 1u32 && single_slot_is_destructure {
-                true -> GUARD_PLACEMENT_ON_DESTRUCTURE,
-                false -> GUARD_PLACEMENT_ON_ROW
-            }
-        }
+    match {
+        guard_arena_index == 0u32 -> GUARD_PLACEMENT_NONE,
+        pattern_slot_count == 1u32 && single_slot_is_destructure -> GUARD_PLACEMENT_ON_DESTRUCTURE,
+        _ -> GUARD_PLACEMENT_ON_ROW
     }
 }

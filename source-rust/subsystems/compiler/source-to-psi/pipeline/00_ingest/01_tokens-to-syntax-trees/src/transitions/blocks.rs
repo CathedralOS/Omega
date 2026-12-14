@@ -2,9 +2,10 @@ use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::ExpressionHandle;
+use syntax_trees::expression::{ExpressionHandle, MatchPattern};
 use syntax_trees::statement::{
-    DispatchArm, StatementHandle, StatementNode, TableDispatch, TransitionTargetNode,
+    DispatchArm, StatementHandle, StatementNode, TableDispatch, TransitionGuardNode,
+    TransitionTargetNode,
 };
 use tokens::{KeywordKind, PunctuationKind};
 
@@ -94,18 +95,19 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
 
         // Single-case transitions retain their guard on the case selector.
         // Tuple transitions evaluate the row guard after all component tests.
-        if let [slot] = &mut *condition.patterns
-            && let syntax_trees::expression::MatchPattern::Destructure(pattern) = &mut slot.pattern
-            && let Some(guard) = condition.guard.take()
+        let guard = if !condition.guard.is_valid() {
+            TransitionGuardNode::Always
+        } else if let [slot] = &mut *condition.patterns
+            && let MatchPattern::Destructure(pattern) = &mut slot.pattern
         {
-            pattern.guard = guard;
-        }
+            pattern.guard = condition.guard;
+            TransitionGuardNode::Always
+        } else {
+            TransitionGuardNode::When(condition.guard)
+        };
         arms.push(DispatchArm {
             patterns: condition.patterns,
-            guard: condition.guard.map_or(
-                syntax_trees::statement::TransitionGuardNode::Always,
-                syntax_trees::statement::TransitionGuardNode::When,
-            ),
+            guard,
             target,
             source_span,
         });

@@ -2,6 +2,7 @@
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
 
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/delimiters.omg;
 
 public const ROW_PATH_DECOMPOSITION: u8 = 1u8;
 public const ROW_PATH_TUPLE_PATTERN: u8 = 2u8;
@@ -21,20 +22,32 @@ public data RecordSubjectResult [copy] {
     case Duplicate(existing_subject: u64);
 }
 
-// Mirrors `parse_dispatch_row` fast-path routing without heap `Vec` allocation for single/subjectless arms.
+// The caller supplies the pattern range before the arrow. A comma inside
+// a nested call does not turn a subjectless guard into a tuple.
 public machine classify_dispatch_row_path(
     subject_count: u64,
-    starts_with_lparen: bool,
-    leading_paren_has_comma: bool,
+    kinds: @[u8],
     is_decomposition: bool
 ) -> u8 {
-    match {
+    let first: u64 = |cm|::next_semantic(kinds, 0u64);
+    transition {
         subject_count == 1u64 && is_decomposition -> ROW_PATH_DECOMPOSITION,
-        subject_count >= 2u64 && starts_with_lparen -> ROW_PATH_TUPLE_PATTERN,
-        subject_count == 0u64 && starts_with_lparen && leading_paren_has_comma -> ROW_PATH_SUBJECTLESS_TUPLE,
+        first < kinds.length && kinds[first] == |delimiters|::LEFT_PAREN -> {
+            transition {
+                subject_count >= 2u64 -> ROW_PATH_TUPLE_PATTERN,
+                subject_count == 1u64 -> ROW_PATH_MULTI_VALUE,
+                _ -> {
+                    let group: @[u8] = @kinds[first + 1u64..];
+                    let comma: u64 = |delimiters|::scan_top_level(group, |delimiters|::COMMA, |delimiters|::ScanScope::LeadingGroup);
+                    match comma < group.length {
+                        true -> ROW_PATH_SUBJECTLESS_TUPLE,
+                        false -> ROW_PATH_SUBJECTLESS_SINGLE
+                    }
+                }
+            }
+        },
         subject_count == 0u64 -> ROW_PATH_SUBJECTLESS_SINGLE,
-        subject_count == 1u64 && !starts_with_lparen -> ROW_PATH_SINGLE_VALUE,
-        _ -> ROW_PATH_MULTI_VALUE
+        _ -> ROW_PATH_SINGLE_VALUE
     }
 }
 

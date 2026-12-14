@@ -433,8 +433,50 @@ fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
 }
 
 #[test]
+fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct() {
+    let source = "match input { (1,) -> 10, (_) if ready() -> 20, _ -> 30 }";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+    assert!(rest.is_empty());
+    let table = &trees.expressions;
+    let ExpressionNode::Match(dispatch) = table.expression(expression) else {
+        panic!("expected a match")
+    };
+    let [value, guarded, fallback] = table.match_arms(dispatch.arms) else {
+        panic!("expected three arms")
+    };
+    assert!(matches!(
+        table.match_patterns(value.patterns),
+        [MatchPattern::Value(handle)] if handle.is_valid()
+    ));
+    assert!(!value.guard.is_valid());
+    assert!(guarded.patterns.is_empty());
+    assert!(matches!(
+        table.expression(guarded.guard),
+        ExpressionNode::Call(_)
+    ));
+    assert!(fallback.patterns.is_empty() && !fallback.guard.is_valid());
+}
+
+#[test]
+fn a_single_subject_rejects_empty_and_extra_pattern_components() {
+    for (pattern, count) in [("()", 0), ("(_, 2, 3)", 3)] {
+        let source = format!("machine choose() {{ match input {{ {pattern} -> 1 }} }}");
+        let error = crate::tests::parse_error(&source);
+        crate::tests::expect_error(
+            &error,
+            &format!("pattern arity {count} does not match subject arity 1"),
+        );
+    }
+}
+
+#[test]
 fn a_value_row_must_pair_each_pattern_with_one_subject() {
     for (row, diagnostic) in [
+        ("1", "pattern arity 1 does not match subject arity 2"),
         ("(1)", "pattern arity 1 does not match subject arity 2"),
         ("(1, 2, 3)", "more than the 2 components"),
         (
