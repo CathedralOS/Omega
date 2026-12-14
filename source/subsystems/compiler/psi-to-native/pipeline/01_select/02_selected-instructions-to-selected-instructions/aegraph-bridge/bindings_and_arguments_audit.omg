@@ -1343,22 +1343,34 @@ public machine anchor_identifies(
                     match offset >= ordinal && count > ordinal {
                         true -> {
                             let start: u64 = offset - ordinal;
-                            let end: u64 = start +% count;
-                            let abs_offset: u64 = body_start +% offset;
-                            let abs_start: u64 = body_start +% start;
-                            let abs_end: u64 = body_start +% end;
-                            match end < body_len && abs_offset < row_single_op.length && abs_end < rows.length && abs_end < row_single_op.length
-                                    && abs_start <= abs_end {
+                            match start <= body_len && count < body_len - start && count <= 18446744073709551615u64 - start && body_start <= rows.length
+                                    && body_start <= row_single_op.length {
                                 true -> {
-                                    let compare: BindingSite = rows[abs_end];
-                                    let expected_op: u64 = row_single_op[abs_offset];
-                                    let kind_ok: bool = match anchor.kind == ANCHOR_COMPARE_ZERO {
-                                        true -> compare.kind == BIND_SITE_COMPARE_ZERO,
-                                        false ->
-                                            anchor.kind == ANCHOR_COMPARE_IMM && compare.kind == BIND_SITE_COMPARE_IMM && compare.compare_imm == anchor.compare_imm
-                                    };
-                                    match kind_ok && compare.read_count == 1u8 && compare.read0 == destination && row_single_op[abs_end] == expected_op {
-                                        true -> all_copies_with_op_loop(rows, row_single_op, abs_start, abs_end, expected_op),
+                                    let end: u64 = start + count;
+                                    match end < body_len && offset <= 18446744073709551615u64 - body_start && start <= 18446744073709551615u64 - body_start
+                                            && end <= 18446744073709551615u64 - body_start {
+                                        true -> {
+                                            let abs_offset: u64 = body_start + offset;
+                                            let abs_start: u64 = body_start + start;
+                                            let abs_end: u64 = body_start + end;
+                                            match abs_offset < row_single_op.length && abs_end < rows.length && abs_end < row_single_op.length
+                                                    && abs_start <= abs_end {
+                                                true -> {
+                                                    let compare: BindingSite = rows[abs_end];
+                                                    let expected_op: u64 = row_single_op[abs_offset];
+                                                    let kind_ok: bool = match anchor.kind == ANCHOR_COMPARE_ZERO {
+                                                        true -> compare.kind == BIND_SITE_COMPARE_ZERO,
+                                                        false ->
+                                                            anchor.kind == ANCHOR_COMPARE_IMM && compare.kind == BIND_SITE_COMPARE_IMM && compare.compare_imm == anchor.compare_imm
+                                                    };
+                                                    match kind_ok && compare.read_count == 1u8 && compare.read0 == destination && row_single_op[abs_end] == expected_op {
+                                                        true -> all_copies_with_op_loop(rows, row_single_op, abs_start, abs_end, expected_op),
+                                                        false -> false
+                                                    }
+                                                },
+                                                false -> false
+                                            }
+                                        },
                                         false -> false
                                     }
                                 },
@@ -1416,9 +1428,9 @@ machine observe_block_rows_loop(
 {
     transition offset < body_len {
         true -> {
-            let row_index: u64 = block_start +% offset;
-            match row_index < rows.length && row_index < row_single_op.length {
+            match block_start <= rows.length && block_start <= row_single_op.length && offset < rows.length - block_start && offset < row_single_op.length - block_start {
                 true -> {
+                    let row_index: u64 = block_start + offset;
                     let row: BindingSite = rows[row_index];
                     let is_matching_copy: bool = row.kind == BIND_SITE_COPY_I64 && row_single_op[row_index] == terminator_op && row.read_count == 1u8
                         && row.write_count == 1u8;
@@ -1473,10 +1485,16 @@ machine observe_block_rows_loop(
                                                                             );
                                                                             match !identified {
                                                                                 true -> {
-                                                                                    $unresolved = $unresolved +% 1u64;
+                                                                                    $unresolved = match 1u64 <= 18446744073709551615u64 - $unresolved {
+                                                                                        true -> $unresolved + 1u64,
+                                                                                        false -> 18446744073709551615u64
+                                                                                    };
                                                                                     match !agrees {
                                                                                         true -> {
-                                                                                            $unresolved_disagreements = $unresolved_disagreements +% 1u64;
+                                                                                            $unresolved_disagreements = match 1u64 <= 18446744073709551615u64 - $unresolved_disagreements {
+                                                                                                true -> $unresolved_disagreements + 1u64,
+                                                                                                false -> 18446744073709551615u64
+                                                                                            };
                                                                                         },
                                                                                         false -> {}
                                                                                     };
@@ -1484,10 +1502,16 @@ machine observe_block_rows_loop(
                                                                                 false ->
                                                                                     match agrees {
                                                                                         true -> {
-                                                                                            slots[slot_pos].observations = arg_slot.observations +% 1u32;
+                                                                                            slots[slot_pos].observations = match arg_slot.observations < 4294967295u32 {
+                                                                                                true -> arg_slot.observations + 1u32,
+                                                                                                false -> 4294967295u32
+                                                                                            };
                                                                                         },
                                                                                         false -> {
-                                                                                            $disagreements = $disagreements +% 1u64;
+                                                                                            $disagreements = match 1u64 <= 18446744073709551615u64 - $disagreements {
+                                                                                                true -> $disagreements + 1u64,
+                                                                                                false -> 18446744073709551615u64
+                                                                                            };
                                                                                         }
                                                                                     }
                                                                             };
