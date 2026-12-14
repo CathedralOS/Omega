@@ -150,6 +150,7 @@ public machine emit_body_pipeline_with_stats(
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool {
+    out.failure = |obuf|::EmissionFailure { .. };
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     transition hdr.ok {
         true ->
