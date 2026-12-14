@@ -41,6 +41,7 @@ public machine parse_signature(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
+    trait_requirement: bool,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
@@ -53,7 +54,7 @@ public machine parse_signature(
             let first: u32 = parameters.used;
             transition |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN {
                 true -> parse_optional_return_type(source, stream, |input|::cursor_advance(stream, next), declaration, table),
-                false -> parse_parameters(source, stream, next, declaration, parameters, table, first, first)
+                false -> parse_parameters(source, stream, next, declaration, trait_requirement, parameters, table, first, first)
             }
         }
     }
@@ -93,6 +94,7 @@ machine parse_parameters(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
+    trait_requirement: bool,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
     first: u32,
@@ -112,16 +114,25 @@ machine parse_parameters(
                     parameters.items[index as u64] = node;
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    // declarations/traits.rs checks the closer at the top of
+                    // the parameter loop. Ordinary signatures require another
+                    // parameter after every comma.
+                    let trailing: bool = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
                     transition {
-                        code == |input|::PUNCT_COMMA -> parse_parameters(source, stream, next, declaration, parameters, table, first, index + 1u32),
-                        code == |input|::PUNCT_RIGHT_PAREN -> {
+                        code == |input|::PUNCT_COMMA && !trailing ->
+                            parse_parameters(source, stream, next, declaration, trait_requirement, parameters, table, first, index + 1u32),
+                        code == |input|::PUNCT_RIGHT_PAREN || trailing -> {
                             mutable item: |syntax|::Machine = declaration;
                             item.parameters = |spans|::PageHandleSpan {
                                 start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
                                 count: (index - first) + 1u32
                             };
                             parameters.used = index + 1u32;
-                            parse_optional_return_type(source, stream, next, item, table)
+                            let after: |input|::ParserCursor = match trailing {
+                                true -> |input|::cursor_advance(stream, next),
+                                false -> next
+                            };
+                            parse_optional_return_type(source, stream, after, item, table)
                         },
                         _ -> expected(rest, |input|::PUNCT_RIGHT_PAREN)
                     }

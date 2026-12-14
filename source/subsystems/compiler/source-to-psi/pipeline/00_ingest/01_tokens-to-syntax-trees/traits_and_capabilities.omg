@@ -1,7 +1,11 @@
 // declarations/traits.rs and declarations/capabilities.rs on the live token cursor.
 // The caller consumes visibility and the leading `trait`, `boundary trait`, or
 // `capability` keyword. Generics, refinements, parent lists, requires clauses,
-// and nonempty bodies remain Incomplete (never skipped).
+// and trait fields still require their own declaration forms.
+use {syntax_trees_text}/machine_declarations.omg as declarations;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/machine_items.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
@@ -15,20 +19,13 @@ const PUNCT_LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
 const PUNCT_EQUAL: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
 const PUNCT_COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
 
-public data TraitDeclaration [copy] {
-    name: |ids|::Identifier;
-    is_public: bool;
-    is_boundary: bool;
-    span: |spans|::SyntaxSourceSpan;
-}
-
 public data CapabilityDeclaration [copy] {
     name: |ids|::Identifier;
     span: |spans|::SyntaxSourceSpan;
 }
 
 public data TraitResult [copy] {
-    case Parsed(declaration: TraitDeclaration, rest: |input|::ParserCursor);
+    case Parsed(declaration: |declarations|::TraitDefinition, rest: |input|::ParserCursor, next_member: u32);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
 }
@@ -45,7 +42,14 @@ public machine parse_trait(
     cursor: |input|::ParserCursor,
     is_public: bool,
     is_boundary: bool,
-    generation: u32
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    clauses: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |qualifiers|::Pending,
+    signatures: @mutable |declarations|::StateSignaturePage
 ) -> TraitResult
     crashes? Trap
 {
@@ -61,29 +65,138 @@ public machine parse_trait(
             transition {
                 code == PUNCT_LESS || code == PUNCT_EQUAL || code == PUNCT_COLON -> TraitResult::Incomplete,
                 code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(spelling, "requires") -> TraitResult::Incomplete,
-                code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_BRACE -> {
-                    let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, next);
-                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after_close);
-                    TraitResult::Parsed {
-                        declaration: TraitDeclaration {
-                            name: member,
-                            is_public: is_public,
-                            is_boundary: is_boundary,
-                            span: |spans|::SyntaxSourceSpan {
-                                source_id: span.source_id as u64,
-                                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
-                            }
-                        },
-                        rest: after_close
-                    }
+                code == |input|::PUNCT_LEFT_BRACE -> {
+                    let initial: |declarations|::TraitDefinition = |declarations|::TraitDefinition {
+                        name: member,
+                        is_public: is_public,
+                        is_boundary: is_boundary,
+                        ..
+                    };
+                    let first: u32 = signatures.used;
+                    trait_body(source, stream, cursor, next, initial, generation, members, used, clauses, parameters, tables, pending, signatures, first, first)
                 },
-                code == |input|::PUNCT_LEFT_BRACE -> TraitResult::Incomplete,
                 _ -> TraitResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                     }
             }
         }
     }
+}
+
+// As in declarations/traits.rs, commit each requirement after its
+// signature and optional default body. The file transaction rewinds all
+// pages if a later requirement or the closing brace is missing.
+machine trait_body(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    initial: |declarations|::TraitDefinition,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    clauses: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |qualifiers|::Pending,
+    signatures: @mutable |declarations|::StateSignaturePage,
+    first: u32,
+    index: u32
+) -> TraitResult
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let word: @[u8] = match cursor.pos < cursor.end {
+        true -> |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        false -> ""
+    };
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, next);
+            mutable declaration: |declarations|::TraitDefinition = initial;
+            declaration.span = |spans|::SyntaxSourceSpan {
+                source_id: span.source_id as u64,
+                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+            };
+            match first < index && first < 4294967295u32 {
+                true -> {
+                    declaration.machines = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                        count: index - first
+                    };
+                },
+                false -> {}
+            };
+            signatures.used = index;
+            TraitResult::Parsed { declaration: declaration, rest: next, next_member: used }
+        },
+        code != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> {
+            let following: u8 = |input|::cursor_code(stream, next);
+            transition {
+                |keywords|::lexeme_equals(word, "default") -> reject(stream, cursor, |expected|::TraitError::Default),
+                |keywords|::lexeme_equals(word, "operator") -> reject(stream, cursor, |expected|::TraitError::Operator),
+                |keywords|::lexeme_equals(word, "invariant") -> reject(stream, cursor, |expected|::TraitError::Invariant),
+                |keywords|::lexeme_equals(word, "requires") -> TraitResult::Incomplete,
+                !|tokens|::compact_is_identifier_for_parser(code) ->
+                    TraitResult::Refused {
+                        error: |expected|::token(stream, cursor, |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE)
+                    },
+                following == PUNCT_COLON || following == |input|::PUNCT_LEFT_BRACKET -> TraitResult::Incomplete,
+                _ -> reject(stream, cursor, |expected|::TraitError::ExpectedMember)
+            }
+        },
+        (index as u64) >= signatures.items.length || index == 4294967295u32 -> TraitResult::Incomplete,
+        _ -> {
+            transition |machine_items|::parse(
+                    source,
+                    stream,
+                    next,
+                    false,
+                    initial.is_boundary,
+                    initial.name,
+                    generation,
+                    members,
+                    used,
+                    clauses,
+                    parameters,
+                    tables,
+                    pending
+                ) {
+                |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
+                    signatures.items[index as u64] = declaration;
+                    trait_body(
+                        source,
+                        stream,
+                        start,
+                        rest,
+                        initial,
+                        generation,
+                        members,
+                        next_member,
+                        clauses,
+                        parameters,
+                        tables,
+                        pending,
+                        signatures,
+                        first,
+                        index + 1u32
+                    )
+                },
+                |machine_items|::Result::Refused { error } -> TraitResult::Refused { error: error },
+                |machine_items|::Result::Incomplete -> TraitResult::Incomplete
+            }
+        }
+    }
+}
+
+machine reject(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: |expected|::TraitError
+) -> TraitResult {
+    TraitResult::Refused { error: |expected|::trait_error(stream, cursor, issue) }
 }
 
 public machine parse_capability(

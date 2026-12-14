@@ -1,0 +1,84 @@
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+
+public trait TraitTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_trait_signatures_share_the_file_tables()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine before(); public trait Reader { machine read(x: u8) -> u8; machine + add(x: u8) -> u8 { x + 1 } } trait Tests { machine run() crashes? Trap; } machine after();";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 4 && file.roots.signatures.used == 3 && file.roots.used == 5);
+    match file.roots.items[1] {
+        |parser|::Root::Trait { declaration } -> {
+            check(declaration.is_public && !declaration.is_boundary);
+            check(declaration.machines.start.arena_index == 1 && declaration.machines.start.generation == 1 && declaration.machines.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.items[2] {
+        |parser|::Root::Trait { declaration } -> {
+            check(declaration.machines.start.arena_index == 3 && declaration.machines.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.signatures.items[0].path.start.arena_index == 2 && file.roots.signatures.items[0].bodyless);
+    check(file.roots.signatures.items[0].parameters.start.arena_index == 1 && file.roots.signatures.items[0].return_type.arena_index != 0);
+    check(file.roots.signatures.items[1].parameters.start.arena_index == 2 && file.roots.signatures.items[1].spelling.found);
+    check(!file.roots.signatures.items[1].bodyless && file.roots.signatures.items[1].statements.count == 1);
+    check(file.roots.tables.expressions.count == 3 && file.roots.signatures.items[2].clauses.count == 1);
+    check(file.roots.signatures.items[2].path.start.arena_index == 4);
+}
+
+public machine test_trait_boundary_reach_and_rollback()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("public boundary trait Host { machine send(v: u8) reaches none; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 1 && file.roots.signatures.items[0].boundary && file.roots.signatures.items[0].clauses.count == 1);
+    check(|syntax|::parse_text("boundary trait Host { machine send() reaches none; machine next(); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.signatures.used == 0 && file.roots.clauses.used == 0 && file.roots.used == 0);
+    check(|syntax|::parse_text("trait T { machine f(x: u8) -> u8 { x } machine A::bad(); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.parameters.used == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
+    check(|syntax|::parse_text("trait T { machine f() { 1 + } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T { default machine f() {} }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T { machine f() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T { machine f();", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait Empty {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 0);
+}
+
+public machine test_trait_contracts_and_qualified_types()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("use x.omg; trait T { machine f(a: |x|::T,) -> |x|::U requires ok ensures true; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 1 && file.roots.signatures.items[0].clauses.count == 2);
+    check(file.roots.clauses.fact_count == 2 && file.roots.qualifiers.used == 2);
+    check(file.roots.parameters.used == 1 && file.roots.signatures.items[0].parameters.count == 1);
+    check(|syntax|::parse_text("machine f(x: u8,) {}", @mutable file) in |syntax|::ParseResult::Parse);
+}

@@ -31,7 +31,7 @@ public data Issue [copy] {
 }
 
 public data Result [copy] {
-    case Parsed(declaration: |syntax|::Machine, rest: |input|::ParserCursor);
+    case Parsed(declaration: |syntax|::Machine, rest: |input|::ParserCursor, explicit_reach: bool);
     case Identifier(refusal: |input|::ParseRefusal);
     case Invalid(issue: Issue, site: |input|::SourceSpan);
     case Expected(site: |input|::ParserCursor, code: u8);
@@ -62,7 +62,7 @@ public machine parse_machine_clauses(
     item.suspend_modality = |semantics|::MODALITY_NEVER;
     item.block_modality = |semantics|::MODALITY_NEVER;
     let first: u32 = page.used;
-    scan(source, stream, cursor, item, page, table, first, first)
+    scan(source, stream, cursor, item, page, table, first, first, false)
 }
 
 machine scan(
@@ -73,7 +73,8 @@ machine scan(
     page: @mutable |syntax|::ClausePage,
     table: @mutable |values|::ExpressionTable,
     first: u32,
-    index: u32
+    index: u32,
+    explicit_reach: bool
 ) -> Result
     terminates by 4294967295u32 - index
     crashes? Trap
@@ -95,9 +96,13 @@ machine scan(
                 },
                 false -> {}
             };
-            Result::Parsed { declaration: item, rest: cursor }
+            Result::Parsed {
+                declaration: item,
+                rest: cursor,
+                explicit_reach: explicit_reach
+            }
         },
-        cursor.pos == cursor.end || code == |input|::PUNCT_PIPE ->
+        cursor.pos == cursor.end || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_RIGHT_BRACE ->
             Result::Invalid {
                 issue: Issue::MissingBody { found: code },
                 site: |input|::expected_one_of_here(stream, cursor, 12u8).source_span
@@ -152,7 +157,8 @@ machine scan(
                                         }
                                     };
                                     page.used = index + 1u32;
-                                    scan(source, stream, next, item, page, table, first, index + 1u32)
+                                    let reached: bool = explicit_reach || (kind in |syntax|::ClauseKind::ReachesNone);
+                                    scan(source, stream, next, item, page, table, first, index + 1u32, reached)
                                 }
                             }
                         }

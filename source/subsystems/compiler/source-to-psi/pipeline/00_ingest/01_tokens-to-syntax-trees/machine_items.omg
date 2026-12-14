@@ -1,0 +1,77 @@
+// Publish the machine and its import uses together. A trait member
+// shares the ordinary signature, clause and body parser.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {stage01_machines_and_math_bindings}/machines.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
+
+public data Result [copy] {
+    case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor, next_member: u32);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    head: |input|::ParserCursor,
+    visible: bool,
+    boundary: bool,
+    trait_name: |ids|::Identifier,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    clauses: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |qualifiers|::Pending
+) -> Result
+    crashes? Trap
+{
+    let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
+    transition |machines|::parse_machine(source, clauses, parameters, tables, stream, head, visible, boundary, trait_name, generation, members, used) {
+        |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
+            let n: u32 = declaration.path.count;
+            transition n > 0 && n <= 4294967295u32 - used && (used as u64) < members.length && ((used + n - 1u32) as u64) < members.length && rest.pos > head.pos {
+                false -> Result::Incomplete,
+                true -> {
+                    let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
+                        start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                            true -> declaration.qualifier_offset,
+                            false -> members[used as u64].source_span.span.start
+                        },
+                        end: members[(used + n - 1u32) as u64].source_span.span.end
+                    };
+                    transition |qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) {
+                        false -> Result::Incomplete,
+                        true -> Result::Parsed { declaration: declaration, rest: rest, next_member: used + n }
+                    }
+                }
+            }
+        },
+        |machines|::MachineResult::QualifiedRequirement { site } ->
+            Result::Refused {
+                error: |expected|::trait_error(stream, site, |expected|::TraitError::QualifiedRequirement)
+            },
+        |machines|::MachineResult::MissingReach { site, owner, method } ->
+            Result::Refused {
+                error: |expected|::trait_error(stream, site, |expected|::TraitError::MissingReach { owner: owner, method: method })
+            },
+        |machines|::MachineResult::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
+        |machines|::MachineResult::Statement { issue, site } -> Result::Refused { error: |expected|::statement_error(stream, site, issue) },
+        |machines|::MachineResult::Expected { site, code } -> Result::Refused { error: |expected|::token(stream, site, code) },
+        |machines|::MachineResult::InvalidOperator { site, symbol_end, policy } ->
+            Result::Refused {
+                error: |expected|::operator_spelling(stream, site, symbol_end, policy)
+            },
+        |machines|::MachineResult::Signature { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },
+        |machines|::MachineResult::InvalidClause { issue, site } -> Result::Refused { error: |expected|::machine_clause(issue, site) },
+        |machines|::MachineResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+        |machines|::MachineResult::Incomplete -> Result::Incomplete
+    }
+}
