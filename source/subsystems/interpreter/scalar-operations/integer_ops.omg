@@ -311,26 +311,23 @@ public machine execute_integer_bit_op(
     }
 }
 
-// Mirrors `execute_integer_widen` (`integer.rs:328-352`).
 public machine execute_integer_widen(
     target_type: |types|::IntegerType,
     operand: TerminalScalarCell
 ) -> ScalarOpOutcome {
-    match {
-        operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        operand.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-        _ -> {
-            let widened: |types|::OptIntegerVal = |types|::int_type_widen_val(operand.integer_type, target_type, operand.integer_value);
-            match widened.some {
-                true -> scalar_outcome_ok(make_integer_cell(target_type, widened.value)),
-                false -> unrepresentable_result_error(INT_OP_WIDEN, 0u64)
-            }
-        }
-    }
+    execute_integer_unary_cast(INT_OP_WIDEN, target_type, operand, 0u64)
 }
 
-// Mirrors `execute_integer_exact_cast` (`integer.rs:354-378`).
 public machine execute_integer_exact_cast(
+    target_type: |types|::IntegerType,
+    operand: TerminalScalarCell,
+    obligation_id: u64
+) -> ScalarOpOutcome {
+    execute_integer_unary_cast(INT_OP_EXACT_CAST, target_type, operand, obligation_id)
+}
+
+machine execute_integer_unary_cast(
+    operation_kind: u8,
     target_type: |types|::IntegerType,
     operand: TerminalScalarCell,
     obligation_id: u64
@@ -339,10 +336,13 @@ public machine execute_integer_exact_cast(
         operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
         operand.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
         _ -> {
-            let casted: |types|::OptIntegerVal = |types|::int_type_exact_cast_val(operand.integer_type, target_type, operand.integer_value);
-            match casted.some {
-                true -> scalar_outcome_ok(make_integer_cell(target_type, casted.value)),
-                false -> unrepresentable_result_error(INT_OP_EXACT_CAST, obligation_id)
+            let converted: |types|::OptIntegerVal = match operation_kind == INT_OP_WIDEN {
+                true -> |types|::int_type_widen_val(operand.integer_type, target_type, operand.integer_value),
+                false -> |types|::int_type_exact_cast_val(operand.integer_type, target_type, operand.integer_value)
+            };
+            match converted.some {
+                true -> scalar_outcome_ok(make_integer_cell(target_type, converted.value)),
+                false -> unrepresentable_result_error(operation_kind, obligation_id)
             }
         }
     }
