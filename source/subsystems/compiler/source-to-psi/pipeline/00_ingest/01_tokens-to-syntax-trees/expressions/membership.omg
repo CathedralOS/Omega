@@ -7,10 +7,18 @@ use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as patterns;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
+public data Form [copy] {
+    case Expression;
+    case Conjunct;
+    case Alternatives;
+}
+
 public data Test [copy] {
+    form: Form;
     base: u64;
     depth: u64;
     first: |input|::ParserCursor;
@@ -33,10 +41,12 @@ public machine begin(
     cursor: |input|::ParserCursor,
     value: |rel|::PageHandle,
     base: u64,
-    depth: u64
+    depth: u64,
+    form: Form
 ) -> Action {
     Action::Path {
         test: Test {
+            form: form,
             base: base,
             depth: depth,
             first: |input|::cursor_advance(stream, cursor),
@@ -64,7 +74,12 @@ public machine read_path(
                         test: next,
                         cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, rest))
                     },
-                false -> Action::Publish { test: next, rest: rest }
+                false -> {
+                    transition !(test.form in Form::Expression) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
+                        true -> Action::Arguments { test: next, cursor: |input|::cursor_advance(stream, rest) },
+                        false -> Action::Publish { test: next, rest: rest }
+                    }
+                }
             }
         }
     }
@@ -82,12 +97,16 @@ public machine publish(
         false -> Action::Full,
         true -> {
             let end: u64 = |input|::trim_trailing_trivia(stream, first.pos, rest.pos);
-            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: first.source_id as u64,
-                span: |rel|::SyntaxSpan {
-                    start: |tokens|::stream_span(stream, first.pos).start as u64,
-                    end: |tokens|::stream_span(stream, end - 1).end as u64
-                }
+            let location: |rel|::SyntaxSourceSpan = match test.form {
+                Form::Expression ->
+                    |rel|::SyntaxSourceSpan {
+                        source_id: first.source_id as u64,
+                        span: |rel|::SyntaxSpan {
+                            start: |tokens|::stream_span(stream, first.pos).start as u64,
+                            end: |tokens|::stream_span(stream, end - 1).end as u64
+                        }
+                    },
+                _ -> |rel|::SyntaxSourceSpan { .. }
             };
             let right: |rel|::PageHandle = |values|::insert(table, generation, location, |values|::ExpressionNode::Membership { expression: test.node });
             let value: |rel|::PageHandle = match right.arena_index == 0 || (test.connector in |patterns|::MembershipConnector::None) {
@@ -108,6 +127,7 @@ public machine publish(
                 _ ->
                     Action::Path {
                         test: Test {
+                            form: test.form,
                             base: test.base,
                             depth: test.depth,
                             first: |input|::cursor_advance(stream, rest),

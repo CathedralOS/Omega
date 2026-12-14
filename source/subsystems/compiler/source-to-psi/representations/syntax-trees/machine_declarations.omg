@@ -5,6 +5,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use relocation.omg as spans;
 use identifiers.omg as ids;
 use declarations.omg as decl;
+use expressions/values.omg;
 
 // Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
@@ -19,6 +20,7 @@ public data ClauseKind [copy] {
 }
 
 public data ProofFact [copy] {
+    case Membership(test: |values|::TableMembershipExpression);
     case Expression(value: |spans|::PageHandle);
 }
 

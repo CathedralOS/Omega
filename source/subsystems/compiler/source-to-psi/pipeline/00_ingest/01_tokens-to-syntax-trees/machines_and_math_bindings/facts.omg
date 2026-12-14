@@ -1,5 +1,10 @@
 // contracts/facts.rs::parse_fact_list for machine headers. The body and
 // the final semicolon belong to the machine. Only commas separate facts.
+use ranking.omg;
+use {compiler_foundation}/numerics/arithmetic.omg;
+use {source_parser_expressions}/operators.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -19,6 +24,7 @@ public data Result [copy] {
     case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
     case NamedRequires;
     case MissingTerminator;
+    case MissingSeparator(site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -100,8 +106,8 @@ public machine parse_machine_facts(
 ) -> Result
     crashes? Trap
 {
-    let first: u32 = page.fact_count;
     let cursor: |input|::ParserCursor = label.rest;
+    let capacity: u64 = page.facts.length;
     let required: bool = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
@@ -110,7 +116,7 @@ public machine parse_machine_facts(
         required && cursor.pos >= cursor.end -> Result::MissingTerminator,
         required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
         !required && boundary_at(source, stream, cursor) -> Result::Parsed { rest: cursor },
-        _ -> parse_fact_list(source, stream, cursor, generation, page, table, first)
+        _ -> parse_fact_list(source, stream, cursor, generation, page, table, capacity)
     }
 }
 
@@ -121,39 +127,326 @@ machine parse_fact_list(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    index: u32
+    remaining: u64
 ) -> Result
-    terminates by 4294967295u32 - index
+    terminates by remaining
     crashes? Trap
 {
-    transition (index as u64) < page.facts.length && index < 4294967295u32 {
-        false -> Result::Incomplete,
+    let index: u32 = page.fact_count;
+    let parsed: Result = parse_fact(source, stream, cursor, generation, page, table);
+    transition parsed {
+        Result::Parsed { rest } -> {
+            let end: u32 = page.fact_count;
+            let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
+            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: span.source_id as u64,
+                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+            };
+            transition {
+                remaining == 0 || end <= index || !record_spans(page, location, index as u64, end as u64) -> Result::Incomplete,
+                boundary_at(source, stream, rest) -> parsed,
+                |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA -> {
+                    let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition boundary_at(source, stream, next) {
+                        true -> Result::Parsed { rest: next },
+                        false -> parse_fact_list(source, stream, next, generation, page, table, remaining - 1)
+                    }
+                },
+                _ -> Result::Incomplete
+            }
+        },
+        _ -> parsed
+    }
+}
+
+// expressions/proof_facts.rs. An authored logical operator owns its
+// operands. A synthetic connector has no operator span, so leave that
+// chain for the standalone fact grammar.
+machine subject(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |expressions|::ExpressionResult {
+    let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
+    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
+    let trial: |expressions|::ExpressionResult = |refs|::parse_expression_handle(
+        source,
+        stream,
+        cursor,
+        generation,
+        |expressions|::Goal::NoStructLiteral,
+        table
+    );
+    let logical: bool = match trial {
+        |expressions|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
+        _ -> false
+    };
+    transition logical {
+        true -> trial,
+        false -> {
+            |values|::rewind(@mutable table.expressions, before);
+            |types|::rewind(@mutable table.type_references, types_before);
+            |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact, table)
+        }
+    }
+}
+
+machine authored_logical(
+    table: @|values|::ExpressionTable,
+    index: u64
+) -> bool {
+    transition index > 0 && index <= table.nodes.length && index <= table.spans.length {
+        false -> false,
         true -> {
-            transition |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact, table) {
-                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
-                    page.facts[index as u64] = |syntax|::ProofFact::Expression { value: handle };
-                    page.fact_spans[index as u64] = |spans|::SyntaxSourceSpan {
-                        source_id: span.source_id as u64,
-                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
-                    };
-                    page.fact_count = index + 1u32;
-                    transition {
-                        boundary_at(source, stream, rest) -> Result::Parsed { rest: rest },
-                        |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA -> {
-                            let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                            transition boundary_at(source, stream, next) {
-                                true -> Result::Parsed { rest: next },
-                                false -> parse_fact_list(source, stream, next, generation, page, table, index + 1u32)
+            let span: |spans|::SyntaxSpan = table.spans[index - 1].span;
+            transition table.nodes[index - 1] {
+                |values|::ExpressionNode::Binary { expression } ->
+                    span.start < span.end && ((expression.operator in |values|::BinaryOperator::And) || (expression.operator in |values|::BinaryOperator::Or)),
+                _ -> false
+            }
+        }
+    }
+}
+
+data Shape [copy] {
+    case Range;
+    case Domains(alternatives: bool);
+    case Expected(site: |input|::ParserCursor, code: u8);
+}
+
+// contracts/facts.rs::fact_membership. A qualified path may be the
+// lower bound of a range. Skip complete argument lists without
+// allocating paths or recording a file qualifier during lookahead.
+machine classify(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    member: bool,
+    alternatives: bool,
+    remaining: u64
+) -> Shape
+    terminates by remaining
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        remaining == 0 -> Shape::Range,
+        member && code == |input|::PUNCT_PIPE -> Shape::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
+        !member && !|tokens|::compact_is_identifier_for_parser(code) && code != |input|::PUNCT_PIPE -> Shape::Range,
+        _ -> {
+            transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+                |input|::FileQualifierResult::Expected { site, code as expected } -> Shape::Expected { site: site, code: expected },
+                |input|::FileQualifierResult::Taken { rest as name,.. } -> {
+                    transition |input|::take_identifier(stream, name, generation) {
+                        |input|::IdentifierResult::Refused { .. } -> Shape::Expected { site: name, code: |tokens|::KIND_IDENTIFIER },
+                        |input|::IdentifierResult::Taken { rest,.. } -> {
+                            transition suffix(stream, rest) {
+                                Suffix::Member { at } -> classify(source, stream, at, generation, true, alternatives, remaining - 1),
+                                Suffix::Connector { at, pipe } -> classify(source, stream, at, generation, false, alternatives || pipe, remaining - 1),
+                                Suffix::Unclosed -> Shape::Domains { alternatives: alternatives },
+                                Suffix::End { at } -> {
+                                    transition |input|::cursor_code(stream, at) == |input|::PUNCT_COMMA || boundary_at(source, stream, at) {
+                                        true -> Shape::Domains { alternatives: alternatives },
+                                        false -> Shape::Range
+                                    }
+                                }
                             }
-                        },
-                        _ -> Result::Incomplete
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+data Suffix [copy] {
+    case Member(at: |input|::ParserCursor);
+    case Connector(at: |input|::ParserCursor, pipe: bool);
+    case End(at: |input|::ParserCursor);
+    case Unclosed;
+}
+
+machine suffix(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor
+) -> Suffix {
+    let arguments: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
+        true -> |input|::cursor_advance(stream, rest),
+        false -> rest
+    };
+    transition |input|::at_path_member(stream, rest) {
+        true -> Suffix::Member { at: arguments },
+        false -> {
+            transition |input|::cursor_code(stream, arguments) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
+                false -> connector(stream, arguments),
+                true -> {
+                    transition |input|::after_static_argument_list(stream, arguments) {
+                        |input|::StaticArgumentEnd::Unclosed -> Suffix::Unclosed,
+                        |input|::StaticArgumentEnd::Closed { rest as next,.. } -> connector(stream, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine connector(
+    stream: @|tokens|::CompactTokenStream,
+    next: |input|::ParserCursor
+) -> Suffix {
+    let delimiter: u8 = |input|::cursor_code(stream, next);
+    transition delimiter == |input|::PUNCT_PIPE || delimiter == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
+        true -> Suffix::Connector {
+                at: |input|::cursor_advance(stream, next),
+                pipe: delimiter == |input|::PUNCT_PIPE
+            },
+        false -> Suffix::End { at: next }
+    }
+}
+
+machine append(
+    page: @mutable |syntax|::ClausePage,
+    fact: |syntax|::ProofFact,
+    rest: |input|::ParserCursor
+) -> Result {
+    let slot: u32 = page.fact_count;
+    transition (slot as u64) < page.facts.length && slot < 4294967295u32 {
+        false -> Result::Incomplete,
+        true -> {
+            page.facts[slot as u64] = fact;
+            page.fact_count = slot + 1u32;
+            Result::Parsed { rest: rest }
+        }
+    }
+}
+
+machine domains(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    value: |spans|::PageHandle,
+    alternatives: bool,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> Result::Incomplete,
+        false -> {
+            transition |refs|::parse_proof_membership(source, stream, separator, value, alternatives, table) {
+                |refs|::ProofMember::Expression { result } -> {
+                    transition result {
+                        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                        |expressions|::ExpressionResult::Parsed { handle, rest } -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest)
+                    }
+                },
+                |refs|::ProofMember::Conjunct { test, rest } -> {
+                    let added: Result = append(page, |syntax|::ProofFact::Membership { test: test }, rest);
+                    transition (added in Result::Parsed) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
+                        true -> domains(source, stream, rest, value, false, page, table, remaining - 1),
+                        false -> added
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Both comparisons refer to the same subject. Neither comparison
+// introduces a second evaluation of a call or a borrowed expression.
+machine range_fact(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    value: |spans|::PageHandle,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    mutable bounds: |values|::TableRangeExpression;
+    transition |ranking|::parse_bounds(source, stream, first, value.generation, table, @mutable bounds) {
+        |ranking|::Result::Incomplete -> Result::Incomplete,
+        |ranking|::Result::MissingSeparator { site } -> Result::MissingSeparator { site: site },
+        |ranking|::Result::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |ranking|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
+        |ranking|::Result::Parsed { rest } -> {
+            let op: |values|::BinaryOperator = match bounds.end_inclusive {
+                true -> |values|::BinaryOperator::LessOrEqual,
+                false -> |values|::BinaryOperator::Less
+            };
+            let lower: |spans|::PageHandle = binary(@mutable table.expressions, value, |values|::BinaryOperator::GreaterOrEqual, bounds.start);
+            let upper: |spans|::PageHandle = binary(@mutable table.expressions, value, op, bounds.end);
+            let root: |spans|::PageHandle = binary(@mutable table.expressions, lower, |values|::BinaryOperator::And, upper);
+            transition root.arena_index == 0 {
+                true -> Result::Incomplete,
+                false -> append(page, |syntax|::ProofFact::Expression { value: root }, rest)
+            }
+        }
+    }
+}
+
+machine binary(
+    table: @mutable |values|::ExpressionTable,
+    left: |spans|::PageHandle,
+    operator: |values|::BinaryOperator,
+    right: |spans|::PageHandle
+) -> |spans|::PageHandle {
+    let infix: |operators|::Infix = |operators|::Infix { operator: operator, policy: |arithmetic|::ARITH_EXACT, .. };
+    transition left.arena_index == 0 || right.arena_index == 0 {
+        true -> |spans|::PageHandle { .. },
+        false -> |values|::insert(table, left.generation, |spans|::SyntaxSourceSpan { .. }, |operators|::binary_node(left, infix, right))
+    }
+}
+
+machine parse_fact(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    let capacity: u64 = page.facts.length;
+    transition subject(source, stream, cursor, generation, table) {
+        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            transition |keywords|::lexeme_equals(word, "in") {
+                false -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest),
+                true -> {
+                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition classify(source, stream, start, generation, false, false, |tokens|::COMPACT_MAX_TOKENS) {
+                        Shape::Expected { code, site } -> Result::Expected { code: code, site: site },
+                        Shape::Range -> range_fact(source, stream, start, handle, page, table),
+                        Shape::Domains { alternatives } -> domains(source, stream, rest, handle, alternatives, page, table, capacity)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_spans(
+    page: @mutable |syntax|::ClausePage,
+    span: |spans|::SyntaxSourceSpan,
+    index: u64,
+    end: u64
+) -> bool
+    terminates by 18446744073709551615u64 - index
+{
+    transition {
+        index == end -> true,
+        index > end || index >= page.fact_spans.length -> false,
+        _ -> {
+            page.fact_spans[index] = span;
+            record_spans(page, span, index + 1, end)
         }
     }
 }

@@ -170,42 +170,53 @@ machine take_range(
         false -> Result::Parsed { rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_expression_handle(source, stream, first, generation, |expressions|::Goal::NoStructLiteralOrMembership, table) {
-                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                |expressions|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
-                    let punctuation: u8 = |input|::cursor_code(stream, separator);
-                    let inclusive: bool = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
-                    transition inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
-                        false -> Result::MissingSeparator { site: separator },
-                        true -> {
-                            let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-                            transition |refs|::parse_expression_handle(
-                                    source,
-                                    stream,
-                                    last,
-                                    generation,
-                                    |expressions|::Goal::NoStructLiteralOrMembership,
-                                    table
-                                ) {
-                                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-                                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                                |expressions|::ExpressionResult::Parsed { handle as end, rest } -> {
-                                    let bounds: |values|::TableRangeExpression = |values|::TableRangeExpression {
-                                        start: start,
-                                        end: end,
-                                        end_inclusive: inclusive
-                                    };
-                                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
-                                    item.ranking_range = |values|::insert(@mutable table.expressions, generation, |spans|::SyntaxSourceSpan { .. }, node);
-                                    transition item.ranking_range.arena_index != 0 {
-                                        false -> Result::Incomplete,
-                                        true -> Result::Parsed { rest: rest }
-                                    }
-                                }
-                            }
+            mutable bounds: |values|::TableRangeExpression;
+            let parsed: Result = parse_bounds(source, stream, first, generation, table, @mutable bounds);
+            transition parsed {
+                Result::Parsed { rest } -> {
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
+                    item.ranking_range = |values|::insert(@mutable table.expressions, generation, |spans|::SyntaxSourceSpan { .. }, node);
+                    transition item.ranking_range.arena_index != 0 {
+                        false -> Result::Incomplete,
+                        true -> Result::Parsed { rest: rest }
+                    }
+                },
+                _ -> parsed
+            }
+        }
+    }
+}
+
+// A ranking stores a range node. A proof fact uses both endpoints to
+// build comparisons against its subject. The bounds have one grammar.
+public machine parse_bounds(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    bounds: @mutable |values|::TableRangeExpression
+) -> Result {
+    transition |refs|::parse_expression_handle(source, stream, first, generation, |expressions|::Goal::NoStructLiteralOrMembership, table) {
+        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+        |expressions|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
+            let punctuation: u8 = |input|::cursor_code(stream, separator);
+            let inclusive: bool = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
+            transition inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
+                false -> Result::MissingSeparator { site: separator },
+                true -> {
+                    let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+                    transition |refs|::parse_expression_handle(source, stream, last, generation, |expressions|::Goal::NoStructLiteralOrMembership, table) {
+                        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                        |expressions|::ExpressionResult::Parsed { handle as end, rest } -> {
+                            bounds.start = start;
+                            bounds.end = end;
+                            bounds.end_inclusive = inclusive;
+                            Result::Parsed { rest: rest }
                         }
                     }
                 }

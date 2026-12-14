@@ -957,6 +957,7 @@ machine clause_message(
 {
     transition issue {
         |clauses|::Issue::NamedRequires -> |src|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
+        |clauses|::Issue::MissingFactSeparator -> |src|::append_bytes(out, 0, "`in` range proof facts require a range separator"),
         |clauses|::Issue::MissingFactTerminator -> |src|::append_bytes(out, 0, "expected proof fact terminator"),
         |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
         |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),

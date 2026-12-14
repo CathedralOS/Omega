@@ -18,6 +18,7 @@ use ranking.omg;
 public data Issue [copy] {
     case NamedRequires;
     case MissingFactTerminator;
+    case MissingFactSeparator;
     case DuplicateTermination;
     case DuplicateSuspend;
     case DuplicateBlock;
@@ -149,6 +150,11 @@ machine scan(
                                     Result::Invalid {
                                         issue: Issue::NamedRequires,
                                         site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                    },
+                                |facts|::Result::MissingSeparator { site } ->
+                                    Result::Invalid {
+                                        issue: Issue::MissingFactSeparator,
+                                        site: |input|::expected_one_of_here(stream, site, 0u8).source_span
                                     },
                                 |facts|::Result::MissingTerminator ->
                                     Result::Invalid {
