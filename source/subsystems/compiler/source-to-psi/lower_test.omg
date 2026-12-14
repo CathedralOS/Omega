@@ -3419,6 +3419,21 @@ machine lower_const_array_division(
     require_true(results.values[4] == 256 && results.values[5] == 2 && results.values[6] == 18446744073709551615u64 && results.values[7] == 2
         && results.values[8] == 1);
 
+    let declared: @[u8] = "const SIZE = (5 / 2 + 1 / 2) as u64; const VALUE: u64 = ((5 / 2) * 2) as u64; machine take<const A: [u64; SIZE]>() {} machine probe() { take::<([VALUE, SIZE, VALUE - SIZE])>(); }";
+    require_true(|index|::scan_file(declared, tokens, program));
+    let probe: u64 = find_last_machine_did(program);
+    require_true(lower_plain(declared, program, specializations, probe, tokens, machine_ir) && machine_ir.ok);
+    require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].count == 3);
+    let named: |pops|::StaticAggregate = program.static_aggregates[1];
+    require_true(named.values[0] == 5 && named.values[1] == 3 && named.values[2] == 2);
+    refused(
+        "const BAD: u64 = (5 / 2) as u64; machine take<const A: [u64; 1]>() {} machine probe() { take::<([BAD])>(); }",
+        tokens,
+        program,
+        specializations,
+        machine_ir
+    );
+
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([1u8 as bool as u64])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2) * 2 as u64])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2) as u64])>(); }", tokens, program, specializations, machine_ir);

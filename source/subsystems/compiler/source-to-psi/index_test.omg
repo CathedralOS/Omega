@@ -3366,8 +3366,24 @@ machine index_integer_expression_values(
     require_true(|index|::scan_file(deferred, ts, prog) && prog.decl_count == 3);
     require_true(prog.decls[1].alias_type_len > 0 && prog.decls[2].alias_type_len > 0 && prog.decls[3].alias_type_len > 0);
 
+    // The annotation checks the completed value. A suffix checks the addition itself.
+    let narrow: @[u8] = "const WRAP: u8 = 255 + 1 - 1; const HALF: u8 = (256 / 2) as u8;";
+    require_true(|index|::scan_file(narrow, ts, prog) && prog.decl_count == 2);
+    require_true(prog.decls[1].alias_type_len == 0 && prog.decls[1].const_val == 255);
+    require_true(prog.decls[2].alias_type_len == 0 && prog.decls[2].const_val == 128);
+
+    let casts: @[u8] = "const FIRST = ((5 / 2) * 2) as u64; const SECOND: u64 = (5 / 2 + 1 / 2) as u64; const THIRD = (5 / 2 * 2) as u64 % 2;";
+    require_true(|index|::scan_file(casts, ts, prog) && prog.decl_count == 3);
+    require_true(prog.decls[1].alias_type_len == 0 && prog.decls[1].const_val == 5);
+    require_true(prog.decls[2].alias_type_len == 0 && prog.decls[2].const_val == 3);
+    require_true(prog.decls[3].alias_type_len == 0 && prog.decls[3].const_val == 1);
+
+    let invalid: @[u8] = "const LATE: u64 = (5 / 2) * 2 as u64; const SMALL: u8 = (256 / 2 * 2) as u8; const HALF: u64 = (5 / 2) as u64;";
+    require_true(|index|::scan_file(invalid, ts, prog) && prog.decl_count == 3);
+    require_true(prog.decls[1].alias_type_len > 0 && prog.decls[2].alias_type_len > 0 && prog.decls[3].alias_type_len > 0);
+
     // Neither a failed fold nor a wrapped intermediate may become a literal.
-    let pending: @[u8] = "const DIV: u64 = 4 / 0; const OTHER: u64 = DIV + 1; const WRAP: u8 = 255 + 1 - 1;";
+    let pending: @[u8] = "const DIV: u64 = 4 / 0; const OTHER: u64 = DIV + 1; const WRAP: u8 = 255u8 + 1 - 1;";
     require_true(|index|::scan_file(pending, ts, prog) && prog.decl_count == 3);
     require_true(prog.decls[1].alias_type_len > 0 && prog.decls[2].alias_type_len > 0 && prog.decls[3].alias_type_len > 0);
 
@@ -3422,6 +3438,9 @@ machine index_stream_integer_operands(
     require_true(resolves("use limits.omg; const A: u16 = |limits|::WIDTH as u16;", true, 8, tokens, program, @declarations));
     require_true(resolves("use limits.omg; const B: u64 = 3 + (|limits|::SMALL as u64);", true, 7, tokens, program, @declarations));
     require_true(resolves("use limits.omg; const C: u16 = (|limits|::WIDTH + 2) as u16;", true, 10, tokens, program, @declarations));
+    // A suspended fractional operand must survive lookup of a later name.
+    require_true(resolves("use limits.omg; const A: u64 = (5 / 2 * 2) as u64 + |limits|::WIDTH;", true, 13, tokens, program, @declarations));
+    require_true(resolves("use limits.omg; const B: u64 = (5 / 2 * |limits|::WIDTH) as u64;", false, 0, tokens, program, @declarations));
     // A later widening cannot rescue a failed cast or an overflowing sum.
     require_true(resolves("use limits.omg; const A: u64 = (|limits|::WIDTH + 248) as u8 as u64;", false, 0, tokens, program, @declarations));
     require_true(resolves("use limits.omg; const B: u64 = (|limits|::SMALL + 252) as u64;", false, 0, tokens, program, @declarations));
