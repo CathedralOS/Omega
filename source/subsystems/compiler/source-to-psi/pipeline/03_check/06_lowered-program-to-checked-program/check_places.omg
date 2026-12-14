@@ -945,20 +945,21 @@ public machine record_source_slot(
             k < |psi|::MAX_INSTS -> {
                 let ins: |psi|::Inst = ir.insts[k];
                 let op: u8 = ins.op;
-                let safe: bool = op == |psi|::OP_NOP || op == |psi|::OP_CONST_INT || op == |psi|::OP_CONST_FLOAT || op == |psi|::OP_READ || op == |psi|::OP_FIELD_READ
-                    || op == |psi|::OP_DEREF_READ || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_INDEX_READ || op == |psi|::OP_SLICE_LEN
-                    || op == |psi|::OP_SLICE_READ || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD || op == |psi|::OP_MAKE_CASE || op == |psi|::OP_ADD_TRAP
-                    || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_DIV_TRAP || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_ADD_WRAP
-                    || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_NEG_TRAP || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR
-                    || op == |psi|::OP_BIT_NOT || op == |psi|::OP_SHL || op == |psi|::OP_SHR || op == |psi|::OP_CAST || op == |psi|::OP_SELECT
-                    || op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_LOG_AND
-                    || op == |psi|::OP_LOG_OR || op == |psi|::OP_LOG_NOT || op == |psi|::OP_FCMP || op == |psi|::OP_FCLASS || op == |psi|::OP_FCVT
-                    || op == |psi|::OP_ASSUME || op == |psi|::OP_ASSERT_REQ || op == |psi|::OP_ASSERT_ENS || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN
-                    || op == |psi|::OP_EMBED || op == |psi|::OP_MATH_BINOP || op == |psi|::OP_PROOF_ASSERT || op == |psi|::OP_PROOF_ASSUME || (op == |psi|::OP_JUMP
-                    && ins.arg0 > 0 && ins.arg0 <= ir.block_count && ins.arg0 < 512 && ir.blocks[ins.arg0].first_inst > k) || (op == |psi|::OP_BRANCH
-                    && ins.arg1 > 0 && ins.arg1 <= ir.block_count && ins.arg1 < 512 && ir.blocks[ins.arg1].first_inst > k && ins.imm > 0 && ins.imm <= ir.block_count
-                    && ins.imm < 512 && ir.blocks[ins.imm].first_inst > k) || (op == |psi|::OP_MOVE && ins.arg0 != pid) || (op == |psi|::OP_STORE
-                    && ins.dst != pid) || (op == |psi|::OP_FIELD_WRITE && ins.dst != pid);
+                // Use the same observation rules as projection lowering. A
+                // domain proof reads the fields between construction and
+                // storage without invalidating their value identities.
+                let safe: bool = match {
+                    op == |psi|::OP_MOVE -> ins.arg0 != pid,
+                    op == |psi|::OP_STORE || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_MAKE_CASE -> ins.dst != pid,
+                    op == |psi|::OP_JUMP -> ins.arg0 > 0 && ins.arg0 <= ir.block_count && ins.arg0 < 512 && ir.blocks[ins.arg0].first_inst > k,
+                    op == |psi|::OP_BRANCH ->
+                        ins.arg1 > 0 && ins.arg1 <= ir.block_count && ins.arg1 < 512 && ir.blocks[ins.arg1].first_inst > k && ins.imm > 0 && ins.imm <= ir.block_count
+                            && ins.imm < 512 && ir.blocks[ins.imm].first_inst > k,
+                    _ ->
+                        |psi|::observed_place_unchanged(ir, k, k + 1) || op == |psi|::OP_NOP || op == |psi|::OP_CONST_FLOAT || op == |psi|::OP_GET_TAG
+                            || op == |psi|::OP_CASE_PAYLOAD || op == |psi|::OP_NEG_TRAP || op == |psi|::OP_BIT_NOT || op == |psi|::OP_SELECT || op == |psi|::OP_FCMP
+                            || op == |psi|::OP_FCLASS || op == |psi|::OP_FCVT || op == |psi|::OP_EMBED || op == |psi|::OP_MATH_BINOP
+                };
                 transition safe {
                     true -> place_slots_unchanged(ir, pid, k + 1, end_idx),
                     _ -> false

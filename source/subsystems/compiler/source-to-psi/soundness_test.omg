@@ -932,6 +932,47 @@ machine soundness_all_cases(
     require_zero(run_all_soundness_diag(ts, prog, ir, cs));
 }
 
+machine soundness_qualified_record_joins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let kept: bool = |drv|::check_source(
+        "data Part [copy] { id:u64; n:u64; } domain Part::Small requires self.n <= 8; data Pair { a:Part in Small; b:Part in Small; } machine make(id:u64,n:u64,x:bool)->Pair requires n<=8 ensures result.a.id == id { match x { true -> Pair { a:Part {id:id,n:n} as +Small, b:Part {id:0,n:0} as +Small }, false -> Pair { a:Part {id:id,n:0} as +Small, b:Part {id:0,n:0} as +Small } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let changed: bool = !|drv|::check_source(
+        "data Part [copy] { id:u64; n:u64; } domain Part::Small requires self.n <= 8; data Pair { a:Part in Small; b:Part in Small; } machine make(id:u64,n:u64,x:bool)->Pair requires n<=8 ensures result.a.id == id { match x { true -> Pair { a:Part {id:id,n:n} as +Small, b:Part {id:0,n:0} as +Small }, false -> Pair { a:Part {id:0,n:0} as +Small, b:Part {id:0,n:0} as +Small } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
+    let invalid: bool = !|drv|::check_source(
+        "data Part [copy] { id:u64; n:u64; } domain Part::Small requires self.n <= 8; data Pair { a:Part in Small; b:Part in Small; } machine make(id:u64,n:u64,x:bool)->Pair requires n<=8 ensures result.a.id == id { match x { true -> Pair { a:Part {id:id,n:9} as +Small, b:Part {id:0,n:0} as +Small }, false -> Pair { a:Part {id:id,n:0} as +Small, b:Part {id:0,n:0} as +Small } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+    require_zero(
+        match {
+            !kept -> 1u64,
+            !changed -> 2u64,
+            !invalid -> 3u64,
+            _ -> 0u64
+        }
+    );
+}
+
 machine soundness_nested_match_ownership(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
