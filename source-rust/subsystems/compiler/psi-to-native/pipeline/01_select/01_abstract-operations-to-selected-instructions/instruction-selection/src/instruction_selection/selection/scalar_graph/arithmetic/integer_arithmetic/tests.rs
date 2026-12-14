@@ -376,6 +376,22 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert_eq!(folded_shift.shift, 13);
     assert!(folded_shift.folded_constant.is_some());
 
+    // A pinned shift count must still be materialized even with one instruction use.
+    let pinned = ImmediateConstants::analyze(
+        &func,
+        caps(target::Architecture::Aarch64),
+        &no_branch,
+        &[v_shift],
+        &required_values,
+        None,
+    );
+    assert!(!pinned.is_folded_constant(OperationId::new(2).unwrap()));
+    let pinned_shift = pinned
+        .shift_immediate(&func.blocks[0].instructions[2])
+        .unwrap();
+    assert_eq!(pinned_shift.shift, 13);
+    assert!(pinned_shift.folded_constant.is_none());
+
     // Multi-use mask is NOT skipped, yet still folds at both BitwiseAnd sites (including commutative left).
     assert!(!aarch64.is_folded_constant(OperationId::new(4).unwrap()));
     let and1 = aarch64

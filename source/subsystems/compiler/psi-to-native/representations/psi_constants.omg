@@ -1,0 +1,141 @@
+// Read-only constant queries for strength reduction and algebraic rewriting.
+use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as operands;
+
+// 64 is outside the shift range of every supported word.
+public machine decode_power_of_two_shift(
+    magnitude: u64
+) -> u64 {
+    transition magnitude == 0 || (magnitude & (magnitude - 1)) != 0 {
+        true -> 64,
+        _ -> count_shifts(magnitude, 0)
+    }
+
+    machine count_shifts(
+        remaining: u64,
+        shift: u64
+    ) -> u64
+        requires shift <= 64
+        terminates by 64 - shift
+    {
+        transition remaining > 1 && shift < 64 {
+            true -> count_shifts(remaining >> 1, shift + 1),
+            _ -> shift
+        }
+    }
+}
+
+// Only earlier definitions in the same block are known to dominate the use.
+public machine find_constant_before(
+    body: @|psi|::TerminalMachine,
+    block_start: u64,
+    consumer: u64,
+    magnitude: u64,
+    type_id: u16
+) -> u64 {
+    transition block_start > 0 && block_start < |psi|::MAX_INSTS {
+        true -> scan(body, block_start, consumer, magnitude, type_id),
+        _ -> 0
+    }
+
+    machine scan(
+        body: @|psi|::TerminalMachine,
+        index: u64,
+        consumer: u64,
+        magnitude: u64,
+        type_id: u16
+    ) -> u64
+        requires index <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - index
+    {
+        transition index < consumer && index <= body.inst_count && index < |psi|::MAX_INSTS {
+            true -> {
+                let instruction: |psi|::Inst = body.insts[index];
+                let erased: bool = (body.inst_flags[index] & |psi|::INST_ERASED) != 0;
+                match !erased && instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.type_id == type_id && instruction.imm == magnitude
+                        && instruction.dst > 0 && instruction.dst <= body.val_count && instruction.dst < |psi|::MAX_VALS && body.vals[instruction.dst].def_inst == index {
+                    true -> instruction.dst,
+                    _ -> scan(body, index + 1, consumer, magnitude, type_id)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+// A binary rewrite may overwrite a constant only when it consumes the
+// value exactly once. Earlier rewrites can change the uses between queries.
+public machine can_reuse_binary_constant(
+    body: @|psi|::TerminalMachine,
+    value_id: u64,
+    consumer: u64
+) -> bool {
+    transition value_id > 0 && value_id <= body.val_count && value_id < |psi|::MAX_VALS && consumer > 0 && consumer <= body.inst_count && body.inst_count < |psi|::MAX_INSTS {
+        true -> {
+            let definition: u64 = body.vals[value_id].def_inst;
+            match definition > 0 && definition < consumer && definition < |psi|::MAX_INSTS {
+                true ->
+                    body.insts[definition].op == |psi|::OP_CONST_INT && body.insts[definition].dst == value_id && (body.inst_flags[definition] & |psi|::INST_ERASED) == 0
+                        && (body.inst_flags[consumer] & |psi|::INST_ERASED) == 0 && check_uses(body, value_id, consumer, 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine check_uses(
+        body: @|psi|::TerminalMachine,
+        value_id: u64,
+        consumer: u64,
+        index: u64
+    ) -> bool
+        requires index <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - index
+    {
+        transition index <= body.inst_count && index < |psi|::MAX_INSTS {
+            true -> {
+                let erased: bool = (body.inst_flags[index] & |psi|::INST_ERASED) != 0;
+                match erased || allows_reuse(body, |operands|::extract_operands(body.insts[index]), value_id, index == consumer) {
+                    true -> check_uses(body, value_id, consumer, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine allows_reuse(
+        body: @|psi|::TerminalMachine,
+        inputs: |operands|::InstOperands,
+        value_id: u64,
+        is_consumer: bool
+    ) -> bool {
+        let first: u64 = inputs.call_args_first as u64;
+        let count: u64 = inputs.call_args_count as u64;
+        transition {
+            !inputs.known -> false,
+            is_consumer -> inputs.val_count == 2 && count == 0 && ((inputs.vals[0] as u64 == value_id) != (inputs.vals[1] as u64 == value_id)),
+            // extract_operands zero-fills unused entries. A value handle is nonzero.
+            inputs.vals[0] as u64 == value_id || inputs.vals[1] as u64 == value_id || inputs.vals[2] as u64 == value_id || inputs.vals[3] as u64 == value_id ->
+                false,
+            count == 0 -> true,
+            first >= |psi|::MAX_CALL_ARGS || count > |psi|::MAX_CALL_ARGS - first -> false,
+            _ -> arguments_exclude(body, value_id, first, first + count)
+        }
+    }
+
+    machine arguments_exclude(
+        body: @|psi|::TerminalMachine,
+        value_id: u64,
+        index: u64,
+        end: u64
+    ) -> bool
+        requires index <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - index
+    {
+        transition index < end && index < |psi|::MAX_CALL_ARGS {
+            true -> body.call_args[index] != value_id && arguments_exclude(body, value_id, index + 1, end),
+            _ -> true
+        }
+    }
+}
