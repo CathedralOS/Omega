@@ -24,7 +24,7 @@ pub(crate) struct FileContext<'tokens, 'source> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>,
     expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>,
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>,
-    types: std::cell::Cell<Vec<types::references::TypeFrame<'tokens, 'source>>>,
+    types: std::cell::Cell<types::references::TypeParser<'tokens, 'source>>,
     /// Whether the toolchain ships this file, when the caller knows. A
     /// file known to be authored may not declare even a compiler-known
     /// formula-less `proposition` (`propositions.rs`).

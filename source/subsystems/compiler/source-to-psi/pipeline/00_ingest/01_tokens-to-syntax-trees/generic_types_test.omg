@@ -123,6 +123,31 @@ public machine test_nested_domains_share_argument_storage()
     };
 }
 
+public machine test_nested_domains_and_generics_keep_their_own_arguments()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.argument_count == 7 && file.roots.tables.type_references.constraint_count == 4);
+    // F keeps just the slice. E keeps B, the inner constrained type and V.
+    check(file.roots.tables.type_references.constraints[0].arguments.start.arena_index == 1 && file.roots.tables.type_references.constraints[0].arguments.count == 1);
+    check(file.roots.tables.type_references.arguments[0].arena_index == 6 && file.roots.tables.type_references.nodes[5] in |types|::TypeReferenceNode::Slice);
+    check(file.roots.tables.type_references.constraints[2].arguments.start.arena_index == 2 && file.roots.tables.type_references.constraints[2].arguments.count == 3);
+    check(file.roots.tables.type_references.arguments[1].arena_index == 3 && file.roots.tables.type_references.arguments[2].arena_index == 7 && file.roots.tables.type_references.arguments[3].arena_index == 8);
+    match file.roots.tables.type_references.nodes[10] {
+        |types|::TypeReferenceNode::Generic { arguments,.. } -> {
+            check(arguments.start.arena_index == 5 && arguments.count == 3);
+            check(file.roots.tables.type_references.arguments[4].arena_index == 1 && file.roots.tables.type_references.arguments[5].arena_index == 9
+                && file.roots.tables.type_references.arguments[6].arena_index == 10);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_argument_positions_and_failed_parse_reuse()
     satisfies GenericTypeTests::run
     crashes? Trap

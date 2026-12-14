@@ -16,15 +16,13 @@ public data Application [copy] {
     start: u64;
 }
 
-public data Entry [copy] {
-    case Argument(handle: |spans|::PageHandle);
-    case Constraint(domain: |types|::DomainConstraint);
-}
-
+// Match the two destination pages. Each frame remembers the start of
+// its suffix, so suspending a constraint never widens an argument slot.
 public data Pending {
-    // At most one suspended entry per argument or domain on the page.
-    items: [Entry; 256];
-    used: u64;
+    arguments: [|spans|::PageHandle; 128];
+    argument_count: u64;
+    constraints: [|types|::DomainConstraint; 128];
+    constraint_count: u64;
 }
 
 public machine span(
@@ -43,95 +41,110 @@ public machine span(
     }
 }
 
-public machine push(
+// Only nonempty lists reach these machines. A default span signals
+// insufficient space and leaves both counts unchanged.
+public machine push_argument(
     pending: @mutable Pending,
-    value: Entry
+    value: |spans|::PageHandle
 ) -> bool {
-    let slot: u64 = pending.used;
-    transition slot < pending.items.length {
+    let slot: u64 = pending.argument_count;
+    transition slot < pending.arguments.length {
         false -> false,
         true -> {
-            pending.items[slot] = value;
-            pending.used = slot + 1;
+            pending.arguments[slot] = value;
+            pending.argument_count = slot + 1;
             true
         }
     }
 }
 
-public data Published [copy] {
-    case Full;
-    case Complete(range: |spans|::PageHandleSpan);
-}
-
-public machine finish(
+public machine finish_arguments(
     pending: @mutable Pending,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
     generation: u32
-) -> Published {
-    let end: u64 = pending.used;
+) -> |spans|::PageHandleSpan {
+    let end: u64 = pending.argument_count;
+    let first: u64 = table.argument_count;
     transition {
-        start >= end || end > pending.items.length -> Published::Full,
+        start >= end || end > pending.arguments.length -> |spans|::PageHandleSpan { .. },
+        first > table.arguments.length || end - start > table.arguments.length - first -> |spans|::PageHandleSpan { .. },
         _ -> {
-            let arguments: bool = pending.items[start] in Entry::Argument;
-            let first: u64 = match arguments {
-                true -> table.argument_count,
-                false -> table.constraint_count
-            };
-            transition {
-                first > 128 || end - start > 128 - first -> Published::Full,
-                !append(@pending.items[start..end], table, arguments, first, 0) -> Published::Full,
-                _ -> {
-                    let limit: u64 = first + (end - start);
-                    match arguments {
-                        true -> {
-                            table.argument_count = limit;
-                        },
-                        false -> {
-                            table.constraint_count = limit;
-                        }
-                    };
-                    pending.used = start;
-                    Published::Complete { range: span(first, end - start, generation) }
-                }
-            }
+            append_arguments(@pending.arguments[start..end], table, first, 0);
+            table.argument_count = first + (end - start);
+            pending.argument_count = start;
+            span(first, end - start, generation)
         }
     }
 }
 
-machine append(
-    items: @[Entry],
+machine append_arguments(
+    items: @[|spans|::PageHandle],
     table: @mutable |types|::TypeReferenceTable,
-    arguments: bool,
     first: u64,
     index: u64
-) -> bool
+)
     requires index <= items.length, first <= 128, items.length <= 128 - first
     terminates by items.length - index
 {
     transition index == items.length {
-        true -> true,
+        true -> {},
         false -> {
-            transition items[index] {
-                Entry::Argument { handle } -> {
-                    transition arguments && first + index < table.arguments.length {
-                        false -> false,
-                        true -> {
-                            table.arguments[first + index] = handle;
-                            append(items, table, arguments, first, index + 1)
-                        }
-                    }
-                },
-                Entry::Constraint { domain } -> {
-                    transition !arguments && first + index < table.constraints.length {
-                        false -> false,
-                        true -> {
-                            table.constraints[first + index] = domain;
-                            append(items, table, arguments, first, index + 1)
-                        }
-                    }
-                }
-            }
+            table.arguments[first + index] = items[index];
+            append_arguments(items, table, first, index + 1)
+        }
+    }
+}
+
+public machine push_constraint(
+    pending: @mutable Pending,
+    value: |types|::DomainConstraint
+) -> bool {
+    let slot: u64 = pending.constraint_count;
+    transition slot < pending.constraints.length {
+        false -> false,
+        true -> {
+            pending.constraints[slot] = value;
+            pending.constraint_count = slot + 1;
+            true
+        }
+    }
+}
+
+public machine finish_constraints(
+    pending: @mutable Pending,
+    start: u64,
+    table: @mutable |types|::TypeReferenceTable,
+    generation: u32
+) -> |spans|::PageHandleSpan {
+    let end: u64 = pending.constraint_count;
+    let first: u64 = table.constraint_count;
+    transition {
+        start >= end || end > pending.constraints.length -> |spans|::PageHandleSpan { .. },
+        first > table.constraints.length || end - start > table.constraints.length - first -> |spans|::PageHandleSpan { .. },
+        _ -> {
+            append_constraints(@pending.constraints[start..end], table, first, 0);
+            table.constraint_count = first + (end - start);
+            pending.constraint_count = start;
+            span(first, end - start, generation)
+        }
+    }
+}
+
+machine append_constraints(
+    items: @[|types|::DomainConstraint],
+    table: @mutable |types|::TypeReferenceTable,
+    first: u64,
+    index: u64
+)
+    requires index <= items.length, first <= 128, items.length <= 128 - first
+    terminates by items.length - index
+{
+    transition index == items.length {
+        true -> {},
+        false -> {
+            table.constraints[first + index] = items[index];
+            append_constraints(items, table, first, index + 1)
         }
     }
 }
