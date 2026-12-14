@@ -1476,18 +1476,15 @@ public machine resolve_layout_storage_type_phash(
         let pqn: NameArgsSpan = strip_qual_span(src, p_sp.name_s, p_sp.name_l);
         let k_cp: [u8; 10] = "CAbiPolicy";
         let k_pp: [u8; 12] = "PackedPolicy";
-        let p_arg_ok: bool = p_sp.args_l > 0 && td > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td;
-        let builtin_pk: u16 = match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) {
-            true -> 1,
-            _ ->
-                match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..]) {
-                    true -> 2,
-                    _ -> 0
-                }
+        let builtin_pk: u16 = match {
+            span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) -> 1,
+            span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..]) -> 2,
+            _ -> 0
         };
         transition {
-            td > 0 && builtin_pk > 0 -> build_and_intern_layout_storage(prog, td, builtin_pk, err_pos),
-            td > 0 && (span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) || span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..])) -> {
+            td > 0 && builtin_pk > 0 && p_sp.args_l > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td ->
+                build_and_intern_layout_storage(prog, td, builtin_pk, err_pos),
+            td > 0 && builtin_pk > 0 -> {
                 _ = |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos);
                 0
             },
