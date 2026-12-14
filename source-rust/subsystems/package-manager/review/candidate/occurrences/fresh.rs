@@ -13,8 +13,12 @@ impl PackageReviewRound<'_> {
         build_snapshot: BuildSnapshotRequest,
         product: project_build::PlannedProduct,
         reusable_source: Option<(project_build::RetainedPackageSourceReview, bool)>,
+        bundled_review_store_key: Option<[u8; 32]>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
         let mut checked = self.compile_occurrence(&occurrence, &product, reusable_source)?;
+        if let Some(store_key) = bundled_review_store_key {
+            super::super::bundled_review_store::store_verified_occurrence(store_key, &checked);
+        }
         if self.retain_source_reviews {
             checked.retained_product = Some(product);
         }

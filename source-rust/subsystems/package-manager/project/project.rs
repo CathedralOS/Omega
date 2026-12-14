@@ -39,7 +39,23 @@ struct ResolvedProject {
 
 /// Completed Build executions from one package transaction; each Product opens
 /// against the exact source graph its Build acquired.
-pub(crate) struct PackageReviewBuilds(Vec<project_build::SettledDependency>);
+///
+/// Eligible immutable bundled dependencies restored from `bundled-build-store/v1`
+/// keep their evaluated Build and `bundled_store_key` without eagerly running a
+/// live Build; on a `bundled-review-store/v1` miss, the live Build is
+/// materialized lazily against the active `PackageBuildSession`.
+pub(crate) struct PackageReviewBuilds(Vec<PackageReviewBuildEntry>);
+
+pub(crate) struct BundledReviewBuildContext {
+    source: AcquiredBuildSource,
+    bundled_store_key: [u8; 32],
+    profile: TargetProfile,
+}
+
+struct PackageReviewBuildEntry {
+    build: std::sync::Mutex<project_build::SettledDependency>,
+    bundled_context: Option<BundledReviewBuildContext>,
+}
 
 /// Resolved package graph and the Build results that produced it.
 pub struct ResolvedPackageProject {
@@ -48,36 +64,190 @@ pub struct ResolvedPackageProject {
 }
 
 impl PackageReviewBuilds {
-    pub(crate) fn product(
+    fn find_entry(
         &self,
         inputs: &PackageCompilationInputs,
-    ) -> Result<project_build::PlannedProduct, project_build::build_evaluation_result::CompileFailure>
+    ) -> Result<&PackageReviewBuildEntry, project_build::build_evaluation_result::CompileFailure>
     {
         let source = inputs.source_inputs();
-        let mut matching = self.0.iter().filter(|settled| {
-            settled.inputs().root() == inputs.root() && settled.inputs().source_inputs() == source
-        });
-        let build = matching.next().ok_or_else(|| {
+        let mut matched: Option<&PackageReviewBuildEntry> = None;
+        for entry in &self.0 {
+            let guard = entry
+                .build
+                .lock()
+                .expect("package review build lock poisoned");
+            if guard.inputs().root() == inputs.root() && guard.inputs().source_inputs() == source {
+                if matched.is_some() {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "package review has multiple Build executions for the same source occurrence",
+                        )
+                        .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+                    ]
+                    .into());
+                }
+                matched = Some(entry);
+            }
+        }
+        matched.ok_or_else(|| {
             vec![
                 Diagnostic::error(
                     "package review has no settled Build for its exact acquired sources",
                 )
                 .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
             ]
-        })?;
-        if matching.next().is_some() {
-            return Err(vec![
-                Diagnostic::error(
-                    "package review has multiple Build executions for the same source occurrence",
-                )
-                .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
-            ]
-            .into());
+            .into()
+        })
+    }
+
+    /// Returns the bundled build store key and evaluated Build when this
+    /// occurrence belongs to an eligible immutable bundled dependency.
+    pub(crate) fn bundled_review_context(
+        &self,
+        inputs: &PackageCompilationInputs,
+    ) -> Result<
+        Option<(
+            [u8; 32],
+            project_build::build_evaluation_result::EvaluatedBuild,
+        )>,
+        project_build::build_evaluation_result::CompileFailure,
+    > {
+        let entry = self.find_entry(inputs)?;
+        let Some(context) = &entry.bundled_context else {
+            return Ok(None);
+        };
+        let guard = entry
+            .build
+            .lock()
+            .expect("package review build lock poisoned");
+        if !crate::review::is_eligible_bundled_review_evaluated(guard.evaluated()) {
+            return Ok(None);
         }
-        build
+        Ok(Some((context.bundled_store_key, guard.evaluated().clone())))
+    }
+
+    pub(crate) fn product(
+        &self,
+        inputs: &PackageCompilationInputs,
+        session: &mut PackageBuildSession,
+    ) -> Result<project_build::PlannedProduct, project_build::build_evaluation_result::CompileFailure>
+    {
+        let entry = self.find_entry(inputs)?;
+        let mut guard = entry
+            .build
+            .lock()
+            .expect("package review build lock poisoned");
+        if !guard.has_live_source() {
+            let Some(context) = &entry.bundled_context else {
+                return Err(vec![
+                    Diagnostic::error("restored bundled Build has no live planning source")
+                        .with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        ),
+                ]
+                .into());
+            };
+            let live = materialize_bundled_live_build(context, &guard, session)?;
+            *guard = live;
+        }
+        guard
             .open_pending(inputs.clone(), project_build::DependencyCheck::FullPackage)?
             .settle()
     }
+}
+
+fn materialize_bundled_live_build(
+    context: &BundledReviewBuildContext,
+    restored: &project_build::SettledDependency,
+    session: &mut PackageBuildSession,
+) -> Result<project_build::SettledDependency, project_build::build_evaluation_result::CompileFailure>
+{
+    let invalid = |reason: String| -> project_build::build_evaluation_result::CompileFailure {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+        ]
+        .into()
+    };
+    let resolver = build_consent::source_acquisition::SourceResolver::for_current_user(
+        build_consent::source_acquisition::PrimaryGitChoices::default(),
+    )
+    .map_err(|error| invalid(error.to_string()))?;
+    let mut acquisitions = BuildSourceAcquisitions::new(
+        &resolver,
+        crate::resolution::graph::GitResolutionOptions {
+            pins: None,
+            offline: true,
+        },
+        context.source.root_request().clone(),
+    );
+    let acquired = acquisitions
+        .retain_root(context.source.clone())
+        .map_err(|error| invalid(error.to_string()))?;
+    let mut host = SourceHost {
+        staged: false,
+        keep_live_bundled_builds: true,
+        check_log: None,
+        root_programs: Default::default(),
+        root_network: Default::default(),
+        diagnostic_sink: DiagnosticSinkGrant::Default,
+        session,
+        acquisitions: &mut acquisitions,
+        profile: context.profile,
+        timings: false,
+        preparation: Default::default(),
+        observed: Vec::new(),
+        active: Vec::new(),
+        settled: Vec::new(),
+        target_profiles: vec![context.profile],
+        toolchain_identity_slot: None,
+        active_bundled_children: Vec::new(),
+    };
+    let purpose = restored.inputs().compilation_purpose();
+    let executed = host
+        .execute(
+            &acquired.entry_path(),
+            &acquired,
+            None,
+            Some((purpose, &Default::default())),
+            &[],
+        )
+        .map_err(|error| {
+            error
+                .compilation_failure()
+                .cloned()
+                .unwrap_or_else(|| invalid(error.to_string()))
+        })?;
+    let child = executed.receiving;
+    let stage = executed.stage;
+    let declared = child
+        .declare_build(stage.returned())
+        .map_err(|error| invalid(error.to_string()))?;
+    declared
+        .require_dependency()
+        .map_err(|error| invalid(error.to_string()))?;
+    let resolved = host.join(child, stage).map_err(|error| {
+        error
+            .compilation_failure()
+            .cloned()
+            .unwrap_or_else(|| invalid(error.to_string()))
+    })?;
+    let live = resolved.root.settle_dependency(resolved.inputs)?;
+    host.session
+        .record_source_completion(live.evaluated().source_completion_accounting.clone());
+    let live_digest =
+        crate::review::evaluated_build_product_digest(live.evaluated()).map_err(invalid)?;
+    let restored_digest =
+        crate::review::evaluated_build_product_digest(restored.evaluated()).map_err(invalid)?;
+    if live.inputs().source_inputs() != restored.inputs().source_inputs()
+        || live_digest != restored_digest
+    {
+        return Err(invalid(
+            "lazily materialized bundled Build differs from its restored build-store entry"
+                .to_owned(),
+        ));
+    }
+    Ok(live)
 }
 
 /// Runs the root Build and resolves its requested dependency graph.
@@ -92,6 +262,7 @@ pub fn resolve_build_sources(
     let acquired = acquisitions.retain_root(acquired)?;
     let mut host = SourceHost {
         staged: false,
+        keep_live_bundled_builds: true,
         check_log: None,
         root_programs: inputs.programs,
         root_network: inputs.network,
@@ -130,11 +301,35 @@ pub fn resolve_build_sources(
     host.session
         .record_source_completion(root.evaluated().source_completion_accounting.clone());
     for index in 0..host.settled.len() {
-        host.ensure_live_settled(index)?;
+        let can_defer_live = host.settled[index].bundled_store_key.is_some()
+            && crate::review::is_eligible_bundled_review_evaluated(
+                host.settled[index].build.evaluated(),
+            );
+        if !can_defer_live {
+            host.ensure_live_settled(index)?;
+        }
     }
     let mut builds = Vec::with_capacity(host.settled.len() + 1);
-    builds.extend(host.settled.into_iter().map(|dependency| dependency.build));
-    builds.push(root);
+    builds.extend(host.settled.into_iter().map(|dependency| {
+        let bundled_context = dependency
+            .bundled_store_key
+            .filter(|_| {
+                crate::review::is_eligible_bundled_review_evaluated(dependency.build.evaluated())
+            })
+            .map(|bundled_store_key| BundledReviewBuildContext {
+                source: dependency.source,
+                bundled_store_key,
+                profile,
+            });
+        PackageReviewBuildEntry {
+            build: std::sync::Mutex::new(dependency.build),
+            bundled_context,
+        }
+    }));
+    builds.push(PackageReviewBuildEntry {
+        build: std::sync::Mutex::new(root),
+        bundled_context: None,
+    });
     Ok(ResolvedPackageProject {
         sources: project.sources,
         builds: PackageReviewBuilds(builds),
@@ -256,6 +451,7 @@ type BuildLogSink<'a> = &'a dyn Fn(&[u8]) -> std::io::Result<()>;
 
 struct SourceHost<'session, 'policy> {
     staged: bool,
+    keep_live_bundled_builds: bool,
     check_log: Option<BuildLogSink<'session>>,
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
@@ -844,6 +1040,7 @@ fn open_products_with(
         }
         let mut host = SourceHost {
             staged,
+            keep_live_bundled_builds: false,
             check_log: match purpose {
                 OpenPurpose::Product => None,
                 OpenPurpose::Check(log) | OpenPurpose::Member(_, _, log) => Some(log),

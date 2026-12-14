@@ -178,7 +178,12 @@ providers. Consumers whose bindings change during discovery are rechecked with
 settled bindings ([review passes](review/candidate/candidate.rs)). On a second
 pass within the same review, a package reuses its first result if entry, inputs,
 Build observations, permissions, and target handoff still match; later
-invocations start fresh. The closure caps canonical policy data at 64 MiB
+invocations start fresh for local, Git, workspace, root, and grant-bearing
+packages, while immutable bundled toolchain dependencies may restore
+custody-verified compiler review records from `bundled-review-store/v1` keyed
+by exact compiler/library identity, target, and canonical Build/compilation
+inputs ([bundled review store](review/candidate/bundled_review_store.rs)). The
+closure caps canonical policy data at 64 MiB
 ([occurrence review](review/candidate/occurrences.rs)).
 
 Acquisition ties each declaration and dependency ledger to the immutable capture

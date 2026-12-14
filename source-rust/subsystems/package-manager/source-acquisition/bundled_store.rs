@@ -87,6 +87,10 @@ impl PrivateArtifactStoreRoot {
         Self::open_omega_lane(&["CathedralOS", "Omega", "bundled-build-store", "v1"])
     }
 
+    pub fn open_bundled_review_v1() -> Result<Self, SourceResolveError> {
+        Self::open_omega_lane(&["CathedralOS", "Omega", "bundled-review-store", "v1"])
+    }
+
     pub fn open_core_state_v1() -> Result<Self, SourceResolveError> {
         Self::open_omega_lane(&["CathedralOS", "Omega", "core-state-store", "v1"])
     }

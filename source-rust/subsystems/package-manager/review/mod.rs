@@ -25,7 +25,8 @@ pub(crate) use candidate::verify_transitive_source_custody;
 pub(crate) use audit::{PackageSourcePatchError, render_package_source_patch};
 pub(crate) use candidate::{
     CandidateReview, CompilerIssuedPackageReview, CompilerIssuedPackageReviewSet,
-    PackageSourceBindings, review_resolved_packages,
+    PackageSourceBindings, clear_in_process_bundled_reviews, evaluated_build_product_digest,
+    is_eligible_bundled_review_evaluated, review_resolved_packages,
 };
 pub use candidate::{
     CompileResolvedPackageReviewCause, CompileResolvedPackageReviewsError,

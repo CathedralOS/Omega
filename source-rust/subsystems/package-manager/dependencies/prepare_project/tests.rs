@@ -279,7 +279,7 @@ fn a_build_for_an_earlier_capture_cannot_review_new_code_at_the_same_package_pat
     let inputs = second.sources.compilation_inputs(identity).unwrap();
     let error = first
         .builds
-        .product(&inputs)
+        .product(&inputs, &mut first_session)
         .err()
         .expect("the captured Build must match its Product sources");
     assert!(
@@ -740,7 +740,7 @@ machine build(builder: @mutable BuildPlan) {
         .unwrap();
     let error = resolved
         .builds
-        .product(&tampered_inputs)
+        .product(&tampered_inputs, &mut session)
         .err()
         .expect("mismatched Build-library handoff commitment must be refused");
     assert!(
