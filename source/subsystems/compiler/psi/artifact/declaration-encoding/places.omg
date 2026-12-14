@@ -45,6 +45,13 @@ public const SCALAR_CALLABLE: u8 = 4u8;
 public const FLOAT_BINARY32: u8 = 1u8;
 public const FLOAT_BINARY64: u8 = 2u8;
 
+// IntegerType wire tags (`terms/scalar_types.rs`).
+public const INT_WIRE_SIGNED: u8 = 1u8;
+public const INT_WIRE_UNSIGNED: u8 = 2u8;
+public const INT_WIRE_ADDRESS: u8 = 3u8;
+public const INT_WIRE_UNBOUNDED_SIGNED: u8 = 4u8;
+public const INT_WIRE_UNBOUNDED_UNSIGNED: u8 = 5u8;
+
 public data ScalarTypeWire [copy] {
     tag: u8;
     // For Integer: carrier_sign tag (1..5), width_bits (u16).
@@ -127,6 +134,34 @@ public machine decode_integer_type_wire(
     }
 }
 
+// Encodes the integer type payload without the enclosing SCALAR_INTEGER tag,
+// matching `decode_integer_type_wire` and Rust `terms/scalar_types.rs::encode_integer_type`.
+public machine encode_integer_type_wire(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    scalar: ScalarTypeWire
+) -> u8 {
+    let kind: u8 = scalar.sub_tag;
+    let needed: u64 = match kind <= INT_WIRE_ADDRESS {
+        true -> 3u64,
+        false -> 1u64
+    };
+    transition {
+        scalar.tag != SCALAR_INTEGER -> |err|::CODEC_ERR_INVALID_TAG,
+        kind < INT_WIRE_SIGNED || kind > INT_WIRE_UNBOUNDED_UNSIGNED -> |err|::CODEC_ERR_INVALID_TAG,
+        kind <= INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == INT_WIRE_ADDRESS, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+        kind > INT_WIRE_ADDRESS && scalar.width_bits != 0u16 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+        writer.offset > buf.length || needed > buf.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            let status: u8 = |w|::write_u8(writer, buf, kind);
+            match status == |err|::CODEC_OK && kind <= INT_WIRE_ADDRESS {
+                true -> |w|::write_u16(writer, buf, scalar.width_bits),
+                false -> status
+            }
+        }
+    }
+}
+
 public machine encode_scalar_type_wire(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
@@ -136,21 +171,20 @@ public machine encode_scalar_type_wire(
         1u8 -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
         2u8 -> {
             let kind: u8 = scalar.sub_tag;
+            let needed: u64 = match kind <= INT_WIRE_ADDRESS {
+                true -> 4u64,
+                false -> 2u64
+            };
             transition {
-                kind < 1 || kind > 5 -> |err|::CODEC_ERR_INVALID_TAG,
-                kind <= 3 && !|it|::valid_closed_width(kind == 3, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-                kind > 3 && scalar.width_bits != 0 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                kind < INT_WIRE_SIGNED || kind > INT_WIRE_UNBOUNDED_UNSIGNED -> |err|::CODEC_ERR_INVALID_TAG,
+                kind <= INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == INT_WIRE_ADDRESS, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                kind > INT_WIRE_ADDRESS && scalar.width_bits != 0u16 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                writer.offset > buf.length || needed > buf.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     let tag_status: u8 = |w|::write_u8(writer, buf, SCALAR_INTEGER);
                     match tag_status != |err|::CODEC_OK {
                         true -> tag_status,
-                        false -> {
-                            let status: u8 = |w|::write_u8(writer, buf, kind);
-                            match status == |err|::CODEC_OK && kind <= 3 {
-                                true -> |w|::write_u16(writer, buf, scalar.width_bits),
-                                false -> status
-                            }
-                        }
+                        false -> encode_integer_type_wire(writer, buf, scalar)
                     }
                 }
             }

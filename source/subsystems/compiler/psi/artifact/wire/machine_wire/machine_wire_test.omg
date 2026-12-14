@@ -1,4 +1,5 @@
 use machine_wire.omg as mw;
+use {psi_declaration_encoding}/places.omg;
 
 public trait MachineWireTests {
     machine run()
@@ -8,11 +9,11 @@ public trait MachineWireTests {
 machine assert_true(
     cond: bool
 )
+    ensures cond
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -88,4 +89,95 @@ public machine test_ranked_scc_header_bounds_and_retired_tag()
     // Oversized rank tuple count (10 > 44 / 10) rejects with ERR_UNEXPECTED_END.
     _ = |mw|::write_u32_le(@mutable buf[..], 16u64, 10u32);
     assert_true(|mw|::decode_rank_tuple_count(@buf[..], 16u64).code == |mw|::ERR_UNEXPECTED_END);
+}
+
+public machine test_ranked_scc_component_tuple_and_edge_roundtrip_and_refusals()
+    satisfies MachineWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 256];
+    let i8_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 8u16,
+        contract_id: 0u64
+    };
+    let u64_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    };
+    let b1_ranks: [|mw|::RankValueEntry; 2] = [
+        |mw|::RankValueEntry { integer_type: i8_ty, value_id: 1u64 },
+        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 2u64 }
+    ];
+    let edge_ranks: [|mw|::RankValueEntry; 2] = [
+        |mw|::RankValueEntry { integer_type: i8_ty, value_id: 3u64 },
+        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 4u64 }
+    ];
+
+    // Positive: encode complete tag-3 ranked_scc with 1 component, 1 block rank, 2 edges (Preserving + Strict).
+    let c0: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buf[..], 0u64, |mw|::RankedSccHeader { is_present: true, component_count: 1u32 });
+    assert_true(c0.code == |mw|::OK);
+    let c1: |mw|::WireCursor = |mw|::encode_ranked_component_header(@mutable buf[..], c0.offset, 1u32);
+    assert_true(c1.code == |mw|::OK);
+    let c2: |mw|::WireCursor = |mw|::encode_ranked_block_rank(@mutable buf[..], c1.offset, 10u64, @b1_ranks[..]);
+    assert_true(c2.code == |mw|::OK);
+    let c3: |mw|::WireCursor = |mw|::encode_ranked_edge_count(@mutable buf[..], c2.offset, 2u32);
+    assert_true(c3.code == |mw|::OK);
+    let e_pres: |mw|::RankedEdgeHeader = |mw|::RankedEdgeHeader {
+        edge_id: 20u64,
+        source_block: 10u64,
+        target_block: 10u64,
+        comparison: |mw|::TAG_RANK_COMPARISON_PRESERVING
+    };
+    let c4: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable buf[..], c3.offset, e_pres, @edge_ranks[..]);
+    assert_true(c4.code == |mw|::OK);
+    let e_strict: |mw|::RankedEdgeHeader = |mw|::RankedEdgeHeader {
+        edge_id: 21u64,
+        source_block: 10u64,
+        target_block: 10u64,
+        comparison: |mw|::TAG_RANK_COMPARISON_STRICT
+    };
+    let c5: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable buf[..], c4.offset, e_strict, @edge_ranks[..]);
+    assert_true(c5.code == |mw|::OK && c5.offset <= 256u64);
+
+    // Decode header, component, block rank tuple, and edge comparison tags back.
+    let d_hdr: |mw|::DecodeRankedSccHeader = |mw|::decode_ranked_scc_header(@buf[0u64..c5.offset], 0u64);
+    assert_true(d_hdr.code == |mw|::OK && d_hdr.value.is_present && d_hdr.value.component_count == 1u32);
+    let d_comp: |mw|::ReadU32 = |mw|::decode_ranked_component_header(@buf[0u64..c5.offset], d_hdr.offset);
+    assert_true(d_comp.code == |mw|::OK && d_comp.value == 1u32);
+    let d_blk: |mw|::ReadU64 = |mw|::read_u64_le(@buf[0u64..c5.offset], d_comp.offset);
+    assert_true(d_blk.code == |mw|::OK && d_blk.value == 10u64);
+    let d_tcnt: |mw|::ReadU32 = |mw|::decode_rank_tuple_count(@buf[0u64..c5.offset], d_blk.offset);
+    assert_true(d_tcnt.code == |mw|::OK && d_tcnt.value == 2u32);
+    let d_v0: |mw|::DecodeRankValueEntry = |mw|::decode_rank_value(@buf[0u64..c5.offset], d_tcnt.offset);
+    assert_true(d_v0.code == |mw|::OK && d_v0.value.integer_type.sub_tag == 1u8 && d_v0.value.integer_type.width_bits == 8u16 && d_v0.value.value_id == 1u64);
+    let d_v1: |mw|::DecodeRankValueEntry = |mw|::decode_rank_value(@buf[0u64..c5.offset], d_v0.offset);
+    assert_true(d_v1.code == |mw|::OK && d_v1.value.integer_type.sub_tag == 2u8 && d_v1.value.integer_type.width_bits == 64u16 && d_v1.value.value_id == 2u64);
+    let d_ecnt: |mw|::ReadU32 = |mw|::decode_ranked_edge_count(@buf[0u64..c5.offset], d_v1.offset);
+    assert_true(d_ecnt.code == |mw|::OK && d_ecnt.value == 2u32);
+
+    // Negative twins: empty component, empty rank tuple, invalid comparison tags, bad integer width, zero id, short buffer.
+    let empty_ranks: [|mw|::RankValueEntry; 0] = [];
+    assert_true(|mw|::encode_ranked_component_header(@mutable buf[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_CYCLIC_RANKS);
+    assert_true(|mw|::encode_rank_tuple(@mutable buf[..], 0u64, @empty_ranks[..]).code == |mw|::ERR_EMPTY_RANK_TUPLE);
+    assert_true(|mw|::encode_ranked_block_rank(@mutable buf[..], 0u64, 0u64, @b1_ranks[..]).code == |mw|::ERR_ZERO_IDENTITY);
+    let bad_cmp: |mw|::RankedEdgeHeader = |mw|::RankedEdgeHeader {
+        edge_id: 22u64,
+        source_block: 10u64,
+        target_block: 10u64,
+        comparison: 3u8
+    };
+    assert_true(|mw|::encode_ranked_edge(@mutable buf[..], 0u64, bad_cmp, @edge_ranks[..]).code == |mw|::ERR_INVALID_TAG);
+    assert_true(|mw|::encode_rank_comparison(@mutable buf[..], 0u64, 0u8).code == |mw|::ERR_INVALID_TAG);
+
+    let bad_width_ranks: [|mw|::RankValueEntry; 1] = [|mw|::RankValueEntry { integer_type: |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: |places|::INT_WIRE_ADDRESS, width_bits: 129u16, contract_id: 0u64 }, value_id: 9u64 }];
+    assert_true(|mw|::encode_rank_tuple(@mutable buf[..], 0u64, @bad_width_ranks[..]).code == |mw|::ERR_INVALID_INTEGER_TYPE);
+
+    mutable tiny: [u8; 16];
+    tiny[0u64] = 0x77u8;
+    let short_edge: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable tiny[..], 0u64, e_strict, @edge_ranks[..]);
+    assert_true(short_edge.code == |mw|::ERR_BUFFER_TOO_SMALL && short_edge.offset == 0u64 && tiny[0u64] == 0x77u8);
 }

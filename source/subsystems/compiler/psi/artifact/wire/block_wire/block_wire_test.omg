@@ -1,4 +1,6 @@
 use block_wire.omg as bw;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
 
 public trait BlockWireTests {
     machine run()
@@ -8,11 +10,11 @@ public trait BlockWireTests {
 machine assert_true(
     cond: bool
 )
+    ensures cond
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -89,4 +91,118 @@ public machine test_paired_opcodes_transform_payload_and_block_header()
     let db: |bw|::DecodeBlockHeader = |bw|::decode_block_header(@buf[0..28], 16);
     assert_true(db.code == |bw|::OK && db.offset == 28 && db.value.block_id == 4 && db.value.param_count == 1);
     assert_true(|bw|::decode_block_header(@buf[0..27], 16).code != |bw|::OK);
+}
+
+public machine test_block_structural_param_and_operation_result_encoders()
+    satisfies BlockWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 256];
+    let empty_ids: [u64; 0] = [];
+    let empty_pquals: [|bw|::PathQualificationWire; 0] = [];
+    let empty_ests: [|bw|::QualificationEstablishmentWire; 0] = [];
+    let empty_claims: [|bw|::ClaimBindingWire; 0] = [];
+    let zero_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+
+    // 1. Positive: Block structural parameter with 1 whole qual + 1 projected AllElements qual.
+    mutable qual_path: |places|::StructuralPathList;
+    qual_path.len = 1u64;
+    qual_path.segments[0u64] = |places|::StructuralPathSeg {
+        tag: |places|::SEG_ALL_ELEMENTS,
+        field_index: 0u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    let param_quals: [u64; 1] = [88u64];
+    let param_proj: [|bw|::PathQualificationWire; 1] = [|bw|::PathQualificationWire { path: qual_path, domain: 89u64 }];
+    let param_hdr: |bw|::BlockStructuralParamHeader = |bw|::BlockStructuralParamHeader {
+        place_id: 1u64,
+        position: 0u32,
+        structural_type: 10u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_MUTABLE_BORROW
+    };
+    // 34 base + 8 (1 qual) + (4 path len + 1 seg + 8 domain = 13) = 55 bytes.
+    let wp: |bw|::WireCursor = |bw|::encode_block_structural_param(@mutable buf[..], 0u64, param_hdr, @param_quals[..], @param_proj[..], @empty_pquals[..]);
+    assert_true(wp.code == |bw|::OK && wp.offset == 55u64);
+    assert_true(buf[20u64] == |tags|::MULTIPLICITY_UNRESTRICTED && buf[21u64] == |tags|::ACCESS_MUTABLE_BORROW);
+
+    // 2. Positive: StructuralOperationResult (tag 2) with 1 establishment + 1 claim binding.
+    mutable claim_path: |places|::StructuralPathList;
+    claim_path.len = 1u64;
+    claim_path.segments[0u64] = |places|::StructuralPathSeg {
+        tag: |places|::SEG_FIELD,
+        field_index: 2u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    let ests: [|bw|::QualificationEstablishmentWire; 1] = [|bw|::QualificationEstablishmentWire { domain: 88u64, route: 3u32 }];
+    let claims: [|bw|::ClaimBindingWire; 1] = [|bw|::ClaimBindingWire { claim: 51u64, path: claim_path }];
+    let res_hdr: |bw|::StructuralResultHeader = |bw|::StructuralResultHeader {
+        place_id: 2u64,
+        structural_type: 10u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE
+    };
+    // 1 tag + 37 base + 16 (1 est) + (8 claim + 4 len + 1 seg + 4 field_idx = 17) = 71 bytes.
+    let wr: |bw|::WireCursor = |bw|::encode_structural_operation_result(
+        @mutable buf[..],
+        wp.offset,
+        res_hdr,
+        @empty_ids[..],
+        @empty_pquals[..],
+        @empty_pquals[..],
+        @ests[..],
+        @claims[..]
+    );
+    assert_true(wr.code == |bw|::OK && wr.offset == 126u64 && buf[55u64] == |bw|::TAG_OP_RESULT_STRUCTURAL);
+
+    // 3. Negative twins: invalid multiplicity/access, zero ID, forbidden AllElements in claim path, truncated buffer.
+    let bad_access: |bw|::BlockStructuralParamHeader = |bw|::BlockStructuralParamHeader {
+        place_id: 1u64,
+        position: 0u32,
+        structural_type: 10u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: 5u8
+    };
+    assert_true(|bw|::encode_block_structural_param(@mutable buf[..], 0u64, bad_access, @empty_ids[..], @empty_pquals[..], @empty_pquals[..]).code == |bw|::ERR_INVALID_TAG);
+
+    let bad_mult: |bw|::StructuralResultHeader = |bw|::StructuralResultHeader { place_id: 2u64, structural_type: 10u64, multiplicity: 4u8 };
+    assert_true(|bw|::encode_structural_operation_result(
+        @mutable buf[..],
+        0u64,
+        bad_mult,
+        @empty_ids[..],
+        @empty_pquals[..],
+        @empty_pquals[..],
+        @empty_ests[..],
+        @empty_claims[..]
+    ).code == |bw|::ERR_INVALID_TAG);
+
+    let bad_claim: [|bw|::ClaimBindingWire; 1] = [|bw|::ClaimBindingWire { claim: 51u64, path: qual_path }];
+    assert_true(|bw|::encode_structural_operation_result(
+        @mutable buf[..],
+        0u64,
+        res_hdr,
+        @empty_ids[..],
+        @empty_pquals[..],
+        @empty_pquals[..],
+        @empty_ests[..],
+        @bad_claim[..]
+    ).code == |bw|::ERR_INVALID_PATH);
+
+    mutable tiny: [u8; 20];
+    assert_true(|bw|::encode_structural_operation_result(
+        @mutable tiny[..],
+        0u64,
+        res_hdr,
+        @empty_ids[..],
+        @empty_pquals[..],
+        @empty_pquals[..],
+        @empty_ests[..],
+        @empty_claims[..]
+    ).code == |bw|::ERR_BUFFER_TOO_SMALL);
 }
