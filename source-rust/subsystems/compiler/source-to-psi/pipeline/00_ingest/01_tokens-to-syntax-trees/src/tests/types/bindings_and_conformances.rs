@@ -489,6 +489,59 @@ fn parses_name_owned_generic_conformance_telescope() {
 }
 
 #[test]
+fn named_implementation_lookahead_stays_within_the_fact_cursor() {
+    use crate::declarations::items::named_implementation_prefix;
+    use crate::token_input::cursor::Input;
+
+    for (source, expected) in [
+        ("Name /* gap */ satisfies", true),
+        ("Name<T, F<U>> /* gap */ satisfies", true),
+        ("Name<[T; (a > b)]> satisfies", true),
+        ("Name<T> satisfies_more", false),
+        ("machine satisfies Trait", false),
+        ("Name<T; Next> satisfies Trait", false),
+        ("Name<T {}> satisfies Trait", false),
+        ("Name<T)> satisfies Trait", false),
+        ("Name<T]> satisfies Trait", false),
+        ("Name<T<U> satisfies Trait", false),
+        ("Name<T> /* gap */", false),
+    ] {
+        let tokens = Lexer::new(source).tokenize().expect("tokenize prefix");
+        let source_id = source_text::SourceId::default();
+        let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut trees);
+        assert_eq!(named_implementation_prefix(input), expected, "{source}");
+        if expected {
+            let clause = input.after_raw_prefix(input.len() - 1);
+            assert!(clause.at_contextual("satisfies"));
+            assert!(!named_implementation_prefix(input.slice_before(clause)));
+        }
+    }
+}
+
+#[test]
+fn generic_implementation_after_a_domain_owns_its_parameters() {
+    let parsed = crate::tests::parse_source(
+        "domain i32::Ready requires true
+         Convert<T, const Width: u64> /* gap */ satisfies Converter<T> {}",
+    );
+    let mut items = parsed.root_items();
+    let Some(Item::Domain(domain)) = items.next() else {
+        panic!("expected domain");
+    };
+    assert_eq!(parsed.items.proof_facts(domain.facts).len(), 1);
+    let Some(Item::Conformance(implementation)) = items.next() else {
+        panic!("expected implementation");
+    };
+    let [element, width] = parsed.items.type_parameters(implementation.type_parameters) else {
+        panic!("expected two implementation parameters");
+    };
+    assert_eq!(element.name.as_str(&parsed), "T");
+    assert_eq!(width.name.as_str(&parsed), "Width");
+    assert!(items.next().is_none());
+}
+
+#[test]
 fn parses_named_implementation_block() {
     let source = r#"
         trait Evidence {
