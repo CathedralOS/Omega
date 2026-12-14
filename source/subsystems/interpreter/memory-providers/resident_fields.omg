@@ -306,7 +306,7 @@ public machine push_path_segment(
     segment: PathSegment
 ) -> StructuralPath {
     transition (path.length < MAX_PATH_SEGMENTS) {
-        false -> path,
+        false -> StructuralPath { length: MAX_PATH_SEGMENTS + 1u64, segments: path.segments },
         true -> {
             let updated: [PathSegment; 8] = set_path_segment(path.segments, path.length, segment);
             StructuralPath { length: path.length + 1u64, segments: updated }
@@ -455,7 +455,7 @@ public machine prepare_occupancy_change(
     accessor_kind: u8
 ) -> OccupancyPrepareResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
-    transition (vacancies.count <= MAX_VACANCIES) {
+    transition (vacancies.count <= MAX_VACANCIES && path.length <= MAX_PATH_SEGMENTS && accessor_kind <= ACCESSOR_SWAP) {
         false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
         true -> {
             let scan: OverlapScan = scan_vacancy_overlaps_loop(vacancies, path, 0u64, 0u64, 0u64);
@@ -728,7 +728,7 @@ machine validate_resident_window_geometry(
     let transfer_unit_bytes: u64 = (request.region_transfer_width_bits / 8u16) as u64;
     let size: u64 = request.value_layout_size;
     let start_in_region: u64 = request.selected_byte_offset;
-    transition (transfer_unit_bytes == 0u64 || size == 0u64) {
+    transition (request.region_transfer_width_bits % 8u16 != 0u16 || transfer_unit_bytes == 0u64 || size == 0u64) {
         true -> ResidentFieldWindowResult {
                 status: RESIDENT_ERR_MALFORMED,
                 byte_start: 0u64,
@@ -824,7 +824,7 @@ machine validate_resident_window_auth(
 ) -> ResidentFieldWindowResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
-    transition (!valid_borrow) {
+    transition (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
         true -> ResidentFieldWindowResult {
                 status: RESIDENT_ERR_MALFORMED,
                 byte_start: 0u64,
@@ -832,7 +832,8 @@ machine validate_resident_window_auth(
                 change: default_change
             },
         false -> {
-            transition (!request.region_projection_authorized || !request.stable_supply_authorized) {
+            let shared_mutation: bool = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
+            transition (shared_mutation || !request.region_projection_authorized || !request.stable_supply_authorized) {
                 true -> ResidentFieldWindowResult {
                         status: RESIDENT_ERR_ACCESS_REF,
                         byte_start: 0u64,
@@ -975,55 +976,66 @@ machine execute_scalar_field_io(
     needs_read: bool,
     is_write_op: bool
 ) -> ProviderScalarFieldResult {
-    let read_res: |backing|::BackingReadResult = match (needs_read) {
-        true -> |backing|::read_backing_slice(backing_state, start, request.footprint_length_bytes),
-        false -> |backing|::BackingReadResult {
-                ok: true,
-                count: request.footprint_length_bytes,
-                bytes: |backing|::zero_bytes16()
-            }
-    };
-    transition (!read_res.ok) {
+    transition (request.scalar_width_bytes != request.footprint_length_bytes) {
         true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
         false -> {
-            let decoded: |codec|::DecodedScalarBits = match (request.accessor_kind == ACCESSOR_WRITE) {
-                true -> |codec|::DecodedScalarBits { ok: true, bits: 0u64 },
-                false -> |codec|::decode_scalar_bytes(bytes16_to_bytes8(read_res.bytes), request.scalar_width_bytes, request.little_endian)
+            let read_res: |backing|::BackingReadResult = match (needs_read) {
+                true -> |backing|::read_backing_slice(backing_state, start, request.footprint_length_bytes),
+                false -> |backing|::BackingReadResult {
+                        ok: true,
+                        count: request.footprint_length_bytes,
+                        bytes: |backing|::zero_bytes16()
+                    }
             };
-            transition (!decoded.ok) {
+            transition (!read_res.ok) {
                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
                 false -> {
-                    let write_outcome: |backing|::BackingWriteResult = match (is_write_op) {
-                        false -> |backing|::BackingWriteResult { ok: true, state: backing_state },
-                        true -> {
-                            let encoded: |codec|::EncodedScalarBytes = |codec|::encode_scalar_bytes(
-                                request.write_value_bits,
-                                request.scalar_width_bytes,
-                                request.little_endian
-                            );
-                            match (encoded.ok) {
-                                false -> |backing|::BackingWriteResult { ok: false, state: backing_state },
-                                true -> |backing|::write_backing_slice(backing_state, start, bytes8_to_bytes16(encoded.bytes), request.footprint_length_bytes)
-                            }
-                        }
+                    let decoded: |codec|::DecodedScalarBits = match (request.accessor_kind == ACCESSOR_WRITE) {
+                        true -> |codec|::DecodedScalarBits { ok: true, bits: 0u64 },
+                        false -> |codec|::decode_scalar_bytes(bytes16_to_bytes8(read_res.bytes), request.scalar_width_bytes, request.little_endian)
                     };
-                    transition (!write_outcome.ok) {
+                    transition (!decoded.ok) {
                         true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
                         false -> {
-                            let committed: OccupancyCommitResult = match (has_change) {
-                                true -> commit_occupancy_change(change, vacancies, request.field_path),
-                                false -> OccupancyCommitResult { status: RESIDENT_OK, vacancies: vacancies }
-                            };
-                            transition (committed.status != RESIDENT_OK) {
-                                true -> fail_scalar_field(committed.status, write_outcome.state, vacancies),
-                                false ->
-                                    ProviderScalarFieldResult {
-                                        status: RESIDENT_OK,
-                                        has_scalar_result: request.accessor_kind != ACCESSOR_WRITE,
-                                        scalar_bits: decoded.bits,
-                                        backing_state: write_outcome.state,
-                                        vacancies: committed.vacancies
+                            let write_outcome: |backing|::BackingWriteResult = match (is_write_op) {
+                                false -> |backing|::BackingWriteResult { ok: true, state: backing_state },
+                                true -> {
+                                    let encoded: |codec|::EncodedScalarBytes = |codec|::encode_scalar_bytes(
+                                        request.write_value_bits,
+                                        request.scalar_width_bytes,
+                                        request.little_endian
+                                    );
+                                    match (encoded.ok) {
+                                        false -> |backing|::BackingWriteResult { ok: false, state: backing_state },
+                                        true ->
+                                            |backing|::write_backing_slice(
+                                                backing_state,
+                                                start,
+                                                bytes8_to_bytes16(encoded.bytes),
+                                                request.footprint_length_bytes
+                                            )
                                     }
+                                }
+                            };
+                            transition (!write_outcome.ok) {
+                                true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                                false -> {
+                                    let committed: OccupancyCommitResult = match (has_change) {
+                                        true -> commit_occupancy_change(change, vacancies, request.field_path),
+                                        false -> OccupancyCommitResult { status: RESIDENT_OK, vacancies: vacancies }
+                                    };
+                                    transition (committed.status != RESIDENT_OK) {
+                                        true -> fail_scalar_field(committed.status, backing_state, vacancies),
+                                        false ->
+                                            ProviderScalarFieldResult {
+                                                status: RESIDENT_OK,
+                                                has_scalar_result: request.accessor_kind != ACCESSOR_WRITE,
+                                                scalar_bits: decoded.bits,
+                                                backing_state: write_outcome.state,
+                                                vacancies: committed.vacancies
+                                            }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1138,20 +1150,27 @@ public machine execute_provider_scalar_field(
         true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
         false -> {
             let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
-            transition (!valid_borrow) {
+            let valid_tags: bool = request.accessor_kind <= ACCESSOR_SWAP && request.content_kind <= CONTENT_BORROWED && request.observation_model <= OBSERVATION_ATOMIC;
+            transition (!valid_borrow || !valid_tags) {
                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
                 false -> {
-                    let is_ownership_transfer: bool = request.accessor_kind == ACCESSOR_TAKE || request.accessor_kind == ACCESSOR_SWAP;
-                    let is_resident: bool = request.content_kind == CONTENT_RESIDENT;
-                    transition ((is_resident || is_ownership_transfer) && request.observation_model != OBSERVATION_STABLE) {
-                        true -> fail_scalar_field(RESIDENT_ERR_UNSUPPORTED, backing_state, vacancies),
+                    let shared_mutation: bool = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
+                    transition (shared_mutation) {
+                        true -> fail_scalar_field(RESIDENT_ERR_ACCESS_REF, backing_state, vacancies),
                         false -> {
-                            transition (!is_resident && request.observation_model == OBSERVATION_STABLE && is_ownership_transfer) {
-                                true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
+                            let is_ownership_transfer: bool = request.accessor_kind == ACCESSOR_TAKE || request.accessor_kind == ACCESSOR_SWAP;
+                            let is_resident: bool = request.content_kind == CONTENT_RESIDENT;
+                            transition ((is_resident || is_ownership_transfer) && request.observation_model != OBSERVATION_STABLE) {
+                                true -> fail_scalar_field(RESIDENT_ERR_UNSUPPORTED, backing_state, vacancies),
                                 false -> {
-                                    transition (is_resident && (!request.binding.has_resident || !request.lifecycle_matches || !request.schema_matches)) {
+                                    transition (!is_resident && request.observation_model == OBSERVATION_STABLE && is_ownership_transfer) {
                                         true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
-                                        false -> execute_scalar_field_supply_and_args(request, backing_state, vacancies)
+                                        false -> {
+                                            transition (is_resident && (!request.binding.has_resident || !request.lifecycle_matches || !request.schema_matches)) {
+                                                true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
+                                                false -> execute_scalar_field_supply_and_args(request, backing_state, vacancies)
+                                            }
+                                        }
                                     }
                                 }
                             }

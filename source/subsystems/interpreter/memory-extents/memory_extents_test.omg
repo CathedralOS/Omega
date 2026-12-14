@@ -212,6 +212,19 @@ machine test_activation_claims_external_loans_and_ordering_events()
     };
     assert_true(|lc|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, ok_comp) == |lc|::LC_OK);
 
+    // Invalid external loan direction or mismatched polarity fails closed on completion too.
+    mutable bad_dir_grant: |lc|::ExternalLoanGrant = egrant;
+    bad_dir_grant.direction = 99u8;
+    mutable bad_dir_comp: |lc|::ExternalCompletionReceipt = ok_comp;
+    bad_dir_comp.direction = 99u8;
+    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, bad_dir_grant, 800u64, bad_dir_comp) == |lc|::LC_ERR_POLARITY);
+
+    mutable write_grant: |lc|::ExternalLoanGrant = egrant;
+    write_grant.direction = |lc|::DIR_DEVICE_WRITES;
+    mutable write_comp: |lc|::ExternalCompletionReceipt = ok_comp;
+    write_comp.direction = |lc|::DIR_DEVICE_WRITES;
+    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, write_grant, 800u64, write_comp) == |lc|::LC_ERR_POLARITY);
+
     // Ordering event flat 6-slot coordinates + 5-bit role coverage.
     let empty_slot: |lc|::OrderingCoordSlot = |lc|::OrderingCoordSlot { present: false, mapping_id: 0u64, base: 0u64, length: 0u64 };
     mutable coords: [|lc|::OrderingCoordSlot; 6] = [
@@ -224,6 +237,18 @@ machine test_activation_claims_external_loans_and_ordering_events()
     ];
     assert_true(|lc|::bind_ordering_coordinate(@mutable coords[..], |lc|::COORD_DATA, 1u64, 4096u64, 64u64) == |lc|::LC_OK);
     assert_true(|lc|::bind_ordering_coordinate(@mutable coords[..], |lc|::COORD_DATA, 1u64, 4096u64, 64u64) == |lc|::LC_ERR_DUPLICATE_COORD);
+
+    // Unknown ordering coordinate kind > COORD_COMPLETION fails closed even on a 7-slot slice.
+    mutable oversized_coords: [|lc|::OrderingCoordSlot; 7] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|lc|::bind_ordering_coordinate(@mutable oversized_coords[..], 6u64, 1u64, 4096u64, 64u64) == |lc|::LC_ERR_MISMATCH);
 
     let auth: |lc|::OrderingAuthority = |lc|::OrderingAuthority {
         address_space: 10u64,
@@ -284,6 +309,16 @@ machine test_mapping_activation_revocation_and_unmap()
         unmap_obligations: 4u64,
         peer_revocation_obligations: 2u64
     };
+
+    // Unknown source_mode and zero/overflowing ranges fail closed in begin_mapping.
+    mutable bad_mode_grant: |map|::MappingGrant = mgrant;
+    bad_mode_grant.source_mode = 99u8;
+    assert_true(|map|::begin_mapping(99u8, 4096u64, 64u64, 1u64, 5u64, dest, 100u64, bad_mode_grant).status == |map|::MAP_ERR_SOURCE_MODE);
+    mutable zero_dest: |ext|::Extent = dest;
+    zero_dest.length = 0u64;
+    assert_true(|map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 0u64, 1u64, 5u64, zero_dest, 100u64, mgrant).status == |map|::MAP_ERR_LENGTH);
+    assert_true(|map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 18446744073709551600u64, 64u64, 1u64, 5u64, dest, 100u64, mgrant).status == |map|::MAP_ERR_LENGTH);
+
     let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 64u64, 1u64, 5u64, dest, 100u64, mgrant);
     assert_true(started.status == |map|::MAP_OK);
 
@@ -296,13 +331,6 @@ machine test_mapping_activation_revocation_and_unmap()
         established: true,
         established_facts: 1u64
     };
-    let active: |map|::MapTransitionResult = |map|::complete_map_activation(started.state, act_receipt);
-    assert_true(active.status == |map|::MAP_OK && active.state.activated);
-
-    // Shared-source mapping refuses mutable loan and refuses stable loan until peer-write revocation.
-    assert_true(|map|::mapped_loan_mut(active.state, 0u64, 16u64) == |map|::MAP_ERR_SHARED_MUTABLE);
-    assert_true(|map|::mapped_stable_loan(active.state, 0u64, 16u64) == |map|::MAP_ERR_STABLE_UNREVOKED);
-
     let rev_receipt: |map|::MappingTransitionReceipt = |map|::MappingTransitionReceipt {
         mapping_id: 100u64,
         grant_id: 90u64,
@@ -312,11 +340,6 @@ machine test_mapping_activation_revocation_and_unmap()
         established: true,
         established_facts: 2u64
     };
-    let revoked: |map|::MapTransitionResult = |map|::complete_peer_write_revocation(active.state, rev_receipt);
-    assert_true(revoked.status == |map|::MAP_OK && revoked.state.peer_write_revoked);
-    assert_true(|map|::mapped_stable_loan(revoked.state, 0u64, 16u64) == |map|::MAP_OK);
-
-    // Unmap restores original destination rights, provenance, and era.
     let unmap_receipt: |map|::MappingTransitionReceipt = |map|::MappingTransitionReceipt {
         mapping_id: 100u64,
         grant_id: 90u64,
@@ -326,6 +349,27 @@ machine test_mapping_activation_revocation_and_unmap()
         established: true,
         established_facts: 4u64
     };
+
+    // Pre-activation loans, peer-write revocation, and unmap all fail closed.
+    assert_true(|map|::mapped_loan_mut(started.state, 0u64, 16u64) == |map|::MAP_ERR_NOT_ESTABLISHED);
+    assert_true(|map|::mapped_stable_loan(started.state, 0u64, 16u64) == |map|::MAP_ERR_NOT_ESTABLISHED);
+    assert_true(|map|::complete_peer_write_revocation(started.state, rev_receipt).status == |map|::MAP_ERR_NOT_ESTABLISHED);
+    assert_true(|map|::complete_unmap(started.state, unmap_receipt).status == |map|::MAP_ERR_NOT_ESTABLISHED);
+
+    let active: |map|::MapTransitionResult = |map|::complete_map_activation(started.state, act_receipt);
+    assert_true(active.status == |map|::MAP_OK && active.state.activated);
+    // Double activation fails closed.
+    assert_true(|map|::complete_map_activation(active.state, act_receipt).status == |map|::MAP_ERR_NOT_ESTABLISHED);
+
+    // Shared-source mapping refuses mutable loan and refuses stable loan until peer-write revocation.
+    assert_true(|map|::mapped_loan_mut(active.state, 0u64, 16u64) == |map|::MAP_ERR_SHARED_MUTABLE);
+    assert_true(|map|::mapped_stable_loan(active.state, 0u64, 16u64) == |map|::MAP_ERR_STABLE_UNREVOKED);
+
+    let revoked: |map|::MapTransitionResult = |map|::complete_peer_write_revocation(active.state, rev_receipt);
+    assert_true(revoked.status == |map|::MAP_OK && revoked.state.peer_write_revoked);
+    assert_true(|map|::mapped_stable_loan(revoked.state, 0u64, 16u64) == |map|::MAP_OK);
+
+    // Unmap restores original destination rights, provenance, and era.
     let unmapped: |map|::UnmapResult = |map|::complete_unmap(revoked.state, unmap_receipt);
     assert_true(unmapped.status == |map|::MAP_OK);
     assert_true(unmapped.restored_destination.rights_mask == 15u64 && unmapped.restored_destination.provenance == 21u64 && unmapped.restored_destination.era == 31u64);
