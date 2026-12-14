@@ -1559,6 +1559,13 @@ public machine test_macho_export_trie_large_capacity_and_cap_refusal(
     let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@big_trie[0..enc.bytes_written], @mutable bufs.val_scratch);
     assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 24u64);
 
+    // Exact-fit output buffer must succeed and pass structure validation without sentinel collision.
+    let exact_len: u64 = enc.bytes_written;
+    let enc_exact: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[0..exact_len]);
+    assert_true(enc_exact.status == |mexp|::EXPORT_OK && enc_exact.bytes_written == exact_len);
+    let val_exact: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@big_trie[0..exact_len], @mutable bufs.val_scratch);
+    assert_true(val_exact.status == |mexp|::EXPORT_OK && val_exact.terminal_count == 24u64);
+
     // Negative twin 1: output buffer 1 byte shorter than required fails with EXPORT_ERR_CAPACITY.
     let short_len: u64 = enc.bytes_written - 1u64;
     let enc_short: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[0..short_len]);

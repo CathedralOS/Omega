@@ -186,9 +186,9 @@ public machine encode_export_trie(
                     match conv.total_bytes > out.length {
                         true -> ExportEncodeResult { status: EXPORT_ERR_CAPACITY, bytes_written: 0u64 },
                         false -> {
-                            let emitted: u64 = emit_all(scratch, node_count, 0u64, out, 0u64);
-                            match emitted == conv.total_bytes {
-                                true -> ExportEncodeResult { status: EXPORT_OK, bytes_written: emitted },
+                            let emitted: EmitPosResult = emit_all(scratch, node_count, 0u64, out, 0u64);
+                            match emitted.ok && emitted.pos == conv.total_bytes {
+                                true -> ExportEncodeResult { status: EXPORT_OK, bytes_written: emitted.pos },
                                 false -> ExportEncodeResult { status: EXPORT_ERR_CAPACITY, bytes_written: 0u64 }
                             }
                         }
@@ -509,32 +509,54 @@ public machine encode_export_trie(
         }
     }
 
+    machine emit_uleb128_checked(
+        out: @mutable [u8],
+        pos: u64,
+        value: u64
+    ) -> EmitPosResult
+        requires pos <= out.length
+        ensures result.pos <= out.length
+        reaches none
+    {
+        let need: u64 = uleb128_encoded_len(value);
+        match need <= out.length - pos {
+            false -> EmitPosResult { ok: false, pos: 0u64 },
+            true -> {
+                let next_pos: u64 = |mreb|::write_uleb128(out, pos, value);
+                EmitPosResult { ok: next_pos == pos + need, pos: next_pos }
+            }
+        }
+    }
+
     machine emit_edges(
         scratch: @ExportTrieScratch,
         count: u64,
         edge_index: u64,
         out: @mutable [u8],
         pos: u64
-    ) -> u64
+    ) -> EmitPosResult
         requires count <= 255u64 && edge_index <= count && pos <= out.length
-        ensures result <= out.length
+        ensures result.pos <= out.length
         reaches none
         terminates by count - edge_index
     {
         transition edge_index < count {
-            false -> pos,
+            false -> EmitPosResult { ok: true, pos: pos },
             true ->
                 match out.length >= 2u64 && pos <= out.length - 2u64 {
-                    false -> out.length,
+                    false -> EmitPosResult { ok: false, pos: 0u64 },
                     true -> {
                         let e: TrieEdge = scratch.sorted_edges[edge_index];
                         match e.child < 1024u64 {
-                            false -> out.length,
+                            false -> EmitPosResult { ok: false, pos: 0u64 },
                             true -> {
                                 out[pos] = e.byte;
                                 out[pos + 1u64] = 0u8;
-                                let next_pos: u64 = |mreb|::write_uleb128(out, pos + 2u64, scratch.offsets[e.child]);
-                                emit_edges(scratch, count, edge_index + 1u64, out, next_pos)
+                                let uleb: EmitPosResult = emit_uleb128_checked(out, pos + 2u64, scratch.offsets[e.child]);
+                                match uleb.ok {
+                                    false -> EmitPosResult { ok: false, pos: 0u64 },
+                                    true -> emit_edges(scratch, count, edge_index + 1u64, out, uleb.pos)
+                                }
                             }
                         }
                     }
@@ -548,32 +570,43 @@ public machine encode_export_trie(
         node_index: u64,
         out: @mutable [u8],
         pos: u64
-    ) -> u64
+    ) -> EmitPosResult
         requires node_count <= 1024u64 && node_index <= node_count && pos <= out.length
-        ensures result <= out.length
+        ensures result.pos <= out.length
         reaches none
         terminates by node_count - node_index
     {
         transition node_index < node_count {
-            false -> pos,
+            false -> EmitPosResult { ok: true, pos: pos },
             true -> {
                 let node: TrieNode = scratch.nodes[node_index];
-                let after_term: u64 = match node.has_address {
-                    false -> |mreb|::write_uleb128(out, pos, 0u64),
+                let after_term: EmitPosResult = match node.has_address {
+                    false -> emit_uleb128_checked(out, pos, 0u64),
                     true -> {
                         let term_len: u64 = 1u64 + uleb128_encoded_len(node.address);
-                        let p0: u64 = |mreb|::write_uleb128(out, pos, term_len);
-                        let p1: u64 = |mreb|::write_uleb128(out, p0, 0u64);
-                        |mreb|::write_uleb128(out, p1, node.address)
+                        let p0: EmitPosResult = emit_uleb128_checked(out, pos, term_len);
+                        match p0.ok {
+                            false -> EmitPosResult { ok: false, pos: 0u64 },
+                            true -> {
+                                let p1: EmitPosResult = emit_uleb128_checked(out, p0.pos, 0u64);
+                                match p1.ok {
+                                    false -> EmitPosResult { ok: false, pos: 0u64 },
+                                    true -> emit_uleb128_checked(out, p1.pos, node.address)
+                                }
+                            }
+                        }
                     }
                 };
-                let sorted_count: u64 = collect_edges_sorted(scratch, node.first_edge, 0u64);
-                match after_term < out.length {
-                    false -> out.length,
+                match after_term.ok && after_term.pos < out.length {
+                    false -> EmitPosResult { ok: false, pos: 0u64 },
                     true -> {
-                        out[after_term] = sorted_count as u8;
-                        let after_edges: u64 = emit_edges(scratch, sorted_count, 0u64, out, after_term + 1u64);
-                        emit_all(scratch, node_count, node_index + 1u64, out, after_edges)
+                        let sorted_count: u64 = collect_edges_sorted(scratch, node.first_edge, 0u64);
+                        out[after_term.pos] = sorted_count as u8;
+                        let after_edges: EmitPosResult = emit_edges(scratch, sorted_count, 0u64, out, after_term.pos + 1u64);
+                        match after_edges.ok {
+                            false -> EmitPosResult { ok: false, pos: 0u64 },
+                            true -> emit_all(scratch, node_count, node_index + 1u64, out, after_edges.pos)
+                        }
                     }
                 }
             }
@@ -596,6 +629,11 @@ data InsertBytesResult [copy] {
 data ConvergeResult [copy] {
     ok: bool;
     total_bytes: u64;
+}
+
+data EmitPosResult [copy] {
+    ok: bool;
+    pos: u64;
 }
 
 // --- Structural Export Trie Validator ---------------------------------------
