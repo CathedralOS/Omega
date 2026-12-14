@@ -249,24 +249,24 @@ public machine execute_integer_order_compare(
     execute_integer_comparison(result_is_boolean, true, inclusive, left, right)
 }
 
-// Mirrors `execute_integer_bitwise_not` (`integer.rs:243-271`).
+machine bitwise_result(
+    scalar_type: |types|::IntegerType,
+    result: |types|::OptIntegerVal
+) -> ScalarOpOutcome {
+    match result.some {
+        true -> scalar_outcome_ok(make_integer_cell(scalar_type, result.value)),
+        false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+    }
+}
+
 public machine execute_integer_bitwise_not(
     scalar_type: |types|::IntegerType,
     operand: TerminalScalarCell
 ) -> ScalarOpOutcome {
-    match operand.cell_kind == SCALAR_CELL_HOST_ADDRESS {
-        true -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        false ->
-            match operand.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(operand.integer_type, scalar_type) {
-                true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                false -> {
-                    let computed: |types|::OptIntegerVal = |types|::int_type_bitwise_not(scalar_type, operand.integer_value);
-                    match !computed.some {
-                        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                        false -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value))
-                    }
-                }
-            }
+    match {
+        operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+        operand.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(operand.integer_type, scalar_type) -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        _ -> bitwise_result(scalar_type, |types|::int_type_bitwise_not(scalar_type, operand.integer_value))
     }
 }
 
@@ -348,7 +348,6 @@ machine execute_integer_unary_cast(
     }
 }
 
-// Mirrors `execute_integer_bitwise_and` (`And`, `Or`, `Xor`) (`integer.rs:397-461`).
 public machine execute_integer_bitwise_binary(
     bitwise_kind: u8,
     scalar_type: |types|::IntegerType,
@@ -359,17 +358,10 @@ public machine execute_integer_bitwise_binary(
         left.cell_kind == SCALAR_CELL_HOST_ADDRESS || right.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
         left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(left.integer_type, scalar_type) || !|types|::int_type_eq(right.integer_type, scalar_type) ->
             scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-        _ -> {
-            let computed: |types|::OptIntegerVal = match {
-                bitwise_kind == BITWISE_OP_AND -> |types|::int_type_bitwise_and(scalar_type, left.integer_value, right.integer_value),
-                bitwise_kind == BITWISE_OP_OR -> |types|::int_type_bitwise_or(scalar_type, left.integer_value, right.integer_value),
-                _ -> |types|::int_type_bitwise_xor(scalar_type, left.integer_value, right.integer_value)
-            };
-            match computed.some {
-                true -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value)),
-                false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
-            }
-        }
+        bitwise_kind == BITWISE_OP_AND -> bitwise_result(scalar_type, |types|::int_type_bitwise_and(scalar_type, left.integer_value, right.integer_value)),
+        bitwise_kind == BITWISE_OP_OR -> bitwise_result(scalar_type, |types|::int_type_bitwise_or(scalar_type, left.integer_value, right.integer_value)),
+        bitwise_kind == BITWISE_OP_XOR -> bitwise_result(scalar_type, |types|::int_type_bitwise_xor(scalar_type, left.integer_value, right.integer_value)),
+        _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
     }
 }
 
