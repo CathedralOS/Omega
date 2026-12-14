@@ -18,6 +18,7 @@ use pipeline/03_check/06_lowered-program-to-checked-program/check_domains_proofs
 use pipeline/03_check/06_lowered-program-to-checked-program/check_runtime_ops.omg as crt;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_cfg.omg as ccfg;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_crash_guards.omg as cguard;
+use pipeline/03_check/06_lowered-program-to-checked-program/bounded_proof.omg as bp;
 
 public machine lifecycle_example(
     prog: @mutable |pops|::ProgramArena,
@@ -39,6 +40,36 @@ public machine reset_check_state(
     cs: @mutable |cst|::CheckState
 ) {
     |cint|::reset_check_state(cs)
+}
+
+public machine apply_floor_only_flag(
+    cs: @mutable |cst|::CheckState,
+    floor_only: bool
+) {
+    |bp|::apply_floor_only_flag(cs, floor_only)
+}
+
+public machine check_floor_only_machine(
+    ir: @|psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool {
+    |bp|::check_floor_only_machine(ir, cs)
+}
+
+public machine check_verdict_kind(
+    cs: @|cst|::CheckState
+) -> u8
+    reaches none
+{
+    |cst|::check_verdict_kind(cs)
+}
+
+public machine is_incomplete_verdict(
+    cs: @|cst|::CheckState
+) -> bool
+    reaches none
+{
+    |cst|::is_incomplete_verdict(cs)
 }
 
 public machine publish_write_frame(
@@ -2838,7 +2869,15 @@ machine check_machine_body(
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool {
+    let saved_floor_only: u8 = cs.floor_only_mode;
     prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, ir.formation.result_value != 0, cs);
+    cs.floor_only_mode = saved_floor_only;
+    match saved_floor_only != 0 {
+        true -> {
+            cs.m28_dirty = 1;
+        },
+        _ -> {}
+    };
     let ok0: bool = match !prov_ok {
         true ->
             |cint|::reject(
@@ -2864,7 +2903,9 @@ machine check_machine_body(
                     }
             }
     };
-    let ok1: bool = ok0 && compute_work_and_wcsu(prog, ir, wcsu_limit, cs);
+    cs.floor_only_mode = saved_floor_only;
+    let ok_floor: bool = ok0 && (saved_floor_only == 0 || |bp|::check_floor_only_machine(ir, cs));
+    let ok1: bool = ok_floor && compute_work_and_wcsu(prog, ir, wcsu_limit, cs);
     let checked: bool = ok1 && check_deadlock_soundness(prog, ir, cs);
     let closed: bool = checked && close_progress(prog, ir, mode, cs);
     let ok: bool = closed && (mode == CHECK_RETAIN || cs.open_sync_inst != 0 || prog.private_progress_checked || ir.decl_id == 0 || |evidence|::bind_local(

@@ -1955,6 +1955,694 @@ public machine private_termination_edge(
     }
 }
 
+public machine check_req_clauses_satisfied(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    decl_entry: |ptab|::Decl,
+    first_a: u64,
+    argc: u64,
+    cs: @|cst|::CheckState
+) -> bool {
+    let fc: u64 = decl_entry.first_contract;
+    let cc: u64 = decl_entry.contract_count;
+    transition {
+        cc == 0 -> true,
+        fc == 0 || fc >= |arena|::MAX_CONTRACTS || cc > |arena|::MAX_CONTRACTS - fc -> false,
+        _ -> verify_clause(prog, ir, fc, cc, first_a, argc, 0, 0, cs)
+    }
+    machine verify_clause(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        fc: u64,
+        cc: u64,
+        first_a: u64,
+        argc: u64,
+        offset: u64,
+        used_ut_mask: u32,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires fc < |arena|::MAX_CONTRACTS, cc <= |arena|::MAX_CONTRACTS - fc, offset <= cc
+        terminates by cc - offset
+    {
+        transition offset < cc {
+            true -> {
+                let slot: u64 = fc + offset;
+                let cspan: |ptab|::ContractSpan = prog.contracts[slot];
+                let needs_req: bool = cspan.kind == |arena|::CONTRACT_REQUIRES && cspan.len > 0;
+                transition !needs_req {
+                    true -> verify_clause(prog, ir, fc, cc, first_a, argc, offset + 1, used_ut_mask, cs),
+                    _ -> {
+                        let matched_slot: bool = has_req_slot(cs, slot as u32, 0) || has_preq_slot(cs, slot as u32, 0);
+                        transition matched_slot {
+                            true -> verify_clause(prog, ir, fc, cc, first_a, argc, offset + 1, used_ut_mask, cs),
+                            _ ->
+                                match cs.req_slot_count == 0 && cs.proof_req_slot_count == 0 {
+                                    true -> {
+                                        let ut_idx: u64 = find_matching_untagged_req(prog, ir, first_a, argc, used_ut_mask, 0, cs);
+                                        transition ut_idx < 16 {
+                                            true -> {
+                                                let next_mask: u32 = used_ut_mask | (1u32 << (ut_idx as u8));
+                                                verify_clause(prog, ir, fc, cc, first_a, argc, offset + 1, next_mask, cs)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+    machine has_req_slot(
+        cs: @|cst|::CheckState,
+        target_slot: u32,
+        entry_idx: u64
+    ) -> bool
+        requires entry_idx <= 64
+        terminates by 64u64 - entry_idx
+    {
+        transition entry_idx < (cs.req_slot_count as u64) && entry_idx < 64 {
+            true ->
+                match cs.req_slots[entry_idx] == target_slot {
+                    true -> true,
+                    _ -> has_req_slot(cs, target_slot, entry_idx + 1)
+                },
+            _ -> false
+        }
+    }
+    machine has_preq_slot(
+        cs: @|cst|::CheckState,
+        target_slot: u32,
+        entry_idx: u64
+    ) -> bool
+        requires entry_idx <= 64
+        terminates by 64u64 - entry_idx
+    {
+        transition entry_idx < (cs.proof_req_slot_count as u64) && entry_idx < 64 {
+            true ->
+                match cs.proof_req_slots[entry_idx] == target_slot {
+                    true -> true,
+                    _ -> has_preq_slot(cs, target_slot, entry_idx + 1)
+                },
+            _ -> false
+        }
+    }
+    machine find_matching_untagged_req(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        first_a: u64,
+        argc: u64,
+        used_ut_mask: u32,
+        entry_idx: u64,
+        cs: @|cst|::CheckState
+    ) -> u64
+        requires entry_idx <= 16
+        terminates by 16u64 - entry_idx
+    {
+        transition entry_idx < (cs.req_untagged_count as u64) && entry_idx < 16 {
+            true -> {
+                let bit: u32 = 1u32 << (entry_idx as u8);
+                let unused: bool = (used_ut_mask & bit) == 0;
+                let vid: u64 = cs.req_untagged_vals[entry_idx] as u64;
+                let valid_ut: bool = unused && vid > 0 && vid < |psi|::MAX_VALS && is_non_trivial_untagged_req(prog, ir, vid, first_a, argc);
+                transition valid_ut {
+                    true -> entry_idx,
+                    _ -> find_matching_untagged_req(prog, ir, first_a, argc, used_ut_mask, entry_idx + 1, cs)
+                }
+            },
+            _ -> 16
+        }
+    }
+    machine is_non_trivial_untagged_req(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        first_a: u64,
+        argc: u64
+    ) -> bool {
+        let before_end: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+            true -> ir.inst_count + 1,
+            _ -> |psi|::MAX_INSTS
+        };
+        let uses_arg: bool = match argc == 0 {
+            true -> true,
+            _ -> expr_uses_call_arg(ir, vid, first_a, argc, 0)
+        };
+        let not_tautology: bool = !is_carrier_tautology(prog, ir, vid, before_end, 0, first_a, argc);
+        not_tautology && uses_arg
+    }
+    machine is_pure_const_expr(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        before_end: u64,
+        depth: u64
+    ) -> bool {
+        mutable st_vid: [u64; 32];
+        mutable st_before: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_vid[0] = vid;
+        st_before[0] = before_end;
+        st_depth[0] = depth;
+        walk_const(ir, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64)
+
+        machine walk_const(
+            ir: @|psi|::TerminalMachine,
+            st_vid: @mutable [u64; 32],
+            st_before: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires sp <= 32, steps <= 128u64
+            terminates by 128u64 - steps
+        {
+            transition {
+                sp == 0 -> true,
+                sp > 32 || steps >= 128u64 -> false,
+                _ -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_vid[cur_sp];
+                    let cur_b: u64 = st_before[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_v == 0 || cur_v >= |psi|::MAX_VALS || cur_d >= 12 {
+                        true -> false,
+                        _ -> {
+                            let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                            transition di == 0 || di >= |psi|::MAX_INSTS {
+                                true -> false,
+                                _ -> {
+                                    let ins: |psi|::Inst = ir.insts[di];
+                                    let op: u8 = ins.op;
+                                    let is_unary: bool = op == |psi|::OP_LOG_NOT || op == |psi|::OP_NEG_TRAP || op == |psi|::OP_BIT_NOT || op == |psi|::OP_CAST
+                                        || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN;
+                                    let is_binary: bool = op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_DIV_TRAP
+                                        || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_CMP_EQ
+                                        || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_LOG_AND
+                                        || op == |psi|::OP_LOG_OR || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR
+                                        || op == |psi|::OP_SHL || op == |psi|::OP_SHR;
+                                    transition {
+                                        op == |psi|::OP_CONST_INT || op == |psi|::OP_CONST_FLOAT ->
+                                            walk_const(ir, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                                        is_unary && cur_d + 1 < 12 && cur_sp < 32 -> {
+                                            st_vid[cur_sp] = ins.arg0;
+                                            st_before[cur_sp] = di;
+                                            st_depth[cur_sp] = cur_d + 1;
+                                            walk_const(ir, st_vid, st_before, st_depth, cur_sp + 1, steps + 1)
+                                        },
+                                        is_binary && cur_d + 1 < 12 && cur_sp + 1 < 32 -> {
+                                            st_vid[cur_sp] = ins.arg1;
+                                            st_before[cur_sp] = di;
+                                            st_depth[cur_sp] = cur_d + 1;
+                                            st_vid[cur_sp + 1] = ins.arg0;
+                                            st_before[cur_sp + 1] = di;
+                                            st_depth[cur_sp + 1] = cur_d + 1;
+                                            walk_const(ir, st_vid, st_before, st_depth, cur_sp + 2, steps + 1)
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine is_carrier_tautology(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        before_end: u64,
+        depth: u64,
+        first_a: u64,
+        argc: u64
+    ) -> bool {
+        mutable st_vid: [u64; 32];
+        mutable st_before: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_vid[0] = vid;
+        st_before[0] = before_end;
+        st_depth[0] = depth;
+        walk_and_taut(prog, ir, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64, first_a, argc)
+
+        machine walk_and_taut(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            st_vid: @mutable [u64; 32],
+            st_before: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64,
+            first_a: u64,
+            argc: u64
+        ) -> bool
+            requires sp <= 32, steps <= 128u64
+            terminates by 128u64 - steps
+        {
+            transition {
+                sp == 0 -> true,
+                sp > 32 || steps >= 128u64 -> false,
+                _ -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_vid[cur_sp];
+                    let cur_b: u64 = st_before[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_v == 0 || cur_v >= |psi|::MAX_VALS || cur_d >= 12 {
+                        true -> true,
+                        _ -> {
+                            let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                            transition di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_LOG_AND {
+                                true -> {
+                                    let ins: |psi|::Inst = ir.insts[di];
+                                    transition cur_d + 1 < 12 && cur_sp + 1 < 32 {
+                                        true -> {
+                                            st_vid[cur_sp] = ins.arg1;
+                                            st_before[cur_sp] = di;
+                                            st_depth[cur_sp] = cur_d + 1;
+                                            st_vid[cur_sp + 1] = ins.arg0;
+                                            st_before[cur_sp + 1] = di;
+                                            st_depth[cur_sp + 1] = cur_d + 1;
+                                            walk_and_taut(prog, ir, st_vid, st_before, st_depth, cur_sp + 2, steps + 1, first_a, argc)
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let arm_taut: bool = or_is_tautology(prog, ir, cur_v, cur_b, cur_d, first_a, argc);
+                                    transition arm_taut {
+                                        true -> walk_and_taut(prog, ir, st_vid, st_before, st_depth, cur_sp, steps + 1, first_a, argc),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        machine or_is_tautology(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64,
+            depth: u64,
+            first_a: u64,
+            argc: u64
+        ) -> bool {
+            mutable st_vid: [u64; 32];
+            mutable st_before: [u64; 32];
+            mutable st_depth: [u64; 32];
+            st_vid[0] = vid;
+            st_before[0] = before_end;
+            st_depth[0] = depth;
+            walk_or_taut(prog, ir, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64, first_a, argc)
+
+            machine walk_or_taut(
+                prog: @|pops|::ProgramArena,
+                ir: @|psi|::TerminalMachine,
+                st_vid: @mutable [u64; 32],
+                st_before: @mutable [u64; 32],
+                st_depth: @mutable [u64; 32],
+                sp: u64,
+                steps: u64,
+                first_a: u64,
+                argc: u64
+            ) -> bool
+                requires sp <= 32, steps <= 128u64
+                terminates by 128u64 - steps
+            {
+                transition sp > 0 && sp <= 32 && steps < 128u64 {
+                    true -> {
+                        let cur_sp: u64 = sp - 1;
+                        let cur_v: u64 = st_vid[cur_sp];
+                        let cur_b: u64 = st_before[cur_sp];
+                        let cur_d: u64 = st_depth[cur_sp];
+                        transition cur_v == 0 || cur_v >= |psi|::MAX_VALS || cur_d >= 12 {
+                            true -> walk_or_taut(prog, ir, st_vid, st_before, st_depth, cur_sp, steps + 1, first_a, argc),
+                            _ -> {
+                                let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                                transition di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_LOG_OR {
+                                    true -> {
+                                        let ins: |psi|::Inst = ir.insts[di];
+                                        transition cur_d + 1 < 12 && cur_sp + 1 < 32 {
+                                            true -> {
+                                                st_vid[cur_sp] = ins.arg1;
+                                                st_before[cur_sp] = di;
+                                                st_depth[cur_sp] = cur_d + 1;
+                                                st_vid[cur_sp + 1] = ins.arg0;
+                                                st_before[cur_sp + 1] = di;
+                                                st_depth[cur_sp + 1] = cur_d + 1;
+                                                walk_or_taut(prog, ir, st_vid, st_before, st_depth, cur_sp + 2, steps + 1, first_a, argc)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> {
+                                        transition leaf_is_tautology(prog, ir, cur_v, cur_b, first_a, argc) {
+                                            true -> true,
+                                            _ -> walk_or_taut(prog, ir, st_vid, st_before, st_depth, cur_sp, steps + 1, first_a, argc)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine leaf_is_tautology(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64,
+            first_a: u64,
+            argc: u64
+        ) -> bool {
+            transition vid == 0 || vid >= |psi|::MAX_VALS {
+                true -> true,
+                _ -> {
+                    let di: u64 = |psi|::defining_inst(ir, vid, before_end);
+                    transition di == 0 || di >= |psi|::MAX_INSTS {
+                        true -> |psi|::type_domain_mask(prog, ir.vals[vid].type_id) == 0,
+                        _ -> {
+                            let ins: |psi|::Inst = ir.insts[di];
+                            let op: u8 = ins.op;
+                            transition {
+                                op == |psi|::OP_CONST_INT || op == |psi|::OP_CONST_FLOAT -> true,
+                                op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE ->
+                                    cmp_is_tautology(prog, ir, ins, di, first_a, argc),
+                                _ -> is_pure_const_expr(ir, vid, before_end, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        machine cmp_is_tautology(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            ins: |psi|::Inst,
+            di: u64,
+            first_a: u64,
+            argc: u64
+        ) -> bool {
+            let lhs: u64 = ins.arg0;
+            let rhs: u64 = ins.arg1;
+            let op: u8 = ins.op;
+            let arg_lhs: bool = argc > 0 && expr_uses_call_arg(ir, lhs, first_a, argc, 0);
+            let arg_rhs: bool = argc > 0 && expr_uses_call_arg(ir, rhs, first_a, argc, 0);
+            let both_const: bool = is_pure_const_expr(ir, lhs, di, 0) && is_pure_const_expr(ir, rhs, di, 0) && !(arg_lhs != arg_rhs);
+            let same_root: bool = (op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_LE) && (lhs == rhs || canon_root(ir, lhs, di, 0) == canon_root(ir, rhs, di, 0)
+                || same_place_read(ir, lhs, rhs, di));
+            let self_zero: bool = op == |psi|::OP_CMP_EQ && (is_zero_cancel_eq(ir, lhs, rhs, di) || is_zero_cancel_eq(ir, rhs, lhs, di));
+            let l_is_c: bool = is_const_int(ir, lhs, di);
+            let r_is_c: bool = is_const_int(ir, rhs, di);
+            let l_const_taut: bool = match l_is_c {
+                true -> {
+                    let lsm: |cint|::SmInt = const_int_sm(prog, ir, lhs, di);
+                    let rty: u16 = infer_src_ty(prog, ir, rhs, di, 0);
+                    let rmin: |cint|::SmInt = |cint|::carrier_min(rty);
+                    let rmax: |cint|::SmInt = |cint|::carrier_max_sm(rty);
+                    (op == |psi|::OP_CMP_LE && |cint|::sm_le(lsm, rmin)) || (op == |psi|::OP_CMP_LT && |cint|::sm_lt(lsm, rmin)) || (op == |psi|::OP_CMP_NEQ
+                        && (|cint|::sm_lt(lsm, rmin) || |cint|::sm_lt(rmax, lsm)))
+                },
+                _ -> false
+            };
+            let r_const_taut: bool = match r_is_c {
+                true -> {
+                    let rsm: |cint|::SmInt = const_int_sm(prog, ir, rhs, di);
+                    let lty: u16 = infer_src_ty(prog, ir, lhs, di, 0);
+                    let lmin: |cint|::SmInt = |cint|::carrier_min(lty);
+                    let lmax: |cint|::SmInt = |cint|::carrier_max_sm(lty);
+                    let lt_u64_max: bool = op == |psi|::OP_CMP_LT && lmax.neg == 0 && lmax.mag == |cint|::U64_MAX && rsm.neg == 0 && rsm.mag == |cint|::U64_MAX;
+                    (op == |psi|::OP_CMP_LE && |cint|::sm_le(lmax, rsm)) || (op == |psi|::OP_CMP_LT && (|cint|::sm_lt(lmax, rsm) || lt_u64_max))
+                        || (op == |psi|::OP_CMP_NEQ && (|cint|::sm_lt(rsm, lmin) || |cint|::sm_lt(lmax, rsm)))
+                },
+                _ -> false
+            };
+            both_const || same_root || self_zero || l_const_taut || r_const_taut
+        }
+        machine is_const_int(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64
+        ) -> bool {
+            let def_idx: u64 = |psi|::defining_inst(ir, vid, before_end);
+            def_idx > 0 && def_idx < |psi|::MAX_INSTS && ir.insts[def_idx].op == |psi|::OP_CONST_INT
+        }
+        machine const_int_sm(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64
+        ) -> |cint|::SmInt {
+            let def_idx: u64 = |psi|::defining_inst(ir, vid, before_end);
+            let ins_c: |psi|::Inst = ir.insts[def_idx];
+            let bty: u16 = |psi|::strip_domains(prog, ins_c.type_id);
+            let is_neg_i64: bool = (bty == |psi|::TY_I8 || bty == |psi|::TY_I16 || bty == |psi|::TY_I32 || bty == |psi|::TY_I64) && ins_c.arg0 >= 9223372036854775808u64;
+            match is_neg_i64 && ins_c.arg0 >= 9223372036854775808u64 {
+                true -> |cint|::SmInt { neg: 1, mag: (|cint|::U64_MAX - ins_c.arg0) + 1u64 },
+                _ -> |cint|::SmInt { neg: 0, mag: ins_c.arg0 }
+            }
+        }
+        machine infer_src_ty(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64,
+            depth: u64
+        ) -> u16
+            requires depth <= 8
+            terminates by 8u64 - depth
+        {
+            transition vid == 0 || vid >= |psi|::MAX_VALS || depth >= 8 {
+                true -> |psi|::TY_U64,
+                _ -> {
+                    let base_t: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
+                    let def_idx: u64 = |psi|::defining_inst(ir, vid, before_end);
+                    transition def_idx > 0 && def_idx < |psi|::MAX_INSTS {
+                        true -> {
+                            let ins_t: |psi|::Inst = ir.insts[def_idx];
+                            transition {
+                                ins_t.op == |psi|::OP_CAST || ins_t.op == |psi|::OP_ADMIT_DOMAIN || ins_t.op == |psi|::OP_STRIP_DOMAIN ->
+                                    infer_src_ty(prog, ir, ins_t.arg0, def_idx, depth + 1),
+                                _ -> base_t
+                            }
+                        },
+                        _ -> base_t
+                    }
+                }
+            }
+        }
+        machine canon_root(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64,
+            depth: u64
+        ) -> u64
+            requires depth <= 8
+            terminates by 8u64 - depth
+        {
+            transition vid == 0 || vid >= |psi|::MAX_VALS || depth >= 8 {
+                true -> vid,
+                _ -> {
+                    let def_idx: u64 = |psi|::defining_inst(ir, vid, before_end);
+                    transition def_idx > 0 && def_idx < |psi|::MAX_INSTS {
+                        true -> {
+                            let ins_r: |psi|::Inst = ir.insts[def_idx];
+                            let is_zero_add: bool = (ins_r.op == |psi|::OP_ADD_TRAP || ins_r.op == |psi|::OP_ADD_WRAP || ins_r.op == |psi|::OP_SUB_TRAP
+                                || ins_r.op == |psi|::OP_SUB_WRAP || ins_r.op == |psi|::OP_BIT_OR || ins_r.op == |psi|::OP_BIT_XOR) && is_const_zero(
+                                ir,
+                                ins_r.arg1,
+                                def_idx
+                            );
+                            transition {
+                                ins_r.op == |psi|::OP_ADMIT_DOMAIN || ins_r.op == |psi|::OP_STRIP_DOMAIN || ins_r.op == |psi|::OP_CAST || is_zero_add ->
+                                    canon_root(ir, ins_r.arg0, def_idx, depth + 1),
+                                _ -> vid
+                            }
+                        },
+                        _ -> vid
+                    }
+                }
+            }
+        }
+        machine is_const_zero(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64
+        ) -> bool {
+            let def_idx: u64 = |psi|::defining_inst(ir, vid, before_end);
+            def_idx > 0 && def_idx < |psi|::MAX_INSTS && ir.insts[def_idx].op == |psi|::OP_CONST_INT && ir.insts[def_idx].arg0 == 0
+        }
+        machine same_place_read(
+            ir: @|psi|::TerminalMachine,
+            lhs: u64,
+            rhs: u64,
+            before_end: u64
+        ) -> bool {
+            let lroot: u64 = canon_root(ir, lhs, before_end, 0);
+            let rroot: u64 = canon_root(ir, rhs, before_end, 0);
+            let ldi: u64 = |psi|::defining_inst(ir, lroot, before_end);
+            let rdi: u64 = |psi|::defining_inst(ir, rroot, before_end);
+            ldi > 0 && ldi < |psi|::MAX_INSTS && rdi > 0 && rdi < |psi|::MAX_INSTS && (ir.insts[ldi].op == |psi|::OP_READ || ir.insts[ldi].op == |psi|::OP_MOVE)
+                && ir.insts[ldi].op == ir.insts[rdi].op && ir.insts[ldi].arg0 == ir.insts[rdi].arg0
+        }
+        machine is_zero_cancel_eq(
+            ir: @|psi|::TerminalMachine,
+            expr_v: u64,
+            zero_v: u64,
+            before_end: u64
+        ) -> bool {
+            let def_idx: u64 = |psi|::defining_inst(ir, expr_v, before_end);
+            is_const_zero(ir, zero_v, before_end) && def_idx > 0 && def_idx < |psi|::MAX_INSTS && (ir.insts[def_idx].op == |psi|::OP_BIT_XOR || ir.insts[def_idx].op == |psi|::OP_SUB_TRAP
+                || ir.insts[def_idx].op == |psi|::OP_SUB_WRAP) && (ir.insts[def_idx].arg0 == ir.insts[def_idx].arg1 || same_place_read(
+                ir,
+                ir.insts[def_idx].arg0,
+                ir.insts[def_idx].arg1,
+                def_idx
+            ))
+        }
+    }
+    machine expr_uses_call_arg(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        first_a: u64,
+        argc: u64,
+        depth: u64
+    ) -> bool
+        requires depth <= 16
+        terminates?
+    {
+        mutable st_vid: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_vid[0] = vid;
+        st_depth[0] = depth;
+        walk_call_arg(ir, first_a, argc, @mutable st_vid, @mutable st_depth, 1u64, 0u64)
+
+        machine walk_call_arg(
+            ir: @|psi|::TerminalMachine,
+            first_a: u64,
+            argc: u64,
+            st_vid: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires sp <= 32, steps <= 256u64
+            terminates by 256u64 - steps
+        {
+            transition sp > 0 && sp <= 32 && steps < 256u64 {
+                true -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_vid[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition {
+                        cur_d >= 16 || cur_v == 0 || cur_v >= |psi|::MAX_VALS -> walk_call_arg(ir, first_a, argc, st_vid, st_depth, cur_sp, steps + 1),
+                        val_is_in_call_args(ir, cur_v, first_a, argc, 0) -> true,
+                        _ -> {
+                            let before_end: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+                                true -> ir.inst_count + 1,
+                                _ -> |psi|::MAX_INSTS
+                            };
+                            let di: u64 = |psi|::defining_inst(ir, cur_v, before_end);
+                            transition di > 0 && di < |psi|::MAX_INSTS {
+                                true -> {
+                                    let ins: |psi|::Inst = ir.insts[di];
+                                    let same_place: bool = (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_FIELD_READ
+                                        || ins.op == |psi|::OP_INDEX_READ) && call_arg_uses_place(ir, ins.arg0, first_a, argc, 0);
+                                    transition same_place {
+                                        true -> true,
+                                        _ -> {
+                                            let sp1: u64 = match ins.arg1 > 0 && ins.op != |psi|::OP_FIELD_READ && cur_d + 1 < 16 && cur_sp < 32 {
+                                                true -> {
+                                                    st_vid[cur_sp] = ins.arg1;
+                                                    st_depth[cur_sp] = cur_d + 1;
+                                                    cur_sp + 1
+                                                },
+                                                _ -> cur_sp
+                                            };
+                                            let sp2: u64 = match ins.arg0 > 0 && ins.op != |psi|::OP_READ && ins.op != |psi|::OP_MOVE && cur_d + 1 < 16
+                                                    && sp1 < 32 {
+                                                true -> {
+                                                    st_vid[sp1] = ins.arg0;
+                                                    st_depth[sp1] = cur_d + 1;
+                                                    sp1 + 1
+                                                },
+                                                _ -> sp1
+                                            };
+                                            transition sp2 <= 32 {
+                                                true -> walk_call_arg(ir, first_a, argc, st_vid, st_depth, sp2, steps + 1),
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> walk_call_arg(ir, first_a, argc, st_vid, st_depth, cur_sp, steps + 1)
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+    machine val_is_in_call_args(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        first_a: u64,
+        argc: u64,
+        arg_idx: u64
+    ) -> bool
+        requires arg_idx <= 128
+        terminates by 128u64 - arg_idx
+    {
+        transition arg_idx < argc && arg_idx < 128 && first_a < 512 && arg_idx < 512 - first_a {
+            true ->
+                match ir.call_args[first_a + arg_idx] == vid {
+                    true -> true,
+                    _ -> val_is_in_call_args(ir, vid, first_a, argc, arg_idx + 1)
+                },
+            _ -> false
+        }
+    }
+    machine call_arg_uses_place(
+        ir: @|psi|::TerminalMachine,
+        pid: u64,
+        first_a: u64,
+        argc: u64,
+        arg_idx: u64
+    ) -> bool
+        requires arg_idx <= 128
+        terminates by 128u64 - arg_idx
+    {
+        transition arg_idx < argc && arg_idx < 128 && first_a < 512 && arg_idx < 512 - first_a {
+            true -> {
+                let av: u64 = ir.call_args[first_a + arg_idx];
+                let before_end: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+                    true -> ir.inst_count + 1,
+                    _ -> |psi|::MAX_INSTS
+                };
+                let di: u64 = match av > 0 && av < |psi|::MAX_VALS {
+                    true -> |psi|::defining_inst(ir, av, before_end),
+                    _ -> 0
+                };
+                let hit: bool = di > 0 && di < |psi|::MAX_INSTS && (ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_MOVE || ir.insts[di].op == |psi|::OP_FIELD_READ)
+                    && ir.insts[di].arg0 == pid;
+                transition hit {
+                    true -> true,
+                    _ -> call_arg_uses_place(ir, pid, first_a, argc, arg_idx + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 public machine check_call_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2166,9 +2854,16 @@ public machine check_call_inst(
             true -> check_call_term(prog, ir, callee_id, eff_cid, idx, cs),
             _ -> ecode
         };
-        transition tcode == |cst|::CHK_OK {
-            true -> run_reqs(prog, ir, first_a, argc, r_start, r_end, ins, idx, cs),
-            _ -> |cint|::reject(cs, tcode, idx, ins.src_tok)
+        let req_assert_ok: bool = check_req_clauses_satisfied(prog, ir, prog.decls[eff_cid], first_a, argc, cs);
+        cs.req_assert_since_call = 0;
+        cs.req_slot_count = 0;
+        cs.req_untagged_count = 0;
+        cs.proof_req_assert_since_call = 0;
+        cs.proof_req_slot_count = 0;
+        transition {
+            tcode != |cst|::CHK_OK -> |cint|::reject(cs, tcode, idx, ins.src_tok),
+            !req_assert_ok -> |cint|::reject(cs, |cst|::CHK_CALL_PRECOND, idx, ins.src_tok),
+            _ -> run_reqs(prog, ir, first_a, argc, r_start, r_end, ins, idx, cs)
         }
     }
 

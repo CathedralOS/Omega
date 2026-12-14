@@ -262,6 +262,26 @@ public const CHK_UNESTABLISHED: u8 = 233;
 public const CHK_PRIVATE_PROGRESS_UNPROVED: u8 = 244;
 public const CHK_INDEX_EXPANSION_INCOMPLETE: u8 = 245;
 
+// Checker outcome taxonomy: distinguishes semantic rejection vs solver/budget incompleteness
+// (`cs.ok` stays `false` for both `VERDICT_REJECTED` and `VERDICT_INCOMPLETE`).
+public const VERDICT_ACCEPTED: u8 = 0;
+public const VERDICT_REJECTED: u8 = 1;
+public const VERDICT_INCOMPLETE: u8 = 2;
+
+public machine classify_error_verdict(
+    err_kind: u8
+) -> u8 {
+    match err_kind == 0 {
+        true -> VERDICT_ACCEPTED,
+        _ ->
+            match err_kind == CHK_MONO_DEPTH || err_kind == CHK_CONST_OVER_BUDGET || err_kind == CHK_KERNEL_STEP_CEILING || err_kind == CHK_PROOF_FLOOR_ONLY
+                    || err_kind == CHK_INDEX_EXPANSION_INCOMPLETE {
+                true -> VERDICT_INCOMPLETE,
+                _ -> VERDICT_REJECTED
+            }
+    }
+}
+
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8 = 1;
 public const FLT_KNOWN_NONZERO: u8 = 2;
@@ -376,6 +396,22 @@ public data CfgStates {
     math_app_active: [u32; 16]; // slot -> active bitmask of assumed math-app entries
     nonzero_active: [u32; 16]; // slot -> nonzero value identities valid on every incoming edge
     bobs_active: [u32; 16]; // slot -> active bitmask of proved byte-observation entries
+    req_assert_since_call: [u8; 16]; // slot -> proved OP_ASSERT_REQ count since previous call
+    ens_assert_count: [u8; 16]; // slot -> proved OP_ASSERT_ENS count along path
+    proof_req_assert_since_call: [u8; 16]; // slot -> proved OP_PROOF_ASSERT req count since call
+    proof_ens_assert_count: [u8; 16]; // slot -> proved OP_PROOF_ASSERT postcondition count
+    req_slot_count: [u8; 16]; // slot -> count of proved req contract slots in req_slots
+    req_slots: [u32; 1024]; // slot * 64 + i -> proved req ContractSpan slot
+    ens_slot_count: [u8; 16]; // slot -> count of proved ens contract slots in ens_slots
+    ens_slots: [u32; 1024]; // slot * 64 + i -> proved ens ContractSpan slot
+    proof_req_slot_count: [u8; 16]; // slot -> count of proved proof_req contract slots
+    proof_req_slots: [u32; 1024]; // slot * 64 + i -> proved proof_req ContractSpan slot
+    proof_ens_slot_count: [u8; 16]; // slot -> count of proved proof_ens contract slots
+    proof_ens_slots: [u32; 1024]; // slot * 64 + i -> proved proof_ens ContractSpan slot
+    req_untagged_count: [u8; 16]; // slot -> count of proved untagged OP_ASSERT_REQ vals
+    req_untagged_vals: [u16; 256]; // slot * 16 + i -> val id of untagged OP_ASSERT_REQ
+    ens_untagged_count: [u8; 16]; // slot -> count of proved untagged OP_ASSERT_ENS vals
+    ens_untagged_vals: [u16; 256]; // slot * 16 + i -> val id of untagged OP_ASSERT_ENS
 }
 
 public data CheckAux {
@@ -651,9 +687,26 @@ public data CheckState {
     local_progress: LocalProgress;
     order_evidence: OrderEvidence;
     ok: bool;
+    verdict_kind: u8; // VERDICT_* constant (0 = accepted, 1 = rejected, 2 = incomplete).
     err_kind: u8; // CHK_* constant.
     err_inst: u64; // Failing InstId (0 if header/setup failure).
     err_pos: u64; // Source byte offset from inst.src_tok.
+    req_assert_since_call: u8; // Proved call-site OP_ASSERT_REQ count since previous call.
+    ens_assert_count: u8; // Proved OP_ASSERT_ENS count along path.
+    proof_req_assert_since_call: u8; // Proved call-site OP_PROOF_ASSERT req count since call.
+    proof_ens_assert_count: u8; // Proved OP_PROOF_ASSERT postcondition count along path.
+    req_slot_count: u8; // Count of proved call-site req contract slots since previous call.
+    req_slots: [u32; 64]; // Proved call-site req ContractSpan slots since previous call.
+    ens_slot_count: u8; // Count of proved OP_ASSERT_ENS contract slots along path.
+    ens_slots: [u32; 64]; // Proved OP_ASSERT_ENS ContractSpan slots along path.
+    proof_req_slot_count: u8; // Count of proved OP_PROOF_ASSERT req contract slots.
+    proof_req_slots: [u32; 64]; // Proved OP_PROOF_ASSERT req ContractSpan slots.
+    proof_ens_slot_count: u8; // Count of proved OP_PROOF_ASSERT ens contract slots.
+    proof_ens_slots: [u32; 64]; // Proved OP_PROOF_ASSERT ens ContractSpan slots.
+    req_untagged_count: u8; // Count of proved untagged OP_ASSERT_REQ values.
+    req_untagged_vals: [u16; 16]; // Arg0 value IDs of proved untagged OP_ASSERT_REQ insts.
+    ens_untagged_count: u8; // Count of proved untagged OP_ASSERT_ENS values.
+    ens_untagged_vals: [u16; 16]; // Arg0 value IDs of proved untagged OP_ASSERT_ENS insts.
 
     // Per-file verified scalar return-value bound summaries (top-level machines; 0 bytes in CfgStates):
     ret_sum_gen: u64;
@@ -740,6 +793,29 @@ public machine closed_verdict(
     reaches none
 {
     cs.ok && cs.open_sync_inst == 0
+}
+
+public machine check_verdict_kind(
+    cs: @CheckState
+) -> u8
+    reaches none
+{
+    match cs.ok {
+        true -> VERDICT_ACCEPTED,
+        _ ->
+            match cs.verdict_kind != 0 {
+                true -> cs.verdict_kind,
+                _ -> classify_error_verdict(cs.err_kind)
+            }
+    }
+}
+
+public machine is_incomplete_verdict(
+    cs: @CheckState
+) -> bool
+    reaches none
+{
+    !cs.ok && check_verdict_kind(cs) == VERDICT_INCOMPLETE
 }
 
 // --- Multi-diagnostic side-table (0 bytes in CheckState / CfgStates) ---

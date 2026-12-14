@@ -5426,7 +5426,8 @@ public machine emit_decl_contracts_imm_sub(
             _ -> true
         };
         let after: u64 = ir.inst_count;
-        match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS || emit_op == |psi|::OP_ASSUME) {
+        match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS || emit_op == |psi|::OP_ASSUME
+                || emit_op == |psi|::OP_PROOF_ASSERT || emit_op == |psi|::OP_PROOF_ASSUME) {
             true -> attribute(ir, before, after, slot, emit_op),
             _ -> {}
         };
@@ -5464,7 +5465,10 @@ public machine emit_decl_contracts_imm_sub(
     {
         transition last > before && last > 0 && last < |psi|::MAX_INSTS {
             true -> {
-                match ir.insts[last].op == assertion && ir.inst_contract[last] == 0 {
+                let op: u8 = ir.insts[last].op;
+                let matches_op: bool = op == assertion || (assertion == |psi|::OP_PROOF_ASSUME && op == |psi|::OP_ASSUME) || (assertion == |psi|::OP_PROOF_ASSERT
+                    && op == |psi|::OP_ASSERT_ENS);
+                match matches_op && ir.inst_contract[last] == 0 {
                     true -> {
                         ir.inst_contract[last] = slot;
                     },

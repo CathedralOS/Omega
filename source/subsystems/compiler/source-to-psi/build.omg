@@ -8,6 +8,7 @@ use lower_test.omg;
 use case_copies_test.omg;
 use check_test.omg;
 use soundness_test.omg;
+use stage06_soundness_test.omg;
 use psi_opt_soundness_test.omg;
 use pipeline/03_check/07_checked-program-to-psi/canonical_module_test.omg;
 
@@ -46,6 +47,7 @@ machine build(
     _ = builder.tests.group::<|check_test|::SignedNonzeroTests::run, |check_test|::with_check_arenas>();
     _ = builder.tests.group::<|check_test|::FloatMeaningTests::run, |check_test|::with_check_arenas>();
     _ = builder.tests.group::<|soundness_test|::SoundnessTests::run, |soundness_test|::with_soundness_arenas>();
+    _ = builder.tests.group::<|stage06_soundness_test|::Stage06SoundnessTests::run>();
     _ = builder.tests.group::<|psi_opt_soundness_test|::PsiOptSoundnessTests::run>();
     _ = builder.tests.group::<|canonical_module_test|::CanonicalModuleTests::run, |canonical_module_test|::with_canonical_module_fixture>();
 }
