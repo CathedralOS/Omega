@@ -1,11 +1,13 @@
-// Focused positive and negative unit tests for Wasm validation Slice 1
-// consolidation (`validate_wasm.omg` backed by `{backend_wasm}` LEB128/UTF-8,
-// canonical section ordering, and Component Model structural validation + deep
-// embedded CoreModule checking).
+// Focused positive and negative unit tests for Wasm Slice 1 validation and
+// Slice 2 emission consolidation (`validate_wasm.omg`, `codec.omg`,
+// `component_wit.omg`, and `lower_wasm_ops.omg::emit_cabi_realloc_fn` backed
+// by `{backend_wasm}`).
 
 use {compiler_foundation}/arena_slab.omg as slab;
 use representations/target_program.omg as tp;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/codec.omg as wasm_codec;
 use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/component_wit.omg as cwit;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/lower_wasm_ops.omg as wasm_ops;
 use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/validate_wasm.omg as wasm_val;
 
 public data WasmValidatorConsolidationBufs {
@@ -13,6 +15,9 @@ public data WasmValidatorConsolidationBufs {
     comp_b: [u8; 4096];
     scr_b: [u8; 2048];
     wit_b: [u8; 1024];
+    body_b: [u8; 2048];
+    data_b: [u8; 256];
+    core_b: [u8; 4096];
 }
 
 public trait WasmValidatorConsolidationTests {
@@ -604,4 +609,509 @@ machine component_wit_app_and_library_positive_twins(
     let r_lib: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], lib_v.len);
     require_true(r_lib.ok && r_lib.err_code == |wasm_val|::VERR_NONE && r_lib.core_module_count == 1u32);
     require_true(r_lib.defined_func_count == 1u32 && r_lib.export_count == 2u32 && r_lib.mem_count == 1u32);
+}
+
+machine bytes_eq(
+    a: @[u8],
+    alen: u64,
+    b: @[u8]
+) -> bool {
+    match alen == b.length && alen <= a.length {
+        true -> step(a, b, 0u64),
+        _ -> false
+    }
+
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        k: u64
+    ) -> bool
+        requires b.length <= a.length, k <= b.length
+        terminates by b.length - k
+    {
+        transition k < b.length {
+            false -> true,
+            _ ->
+                match a[k] == b[k] {
+                    true -> step(a, b, k + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+machine bytes_contains(
+    hay: @[u8],
+    hay_len: u64,
+    needle: @[u8]
+) -> bool {
+    match {
+        needle.length == 0u64 -> true,
+        hay_len > hay.length || needle.length > hay_len -> false,
+        _ -> scan(hay, hay_len, needle, 0u64)
+    }
+
+    machine match_at(
+        hay: @[u8],
+        off: u64,
+        needle: @[u8],
+        k: u64
+    ) -> bool
+        requires off <= hay.length, needle.length <= hay.length - off, k <= needle.length
+        terminates by needle.length - k
+    {
+        transition k < needle.length {
+            false -> true,
+            _ ->
+                match hay[off + k] == needle[k] {
+                    true -> match_at(hay, off, needle, k + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine scan(
+        hay: @[u8],
+        hay_len: u64,
+        needle: @[u8],
+        pos: u64
+    ) -> bool
+        requires hay_len <= hay.length, needle.length > 0u64, needle.length <= hay_len, pos <= hay_len
+        terminates by hay_len - pos
+    {
+        transition pos <= hay_len - needle.length && pos <= hay.length && needle.length <= hay.length - pos {
+            false -> false,
+            _ ->
+                match match_at(hay, pos, needle, 0u64) {
+                    true -> true,
+                    _ -> scan(hay, hay_len, needle, pos + 1u64)
+                }
+        }
+    }
+}
+
+machine copy_bytes_into(
+    dst: @mutable [u8],
+    off: u64,
+    src: @[u8]
+)
+    requires off <= dst.length, src.length <= dst.length - off
+{
+    step(dst, off, src, 0u64)
+
+    machine step(
+        dst: @mutable [u8],
+        off: u64,
+        src: @[u8],
+        k: u64
+    )
+        requires off <= dst.length, src.length <= dst.length - off, k <= src.length
+        terminates by src.length - k
+    {
+        transition k < src.length {
+            true -> {
+                dst[off + k] = src[k];
+                step(dst, off, src, k + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Slice 2 positive + negative twins for `codec.omg` backed by `{backend_wasm}`
+// LEB128/SLEB128, memargs, header, limits, table/global/const-expr, and sections.
+machine codec_consolidation_positive_and_negative_twins(
+    bufs: @mutable WasmValidatorConsolidationBufs
+)
+    satisfies WasmValidatorConsolidationTests::run
+    crashes? Trap
+{
+    // 1. Positive twin: LEB128 / SLEB128 boundary values, memarg, local runs, and section framing.
+    mutable b: [u8; 64];
+    mutable v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64u64, 0u64, 0u32);
+    require_true(|wasm_codec|::emit_u32_op(@mutable v, @mutable b[..], |wasm_codec|::OP_LOCAL_GET, 0u32));
+    require_true(|wasm_codec|::emit_u32_op(@mutable v, @mutable b[..], |wasm_codec|::OP_LOCAL_GET, 127u32));
+    require_true(|wasm_codec|::emit_u32_op(@mutable v, @mutable b[..], |wasm_codec|::OP_LOCAL_GET, 128u32));
+    require_true(|wasm_codec|::emit_u32_op(@mutable v, @mutable b[..], |wasm_codec|::OP_LOCAL_GET, 0xFFFFFFFFu32));
+    let exp_uleb: [u8; 13] = [
+        0x20u8,
+        0x00u8,
+        0x20u8,
+        0x7Fu8,
+        0x20u8,
+        0x80u8,
+        0x01u8,
+        0x20u8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0x0Fu8
+    ];
+    require_true(bytes_eq(@b[..], v.len, @exp_uleb[..]));
+
+    v = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64u64, 0u64, 0u32);
+    require_true(|wasm_codec|::emit_i32_const(@mutable v, @mutable b[..], 0xFFFFFFFFu32)); // -1
+    require_true(|wasm_codec|::emit_i32_const(@mutable v, @mutable b[..], 0xFFFFFFC0u32)); // -64
+    require_true(|wasm_codec|::emit_i32_const(@mutable v, @mutable b[..], 64u32)); // +64
+    require_true(|wasm_codec|::emit_i64_const(@mutable v, @mutable b[..], 0xFFFFFFFFFFFFFFFFu64)); // -1
+    require_true(|wasm_codec|::emit_i64_const(@mutable v, @mutable b[..], 0x8000000000000000u64)); // i64::MIN
+    require_true(|wasm_codec|::emit_i64_const(@mutable v, @mutable b[..], 0x7FFFFFFFFFFFFFFFu64)); // i64::MAX
+    let exp_sleb: [u8; 31] = [
+        0x41u8,
+        0x7Fu8,
+        0x41u8,
+        0x40u8,
+        0x41u8,
+        0xC0u8,
+        0x00u8,
+        0x42u8,
+        0x7Fu8,
+        0x42u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x7Fu8,
+        0x42u8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0x00u8
+    ];
+    require_true(bytes_eq(@b[..], v.len, @exp_sleb[..]));
+
+    v = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64u64, 0u64, 0u32);
+    require_true(|wasm_codec|::emit_mem_op(@mutable v, @mutable b[..], |wasm_codec|::OP_I32_LOAD, 2u32, 128u64));
+    require_true(|wasm_codec|::emit_local_groups(@mutable v, @mutable b[..], 3u16, 4u16, 0u16, 1u16, 0u16));
+    let exp_ml: [u8; 11] = [
+        0x28u8,
+        0x02u8,
+        0x80u8,
+        0x01u8,
+        0x03u8,
+        0x03u8,
+        0x7Fu8,
+        0x04u8,
+        0x7Eu8,
+        0x01u8,
+        0x7Cu8
+    ];
+    require_true(bytes_eq(@b[..], v.len, @exp_ml[..]));
+
+    mutable sec_out: [u8; 32];
+    mutable sec_ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 32u64, 0u64, 0u32);
+    require_true(|wasm_codec|::emit_section(@mutable sec_ov, @mutable sec_out[..], |wasm_codec|::SEC_CUSTOM, @v, @b[..]));
+    require_true(sec_ov.len == 13u64 && sec_out[0] == 0x00u8 && sec_out[1] == 11u8 && sec_out[2] == 0x28u8);
+
+    // 2. Positive twin: full `encode_core_module` (memory64 + shared limits, imports, table/elem,
+    // globals, exports, active+passive data + DataCount, code, and "name" custom section).
+    bufs.wprog.target_id = |tp|::TARGET_WASM64_FREESTANDING;
+    bufs.wprog.addr_bytes = 8u8;
+    bufs.wprog.initial_pages = 1u64;
+    bufs.wprog.max_pages = 4u64;
+    bufs.wprog.has_shared_mem = true;
+    bufs.wprog.stack_base = 4096u64;
+    bufs.wprog.heap_base = 8192u64;
+    bufs.wprog.init_func_idx = 0xFFFFFFFFu32;
+    bufs.wprog.cabi_realloc_idx = 0xFFFFFFFFu32;
+    bufs.wprog.type_count = 1u32;
+    bufs.wprog.types[0].param_count = 0u8;
+    bufs.wprog.types[0].result_count = 1u8;
+    bufs.wprog.types[0].results[0] = |tp|::WASM_VAL_I32;
+
+    let names: [u8; 10] = "envhostrun";
+    copy_bytes_into(@mutable bufs.wprog.name_pool[..], 0u64, @names[..]);
+    bufs.wprog.name_pool_len = 10u32;
+    bufs.wprog.import_count = 1u32;
+    bufs.wprog.imports[0] = |tp|::WasmImportEntry {
+        type_idx: 0u32,
+        mod_off: 0u32,
+        mod_len: 3u16,
+        name_off: 3u32,
+        name_len: 4u16,
+        wasi_tag: 0u8,
+        narrow_i32: false
+    };
+    let fn_body: [u8; 4] = [0x00u8, 0x41u8, 0x2Au8, 0x0Bu8];
+    copy_bytes_into(@mutable bufs.body_b[..], 0u64, @fn_body[..]);
+    bufs.wprog.func_count = 1u32;
+    bufs.wprog.funcs[0].type_idx = 0u32;
+    bufs.wprog.funcs[0].body_off = 0u64;
+    bufs.wprog.funcs[0].body_len = 4u64;
+    bufs.wprog.table_count = 1u32;
+    bufs.wprog.table_funcs[0] = 1u32;
+    bufs.wprog.export_count = 1u32;
+    bufs.wprog.exports[0] = |tp|::WasmExportEntry {
+        kind: |tp|::WASM_EXP_FUNC,
+        index: 1u32,
+        name_off: 7u32,
+        name_len: 3u16,
+        wit_kind: 0u8,
+        decl_id: 1u32
+    };
+    let dat: [u8; 4] = "HIOK";
+    copy_bytes_into(@mutable bufs.data_b[..], 0u64, @dat[..]);
+    bufs.wprog.data_count = 2u32;
+    bufs.wprog.data_segs[0] = |tp|::WasmDataSeg { offset: 0u64, pool_off: 0u32, len: 2u32, passive: false };
+    bufs.wprog.data_segs[1] = |tp|::WasmDataSeg { offset: 0u64, pool_off: 2u32, len: 2u32, passive: true };
+
+    mutable core_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    let ok_mod: bool = |wasm_codec|::encode_core_module(
+        @bufs.wprog,
+        @bufs.body_b[..],
+        @bufs.data_b[..],
+        @mutable core_v,
+        @mutable bufs.core_b[..],
+        @mutable bufs.scr_b[..]
+    );
+    require_true(ok_mod && core_v.ok && core_v.len > 40u64);
+    let vr: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bufs.core_b[..], 0u64, core_v.len, true, false);
+    require_true(vr.ok && vr.err_code == |wasm_val|::VERR_NONE);
+    require_true(vr.type_count == 1u32 && vr.import_count == 1u32 && vr.defined_func_count == 1u32);
+    require_true(vr.export_count == 1u32 && vr.mem_count == 1u32);
+    let vr_fs: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bufs.core_b[..], 0u64, core_v.len, true, true);
+    require_true(!vr_fs.ok && vr_fs.err_code == |wasm_val|::VERR_FREESTANDING_IMP);
+
+    // 3. Negative twins: short-buffer fail-closed on LEB, local groups, section framing, and full module.
+    mutable short_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 2u64, 0u64, 0u32);
+    require_true(!|wasm_codec|::emit_i64_const(@mutable short_v, @mutable b[..], 0x7FFFFFFFFFFFFFFFu64));
+    require_true(!short_v.ok);
+
+    short_v = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 2u64, 0u64, 0u32);
+    require_true(!|wasm_codec|::emit_local_groups(@mutable short_v, @mutable b[..], 3u16, 4u16, 0u16, 0u16, 0u16));
+    require_true(!short_v.ok);
+
+    mutable bad_sec_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 16u64, 0u64, 0u32);
+    bad_sec_v.ok = false;
+    sec_ov = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 32u64, 0u64, 0u32);
+    require_true(!|wasm_codec|::emit_section(@mutable sec_ov, @mutable sec_out[..], |wasm_codec|::SEC_CUSTOM, @bad_sec_v, @b[..]));
+
+    mutable tiny_mod_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 6u64, 0u64, 0u32);
+    let ok_tiny: bool = |wasm_codec|::encode_core_module(
+        @bufs.wprog,
+        @bufs.body_b[..],
+        @bufs.data_b[..],
+        @mutable tiny_mod_v,
+        @mutable bufs.core_b[..],
+        @mutable bufs.scr_b[..]
+    );
+    require_true(!ok_tiny && !tiny_mod_v.ok);
+}
+
+// Slice 2 positive + negative twins for `component_wit.omg` backed by `{backend_wasm}`
+// component encoding, kebab-case normalization, and WIT text rendering.
+machine component_wit_consolidation_positive_and_negative_twins(
+    bufs: @mutable WasmValidatorConsolidationBufs
+)
+    satisfies WasmValidatorConsolidationTests::run
+    crashes? Trap
+{
+    let valid_core: [u8; 64] = make_valid_core_module();
+
+    // 1. Positive twin A: WASI P2 App with host import + rendered `.wit` assertions.
+    bufs.wprog.target_id = |tp|::TARGET_WASM32_WASI_P2;
+    bufs.wprog.addr_bytes = 4u8;
+    bufs.wprog.artifact_kind = |tp|::WASM_KIND_APP;
+    bufs.wprog.cabi_realloc_idx = 0xFFFFFFFFu32;
+    bufs.wprog.type_count = 1u32;
+    bufs.wprog.types[0].param_count = 1u8;
+    bufs.wprog.types[0].params[0] = |tp|::WASM_VAL_I32;
+    bufs.wprog.types[0].result_count = 0u8;
+    let imp_names: [u8; 11] = "envhost_log";
+    copy_bytes_into(@mutable bufs.wprog.name_pool[..], 0u64, @imp_names[..]);
+    bufs.wprog.name_pool_len = 11u32;
+    bufs.wprog.import_count = 1u32;
+    bufs.wprog.imports[0] = |tp|::WasmImportEntry {
+        type_idx: 0u32,
+        mod_off: 0u32,
+        mod_len: 3u16,
+        name_off: 3u32,
+        name_len: 8u16,
+        wasi_tag: 0u8,
+        narrow_i32: false
+    };
+
+    mutable app_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    mutable wit_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    let ok_app: bool = |cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable app_v,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable wit_v,
+        @mutable bufs.wit_b[..]
+    );
+    require_true(ok_app && app_v.ok && wit_v.ok);
+    let r_app: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], app_v.len);
+    require_true(r_app.ok && r_app.err_code == |wasm_val|::VERR_NONE && r_app.core_module_count == 1u32);
+    let wit_pkg: [u8; 30] = "package omega:component@0.1.0;";
+    let wit_world: [u8; 17] = "world component {";
+    let wit_run: [u8; 28] = "  export wasi:cli/run@0.2.0;";
+    require_true(bytes_contains(@bufs.wit_b[..], wit_v.len, @wit_pkg[..]));
+    require_true(bytes_contains(@bufs.wit_b[..], wit_v.len, @wit_world[..]));
+    require_true(bytes_contains(@bufs.wit_b[..], wit_v.len, @wit_run[..]));
+
+    // 2. Positive twin B: WASI P2 Library with kebab-case normalization ("Add_Two" -> "add-two"),
+    // multi-type signature `(s32, s64, f32) -> f64`, and `cabi_realloc_idx` canonical lift option.
+    bufs.wprog.artifact_kind = |tp|::WASM_KIND_LIBRARY;
+    bufs.wprog.import_count = 0u32;
+    bufs.wprog.cabi_realloc_idx = 0u32;
+    bufs.wprog.type_count = 1u32;
+    bufs.wprog.types[0].param_count = 3u8;
+    bufs.wprog.types[0].params[0] = |tp|::WASM_VAL_I32;
+    bufs.wprog.types[0].params[1] = |tp|::WASM_VAL_I64;
+    bufs.wprog.types[0].params[2] = |tp|::WASM_VAL_F32;
+    bufs.wprog.types[0].result_count = 1u8;
+    bufs.wprog.types[0].results[0] = |tp|::WASM_VAL_F64;
+    bufs.wprog.func_count = 1u32;
+    bufs.wprog.funcs[0].type_idx = 0u32;
+    let exp_nm: [u8; 7] = "Add_Two";
+    copy_bytes_into(@mutable bufs.wprog.name_pool[..], 0u64, @exp_nm[..]);
+    bufs.wprog.name_pool_len = 7u32;
+    bufs.wprog.export_count = 1u32;
+    bufs.wprog.exports[0] = |tp|::WasmExportEntry {
+        kind: |tp|::WASM_EXP_FUNC,
+        index: 0u32,
+        name_off: 0u32,
+        name_len: 7u16,
+        wit_kind: 1u8,
+        decl_id: 1u32
+    };
+
+    mutable lib_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    mutable lib_wit_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    let ok_lib: bool = |cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable lib_v,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable lib_wit_v,
+        @mutable bufs.wit_b[..]
+    );
+    require_true(ok_lib && lib_v.ok && lib_wit_v.ok);
+    let r_lib: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], lib_v.len);
+    require_true(r_lib.ok && r_lib.err_code == |wasm_val|::VERR_NONE && r_lib.core_module_count == 1u32);
+    let wit_fn: [u8; 53] = "  export add-two: func(p0: s32, p1: s64, p2: f32) -> ";
+    let wit_ret: [u8; 4] = "f64;";
+    require_true(bytes_contains(@bufs.wit_b[..], lib_wit_v.len, @wit_fn[..]));
+    require_true(bytes_contains(@bufs.wit_b[..], lib_wit_v.len, @wit_ret[..]));
+
+    // 3. Negative twins: tiny output, scratch, WIT buffers, and out-of-bounds core_len fail closed.
+    mutable tiny_out: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4u64, 0u64, 0u32);
+    mutable ok_wit_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    require_true(!|cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable tiny_out,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable ok_wit_v,
+        @mutable bufs.wit_b[..]
+    ) && !tiny_out.ok);
+
+    mutable ok_out: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    ok_wit_v = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    require_true(!|cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable ok_out,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[0u64..2u64],
+        @mutable ok_wit_v,
+        @mutable bufs.wit_b[..]
+    ));
+
+    ok_out = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    mutable tiny_wit: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 8u64, 0u64, 0u32);
+    require_true(!|cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable ok_out,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable tiny_wit,
+        @mutable bufs.wit_b[..]
+    ) && !tiny_wit.ok);
+
+    ok_out = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    ok_wit_v = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    require_true(!|cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        65u64,
+        @mutable ok_out,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable ok_wit_v,
+        @mutable bufs.wit_b[..]
+    ));
+}
+
+// Slice 2 positive + negative twins for `lower_wasm_ops.omg::emit_cabi_realloc_fn`
+// backed by `{backend_wasm}/{cabi_realloc, module_codec}.omg`, validated through
+// `validate_core_wasm_binary` with full code/stack checking enabled.
+machine cabi_realloc_consolidation_positive_and_negative_twins(
+    bufs: @mutable WasmValidatorConsolidationBufs
+)
+    satisfies WasmValidatorConsolidationTests::run
+    crashes? Trap
+{
+    // 1. Positive twin: synthesize canonical `cabi_realloc`, encode module, and validate bytecode.
+    bufs.wprog.target_id = |tp|::TARGET_WASM32_WASI_P2;
+    bufs.wprog.addr_bytes = 4u8;
+    bufs.wprog.artifact_kind = |tp|::WASM_KIND_LIBRARY;
+    bufs.wprog.initial_pages = 1u64;
+    bufs.wprog.max_pages = 4u64;
+    bufs.wprog.stack_base = 4096u64;
+    bufs.wprog.heap_base = 8192u64;
+    bufs.wprog.init_func_idx = 0xFFFFFFFFu32;
+    bufs.wprog.cabi_realloc_idx = 0xFFFFFFFFu32;
+    bufs.wprog.need_cabi_realloc = true;
+
+    let ok_fin: bool = |wasm_ops|::finalize_wasm_wrappers(@mutable bufs.wprog, @mutable bufs.body_b[..], @mutable bufs.data_b[..]);
+    require_true(ok_fin && bufs.wprog.cabi_realloc_idx == 0u32 && bufs.wprog.func_count == 1u32);
+    require_true(bufs.wprog.funcs[0].local_i32 == 3u16 && bufs.wprog.funcs[0].local_i64 == 4u16);
+    require_true(bufs.wprog.funcs[0].body_len > 100u64);
+
+    mutable core_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    let ok_enc: bool = |wasm_codec|::encode_core_module(
+        @bufs.wprog,
+        @bufs.body_b[..],
+        @bufs.data_b[..],
+        @mutable core_v,
+        @mutable bufs.core_b[..],
+        @mutable bufs.scr_b[..]
+    );
+    require_true(ok_enc && core_v.ok && core_v.len > 150u64);
+
+    let vr: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bufs.core_b[..], 0u64, core_v.len, false, true);
+    require_true(vr.ok && vr.err_code == |wasm_val|::VERR_NONE);
+    require_true(vr.defined_func_count == 1u32 && vr.export_count == 3u32 && vr.mem_count == 1u32);
+
+    // 2. Negative twin: undersized body buffer causes `emit_cabi_realloc_fn` to fail closed.
+    bufs.wprog.func_count = 0u32;
+    bufs.wprog.export_count = 0u32;
+    bufs.wprog.body_pool_len = 0u64;
+    bufs.wprog.cabi_realloc_idx = 0xFFFFFFFFu32;
+    bufs.wprog.need_cabi_realloc = true;
+    require_true(!|wasm_ops|::finalize_wasm_wrappers(@mutable bufs.wprog, @mutable bufs.body_b[0u64..16u64], @mutable bufs.data_b[..]));
 }
