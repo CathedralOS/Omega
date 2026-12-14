@@ -4951,7 +4951,7 @@ public machine lower_address_of_place_call(
             _ -> 0
         };
         let av: u64 = match stripped_v > 0 {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_ADDRESS, stripped_v, 0, 0, pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_ADDRESS, stripped_v, 0, |psi|::CAST_INDEX_ADDRESS, pos, ir),
             _ -> 0
         };
         transition av > 0 {

@@ -6666,7 +6666,7 @@ public machine apply_cast(
             src_mask != 0 -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             bad_trail -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             natural && exp_ok -> emit_carrier(src, prog, ts, after_t, lhs.val_id, dst_ty, has_trail_dom, expected_ty, pos, base, ir),
-            src_base == |psi|::TY_ADDRESS && |psi|::int_bit_width(dst_ty) > 1 && exp_ok && |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT ->
+            ((src_base == |psi|::TY_ADDRESS && |psi|::int_bit_width(dst_ty) > 1) || (dst_ty == |psi|::TY_ADDRESS && src_base != |psi|::TY_BOOL && |psi|::int_bit_width(src_base) > 0)) && exp_ok && |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT ->
                 emit_carrier(src, prog, ts, after_t, lhs.val_id, dst_ty, has_trail_dom, expected_ty, pos, base, ir),
             |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && src_is_flt && dst_is_flt && exp_ok ->
                 emit_fcvt(src, prog, ts, after_t, lhs.val_id, dst_ty, (|psi|::FCVT_F2F << 4) | pol_mode, has_trail_dom, expected_ty, pos, base, ir),
