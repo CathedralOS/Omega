@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -46,6 +45,7 @@ public machine test_provider_candidate_record_and_markers()
     let enc: |pcw|::WireCursor = |pcw|::encode_provider_candidate_record(@mutable buf[..], rec);
     assert_true(enc.code == |pcw|::OK);
     assert_true(enc.offset == 68u64);
+    assert_true(|pcw|::FORMAT_MARKER == 325u16 && buf[0] == 69u8 && buf[1] == 1u8);
 
     let dec: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
     assert_true(dec.code == |pcw|::OK);
@@ -55,13 +55,40 @@ public machine test_provider_candidate_record_and_markers()
     assert_true(dec.row.source_candidate_package_identity == 9u32);
     assert_true(dec.row.candidate_id == 22u32);
 
+    // Non-zero list count in standalone header-only record refused on decode and encode.
+    mutable bad_count_buf: [u8; 68];
+    let enc_bc: |pcw|::WireCursor = |pcw|::encode_provider_candidate_record(@mutable bad_count_buf[..], rec);
+    assert_true(enc_bc.code == |pcw|::OK);
+    bad_count_buf[52] = 1u8;
+    assert_true(|pcw|::decode_provider_candidate_record(@bad_count_buf[..]).code == |pcw|::ERR_COUNT_EXCEEDS_REMAINING);
+    let bad_rec: |pcw|::CandidateRecordHead = |pcw|::CandidateRecordHead {
+        boundary_id: 11u32,
+        requirement_identity: 1u32,
+        source_requirement_identity: 2u32,
+        declaration_application: 3u32,
+        receiving_application: 4u32,
+        receiving_region_arg_count: 0u32,
+        provider_identity: 5u32,
+        provider_declaration: 6u32,
+        candidate_identity: 7u32,
+        source_candidate_identity: 8u32,
+        source_candidate_package_identity: 9u32,
+        candidate_id: 22u32,
+        signature_param_count: 1u32,
+        positional_param_count: 0u32,
+        required_domain_count: 0u32,
+        realized_service_ceiling_count: 0u32
+    };
+    assert_true(|pcw|::encode_provider_candidate_record(@mutable bad_count_buf[..], bad_rec).code == |pcw|::ERR_COUNT_EXCEEDS_REMAINING);
+
     // Wrong vocabulary marker refused.
     buf[2] = 0u8;
     let bad_voc: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
     assert_true(bad_voc.code == |pcw|::ERR_UNSUPPORTED_VOCABULARY_MARKER);
 
-    // Wrong format marker refused.
-    buf[0] = 0u8;
+    // Stale format marker 321 refused.
+    buf[0] = 65u8;
+    buf[1] = 1u8;
     let bad_fmt: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
     assert_true(bad_fmt.code == |pcw|::ERR_UNSUPPORTED_FORMAT_MARKER);
 
