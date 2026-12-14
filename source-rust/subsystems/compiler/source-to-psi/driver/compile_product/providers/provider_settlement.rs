@@ -13,30 +13,25 @@ use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
 #[cfg(test)]
 mod tests;
 
-/// Maps a provider selection to roster supplies (one per coordinate for
-/// operator families).
+/// Iterate the single bound slot or all coordinates of an operator family in
+/// canonical order. The roster and the default predictor see the same slots.
 pub(crate) fn selected_supplies(
     selection: &crate::compile_product::provider_declarations::ProviderSelection,
-) -> Vec<crate::source_state::trait_definition::Supply> {
+) -> impl Iterator<Item = crate::source_state::trait_definition::Supply> + '_ {
     use crate::compile_product::provider_declarations::ProviderSelectionSubject;
+    use crate::source_state::trait_definition::Supply;
     let provider = selection.provider_type.symbol;
-    match &selection.subject {
+    let (single, coordinates) = match &selection.subject {
         ProviderSelectionSubject::BoundaryTrait(identity)
         | ProviderSelectionSubject::BoundaryRequirement(identity) => {
-            vec![crate::source_state::trait_definition::Supply {
-                slot: identity.symbol,
-                provider,
-            }]
+            (Some(identity.symbol), &[][..])
         }
-        ProviderSelectionSubject::BoundaryOperatorFamily(family) => family
-            .coordinates()
-            .iter()
-            .map(|coordinate| crate::source_state::trait_definition::Supply {
-                slot: coordinate.symbol,
-                provider,
-            })
-            .collect(),
-    }
+        ProviderSelectionSubject::BoundaryOperatorFamily(family) => (None, family.coordinates()),
+    };
+    single
+        .into_iter()
+        .chain(coordinates.iter().map(|coordinate| coordinate.symbol))
+        .map(move |slot| Supply { slot, provider })
 }
 
 /// Inputs for scanning provider demand on a lowered closure before Stage 06.
@@ -227,22 +222,6 @@ fn has_chosen_default(
 ) -> bool {
     rows.iter()
         .any(|existing| existing.target == target && existing.selection == *selection)
-}
-
-fn for_each_selection_slot(
-    selection: &crate::compile_product::provider_declarations::ProviderSelection,
-    mut visit: impl FnMut(symbols::SymbolHandle),
-) {
-    use crate::compile_product::provider_declarations::ProviderSelectionSubject;
-    match &selection.subject {
-        ProviderSelectionSubject::BoundaryTrait(identity)
-        | ProviderSelectionSubject::BoundaryRequirement(identity) => visit(identity.symbol),
-        ProviderSelectionSubject::BoundaryOperatorFamily(family) => {
-            for coordinate in family.coordinates() {
-                visit(coordinate.symbol);
-            }
-        }
-    }
 }
 
 fn symbol_order_key(symbol: symbols::SymbolHandle) -> (u32, u32) {
@@ -482,26 +461,28 @@ pub(in super::super) fn predict_default_layouts(
     let dependencies = crate::source_state::references::ComputationDependencyRows::of(program);
     let mut outranked_slots: Vec<(u32, u32)> = Vec::new();
     let mut available_slot_owners: Vec<((u32, u32), usize)> = Vec::new();
+    let mut available = Vec::new();
     for &target in targets {
+        available.clear();
+        available.extend(
+            defaults
+                .iter()
+                .filter(|row| row.target.as_deref().is_none_or(|row| row == target))
+                .flat_map(|row| &row.selections)
+                .filter(|selection| applies(selection, target)),
+        );
+        if available.is_empty() {
+            continue;
+        }
         let target_build = build
             .iter()
             .filter(|selection| applies(selection, target))
             .cloned()
             .collect::<Vec<_>>();
-        let available = defaults
-            .iter()
-            .filter(|row| row.target.as_deref().is_none_or(|row| row == target))
-            .flat_map(|row| &row.selections)
-            .filter(|selection| applies(selection, target))
-            .collect::<Vec<_>>();
-        if available.is_empty() {
-            continue;
-        }
         outranked_slots.clear();
         for selection in &target_build {
-            for_each_selection_slot(selection, |slot| {
-                outranked_slots.push(symbol_order_key(slot));
-            });
+            outranked_slots
+                .extend(selected_supplies(selection).map(|supply| symbol_order_key(supply.slot)));
         }
         for supply in native_bindings {
             if supply.selection.target.canonical_name() == target {
@@ -510,9 +491,10 @@ pub(in super::super) fn predict_default_layouts(
         }
         available_slot_owners.clear();
         for (available_index, selection) in available.iter().enumerate() {
-            for_each_selection_slot(selection, |slot| {
-                available_slot_owners.push((symbol_order_key(slot), available_index));
-            });
+            available_slot_owners.extend(
+                selected_supplies(selection)
+                    .map(|supply| (symbol_order_key(supply.slot), available_index)),
+            );
         }
         available_slot_owners.sort_unstable();
         available_slot_owners.dedup();
@@ -531,16 +513,16 @@ pub(in super::super) fn predict_default_layouts(
             entry_declarations: roots.to_vec(),
             provider_declarations: target_build,
         };
-        let mut selected_available = vec![false; available.len()];
-        let mut chosen: Vec<ProviderSelection> = Vec::new();
+        // Predicted selections form a suffix of the scope. Move them into
+        // the result once the walk finishes instead of cloning each twice.
+        let build_count = scope.provider_declarations.len();
         // Stop predicting if the closure fails to load; normal resolution handles it.
         while let Ok(reached) = scope.demanded_declarations(program, &dependencies) {
-            let before = chosen.len();
-            for (available_index, selection) in available.iter().enumerate() {
-                if selected_available[available_index] {
-                    continue;
-                }
-                let named = selected_supplies(selection).into_iter().any(|supply| {
+            // Contested slots were settled over the full set above. Only
+            // unchosen candidates need another pass through the closure.
+            let before = available.len();
+            available.retain(|selection| {
+                let named = selected_supplies(selection).any(|supply| {
                     outranked_slots
                         .binary_search(&symbol_order_key(supply.slot))
                         .is_err()
@@ -550,19 +532,24 @@ pub(in super::super) fn predict_default_layouts(
                             .any(|requirement| reached.contains(requirement))
                 });
                 if named {
-                    selected_available[available_index] = true;
                     scope.provider_declarations.push((*selection).clone());
-                    chosen.push((*selection).clone());
                 }
-            }
-            if chosen.len() == before {
+                !named
+            });
+            if available.is_empty() || available.len() == before {
                 break;
             }
         }
-        predicted.extend(chosen.into_iter().map(|selection| ChosenDefaultLayout {
-            target: target.to_owned(),
-            selection,
-        }));
+        predicted.extend(
+            scope
+                .provider_declarations
+                .into_iter()
+                .skip(build_count)
+                .map(|selection| ChosenDefaultLayout {
+                    target: target.to_owned(),
+                    selection,
+                }),
+        );
     }
     order_layouts(&mut predicted, targets, defaults);
     predicted

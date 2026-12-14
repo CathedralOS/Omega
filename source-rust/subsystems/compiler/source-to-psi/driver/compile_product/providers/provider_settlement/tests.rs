@@ -267,3 +267,88 @@ fn layout_scopes_keep_build_order_and_only_chosen_defaults_for_each_target() {
         [global.clone(), global, spare.clone()]
     );
 }
+
+#[test]
+fn selected_supplies_follow_every_operator_coordinate_in_canonical_order() {
+    use provider_choice_inputs::{
+        ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection, ProviderSelectionSubject,
+    };
+    use symbols::SymbolHandle;
+
+    let fixture = typed(&format!("{PROVIDERS}{DEFAULTS}"), REACHES);
+    let mut selection = default_named(&fixture, "Native").clone();
+    let provider = selection.provider_type.symbol;
+    {
+        let mut supplies = super::selected_supplies(&selection);
+        assert_eq!(supplies.next().unwrap().provider, provider);
+        assert!(supplies.next().is_none());
+    }
+    let coordinates = (1..=5)
+        .rev()
+        .map(|index| ProviderOperatorFamilyCoordinate {
+            symbol: SymbolHandle::from_parts(index, 1),
+            requirement_identity: format!("operation-{index}"),
+            static_parameter_count: 0,
+        })
+        .collect();
+    selection.subject = ProviderSelectionSubject::BoundaryOperatorFamily(
+        ProviderOperatorFamilySelection::new(
+            None,
+            "operators".into(),
+            "operators".into(),
+            coordinates,
+        )
+        .unwrap(),
+    );
+    let mut supplies = super::selected_supplies(&selection);
+    for index in 1..=5 {
+        let supply = supplies.next().expect("all coordinates are supplied");
+        assert_eq!(supply.slot, SymbolHandle::from_parts(index, 1));
+        assert_eq!(supply.provider, provider);
+    }
+    assert!(supplies.next().is_none());
+}
+
+#[test]
+fn a_chain_of_seventeen_defaults_is_predicted_in_declaration_order() {
+    use std::fmt::Write;
+
+    let mut source = String::new();
+    for index in 1..=17 {
+        writeln!(
+            source,
+            "public boundary trait Service{index} {{ machine go() reaches none; }}"
+        )
+        .unwrap();
+        writeln!(
+            source,
+            "public Native{index} satisfies Service{index} {{ machine go() reaches none {{"
+        )
+        .unwrap();
+        if index < 17 {
+            writeln!(source, "Service{}::go();", index + 1).unwrap();
+        }
+        source.push_str("}\n}\n");
+    }
+    source.push_str(
+        "data Defaults {}\nmachine Defaults::provider_defaults(defaults: @mutable Defaults) {\n",
+    );
+    for index in (1..=17).rev() {
+        writeln!(
+            source,
+            "Defaults::select_provider::<Service{index}, Native{index}>(defaults);"
+        )
+        .unwrap();
+    }
+    source.push_str("}\n");
+    let fixture = typed(&source, "machine main() { Service1::go(); }\n");
+    let expected = TARGETS
+        .into_iter()
+        .flat_map(|target| {
+            (1..=17)
+                .rev()
+                .map(move |index| (target.to_owned(), format!("Native{index}")))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(predict(&fixture, &[]), expected);
+}
