@@ -7,6 +7,7 @@ public const CASE_ERR_EMPTY: u8 = 1u8;
 public const CASE_ERR_CONTROL_CHAR: u8 = 2u8;
 public const CASE_ERR_DUPLICATE: u8 = 3u8;
 public const CASE_ERR_CAPACITY: u8 = 4u8;
+public const CASE_ERR_INVALID_SPAN: u8 = 5u8;
 
 public const BINDING_REQUEST: u8 = 1u8;
 public const BINDING_BINDING: u8 = 2u8;
@@ -110,8 +111,29 @@ machine compare_bytes_at(
 }
 
 data CaseSearchResult [copy] {
+    invalid_span: bool;
     found: bool;
     index: u64;
+}
+
+machine seen_spans_valid(
+    pool_len: u64,
+    seen: @[CaseNameSpan],
+    i: u64
+) -> bool
+    requires i <= seen.length
+    terminates by seen.length - i
+{
+    transition i < seen.length {
+        false -> true,
+        true -> {
+            let entry: CaseNameSpan = seen[i];
+            match entry.start <= pool_len && entry.len <= pool_len - entry.start {
+                true -> seen_spans_valid(pool_len, seen, i + 1u64),
+                false -> false
+            }
+        }
+    }
 }
 
 machine search_case_name(
@@ -128,7 +150,7 @@ machine search_case_name(
     terminates by len
 {
     match len == 0u64 {
-        true -> CaseSearchResult { found: false, index: lo },
+        true -> CaseSearchResult { invalid_span: false, found: false, index: lo },
         false -> {
             let half: u64 = len / 2u64;
             match half < len && half <= seen.length - lo {
@@ -139,24 +161,24 @@ machine search_case_name(
                         true -> {
                             let ord: i8 = compare_bytes_at(pool, entry, target, 0u64);
                             match ord == 0i8 {
-                                true -> CaseSearchResult { found: true, index: mid },
+                                true -> CaseSearchResult { invalid_span: false, found: true, index: mid },
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
                                             let rem: u64 = len - half;
                                             match rem >= 1u64 {
                                                 true -> search_case_name(pool, seen, target, mid + 1u64, rem - 1u64),
-                                                false -> CaseSearchResult { found: false, index: mid + 1u64 }
+                                                false -> CaseSearchResult { invalid_span: false, found: false, index: mid + 1u64 }
                                             }
                                         },
                                         false -> search_case_name(pool, seen, target, lo, half)
                                     }
                             }
                         },
-                        false -> CaseSearchResult { found: false, index: lo }
+                        false -> CaseSearchResult { invalid_span: true, found: false, index: lo }
                     }
                 },
-                false -> CaseSearchResult { found: false, index: lo }
+                false -> CaseSearchResult { invalid_span: true, found: false, index: lo }
             }
         }
     }
@@ -171,7 +193,7 @@ machine search_case_name_tail_first(
     requires target.len <= pool.length - target.start
 {
     match seen.length == 0u64 {
-        true -> CaseSearchResult { found: false, index: 0u64 },
+        true -> CaseSearchResult { invalid_span: false, found: false, index: 0u64 },
         false -> {
             let last_index: u64 = seen.length - 1u64;
             let last: CaseNameSpan = seen[last_index];
@@ -179,39 +201,39 @@ machine search_case_name_tail_first(
                 true -> {
                     let last_ord: i8 = compare_bytes_at(pool, last, target, 0u64);
                     match last_ord < 0i8 {
-                        true -> CaseSearchResult { found: false, index: seen.length },
+                        true -> CaseSearchResult { invalid_span: false, found: false, index: seen.length },
                         false ->
                             match last_ord == 0i8 {
-                                true -> CaseSearchResult { found: true, index: last_index },
+                                true -> CaseSearchResult { invalid_span: false, found: true, index: last_index },
                                 false ->
                                     match last_index == 0u64 {
-                                        true -> CaseSearchResult { found: false, index: 0u64 },
+                                        true -> CaseSearchResult { invalid_span: false, found: false, index: 0u64 },
                                         false -> {
                                             let first: CaseNameSpan = seen[0u64];
                                             match first.start <= pool.length && first.len <= pool.length - first.start {
                                                 true -> {
                                                     let first_ord: i8 = compare_bytes_at(pool, first, target, 0u64);
                                                     match first_ord > 0i8 {
-                                                        true -> CaseSearchResult { found: false, index: 0u64 },
+                                                        true -> CaseSearchResult { invalid_span: false, found: false, index: 0u64 },
                                                         false ->
                                                             match first_ord == 0i8 {
-                                                                true -> CaseSearchResult { found: true, index: 0u64 },
+                                                                true -> CaseSearchResult { invalid_span: false, found: true, index: 0u64 },
                                                                 false ->
                                                                     match last_index == 1u64 {
-                                                                        true -> CaseSearchResult { found: false, index: 1u64 },
+                                                                        true -> CaseSearchResult { invalid_span: false, found: false, index: 1u64 },
                                                                         false -> search_case_name(pool, seen, target, 1u64, last_index - 1u64)
                                                                     }
                                                             }
                                                     }
                                                 },
-                                                false -> CaseSearchResult { found: false, index: 0u64 }
+                                                false -> CaseSearchResult { invalid_span: true, found: false, index: 0u64 }
                                             }
                                         }
                                     }
                             }
                     }
                 },
-                false -> CaseSearchResult { found: false, index: 0u64 }
+                false -> CaseSearchResult { invalid_span: true, found: false, index: 0u64 }
             }
         }
     }
@@ -249,24 +271,32 @@ public machine register_case_name(
     let validity: u8 = validate_case_name_bytes(@pool[target.start..target.start + target.len]);
     match validity != CASE_OK {
         true -> RegisterCaseResult { status: validity, new_len: seen_len },
-        false -> {
-            let search: CaseSearchResult = search_case_name_tail_first(pool, @seen[0u64..seen_len], target);
-            match search.found {
-                true -> RegisterCaseResult { status: CASE_ERR_DUPLICATE, new_len: seen_len },
-                false ->
-                    match seen_len < seen.length && search.index <= seen_len {
-                        true -> {
-                            match search.index < seen_len {
-                                true -> shift_case_spans_right(seen, search.index, seen_len),
-                                false -> {}
-                            };
-                            seen[search.index] = target;
-                            RegisterCaseResult { status: CASE_OK, new_len: seen_len + 1u64 }
-                        },
-                        false -> RegisterCaseResult { status: CASE_ERR_CAPACITY, new_len: seen_len }
+        false ->
+            match !seen_spans_valid(pool.length, @seen[0u64..seen_len], 0u64) {
+                true -> RegisterCaseResult { status: CASE_ERR_INVALID_SPAN, new_len: seen_len },
+                false -> {
+                    let search: CaseSearchResult = search_case_name_tail_first(pool, @seen[0u64..seen_len], target);
+                    match search.invalid_span {
+                        true -> RegisterCaseResult { status: CASE_ERR_INVALID_SPAN, new_len: seen_len },
+                        false ->
+                            match search.found {
+                                true -> RegisterCaseResult { status: CASE_ERR_DUPLICATE, new_len: seen_len },
+                                false ->
+                                    match seen_len < seen.length && search.index <= seen_len {
+                                        true -> {
+                                            match search.index < seen_len {
+                                                true -> shift_case_spans_right(seen, search.index, seen_len),
+                                                false -> {}
+                                            };
+                                            seen[search.index] = target;
+                                            RegisterCaseResult { status: CASE_OK, new_len: seen_len + 1u64 }
+                                        },
+                                        false -> RegisterCaseResult { status: CASE_ERR_CAPACITY, new_len: seen_len }
+                                    }
+                            }
                     }
+                }
             }
-        }
     }
 }
 
