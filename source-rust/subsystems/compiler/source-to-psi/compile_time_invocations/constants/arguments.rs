@@ -129,66 +129,40 @@ fn carrier_requires_predicate_check(
     }
 }
 
-/// Check that the carrier will have a concrete length when resolve_job_carrier
-/// substitutes the caller's operands. The ordinary extent evaluator still
-/// checks the copied expression and records its result.
-fn applied_array_length(
+/// Discovery only needs to know that all length inputs are bound. A closed
+/// call may still be waiting for the same evaluation round as other extents.
+fn array_length_is_bound(
     program: &TypedTrees,
     length: &FixedArrayLength,
     substitutions: &[(SymbolHandle, CarrierBinding)],
-) -> Option<usize> {
-    use crate::source_state::const_integer::{ExactInteger, Operators, exact_value};
-
-    let binding = |symbol| {
-        substitutions
-            .iter()
-            .find(|(param, _)| *param == symbol)
-            .map(|(_, value)| value)
-    };
-    let value = match *length {
-        FixedArrayLength::ConstParameter { symbol, .. } => match binding(symbol)? {
-            CarrierBinding::Integer(value) => value.value_u64()?,
-            CarrierBinding::TypeRef(argument) => program
-                .declared_constant_extent(*argument)?
-                .closed(program)?,
-            CarrierBinding::NamedSymbol(_) => return None,
-        },
-        FixedArrayLength::Expression(argument) => {
-            let TypeReferenceNode::ConstExpression(expression) =
-                *program.type_reference_table.type_reference(argument)
-            else {
-                return None;
-            };
-            let operand = |path: &crate::source_state::expression::TableNamePath| {
-                if !path.symbol.is_valid()
-                    || path.static_application.is_valid()
-                    || path.members.count() != 1
-                {
-                    return None;
-                }
-                match binding(path.symbol)? {
-                    CarrierBinding::Integer(value) => Some(value.as_ref().clone()),
-                    CarrierBinding::TypeRef(reference) => {
-                        program.static_const_literal_from_type_reference(*reference)
-                    }
-                    CarrierBinding::NamedSymbol(_) => None,
-                }
-            };
-            let ExactInteger::Value { value, .. } = exact_value(
-                &program.expression_table,
-                expression,
-                Operators::WithQuotients,
-                &operand,
-            ) else {
-                return None;
-            };
-            // Match ExpressionTable::constant_integer_value, which reads the
-            // copied expression as an i64 before converting it to an extent.
-            return usize::try_from(value.to_i64()?).ok();
+) -> bool {
+    use crate::source_state::domain::{index_argument_is_closed, index_argument_is_in_scope};
+    let closed = |binding: &CarrierBinding| match *binding {
+        CarrierBinding::Integer(_) => true,
+        CarrierBinding::TypeRef(argument) => index_argument_is_closed(program, argument),
+        CarrierBinding::NamedSymbol(symbol) => {
+            program.const_declaration_by_symbol(symbol).is_some()
         }
-        _ => return None,
     };
-    usize::try_from(value).ok()
+    match *length {
+        FixedArrayLength::ConstParameter { symbol, .. } => {
+            program.const_declaration_by_symbol(symbol).is_some()
+                || substitutions
+                    .iter()
+                    .any(|(parameter, binding)| *parameter == symbol && closed(binding))
+        }
+        FixedArrayLength::Expression(argument) => {
+            if index_argument_is_closed(program, argument) {
+                return true;
+            }
+            let bound = substitutions
+                .iter()
+                .filter_map(|(symbol, binding)| closed(binding).then_some(*symbol))
+                .collect::<Vec<_>>();
+            index_argument_is_in_scope(program, argument, &[], &[], &bound)
+        }
+        _ => false,
+    }
 }
 
 /// Checks whether `carrier` (after unwrapping domains and applying
@@ -296,8 +270,10 @@ fn resolved_const_carrier(
             element_type,
             length,
         } if allow_aggregate => {
-            if program.closed_fixed_array_length(base).is_none() {
-                applied_array_length(program, length, substitutions)?;
+            if program.closed_fixed_array_length(base).is_none()
+                && !array_length_is_bound(program, length, substitutions)
+            {
+                return None;
             }
             let element_requires =
                 resolved_const_carrier(program, *element_type, substitutions, true)?;
@@ -938,6 +914,21 @@ fn entry(probe: &mut TypedTrees, job: &Job) -> Result<SymbolHandle, String> {
         ),
     };
     let carrier = resolve_job_carrier(probe, job)?;
+    let mut current = probe
+        .type_reference_table
+        .unconstrained_type_reference(carrier);
+    while let TypeReferenceNode::FixedArray { element_type, .. } =
+        probe.type_reference_table.type_reference(current)
+    {
+        if probe.closed_fixed_array_length(current).is_none() {
+            return Err(
+                "the declared array length did not evaluate to a nonnegative integer".into(),
+            );
+        }
+        current = probe
+            .type_reference_table
+            .unconstrained_type_reference(*element_type);
+    }
     TypedInvocationDeclaration::new(probe, job.owner, &name)
         .define(probe, carrier, Vec::new())
         .return_expression(probe, job.expression)
@@ -1192,16 +1183,39 @@ impl DemandedValues for Arguments<'_> {
         let key = |handle: TypeReferenceHandle| (handle.arena_index(), handle.generation());
         let mut positions = None;
         for (reader, job) in self.jobs.iter().enumerate() {
-            let mut carrier = job.carrier;
-            while let TypeReferenceNode::FixedArray {
-                element_type,
-                length,
-            } = types.type_reference(types.unconstrained_type_reference(carrier))
+            let mut carrier = types.unconstrained_type_reference(job.carrier);
+            // In <T, const A: T> the array is written at the call site.
+            if let TypeReferenceNode::Named { symbol, .. } = types.type_reference(carrier)
+                && let Some((_, CarrierBinding::TypeRef(actual))) =
+                    job.substitutions.iter().find(|(param, _)| param == symbol)
             {
-                carrier = *element_type;
-                let FixedArrayLength::Expression(argument) = length else {
+                carrier = types.unconstrained_type_reference(*actual);
+            }
+            if !matches!(
+                types.type_reference(carrier),
+                TypeReferenceNode::FixedArray { .. }
+            ) {
+                continue;
+            }
+            // An extent can read an expression in the declaration (width())
+            // or a sibling binding supplied at this call (N in N + 1).
+            let inputs = crate::source_state::references::type_reference_inputs(program, carrier);
+            let supplied = job.substitutions.iter().filter_map(|(parameter, binding)| {
+                if let CarrierBinding::TypeRef(reference) = binding
+                    && inputs.symbols.contains(parameter)
+                {
+                    Some(*reference)
+                } else {
+                    None
+                }
+            });
+            for argument in inputs.types.into_iter().chain(supplied) {
+                if !matches!(
+                    types.type_reference(argument),
+                    TypeReferenceNode::ConstExpression(_)
+                ) {
                     continue;
-                };
+                }
                 let positions = positions.get_or_insert_with(|| {
                     let mut rows: Vec<_> = self
                         .jobs
@@ -1212,7 +1226,7 @@ impl DemandedValues for Arguments<'_> {
                     rows.sort_unstable();
                     rows
                 });
-                if let Ok(index) = positions.binary_search_by_key(&key(*argument), |row| row.0) {
+                if let Ok(index) = positions.binary_search_by_key(&key(argument), |row| row.0) {
                     add(reader, positions[index].1);
                 }
             }

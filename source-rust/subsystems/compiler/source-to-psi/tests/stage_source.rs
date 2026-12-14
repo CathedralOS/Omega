@@ -1205,6 +1205,46 @@ fn requirement_lengths_can_compute_with_trait_and_method_inputs() {
 }
 
 #[test]
+fn a_const_array_argument_uses_a_machine_length() {
+    let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
+    let direct = "machine width() -> u64 { 2u64 }
+    machine take<const A: [u64; width()]>() -> u64 { A[0] }
+    machine probe() -> u64 { take::<([4, 5])>() }
+    public machine published() -> u64 { probe() }";
+    let nested = "machine width() -> u64 { 2u64 }
+    machine take<const A: [[u64; width()]; width()]>() {}
+    machine probe() { take::<([[4, 5], [3, 9]])>(); }
+    public machine published() { probe(); }";
+    let bound = "machine width() -> u64 { 2u64 }
+    machine take<const N: u64, const A: [u64; N + 1]>() {}
+    machine probe() { take::<width(), ([4, 5, 6])>(); }
+    public machine published() { probe(); }";
+    let named = "machine width() -> u64 { 2u64 }
+    const WIDTH: u64 = width();
+    machine take<const A: [u64; WIDTH]>() {}
+    machine probe() { take::<([4, 5])>(); }
+    public machine published() { probe(); }";
+    let supplied = "machine width() -> u64 { 2u64 }
+    machine take<T, const A: T>() {}
+    machine probe() { take::<[u64; width()], ([4, 5])>(); }
+    public machine published() { probe(); }";
+    for source in [direct, nested, bound, named, supplied] {
+        let (files, root) = captured(package, source);
+        compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    }
+
+    let oversized = direct.replace("([4, 5])", "([4, 5, 6])");
+    let (files, root) = captured(package, &oversized);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("expects an array with 2 elements")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_const_array_argument_waits_for_its_declared_length() {
     let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
     let repeated = "machine take<const A: [u64; 1 + 1]>() {}
