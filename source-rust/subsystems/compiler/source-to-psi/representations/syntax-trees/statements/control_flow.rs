@@ -168,6 +168,18 @@ impl StatementTable {
         self.expression_handles.insert_many(expressions)
     }
 
+    pub(crate) fn expression_handle(&self, slot: Handle<ExpressionHandle>) -> ExpressionHandle {
+        *self.expression_handles.get(slot)
+    }
+
+    pub(crate) fn set_expression_handle(
+        &mut self,
+        slot: Handle<ExpressionHandle>,
+        expression: ExpressionHandle,
+    ) {
+        *self.expression_handles.get_mut(slot) = expression;
+    }
+
     pub fn insert_transition_target(
         &mut self,
         target: TransitionTargetNode,

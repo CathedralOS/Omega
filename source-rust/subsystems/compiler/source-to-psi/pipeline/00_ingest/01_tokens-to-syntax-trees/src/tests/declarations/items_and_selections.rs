@@ -402,6 +402,57 @@ fn tuple_components_own_their_static_arguments_and_delimiters() {
 }
 
 #[test]
+fn copying_a_dispatch_keeps_nested_subject_rows_separate() {
+    let parsed = crate::tests::parse_source(
+        "machine select() {
+            transition (first(), match ready() {
+                true -> { transition nested() { _ -> {} } },
+                _ -> second()
+            }, last()) {
+                (a, b, c) if b -> {},
+                (d, e, f) -> {}
+            }
+        }",
+    );
+    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
+    copied.extend_from(&parsed);
+    let outer = crate::tests::dispatch(&copied, first_machine_statements(&copied)[0]);
+    let subjects = copied.statements.expression_handles(outer.subjects);
+    let &[first, middle, last] = subjects else {
+        panic!("three outer subjects")
+    };
+    for (index, &subject) in subjects.iter().enumerate() {
+        let capture = outer.arms[0].patterns[index].capture;
+        assert_eq!(outer.arms[1].patterns[index].capture, capture);
+        assert_eq!(copied.expressions.match_subject(capture).subject, subject);
+    }
+    let TransitionGuardNode::When(guard) = outer.arms[0].guard else {
+        panic!("outer guard")
+    };
+    let ExpressionNode::SavedSubject(saved) = copied.expressions.expression(guard) else {
+        panic!("guard reads the middle subject")
+    };
+    assert_eq!(saved.capture, outer.arms[0].patterns[1].capture);
+    let ExpressionNode::Match(dispatch) = copied.expressions.expression(middle) else {
+        panic!("match in the middle subject")
+    };
+    let value = copied.expressions.match_arms(dispatch.arms)[0].value;
+    let ExpressionNode::Block(block) = copied.expressions.expression(value) else {
+        panic!("block with nested transition")
+    };
+    let inner = crate::tests::dispatch(
+        &copied,
+        copied.statements.block_statements(block.statements)[0],
+    );
+    let &[nested] = copied.statements.expression_handles(inner.subjects) else {
+        panic!("one nested subject")
+    };
+    for (handle, name) in [(first, "first"), (nested, "nested"), (last, "last")] {
+        assert_eq!(copied.expressions.call(handle).target.as_str(&copied), name);
+    }
+}
+
+#[test]
 fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
     let source = "data Pair { v: u32; } machine inspect(first: Pair, second: bool) -> u32 {
         transition (first, second) { (Pair { v }, _) if v > 0u32 -> {}, (_, false) -> 7u32 }

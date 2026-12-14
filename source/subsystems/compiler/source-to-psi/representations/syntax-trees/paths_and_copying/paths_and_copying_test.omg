@@ -390,6 +390,47 @@ public machine test_copy_match_arms()
     require_true(|relocation|::same_source_span(middle.source_span, site));
 }
 
+public machine test_copy_dispatch_subjects()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let middle: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
+    let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
+    let copies: [|bcr|::ExpressionCopy; 4] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: first,
+            copied: |relocation|::PageHandle { arena_index: 9u32, generation: 7u32 }
+        },
+        |bcr|::ExpressionCopy {
+            source: middle,
+            copied: |relocation|::PageHandle { arena_index: 6u32, generation: 7u32 }
+        },
+        |bcr|::ExpressionCopy {
+            source: nested,
+            copied: |relocation|::PageHandle { arena_index: 8u32, generation: 7u32 }
+        }
+    ];
+    let subjects: [|relocation|::PageHandle; 4] = [nested, first, middle, first];
+    mutable page: [|relocation|::PageHandle; 4];
+    let inner: |relocation|::PageHandleSpan = |bcr|::copy_dispatch_subjects(@subjects[..1u64], @mutable page[..], 0u32, 5u32, @copies[..]);
+    require_true(inner.start.arena_index == 1u32 && inner.count == 1u32);
+    let short: |relocation|::PageHandleSpan = |bcr|::copy_dispatch_subjects(@subjects[1u64..], @mutable page[..3u64], 1u32, 5u32, @copies[..]);
+    require_true(short.count == 0u32 && short.start.arena_index == 0u32);
+    let missing: |relocation|::PageHandleSpan = |bcr|::copy_dispatch_subjects(@subjects[1u64..], @mutable page[..], 1u32, 5u32, @copies[..2u64]);
+    require_true(missing.count == 0u32 && missing.start.arena_index == 0u32);
+    let stale: [|relocation|::PageHandle; 1] = [|relocation|::PageHandle { arena_index: 2u32, generation: 4u32 }];
+    let rejected: |relocation|::PageHandleSpan = |bcr|::copy_dispatch_subjects(@stale[..], @mutable page[..], 1u32, 5u32, @copies[..]);
+    require_true(rejected.count == 0u32 && rejected.start.arena_index == 0u32);
+    let outer: |relocation|::PageHandleSpan = |bcr|::copy_dispatch_subjects(@subjects[1u64..], @mutable page[..], 1u32, 5u32, @copies[..]);
+    require_true(outer.count == 3u32 && outer.start.arena_index == 2u32 && outer.start.generation == 5u32);
+    require_true(page[0].arena_index == 8u32 && page[1].arena_index == 9u32 && page[2].arena_index == 6u32 && page[3].arena_index == 9u32);
+    require_true(page[0].generation == 7u32 && page[1].generation == 7u32 && page[2].generation == 7u32 && page[3].generation == 7u32);
+    let empty: |relocation|::PageHandleSpan = |bcr|::copy_dispatch_subjects(@subjects[..0u64], @mutable page[..], 4u32, 5u32, @copies[..]);
+    require_true(empty.count == 0u32 && empty.start.arena_index == 0u32 && empty.start.generation == 0u32);
+}
+
 public machine test_copy_match_captures()
     satisfies PathsAndCopyingTests::run
     crashes? Trap
