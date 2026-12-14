@@ -70,7 +70,7 @@ machine parse_optional_return_type(
         false -> Result::Parsed { declaration: declaration, after_signature: cursor },
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle(source, stream, next, declaration.path.start.generation, table) {
+            transition |refs|::parse_type_reference_handle(source, stream, next, declaration.path.start.generation, |refs|::TypePosition::Ordinary, table) {
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     mutable item: |syntax|::Machine = declaration;
                     item.return_type = handle;
@@ -252,7 +252,7 @@ machine parse_annotation(
         false -> Parameter::Stop { result: expected(cursor, colon) },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle(source, stream, start, generation, table) {
+            transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::BindingAnnotation, table) {
                 |refs|::TypeResult::Refused { error, site } -> Parameter::Stop {
                         result: Result::Refused { error: Error::Type { issue: error }, site: site }
                     },

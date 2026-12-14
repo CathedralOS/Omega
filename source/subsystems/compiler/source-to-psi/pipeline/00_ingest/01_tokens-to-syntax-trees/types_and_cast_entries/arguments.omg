@@ -1,0 +1,102 @@
+// types/references.rs::GenericArg and DomainArg. A nested application
+// completes before its parent. Keep unfinished lists on a stack so each
+// completed range is contiguous in the syntax tables.
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/types.omg;
+
+public data Target [copy] {
+    case Generic(lifetimes: |spans|::PageHandleSpan);
+    case Domain(base: |spans|::PageHandle, first: u64);
+}
+
+public data Application [copy] {
+    name: |types|::StaticName;
+    target: Target;
+    allows_some: bool;
+    start: u64;
+}
+
+public data List<T [copy]> {
+    items: [T; 128];
+    used: u64;
+}
+
+public data Pending {
+    arguments: List<|spans|::PageHandle>;
+    constraints: List<|types|::DomainConstraint>;
+}
+
+public machine span(
+    start: u64,
+    count: u64,
+    generation: u32
+) -> |spans|::PageHandleSpan
+    requires start <= 128, count <= 128
+{
+    transition count == 0 {
+        true -> |spans|::PageHandleSpan { .. },
+        false -> |spans|::PageHandleSpan {
+                start: |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation },
+                count: count as u32
+            }
+    }
+}
+
+public machine push<T [copy]>(
+    list: @mutable List<T>,
+    value: T
+) -> bool {
+    let slot: u64 = list.used;
+    transition slot < list.items.length {
+        false -> false,
+        true -> {
+            list.items[slot] = value;
+            list.used = slot + 1;
+            true
+        }
+    }
+}
+
+public data Published [copy] {
+    case Full;
+    case Complete(range: |spans|::PageHandleSpan);
+}
+
+public machine finish<T [copy]>(
+    list: @mutable List<T>,
+    start: u64,
+    output: @mutable [T],
+    count: @mutable u64,
+    generation: u32
+) -> Published {
+    let end: u64 = list.used;
+    let first: u64 = $count;
+    transition {
+        start > end || end > 128 || first > 128 -> Published::Full,
+        first + (end - start) > output.length -> Published::Full,
+        _ -> {
+            let limit: u64 = first + (end - start);
+            copy_list(@list.items[start..end], @mutable output[first..limit], 0);
+            $count = limit;
+            list.used = start;
+            Published::Complete { range: span(first, end - start, generation) }
+        }
+    }
+}
+
+machine copy_list<T [copy]>(
+    values: @[T],
+    output: @mutable [T],
+    index: u64
+)
+    requires index <= values.length, values.length == output.length
+    terminates by values.length - index
+{
+    transition index == values.length {
+        true -> {},
+        false -> {
+            output[index] = values[index];
+            copy_list(@values[..], @mutable output[..], index + 1)
+        }
+    }
+}

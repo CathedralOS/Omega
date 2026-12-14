@@ -60,6 +60,7 @@ public machine close_declaration(
                 let node: |types|::TypeReferenceNode = nodes[index];
                 let accepted: bool = match node {
                     |types|::TypeReferenceNode::Named { name } -> record_name(pending, name),
+                    |types|::TypeReferenceNode::Generic { base_name,.. } -> record_name(pending, base_name),
                     |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                         let first: u64 = constraints.start.arena_index as u64;
                         let count: u64 = constraints.count as u64;

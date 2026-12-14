@@ -99,7 +99,7 @@ machine parse_alias(
     multiplicity: u8,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult {
-    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, table) {
+    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, table) {
         |refs|::TypeResult::Incomplete -> DataResult::Incomplete,
         |refs|::TypeResult::Refused { error, site } -> DataResult::Refused { error: |expected|::type_error(stream, site, error) },
         |refs|::TypeResult::Parsed { handle, rest } -> {
@@ -280,7 +280,7 @@ machine parse_field(
     transition |input|::cursor_code(stream, cursor) == DATA {
         true -> MemberResult::Incomplete,
         false -> {
-            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, table) {
+            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, table) {
                 |refs|::TypeResult::Incomplete -> MemberResult::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> MemberResult::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
