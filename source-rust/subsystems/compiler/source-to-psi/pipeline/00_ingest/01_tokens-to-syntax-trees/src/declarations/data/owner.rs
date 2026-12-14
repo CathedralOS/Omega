@@ -33,7 +33,7 @@ pub(super) struct DataOwner<'a> {
     pub(super) bounds: &'a [GenericConformanceBound],
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum Namespace {
     Static,
     Lifetime,
@@ -70,7 +70,7 @@ impl DataOwner<'_> {
         if self.parent.is_none() && self.lifetimes.len() <= 1 && self.parameters.len() <= 1 {
             return HiddenParameters::default();
         }
-        let mut seen = FlatNamespaceNameSet::new();
+        let mut seen = BinderNames::for_scope(self);
         let mut names = Vec::new();
         for (scope, binder, namespace) in self.binders(syntax) {
             let spelling = binder.as_str(syntax);
@@ -116,7 +116,7 @@ impl DataOwner<'_> {
             // Bind a dependent header in its own lexical scope. The nearest
             // original declaration of a name supplies that spelling.
             if !hidden.names.is_empty() {
-                let mut seen = FlatNamespaceNameSet::new();
+                let mut seen = BinderNames::for_scope(owner);
                 for (_, binder, namespace) in owner.binders(syntax) {
                     let spelling = binder.as_str(syntax);
                     if !seen.insert(namespace, spelling) {
@@ -229,18 +229,27 @@ impl DataOwner<'_> {
     }
 }
 
-const FLAT_BINDER_HASH_THRESHOLD: usize = 16;
+const INLINE_BINDERS: usize = 8;
+type BinderSlot<'a> = Option<(Namespace, &'a str)>;
 
-struct FlatNamespaceNameSet<'a> {
-    entries: Vec<(Namespace, &'a str)>,
-    buckets: Vec<usize>,
+enum BinderNames<'a> {
+    Inline([BinderSlot<'a>; INLINE_BINDERS]),
+    Hashed(Box<[BinderSlot<'a>]>),
 }
 
-impl<'a> FlatNamespaceNameSet<'a> {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            buckets: Vec::new(),
+impl<'a> BinderNames<'a> {
+    // Each declaration contributes at most one spelling. Size the table once
+    // for that upper bound and keep the load factor at or below two thirds.
+    fn for_scope(owner: &DataOwner<'_>) -> Self {
+        let count: usize = owner
+            .scopes()
+            .map(|scope| scope.lifetimes.len() + scope.parameters.len())
+            .sum();
+        if count <= INLINE_BINDERS {
+            Self::Inline([None; INLINE_BINDERS])
+        } else {
+            let capacity = (count + count.div_ceil(2)).next_power_of_two();
+            Self::Hashed(vec![None; capacity].into_boxed_slice())
         }
     }
 
@@ -259,63 +268,26 @@ impl<'a> FlatNamespaceNameSet<'a> {
         (hash ^ (hash >> 32)) as usize
     }
 
-    fn rebuild_buckets(&mut self, min_entries: usize) {
-        let bucket_count = (min_entries.saturating_mul(2)).max(32).next_power_of_two();
-        self.buckets.clear();
-        self.buckets.resize(bucket_count, usize::MAX);
-        let mask = bucket_count - 1;
-        for (entry_index, &(namespace, spelling)) in self.entries.iter().enumerate() {
-            let mut bucket_index = Self::hash_key(namespace, spelling) & mask;
-            while self.buckets[bucket_index] != usize::MAX {
-                bucket_index = (bucket_index + 1) & mask;
-            }
-            self.buckets[bucket_index] = entry_index;
-        }
-    }
-
     fn insert(&mut self, namespace: Namespace, spelling: &'a str) -> bool {
         let key = (namespace, spelling);
-        if self.buckets.is_empty() {
-            match self.entries.last().copied() {
-                None => {
-                    self.entries.push(key);
-                    return true;
-                }
-                Some(last) if key > last => {
-                    self.entries.push(key);
-                    return true;
-                }
-                Some(last) if key == last => return false,
+        let (slots, start) = match self {
+            Self::Inline(slots) => (slots.as_mut_slice(), 0),
+            Self::Hashed(slots) => {
+                let start = Self::hash_key(namespace, spelling) & (slots.len() - 1);
+                (slots.as_mut(), start)
+            }
+        };
+        let (before, after) = slots.split_at_mut(start);
+        for slot in after.iter_mut().chain(before) {
+            match slot {
+                Some(existing) if *existing == key => return false,
                 Some(_) => {}
-            }
-            if self.entries.len() < FLAT_BINDER_HASH_THRESHOLD {
-                match self.entries.binary_search(&key) {
-                    Ok(_) => return false,
-                    Err(slot) => {
-                        self.entries.insert(slot, key);
-                        return true;
-                    }
+                None => {
+                    *slot = Some(key);
+                    return true;
                 }
             }
-            self.rebuild_buckets(self.entries.len() + 1);
-        } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
-            self.rebuild_buckets(self.entries.len() + 1);
         }
-
-        let mask = self.buckets.len() - 1;
-        let mut bucket_index = Self::hash_key(namespace, spelling) & mask;
-        loop {
-            let entry_index = self.buckets[bucket_index];
-            if entry_index == usize::MAX {
-                let new_index = self.entries.len();
-                self.entries.push(key);
-                self.buckets[bucket_index] = new_index;
-                return true;
-            }
-            if self.entries[entry_index] == key {
-                return false;
-            }
-            bucket_index = (bucket_index + 1) & mask;
-        }
+        unreachable!("each binder has a reserved slot")
     }
 }
