@@ -1,8 +1,10 @@
-// Focused positive and negative unit tests for Mach-O 64-bit Slice 1
-// consolidation (`macho64_common.omg` backed by `{image_macho}` and core SHA-256).
+// Focused positive and negative unit tests for Mach-O 64-bit Slice 1 & Slice 2
+// consolidation (`macho64_{common,x64,arm64}.omg` backed by `{image_macho}` and core SHA-256).
 
 use {compiler_foundation}/arena_slab.omg as slab;
+use {image_macho}/exports.omg as mexp;
 use representations/output_buffer.omg as obuf;
+use pipeline/03_emit/04_bound-framed-machine-to-image/unwind_debug.omg as ud;
 use pipeline/03_emit/04_bound-framed-machine-to-image/macho64_common.omg as mc;
 use pipeline/03_emit/04_bound-framed-machine-to-image/macho64_arm64.omg as ma64;
 use pipeline/03_emit/04_bound-framed-machine-to-image/macho64_x64.omg as mx64;
@@ -15,6 +17,9 @@ public data MachO64ConsolidationBufs {
     spec: |mc|::MachOLinkSpec;
     bad_spec: |mc|::MachOLinkSpec;
     page: [u8; 4096];
+    val_scratch: |mexp|::ExportValidateScratch;
+    ut: |ud|::UnwindTable;
+    lm: |ud|::LineMapTable;
 }
 
 public trait MachO64ConsolidationTests {
@@ -87,13 +92,15 @@ machine bytes_eq_32(
     }
 }
 
-machine zero_page_4k(
-    page: @mutable [u8; 4096]
+machine fill_page_4k(
+    page: @mutable [u8; 4096],
+    val: u8
 ) {
-    walk(page, 0u64)
+    walk(page, val, 0u64)
 
     machine walk(
         page: @mutable [u8; 4096],
+        val: u8,
         i: u64
     )
         requires i <= 4096u64
@@ -101,10 +108,75 @@ machine zero_page_4k(
     {
         transition i < 4096u64 {
             true -> {
-                page[i] = 0u8;
-                walk(page, i + 1u64)
+                page[i] = val;
+                walk(page, val, i + 1u64)
             },
             _ -> {}
+        }
+    }
+}
+
+machine zero_page_4k(
+    page: @mutable [u8; 4096]
+) {
+    fill_page_4k(page, 0u8);
+}
+
+machine all_zero_range(
+    buf: @[u8],
+    start: u64,
+    end_pos: u64
+) -> bool
+    requires start <= end_pos && end_pos <= buf.length
+{
+    walk(buf, start, end_pos)
+
+    machine walk(
+        buf: @[u8],
+        i: u64,
+        end_pos: u64
+    ) -> bool
+        requires i <= end_pos && end_pos <= buf.length
+        terminates by end_pos - i
+    {
+        transition {
+            i >= end_pos -> true,
+            buf[i] != 0u8 -> false,
+            _ -> walk(buf, i + 1u64, end_pos)
+        }
+    }
+}
+
+machine find_canonical_trie_raw_len(
+    buf: @[u8],
+    aligned_len: u64,
+    expected_terminals: u64,
+    scratch: @mutable |mexp|::ExportValidateScratch
+) -> u64
+    requires aligned_len >= 8u64 && aligned_len <= buf.length
+{
+    probe(buf, aligned_len, aligned_len - 7u64, aligned_len, expected_terminals, scratch)
+
+    machine probe(
+        buf: @[u8],
+        aligned_len: u64,
+        min_len: u64,
+        cand: u64,
+        expected_terminals: u64,
+        scratch: @mutable |mexp|::ExportValidateScratch
+    ) -> u64
+        requires aligned_len <= buf.length && min_len >= 1u64 && cand <= aligned_len
+        terminates by cand
+    {
+        transition cand >= min_len {
+            false -> 0u64,
+            true -> {
+                let vr: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@buf[0u64..cand], scratch);
+                match vr.status == |mexp|::EXPORT_OK && vr.terminal_count == expected_terminals {
+                    true -> cand,
+                    false -> probe(buf, aligned_len, min_len, cand - 1u64, expected_terminals, scratch)
+                }
+            }
         }
     }
 }
@@ -137,6 +209,14 @@ machine static_arm64_and_x64_emit_and_sig_tamper(
     require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 8u64) == 0u32);
     require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 12u64) == |mc|::MH_EXECUTE);
     require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 32u64) == 25u32 && rd_u32_le(@bufs.arm64_img.bytes[..], 36u64) == 72u32);
+    require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 256u64) == 25u32 && rd_u32_le(@bufs.arm64_img.bytes[..], 260u64) == 72u32 && rd_u64_le(
+        @bufs.arm64_img.bytes[..],
+        280u64
+    ) == 4295032832u64 && rd_u64_le(@bufs.arm64_img.bytes[..], 288u64) == 16384u64 && rd_u64_le(@bufs.arm64_img.bytes[..], 296u64) == 65536u64
+        && rd_u64_le(@bufs.arm64_img.bytes[..], 304u64) == 0u64 && rd_u32_le(@bufs.arm64_img.bytes[..], 312u64) == 3u32 && rd_u32_le(
+        @bufs.arm64_img.bytes[..],
+        316u64
+    ) == 3u32);
     require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 328u64) == 25u32 && rd_u64_le(@bufs.arm64_img.bytes[..], 368u64) == 65536u64);
     require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 400u64) == 14u32 && rd_u32_le(@bufs.arm64_img.bytes[..], 404u64) == 32u32);
     require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 432u64) == |mc|::LC_LOAD_DYLIB && rd_u32_le(@bufs.arm64_img.bytes[..], 448u64) == 65536u32);
@@ -178,6 +258,10 @@ machine static_arm64_and_x64_emit_and_sig_tamper(
     require_true(rd_u32_le(@bufs.x64_img.bytes[..], 4u64) == |mc|::CPU_TYPE_X86_64);
     require_true(rd_u32_le(@bufs.x64_img.bytes[..], 8u64) == |mc|::CPU_SUBTYPE_X86_64_ALL);
     require_true(rd_u32_le(@bufs.x64_img.bytes[..], 160u64) == 7u32 && rd_u32_le(@bufs.x64_img.bytes[..], 228u64) == 4u32);
+    require_true(rd_u32_le(@bufs.x64_img.bytes[..], 256u64) == 25u32 && rd_u64_le(@bufs.x64_img.bytes[..], 280u64) == 4295032832u64 && rd_u64_le(
+        @bufs.x64_img.bytes[..],
+        296u64
+    ) == 65536u64 && rd_u64_le(@bufs.x64_img.bytes[..], 304u64) == 0u64);
 
     // Positive SHA-256 page verification + 1-byte tamper negative twin.
     require_true(|mc|::verify_macho64_image_page_sig(@bufs.x64_img, 0u64) && |mc|::verify_macho64_image_page_sig(@bufs.x64_img, 1u64) && |mc|::verify_macho64_image_page_sig(
@@ -370,6 +454,8 @@ machine stream_layout_and_header_arm64_and_x64(
     require_true(rd_u32_le(@bufs.page[..], 4u64) == |mc|::CPU_TYPE_ARM64 && rd_u32_le(@bufs.page[..], 8u64) == 0u32);
     require_true(rd_u32_le(@bufs.page[..], 12u64) == |mc|::MH_EXECUTE && rd_u32_le(@bufs.page[..], 228u64) == 2u32);
     require_true(rd_u32_le(@bufs.page[..], 32u64) == 25u32 && rd_u64_le(@bufs.page[..], 64u64) == 4294967296u64);
+    require_true(rd_u32_le(@bufs.page[..], 256u64) == 25u32 && rd_u32_le(@bufs.page[..], 260u64) == 72u32 && rd_u64_le(@bufs.page[..], 280u64) == 4295000064u64
+        && rd_u64_le(@bufs.page[..], 288u64) == 16384u64 && rd_u64_le(@bufs.page[..], 296u64) == lay_a64.text_seg_size && rd_u64_le(@bufs.page[..], 304u64) == 0u64);
     require_true(rd_u32_le(@bufs.page[..], 328u64) == 25u32 && rd_u64_le(@bufs.page[..], 368u64) == lay_a64.sig_off);
     require_true(rd_u32_le(@bufs.page[..], 400u64) == 14u32 && rd_u32_le(@bufs.page[..], 432u64) == |mc|::LC_LOAD_DYLIB);
     require_true(rd_u32_le(@bufs.page[..], 448u64) == 65536u32 && rd_u32_le(@bufs.page[..], 488u64) == |mc|::LC_MAIN_CMD);
@@ -385,6 +471,13 @@ machine stream_layout_and_header_arm64_and_x64(
     require_true(rd_u32_le(@bufs.page[..], 4u64) == |mc|::CPU_TYPE_X86_64 && rd_u32_le(@bufs.page[..], 8u64) == |mc|::CPU_SUBTYPE_X86_64_ALL);
     require_true(rd_u32_le(@bufs.page[..], 228u64) == 4u32 && rd_u32_le(@bufs.page[..], 512u64) == |mc|::LC_CODE_SIGNATURE);
 
+    // Streaming codesig header + entry stub byte checks.
+    mutable v_cs: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096u64, 0u32);
+    let w_cs: u64 = |mc|::write_macho64_stream_codesig_header(lay_x64, @mutable v_cs, @mutable bufs.page[..]);
+    require_true(w_cs == 120u64 && v_cs.ok && bufs.page[0] == 0xfau8 && bufs.page[1] == 0xdeu8 && bufs.page[2] == 0x0cu8 && bufs.page[3] == 0xc0u8
+        && bufs.page[20] == 0xfau8 && bufs.page[21] == 0xdeu8 && bufs.page[22] == 0x0cu8 && bufs.page[23] == 0x02u8 && bufs.page[108] == 111u8
+        && bufs.page[116] == 52u8 && bufs.page[117] == 0u8);
+
     // Negative twins: unaligned ARM64 code length, zero code length, and undersized view cap.
     let bad_a64: |mc|::MachO64StreamLayout = |mc|::compute_macho64_stream_layout(1027u64, false);
     let bad_zero: |mc|::MachO64StreamLayout = |mc|::compute_macho64_stream_layout(0u64, true);
@@ -393,4 +486,163 @@ machine stream_layout_and_header_arm64_and_x64(
     require_true(!bad_a64.ok && !bad_zero.ok);
     require_true(|mc|::write_macho64_stream_header(bad_a64, @mutable v_bad, @mutable bufs.page[..]) == 0u64);
     require_true(|mc|::write_macho64_stream_header(lay_x64, @mutable v_small, @mutable bufs.page[..]) == 0u64);
+}
+
+// Positive + negative twins for canonical export trie consolidation (`write_exports_trie`
+// backed by `{image_macho}/exports.omg::encode_export_trie`, raised 256-depth lookup,
+// structural validation via `validate_export_trie_structure`, and fail-closed error handling).
+machine canonical_export_trie_shared_prefix_long_empty_and_negatives(
+    bufs: @mutable MachO64ConsolidationBufs
+)
+    satisfies MachO64ConsolidationTests::run
+    crashes? Trap
+{
+    let e_add: [u8; 10] = "_omega_add";
+    let e_sub: [u8; 10] = "_omega_sub";
+    let e_mul: [u8; 10] = "_omega_mul";
+    let e_long: [u8; 73] = "_omega_canonical_export_trie_long_symbol_depth_check_0123456789abcdef_xyz";
+    let p_prefix: [u8; 7] = "_omega_";
+    let p_trunc: [u8; 9] = "_omega_ad";
+    let p_over: [u8; 16] = "_omega_add_extra";
+    let p_absent: [u8; 10] = "_not_there";
+
+    // --- Positive 1: shared-prefix exports + 73-byte symbol (> old 64-depth cap) ---
+    |mc|::macho_link_spec_init(true, @mutable bufs.spec);
+    require_true(|mc|::macho_link_add_export(@mutable bufs.spec, @e_add[..], 0u32));
+    require_true(|mc|::macho_link_add_export(@mutable bufs.spec, @e_sub[..], 8u32));
+    require_true(|mc|::macho_link_add_export(@mutable bufs.spec, @e_mul[..], 16u32));
+    require_true(|mc|::macho_link_add_export(@mutable bufs.spec, @e_long[..], 24u32));
+
+    // Pre-fill with 0xAA to prove trailing 8-byte alignment padding is explicitly zeroed.
+    fill_page_4k(@mutable bufs.page, 0xaau8);
+    mutable v_trie: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096u64, 0u32);
+    let sz: u64 = |mc|::write_exports_trie(@bufs.spec, 16384u64, @mutable v_trie, @mutable bufs.page[..], 0u64);
+    require_true(sz >= 8u64 && (sz % 8u64) == 0u64 && sz <= 4096u64);
+
+    // Lookup every export including the 73-byte deep symbol.
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @e_add[..]) == 16385u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @e_sub[..]) == 16393u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @e_mul[..]) == 16401u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @e_long[..]) == 16409u64);
+
+    // Structural canonical-trie validation on the unpadded prefix + zero-pad check.
+    let raw_len: u64 = find_canonical_trie_raw_len(@bufs.page[..], sz, 4u64, @mutable bufs.val_scratch);
+    require_true(raw_len >= 2u64 && raw_len <= sz && all_zero_range(@bufs.page[..], raw_len, sz));
+
+    // Negative lookups: non-terminal shared prefix, truncated, overshoot, and absent names.
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @p_prefix[..]) == 0u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @p_trunc[..]) == 0u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @p_over[..]) == 0u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, sz, @p_absent[..]) == 0u64);
+
+    // --- Positive 2: empty export list -> 8-byte zero-padded `[0, 0, 0, ...]` ---
+    |mc|::macho_link_spec_init(false, @mutable bufs.bad_spec);
+    fill_page_4k(@mutable bufs.page, 0xffu8);
+    mutable v_empty: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096u64, 0u32);
+    let empty_sz: u64 = |mc|::write_exports_trie(@bufs.bad_spec, 16400u64, @mutable v_empty, @mutable bufs.page[..], 0u64);
+    require_true(empty_sz == 8u64 && all_zero_range(@bufs.page[..], 0u64, 8u64));
+    let vr_empty: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.page[0u64..2u64], @mutable bufs.val_scratch);
+    require_true(vr_empty.status == |mexp|::EXPORT_OK && vr_empty.terminal_count == 0u64);
+    require_true(|mc|::lookup_macho_export_trie(@bufs.page[..], 0u64, empty_sz, @e_add[..]) == 0u64);
+
+    // --- Negative 1: duplicate export name fails closed ---
+    |mc|::macho_link_spec_init(true, @mutable bufs.bad_spec);
+    require_true(|mc|::macho_link_add_export(@mutable bufs.bad_spec, @e_add[..], 0u32));
+    require_true(|mc|::macho_link_add_export(@mutable bufs.bad_spec, @e_add[..], 12u32));
+    mutable v_dup: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096u64, 0u32);
+    require_true(|mc|::write_exports_trie(@bufs.bad_spec, 16384u64, @mutable v_dup, @mutable bufs.page[..], 0u64) == 0u64);
+
+    // --- Negative 2: short output buffer / undersized view cap fails closed ---
+    mutable v_short_cap: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16u64, 0u32);
+    require_true(|mc|::write_exports_trie(@bufs.spec, 16384u64, @mutable v_short_cap, @mutable bufs.page[..], 0u64) == 0u64);
+    mutable v_short_slice: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096u64, 0u32);
+    require_true(|mc|::write_exports_trie(@bufs.spec, 16384u64, @mutable v_short_slice, @mutable bufs.page[0u64..16u64], 0u64) == 0u64);
+    mutable v_tiny: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4u64, 0u32);
+    |mc|::macho_link_spec_init(false, @mutable bufs.bad_spec);
+    require_true(|mc|::write_exports_trie(@bufs.bad_spec, 16400u64, @mutable v_tiny, @mutable bufs.page[..], 0u64) == 0u64);
+}
+
+// Positive + negative twins for DWARF debug ARM64 and x86_64 Mach-O emission,
+// verifying delegated `__DATA` segment, 9 load commands, and SHA-256 page sig integrity.
+machine debug_arm64_and_x64_emit_data_seg_and_sig_tamper(
+    bufs: @mutable MachO64ConsolidationBufs
+)
+    satisfies MachO64ConsolidationTests::run
+    crashes? Trap
+{
+    let fname: [u8; 8] = "main.omg";
+
+    // --- ARM64 debug executable ---
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.bytes[0] = 0xc0u8;
+    bufs.out.bytes[1] = 0x03u8;
+    bufs.out.bytes[2] = 0x5fu8;
+    bufs.out.bytes[3] = 0xd6u8;
+    bufs.out.len = 4u64;
+    bufs.out.decl_emitted[1] = 1u8;
+    bufs.out.decl_offsets[1] = 0u64;
+    bufs.out.dirty_decl_max = 1u64;
+    bufs.out.ok = true;
+    |ud|::reset_unwind_table(@mutable bufs.ut);
+    |ud|::reset_line_map(@mutable bufs.lm);
+    require_true(|ud|::record_unwind_fn(@mutable bufs.ut, 1u32, 0u32, 4u32, 0u16, 0u32, 0u32, 0u8, 1u8));
+    require_true(|ud|::record_line_entry(@mutable bufs.lm, 0u32, 1u32, 1u16, 1u16));
+
+    let a64_ok: bool = |ma64|::emit_macho64_arm64_debug(@bufs.out, 1u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.arm64_img);
+    require_true(a64_ok && bufs.arm64_img.ok && bufs.arm64_img.len == 66168u64);
+    require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 4u64) == |mc|::CPU_TYPE_ARM64 && rd_u32_le(@bufs.arm64_img.bytes[..], 16u64) == 9u32 && rd_u32_le(
+        @bufs.arm64_img.bytes[..],
+        20u64
+    ) == 728u32);
+    require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 336u64) == 25u32 && rd_u32_le(@bufs.arm64_img.bytes[..], 340u64) == 72u32 && rd_u64_le(
+        @bufs.arm64_img.bytes[..],
+        360u64
+    ) == 4295032832u64 && rd_u64_le(@bufs.arm64_img.bytes[..], 368u64) == 16384u64 && rd_u64_le(@bufs.arm64_img.bytes[..], 376u64) == 65536u64
+        && rd_u64_le(@bufs.arm64_img.bytes[..], 384u64) == 0u64 && rd_u32_le(@bufs.arm64_img.bytes[..], 392u64) == 3u32 && rd_u32_le(
+        @bufs.arm64_img.bytes[..],
+        396u64
+    ) == 3u32);
+    require_true(rd_u32_le(@bufs.arm64_img.bytes[..], 744u64) == |mc|::LC_CODE_SIGNATURE);
+    require_true(|ma64|::verify_macho64_page_sig(@bufs.arm64_img, 0u64) && |ma64|::verify_macho64_page_sig(@bufs.arm64_img, 4u64) && |ma64|::verify_macho64_page_sig(
+        @bufs.arm64_img,
+        12u64
+    ) && |ma64|::verify_macho64_page_sig(@bufs.arm64_img, 14u64));
+    let eh_orig: u8 = bufs.arm64_img.bytes[49152];
+    bufs.arm64_img.bytes[49152] = eh_orig ^ 1u8;
+    require_true(!|ma64|::verify_macho64_page_sig(@bufs.arm64_img, 12u64));
+    bufs.arm64_img.bytes[49152] = eh_orig;
+    require_true(|ma64|::verify_macho64_page_sig(@bufs.arm64_img, 12u64));
+    require_true(!|ma64|::emit_macho64_arm64_debug(@bufs.out, 0u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.arm64_img) && !bufs.arm64_img.ok);
+
+    // --- x86_64 debug executable ---
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.bytes[0] = 0xb8u8;
+    bufs.out.bytes[1] = 42u8;
+    bufs.out.bytes[2] = 0u8;
+    bufs.out.bytes[3] = 0u8;
+    bufs.out.bytes[4] = 0u8;
+    bufs.out.bytes[5] = 0xc3u8;
+    bufs.out.len = 6u64;
+    bufs.out.decl_emitted[1] = 1u8;
+    bufs.out.decl_offsets[1] = 0u64;
+    bufs.out.dirty_decl_max = 1u64;
+    bufs.out.ok = true;
+    |ud|::reset_unwind_table(@mutable bufs.ut);
+    |ud|::reset_line_map(@mutable bufs.lm);
+    require_true(|ud|::record_unwind_fn(@mutable bufs.ut, 1u32, 0u32, 6u32, 0u16, 0u32, 0u32, 0u8, 1u8));
+    require_true(|ud|::record_line_entry(@mutable bufs.lm, 0u32, 1u32, 1u16, 1u16));
+
+    let x64_ok: bool = |mx64|::emit_macho64_x64_debug(@bufs.out, 1u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.x64_img);
+    require_true(x64_ok && bufs.x64_img.ok && bufs.x64_img.len == 66168u64);
+    require_true(rd_u32_le(@bufs.x64_img.bytes[..], 4u64) == |mc|::CPU_TYPE_X86_64 && rd_u32_le(@bufs.x64_img.bytes[..], 8u64) == |mc|::CPU_SUBTYPE_X86_64_ALL
+        && rd_u32_le(@bufs.x64_img.bytes[..], 16u64) == 9u32 && rd_u32_le(@bufs.x64_img.bytes[..], 20u64) == 728u32);
+    require_true(rd_u32_le(@bufs.x64_img.bytes[..], 336u64) == 25u32 && rd_u32_le(@bufs.x64_img.bytes[..], 340u64) == 72u32 && rd_u64_le(
+        @bufs.x64_img.bytes[..],
+        360u64
+    ) == 4295032832u64 && rd_u64_le(@bufs.x64_img.bytes[..], 376u64) == 65536u64 && rd_u64_le(@bufs.x64_img.bytes[..], 384u64) == 0u64);
+    require_true(|mc|::verify_macho64_image_page_sig(@bufs.x64_img, 0u64) && |mc|::verify_macho64_image_page_sig(@bufs.x64_img, 4u64) && |mc|::verify_macho64_image_page_sig(
+        @bufs.x64_img,
+        12u64
+    ) && |mc|::verify_macho64_image_page_sig(@bufs.x64_img, 14u64));
+    require_true(!|mx64|::emit_macho64_x64_debug(@bufs.out, 0u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.x64_img) && !bufs.x64_img.ok);
 }
