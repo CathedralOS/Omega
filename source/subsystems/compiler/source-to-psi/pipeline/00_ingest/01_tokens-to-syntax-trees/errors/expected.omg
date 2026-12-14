@@ -804,6 +804,29 @@ machine clause_message(
                 0,
                 "bare `terminates` is retired: termination is the uniform default — omit it to promise termination, write `terminates?` to opt out, or write `terminates by <subjects> [-> View]` for a cyclic witness"
             ),
+        |clauses|::Issue::ConflictingOptOut -> |src|::append_bytes(out, 0, "`terminates?` cannot be combined with a `terminates by` ranking witness"),
+        |clauses|::Issue::RetiredDecreases ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a standalone `decreases` clause is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View] [in <range>]`"
+            ),
+        |clauses|::Issue::RetiredIncreases ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a standalone `increases` clause is retired (decision 23): select a bounded ranking view with `terminates by <subject> -> Nat::IncreasingTo(<bound>)`"
+            ),
+        |clauses|::Issue::RetiredRankingBlock ->
+            |src|::append_bytes(
+                out,
+                0,
+                "the `terminates { decreases ...; }` block form is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View] [in <range>]`"
+            ),
+        |clauses|::Issue::MissingRangeSeparator { found } -> {
+            let prefix: u64 = |src|::append_bytes(out, 0, "expected one of `..`, `..=`, found ");
+            clause_found(found, out, prefix)
+        },
         |clauses|::Issue::ConflictingRank -> |src|::append_bytes(out, 0, "`terminates by` cannot be combined with `terminates?`"),
         |clauses|::Issue::MissingBody { found } -> {
             let wanted: @[u8] = match found == |input|::PUNCT_RIGHT_BRACE {
@@ -812,14 +835,7 @@ machine clause_message(
                     "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found "
             };
             let prefix: u64 = |src|::append_bytes(out, 0, wanted);
-            transition |tokens|::compact_decode(found) {
-                |tokens|::TokenKind::Punctuation { punctuation } -> {
-                    let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");
-                    let end: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
-                    |src|::append_bytes(out, end, "`")
-                },
-                _ -> |src|::append_bytes(out, prefix, "EOF")
-            }
+            clause_found(found, out, prefix)
         },
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
@@ -875,5 +891,23 @@ public machine statement_error(
         |body|::Issue::RetiredRelax -> here(stream, cursor, Reason::RetiredRelax),
         |body|::Issue::RetiredSpawn -> here(stream, cursor, Reason::RetiredSpawn),
         |body|::Issue::RetiredIf -> here(stream, cursor, Reason::RetiredIf)
+    }
+}
+
+machine clause_found(
+    found: u8,
+    out: @mutable [u8],
+    prefix: u64
+) -> u64
+    requires prefix <= out.length
+    ensures result <= out.length
+{
+    transition |tokens|::compact_decode(found) {
+        |tokens|::TokenKind::Punctuation { punctuation } -> {
+            let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");
+            let end: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
+            |src|::append_bytes(out, end, "`")
+        },
+        _ -> |src|::append_bytes(out, prefix, "EOF")
     }
 }

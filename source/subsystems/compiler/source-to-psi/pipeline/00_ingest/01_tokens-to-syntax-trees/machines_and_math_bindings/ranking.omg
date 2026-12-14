@@ -1,0 +1,197 @@
+// contracts/clauses.rs::parse_ranked_subjects. Subjects and view
+// arguments share the expression handle page. Nested calls can append
+// their own lists before the enclosing sequence is published.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/paths.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/machine_declarations.omg as syntax;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Result [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case MissingSeparator(site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse_ranked_subjects(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    item: @mutable |syntax|::Machine,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    let tuple: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
+    let first: |input|::ParserCursor = match tuple {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    };
+    let generation: u32 = item.path.start.generation;
+    item.ranking_view = |spans|::PageHandleSpan { .. };
+    item.ranking_view_arguments = |spans|::PageHandleSpan { .. };
+    item.ranking_range = |spans|::PageHandle { .. };
+    let subjects: Result = expression_list(source, stream, first, generation, tuple, table, @mutable item.ranking_subjects);
+    transition subjects {
+        Result::Parsed { rest } -> {
+            let view: Result = take_view(source, stream, rest, item, table);
+            transition view {
+                Result::Parsed { rest as after_view } -> take_range(source, stream, after_view, item, table),
+                _ -> view
+            }
+        },
+        _ -> subjects
+    }
+}
+
+machine take_view(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    item: @mutable |syntax|::Machine,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    let generation: u32 = item.path.start.generation;
+    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
+        false -> Result::Parsed { rest: cursor },
+        true -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |paths|::parse_path_handle_span(source, stream, start, generation, table) {
+                |paths|::PathResult::Full -> Result::Incomplete,
+                |paths|::PathResult::Expected { expected, site } -> Result::Expected { code: expected, site: site },
+                |paths|::PathResult::Parsed { members, rest,.. } -> {
+                    item.ranking_view = members;
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
+                        false -> Result::Parsed { rest: rest },
+                        true ->
+                            expression_list(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                generation,
+                                true,
+                                table,
+                                @mutable item.ranking_view_arguments
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expression_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tuple: bool,
+    table: @mutable |values|::ExpressionTable,
+    result_span: @mutable |spans|::PageHandleSpan
+) -> Result {
+    mutable scratch: [|spans|::PageHandle; 128];
+    collect(source, stream, cursor, generation, tuple, table, result_span, @mutable scratch, 0)
+}
+
+machine collect(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tuple: bool,
+    table: @mutable |values|::ExpressionTable,
+    result_span: @mutable |spans|::PageHandleSpan,
+    scratch: @mutable [|spans|::PageHandle; 128],
+    index: u64
+) -> Result
+    requires index <= scratch.length
+    terminates by scratch.length - index
+{
+    transition index < scratch.length {
+        false -> Result::Incomplete,
+        true -> {
+            transition |expressions|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::NoStructLiteral, table) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    scratch[index] = handle;
+                    let code: u8 = |input|::cursor_code(stream, rest);
+                    let count: u64 = index + 1;
+                    let used: u64 = table.handle_count as u64;
+                    transition {
+                        tuple && code == |input|::PUNCT_COMMA ->
+                            collect(source, stream, |input|::cursor_advance(stream, rest), generation, tuple, table, result_span, scratch, count),
+                        tuple && code != |input|::PUNCT_RIGHT_PAREN -> Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest },
+                        used <= table.expression_handles.length && count <= table.expression_handles.length - used && count <= 4294967295u64 - used -> {
+                            let offset: u32 = table.handle_count;
+                            $result_span = |values|::insert_expression_handles(@mutable table.expression_handles[..], offset, generation, @scratch[..count]);
+                            table.handle_count = (used + count) as u32;
+                            let after: |input|::ParserCursor = match tuple {
+                                true -> |input|::cursor_advance(stream, rest),
+                                false -> rest
+                            };
+                            Result::Parsed { rest: after }
+                        },
+                        _ -> Result::Incomplete
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine take_range(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    item: @mutable |syntax|::Machine,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let generation: u32 = item.path.start.generation;
+    transition |keywords|::lexeme_equals(word, "in") {
+        false -> Result::Parsed { rest: cursor },
+        true -> {
+            let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |expressions|::parse_expression_handle(source, stream, first, generation, |expressions|::Goal::NoStructLiteral, table) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
+                    let punctuation: u8 = |input|::cursor_code(stream, separator);
+                    let inclusive: bool = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
+                    transition inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
+                        false -> Result::MissingSeparator { site: separator },
+                        true -> {
+                            let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+                            transition |expressions|::parse_expression_handle(source, stream, last, generation, |expressions|::Goal::NoStructLiteral, table) {
+                                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                                |expressions|::ExpressionResult::Parsed { handle as end, rest } -> {
+                                    let bounds: |values|::TableRangeExpression = |values|::TableRangeExpression {
+                                        start: start,
+                                        end: end,
+                                        end_inclusive: inclusive
+                                    };
+                                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
+                                    item.ranking_range = |values|::insert(table, generation, |spans|::SyntaxSourceSpan { .. }, node);
+                                    transition item.ranking_range.arena_index != 0 {
+                                        false -> Result::Incomplete,
+                                        true -> Result::Parsed { rest: rest }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
