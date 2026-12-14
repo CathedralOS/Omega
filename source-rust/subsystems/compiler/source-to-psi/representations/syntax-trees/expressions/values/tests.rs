@@ -279,6 +279,88 @@ fn match_arms_preserve_order_source_and_nonnumeric_values() {
 }
 
 #[test]
+fn copied_literal_fields_keep_qualifiers_order_and_shared_values() {
+    use crate::expression::{TableStructLiteral, TableStructLiteralField};
+    use crate::identifier::Identifier;
+    use source_text::{SourceSpan, Span};
+
+    let mut source = crate::SyntaxTrees::default();
+    let text = source.text.retain("Base::second".into());
+    let qualifier =
+        Identifier::source_backed(text, SourceSpan::new(source.source_id, Span::new(0, 4)));
+    let name = Identifier::source_backed(text, SourceSpan::new(source.source_id, Span::new(6, 12)));
+    let table = &mut source.expressions;
+    let shared = table.insert(ExpressionNode::Boolean(true));
+    let inner_fields = table.insert_struct_fields([TableStructLiteralField {
+        name: "inside".into(),
+        value: shared,
+        qualifier: None,
+    }]);
+    let inner = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
+        constructor_name: "Inner".into(),
+        fields: inner_fields,
+        ..Default::default()
+    }));
+    let fields = table.insert_struct_fields([
+        TableStructLiteralField {
+            qualifier: Some(qualifier),
+            name,
+            value: shared,
+        },
+        TableStructLiteralField {
+            qualifier: None,
+            name: "first".into(),
+            value: inner,
+        },
+        TableStructLiteralField {
+            qualifier: None,
+            name: "last".into(),
+            value: shared,
+        },
+    ]);
+    let outer = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
+        constructor_name: "Outer".into(),
+        fields,
+        zero_omitted_fields: true,
+        ..Default::default()
+    }));
+
+    let mut destination = crate::SyntaxTrees::new_with_generation(source.source_id, 90);
+    let copied = destination.copy_expression_from(&source, outer);
+    drop(source);
+    let table = &destination.expressions;
+    let ExpressionNode::StructLiteral(outer) = table.expression(copied) else {
+        panic!("outer literal")
+    };
+    assert!(outer.zero_omitted_fields);
+    let [qualified, nested, last] = table.struct_fields(outer.fields) else {
+        panic!("three authored fields")
+    };
+    assert_eq!(
+        qualified.qualifier.as_ref().unwrap().as_str(&destination),
+        "Base"
+    );
+    assert_eq!(qualified.name.as_str(&destination), "second");
+    assert!(nested.qualifier.is_none());
+    assert_eq!(nested.name.as_str(&destination), "first");
+    assert_eq!(last.name.as_str(&destination), "last");
+    assert_eq!(qualified.value, last.value);
+    assert!(matches!(
+        table.expression(last.value),
+        ExpressionNode::Boolean(true)
+    ));
+    let ExpressionNode::StructLiteral(inner) = table.expression(nested.value) else {
+        panic!("nested literal")
+    };
+    assert!(!inner.zero_omitted_fields);
+    let [inside] = table.struct_fields(inner.fields) else {
+        panic!("one nested field")
+    };
+    assert_eq!(inside.name.as_str(&destination), "inside");
+    assert_eq!(inside.value, qualified.value);
+}
+
+#[test]
 fn copied_arguments_keep_nested_arrays_and_repeated_values_in_order() {
     use crate::expression::{ExpressionHandle, TableCallExpression};
     use crate::identifier::Identifier;

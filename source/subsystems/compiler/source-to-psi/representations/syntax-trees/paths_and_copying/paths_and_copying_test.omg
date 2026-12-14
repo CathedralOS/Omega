@@ -512,6 +512,74 @@ public machine test_copy_match_captures()
     require_true(empty.count == 0u32 && empty.start.arena_index == 0u32 && empty.start.generation == 0u32);
 }
 
+public machine test_copy_struct_field_span()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let shared: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
+    let copies: [|bcr|::ExpressionCopy; 3] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: shared,
+            copied: |relocation|::PageHandle { arena_index: 9u32, generation: 5u32 }
+        },
+        |bcr|::ExpressionCopy {
+            source: nested,
+            copied: |relocation|::PageHandle { arena_index: 6u32, generation: 5u32 }
+        }
+    ];
+    let qualifier: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, source_site(2u64, 0u64, 4u64));
+    let fields: [|values|::TableStructLiteralField; 4] = [
+        |values|::TableStructLiteralField {
+            name: |identifiers|::ident_source_backed(7u32, source_site(2u64, 20u64, 26u64)),
+            value: shared,
+            ..
+        },
+        |values|::TableStructLiteralField {
+            qualifier: qualifier,
+            name: |identifiers|::ident_source_backed(7u32, source_site(2u64, 6u64, 12u64)),
+            value: shared
+        },
+        |values|::TableStructLiteralField {
+            name: |identifiers|::ident_source_backed(7u32, source_site(2u64, 14u64, 19u64)),
+            value: nested,
+            ..
+        },
+        |values|::TableStructLiteralField {
+            name: |identifiers|::ident_source_backed(7u32, source_site(2u64, 28u64, 32u64)),
+            value: shared,
+            ..
+        }
+    ];
+    mutable page: [|values|::TableStructLiteralField; 4];
+    let inner: |relocation|::PageHandleSpan = |bcr|::copy_struct_field_span(@fields[..1u64], @mutable page[..], 0u32, 8u32, @copies[..]);
+    require_true(inner.start.arena_index == 1u32 && inner.count == 1u32);
+    let short: |relocation|::PageHandleSpan = |bcr|::copy_struct_field_span(@fields[1u64..], @mutable page[..3u64], 1u32, 8u32, @copies[..]);
+    require_true(short.count == 0u32 && short.start.arena_index == 0u32);
+    let missing: |relocation|::PageHandleSpan = |bcr|::copy_struct_field_span(@fields[1u64..], @mutable page[..], 1u32, 8u32, @copies[..2u64]);
+    require_true(missing.count == 0u32 && missing.start.arena_index == 0u32);
+    let stale: [|bcr|::ExpressionCopy; 2] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: |relocation|::PageHandle { arena_index: 1u32, generation: 4u32 },
+            copied: copies[1].copied
+        }
+    ];
+    let rejected: |relocation|::PageHandleSpan = |bcr|::copy_struct_field_span(@fields[..1u64], @mutable page[..], 1u32, 8u32, @stale[..]);
+    require_true(rejected.count == 0u32 && rejected.start.arena_index == 0u32);
+    let outer: |relocation|::PageHandleSpan = |bcr|::copy_struct_field_span(@fields[1u64..], @mutable page[..], 1u32, 8u32, @copies[..]);
+    require_true(outer.start.arena_index == 2u32 && outer.start.generation == 8u32 && outer.count == 3u32);
+    require_true(page[0].name.source_span.span.start == 20u64 && page[0].value.arena_index == 9u32);
+    require_true(page[1].qualifier.source_gen == 7u32 && |relocation|::same_source_span(page[1].qualifier.source_span, qualifier.source_span));
+    require_true(page[1].name.source_span.span.start == 6u64 && page[2].name.source_span.span.start == 14u64 && page[3].name.source_span.span.start == 28u64);
+    require_true(page[2].qualifier.kind == |identifiers|::IDENT_KIND_MISSING);
+    require_true(page[1].value.arena_index == 9u32 && page[2].value.arena_index == 6u32 && page[3].value.arena_index == 9u32);
+    require_true(page[1].value.generation == 5u32 && page[2].value.generation == 5u32 && page[3].value.generation == 5u32);
+    let empty: |relocation|::PageHandleSpan = |bcr|::copy_struct_field_span(@fields[..0u64], @mutable page[..], 4u32, 8u32, @copies[..]);
+    require_true(empty.count == 0u32 && empty.start.arena_index == 0u32 && empty.start.generation == 0u32);
+}
+
 public machine test_copy_match_fields()
     satisfies PathsAndCopyingTests::run
     crashes? Trap

@@ -2,6 +2,13 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
 use relocation.omg as rel;
 
+// An unqualified field uses the default missing identifier.
+public data TableStructLiteralField [copy] {
+    qualifier: |identifiers|::Identifier;
+    name: |identifiers|::Identifier;
+    value: |rel|::PageHandle;
+}
+
 // The arm owns its guard. Subjectless arms and whole-row wildcards have
 // an empty component pattern span.
 public data TableMatchArm [copy] {

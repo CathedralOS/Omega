@@ -290,6 +290,54 @@ public machine copy_match_arms(
     }
 }
 
+// The destination retains the identifier text. Only the field values refer
+// to the expression page being copied.
+public machine copy_struct_field_span(
+    source: @[|values|::TableStructLiteralField],
+    destination: @mutable [|values|::TableStructLiteralField],
+    used: u32,
+    generation: u32,
+    expression_copies: @[ExpressionCopy]
+) -> |rel|::PageHandleSpan {
+    let span: |rel|::PageHandleSpan = destination_span(used, destination.length, source.length, generation);
+    transition span.count == 0u32 {
+        true -> span,
+        false -> {
+            let row: @mutable [|values|::TableStructLiteralField] = @mutable destination[(used as u64)..];
+            transition write_fields(source, row, expression_copies, 0u64) {
+                false -> |rel|::PageHandleSpan { .. },
+                true -> span
+            }
+        }
+    }
+
+    machine write_fields(
+        source: @[|values|::TableStructLiteralField],
+        row: @mutable [|values|::TableStructLiteralField],
+        copies: @[ExpressionCopy],
+        index: u64
+    ) -> bool
+        requires index <= source.length && source.length <= row.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> true,
+            true -> {
+                mutable field: |values|::TableStructLiteralField = source[index];
+                let copied: |rel|::PageHandle = copied_expression(copies, field.value);
+                transition field.value.arena_index != 0u32 && copied.arena_index == 0u32 {
+                    true -> false,
+                    false -> {
+                        field.value = copied;
+                        row[index] = field;
+                        write_fields(source, row, copies, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The caller retains the identifier text and supplies the expression copies
 // for this row. Only a complete span advances the caller's field frontier.
 public machine copy_match_fields(
