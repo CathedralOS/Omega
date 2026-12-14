@@ -42,9 +42,11 @@ public const EXPR_CALL: u64 = 6;
 const EXPR_LITERAL_ZERO: u64 = 7;
 const EXPR_I32_BOUNDARY: u64 = 8;
 const EXPR_U64_ONLY: u64 = 9;
-public const LARGE_I32: u64 = 10;
-public const LARGE_U32: u64 = 11;
-public const LARGE_U64: u64 = 12;
+public const NEGATED_I32: u64 = 10;
+// These ranges are properties of values, independent of their declared
+// carrier. Widening must not forget which later casts are out of range.
+const ABOVE_BYTE_I32: u64 = 11;
+const ABOVE_BYTE_U32: u64 = 12;
 // Only a value in [-2147483647, 2147483647] can be negated as i32.
 // Keep a separate fact for untyped computations and immutable i32 locals.
 const COMPUTED_INTEGER: u64 = 13;
@@ -52,6 +54,10 @@ const BOUNDED_INTEGER: u64 = 14;
 public const NEGATABLE_I32: u64 = 15;
 public const MINIMUM_I32: u64 = 25;
 const WIDE_LITERAL: u64 = 26;
+const ABOVE_BYTE_U64: u64 = 27;
+const ABOVE_I32_U32: u64 = 28;
+const ABOVE_I32_U64: u64 = 29;
+const ABOVE_U32_U64: u64 = 30;
 
 // Parameter shapes below MAX_DATAS identify records. MAX_DATAS denotes
 // an unclassified scalar. Integer constraints precede the concrete types
@@ -1090,7 +1096,7 @@ machine small_literal(
 machine can_negate(
     kind: u64
 ) -> bool {
-    small_literal(kind) || kind == WIDE_LITERAL || kind == BOUNDED_INTEGER || kind == NEGATABLE_I32 || kind == LARGE_I32
+    small_literal(kind) || kind == WIDE_LITERAL || kind == BOUNDED_INTEGER || kind == NEGATABLE_I32 || kind == NEGATED_I32 || kind == ABOVE_BYTE_I32
 }
 
 machine negate_operand(
@@ -1107,24 +1113,25 @@ machine negate_operand(
             st.last_expr_kind = MINIMUM_I32;
         },
         can_negate(kind) -> {
-            st.last_expr_kind = LARGE_I32;
+            st.last_expr_kind = NEGATED_I32;
         },
         _ -> set_err(st, ERR_TYPING)
     }
 }
 
-// Only the destination of a simple immutable initializer can keep this
-// fact. Later writes, calls and match arms need their own range proofs.
-public machine remember_i32_initializer(
+// A simple immutable initializer retains the range of its value.
+// Reused local slots receive their declaration tag before initialization.
+public machine remember_integer_initializer(
     st: @mutable CompilerState
 ) {
     let count: u64 = st.v_count;
-    match count > 0 && count <= MAX_VARS && can_negate(st.last_expr_kind) {
+    match count > 0 && count <= MAX_VARS {
         true -> {
             let index: u64 = count - 1;
-            match st.v_kind[index] == SCALAR_I32 && st.v_mutable[index] == 0 {
+            let slot: u64 = st.v_kind[index];
+            match slot >= SCALAR_I32 && slot <= SCALAR_U64 && st.v_mutable[index] == 0 {
                 true -> {
-                    st.v_kind[index] = NEGATABLE_I32;
+                    st.v_kind[index] = cast_kind(slot, st.last_expr_kind);
                 },
                 _ -> {}
             };
@@ -1864,9 +1871,9 @@ public machine scalar_shape(
         kind == EXPR_LITERAL_ZERO || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
         kind == WIDE_LITERAL -> WIDE_INTEGER,
         kind == EXPR_I32_BOUNDARY -> UNSIGNED_WIDE,
-        kind == LARGE_I32 || kind == MINIMUM_I32 || kind == NEGATABLE_I32 -> SCALAR_I32,
-        kind == LARGE_U32 -> SCALAR_U32,
-        kind == LARGE_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
+        kind == NEGATED_I32 || kind == MINIMUM_I32 || kind == NEGATABLE_I32 || kind == ABOVE_BYTE_I32 -> SCALAR_I32,
+        kind == ABOVE_BYTE_U32 || kind == ABOVE_I32_U32 -> SCALAR_U32,
+        kind == ABOVE_BYTE_U64 || kind == ABOVE_I32_U64 || kind == ABOVE_U32_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
         kind >= EXPR_INTEGER && kind <= SCALAR_BOOL -> kind,
         _ -> 0
     }
@@ -3006,14 +3013,52 @@ public machine compile_cast_tail(
     }
 }
 
+// For a known nonnegative value above 255, return the smallest
+// supported carrier that fits it. Zero leaves the range unclassified.
+machine minimum_carrier(
+    kind: u64
+) -> u64 {
+    transition {
+        kind == EXPR_U64_ONLY || kind == ABOVE_U32_U64 -> SCALAR_U64,
+        kind == UNSIGNED_WIDE || kind == EXPR_I32_BOUNDARY || kind == ABOVE_I32_U32 || kind == ABOVE_I32_U64 -> SCALAR_U32,
+        kind == WIDE_LITERAL || kind == ABOVE_BYTE_I32 || kind == ABOVE_BYTE_U32 || kind == ABOVE_BYTE_U64 -> SCALAR_I32,
+        _ -> 0
+    }
+}
+
+// The scalar tags are ordered u8, i32, u32, u64. Only use this order
+// for nonnegative values. Negations need a signed destination.
 machine cast_kind(
     target: u64,
     source: u64
 ) -> u64 {
+    let minimum: u64 = minimum_carrier(source);
+    let signed: bool = source == NEGATED_I32 || source == MINIMUM_I32;
     transition {
         target == 0 -> WIDE_INTEGER,
+        target == SCALAR_BOOL -> SCALAR_BOOL,
+        signed && target != SCALAR_I32 -> 0,
+        signed -> source,
+        target < minimum || (target == SCALAR_U8 && source == WIDE_INTEGER) -> 0,
+        minimum == SCALAR_U64 -> ABOVE_U32_U64,
+        minimum == SCALAR_U32 && target == SCALAR_U32 -> ABOVE_I32_U32,
+        minimum == SCALAR_U32 -> ABOVE_I32_U64,
+        minimum == SCALAR_I32 && target == SCALAR_I32 -> ABOVE_BYTE_I32,
+        minimum == SCALAR_I32 && target == SCALAR_U32 -> ABOVE_BYTE_U32,
+        minimum == SCALAR_I32 -> ABOVE_BYTE_U64,
         target == SCALAR_I32 && (can_negate(source) || source == SCALAR_U8 || source == SCALAR_BOOL) -> NEGATABLE_I32,
         _ -> target
+    }
+}
+
+public machine positive_constant_kind(
+    target: u64,
+    magnitude: u64
+) -> u8 {
+    let kind: u64 = cast_kind(target, integer_kind(magnitude));
+    transition kind <= 255 {
+        true -> kind as u8,
+        _ -> 0
     }
 }
 
@@ -3057,20 +3102,18 @@ machine compile_cast_step(
                 }
             };
             next_tok(st);
+            let result: u64 = cast_kind(target, st.last_expr_kind);
+            match result == 0 {
+                true -> set_err(st, ERR_TYPING),
+                _ -> {}
+            };
             match target == SCALAR_U8 {
                 true -> {
-                    let kind: u64 = st.last_expr_kind;
-                    match kind == WIDE_INTEGER || kind == WIDE_LITERAL || kind == MINIMUM_I32 || kind == UNSIGNED_WIDE || kind == EXPR_I32_BOUNDARY
-                            || kind == EXPR_U64_ONLY || kind == LARGE_I32 || kind == LARGE_U32 || kind == LARGE_U64 {
-                        true -> set_err(st, ERR_TYPING),
-                        _ -> {}
-                    };
                     emit_imm(st, 1, 256);
                     emit_rr(st, OP_MOD, 0, 1);
                 },
                 _ -> {}
             };
-            let result: u64 = cast_kind(target, st.last_expr_kind);
             st.last_expr_kind = result;
         }
     };

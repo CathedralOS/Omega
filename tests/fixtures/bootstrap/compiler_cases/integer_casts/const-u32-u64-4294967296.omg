@@ -1,0 +1,6 @@
+const N: u64 = 4294967296;
+
+machine main() -> u8 {
+    let n: u32 = N as u32;
+    42
+}
