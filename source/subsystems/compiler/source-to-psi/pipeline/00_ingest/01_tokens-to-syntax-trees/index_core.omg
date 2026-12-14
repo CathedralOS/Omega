@@ -1455,21 +1455,41 @@ public machine accept_body_token(
 // bodies. A semicolon ends an initializer only outside every delimiter.
 // Numeric literals, grouping and unary/binary operators alone cannot supply
 // a type. Names, calls and typed operands can require later type checking.
+public data InitializerSpan {
+    start: u64;
+    end: u64;
+    anonymous: bool;
+}
+
+public machine start_initializer(
+    ts: @|lex|::TokenStream,
+    first: u64,
+    annotated: bool,
+    delimiters: @mutable BodyDelimiters,
+    span: @mutable InitializerSpan
+) {
+    start_body(delimiters);
+    delimiters.constant = true;
+    delimiters.previous = |lex|::TOK_EQ;
+    span.start = tok_start(ts, first);
+    span.end = span.start;
+    span.anonymous = !annotated;
+}
+
+// TOK_LAST requests a refill beginning at that token. Keep one token of
+// lookahead for the previous operand and never consume the same token twice.
 public machine const_initializer_end(
     src: @[u8],
     ts: @|lex|::TokenStream,
     first: u64,
-    annotated: bool,
     syntax_only: bool,
+    delimiters: @mutable BodyDelimiters,
+    span: @mutable InitializerSpan,
     prog: @mutable |pops|::ProgramArena
 ) -> u64
     requires first < |lex|::TOK_LAST
 {
-    mutable delimiters: BodyDelimiters;
-    start_body(@mutable delimiters);
-    delimiters.constant = true;
-    delimiters.previous = |lex|::TOK_EQ;
-    walk(src, ts, first, first, !annotated, syntax_only, @mutable delimiters, prog)
+    walk(src, ts, first, first, span.anonymous, syntax_only, delimiters, span, prog)
 
     machine walk(
         src: @[u8],
@@ -1479,6 +1499,7 @@ public machine const_initializer_end(
         anonymous: bool,
         syntax_only: bool,
         delimiters: @mutable BodyDelimiters,
+        span: @mutable InitializerSpan,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires first <= cur, cur <= |lex|::TOK_LAST
@@ -1493,9 +1514,17 @@ public machine const_initializer_end(
         let follows: bool = |infix|::binding_power(k) != 0 || k == |lex|::TOK_AS || k == |lex|::TOK_IN || k == |lex|::TOK_DOT || k == |lex|::TOK_LBRACKET
             || k == |lex|::TOK_LPAREN || k == |lex|::TOK_COLON2;
         transition {
-            top && anonymous && complete && !follows && cur > first -> {
-                let start: u64 = tok_start(ts, first);
-                let end: u64 = tok_end(ts, cur - 1);
+            cur == |lex|::TOK_LAST && cur <= ts.count -> {
+                span.end = tok_end(ts, cur - 1);
+                span.anonymous = anonymous;
+                cur
+            },
+            top && anonymous && complete && !follows -> {
+                let start: u64 = span.start;
+                let end: u64 = match cur > first {
+                    true -> tok_end(ts, cur - 1),
+                    _ -> span.end
+                };
                 let len: u64 = match end >= start {
                     true -> end - start,
                     _ -> 0
@@ -1515,7 +1544,6 @@ public machine const_initializer_end(
                 };
                 0
             },
-            cur >= |lex|::TOK_LAST -> fail_zero(prog, tok_start(ts, first)),
             _ -> {
                 let token: |lex|::Token = ts.tokens[cur];
                 let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(src, token);
@@ -1535,7 +1563,15 @@ public machine const_initializer_end(
                         _ = expected_expression(prog, token);
                         0
                     },
-                    finish -> cur,
+                    finish -> {
+                        match cur > first {
+                            true -> {
+                                span.end = tok_end(ts, cur - 1);
+                            },
+                            _ -> {}
+                        };
+                        cur
+                    },
                     !syntax_only && suffix.width > 64 -> {
                         _ = |pops|::fail_program_span(prog, |ptab|::CHK_WIDTH_OVER_LIMIT, token.start, token.len);
                         0
@@ -1545,7 +1581,7 @@ public machine const_initializer_end(
                         0
                     },
                     !accept_body_token(delimiters, k) -> fail_zero(prog, token.start),
-                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token, suffix.length), syntax_only, delimiters, prog)
+                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token, suffix.length), syntax_only, delimiters, span, prog)
                 }
             }
         }

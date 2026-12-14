@@ -1923,6 +1923,11 @@ machine scan_stream_item_mode(
 {
     let lex_ok: bool = |lex|::lex_slice(@src[item_s..item_e], ts);
     transition {
+        syntax_only && ts.count == |lex|::TOK_LAST && (|icor|::tok_kind(ts, 1) == |lex|::TOK_CONST || (|icor|::tok_kind(ts, 1) == |lex|::TOK_PUBLIC && |icor|::tok_kind(ts, 2) == |lex|::TOK_CONST)) -> {
+            let ok: bool = |ityp|::parse_large_const(src, item_s, item_e, ts, prog);
+            |lex|::reset_tokens(ts);
+            ok
+        },
         lex_ok -> finish_small(src, item_s, ts, syntax_only, prog),
         ts.count == 4095 -> index_large_machine_span(src, item_s, item_e, 0, ts, prog),
         _ -> |icor|::fail_lex_at(ts, prog, item_s)
