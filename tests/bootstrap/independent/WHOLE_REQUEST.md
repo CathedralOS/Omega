@@ -564,7 +564,7 @@ approval, and the 8 MiB boundary. These are observations of the payload
 check.
 
 The capture adapter and the independent Omega deployment reader accept up to
-128 packages and 256 direct dependencies. The reader checks every package's
+128 packages and 512 direct dependencies. The reader checks every package's
 selected Build file, including whether a local root prevents fallback to the
 core default. Capturing a deployment does not increase a constructor's own
 execution limits.
