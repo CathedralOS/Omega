@@ -66,7 +66,8 @@ public machine advance(
             let subscript: bool = match place > 0 && place < |psi|::MAX_PLACES && st.tok < 4093 {
                 true -> {
                     let p: |psi|::Place = ir.places[place];
-                    (p.type_id == |psi|::TY_ARRAY || p.type_id == |psi|::TY_SLICE) && p.elem_type != |psi|::TY_ARRAY && p.elem_type != |psi|::TY_SLICE
+                    let array: bool = p.type_id == |psi|::TY_ARRAY || (|psi|::is_borrow_type(p.type_id) && ir.borrowed_array_params[place]);
+                    (array || p.type_id == |psi|::TY_SLICE) && p.elem_type != |psi|::TY_ARRAY && p.elem_type != |psi|::TY_SLICE
                 },
                 _ -> false
             };
