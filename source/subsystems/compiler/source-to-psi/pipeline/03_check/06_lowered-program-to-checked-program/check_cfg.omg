@@ -2511,6 +2511,11 @@ machine merge_cfg_state(
             establishes(ir, state, right_bound, right_value, left_value, lower) -> (left_value & 32767) as u16,
             establishes(ir, state, left_bound, left_value, right_bound, lower) -> (right_bound & 32767) as u16,
             establishes(ir, state, right_bound, right_value, left_bound, lower) -> (left_bound & 32767) as u16,
+            // When one branch stores the base and the other stores an
+            // exact increment, the sum bounds both. Use only immutable
+            // leaves and a literal, never an interval from one branch.
+            !lower && is_imm_leaf_val(ir, right_value) && exact_offset(ir, state, left_value, right_value, true) -> (left_value & 32767) as u16,
+            !lower && is_imm_leaf_val(ir, left_value) && exact_offset(ir, state, right_value, left_value, true) -> (right_value & 32767) as u16,
             _ -> 0
         }
 

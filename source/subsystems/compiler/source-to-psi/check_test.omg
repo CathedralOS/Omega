@@ -6800,6 +6800,30 @@ machine check_written_field_bounds(
     require_true(compile_and_check_mono(known, ts, prog, mono, ir, cs));
 }
 
+machine check_joined_counter_bound(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // A descriptor scan advances its index on every edge, its count on some.
+    let scan: @[u8] = "machine walk(flags:@[bool], index:u64, copied:u64) -> u64 requires index <= flags.length, copied <= index terminates by flags.length - index { transition index < flags.length { true -> { let next:u64 = match flags[index] { true -> copied + 1u64, _ -> copied }; walk(flags,index+1u64,next) }, _ -> copied } }";
+    require_true(compile_and_check_mono(scan, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "machine send(index:u64,copied:u64,pick:bool) requires index < 100, copied <= index { let next:u64 = match pick { true -> copied, _ -> 2u64 + copied }; need(index + 2u64,next); } machine need(limit:u64,count:u64) requires count <= limit {}";
+    require_true(compile_and_check_mono(reverse, ts, prog, mono, ir, cs));
+    let too_far: @[u8] = "machine send(index:u64,copied:u64,pick:bool) requires index < 100, copied <= index { let next:u64 = match pick { true -> copied, _ -> 2u64 + copied }; need(index + 1u64,next); } machine need(limit:u64,count:u64) requires count <= limit {}";
+    require_true(!compile_and_check_mono(too_far, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let other: @[u8] = "machine send(index:u64,copied:u64,pick:bool) requires index < 100, copied < 100 { let next:u64 = match pick { true -> copied + 1u64, _ -> index }; need(index + 1u64,next); } machine need(limit:u64,count:u64) requires count <= limit {}";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let strict: @[u8] = "machine send(index:u64,copied:u64,pick:bool) requires index < 100, copied <= index { let next:u64 = match pick { true -> copied + 1u64, _ -> copied }; need(index + 1u64,next); } machine need(limit:u64,count:u64) requires count < limit {}";
+    require_true(!compile_and_check_mono(strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_joined_offset_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
