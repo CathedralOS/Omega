@@ -147,7 +147,6 @@ struct FoldedBitwiseLogicalImmediate<'a> {
 
 struct FoldedShiftImmediate<'a> {
     shift: u8,
-    count_type: semantic_vocabulary::ClosedScalarType,
     folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
@@ -543,7 +542,6 @@ impl<'a> ImmediateConstants<'a> {
         let shift = decode_shift_constant(&operation.kind, value_integer.bits(), entry.constant)?;
         Some(FoldedShiftImmediate {
             shift,
-            count_type: entry.scalar_type,
             folded_constant: entry.folded_for(operation.operation),
         })
     }
@@ -771,19 +769,21 @@ fn decode_shift_constant(
     match kind {
         LegalizedScalarInstructionKind::ExactShiftLeft { .. }
         | LegalizedScalarInstructionKind::ExactShiftRight { .. } => match count_value {
-            IntegerValue::Unsigned(v) if v < u128::from(value_bits) => Some(v as u8),
-            IntegerValue::Signed(v) if v >= 0 && v < i128::from(value_bits) => Some(v as u8),
+            IntegerValue::Unsigned(count) if count < u128::from(value_bits) => Some(count as u8),
+            IntegerValue::Signed(count) if (0..i128::from(value_bits)).contains(&count) => {
+                Some(count as u8)
+            }
             _ => None,
         },
         LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
         | LegalizedScalarInstructionKind::WrappingShiftRight { .. } => match count_value {
-            IntegerValue::Unsigned(v) => {
-                let v = u64::try_from(v).ok()?;
-                Some((v % u64::from(value_bits)) as u8)
+            IntegerValue::Unsigned(count) => {
+                let count = u64::try_from(count).ok()?;
+                Some((count % u64::from(value_bits)) as u8)
             }
-            IntegerValue::Signed(v) => {
-                let v = i64::try_from(v).ok()?;
-                Some(i128::from(v).rem_euclid(i128::from(value_bits)) as u8)
+            IntegerValue::Signed(count) => {
+                let count = i64::try_from(count).ok()?;
+                Some(count.rem_euclid(i64::from(value_bits)) as u8)
             }
         },
         _ => None,
@@ -1790,9 +1790,10 @@ pub(crate) fn emit(
         | LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. } => {
             let (_, value_register, _, resolved_value_type) =
                 builder.resolve(*value).ok_or_else(invalid)?;
-            let semantic_vocabulary::ClosedScalarType::Integer(value_integer) = scalar_type else {
+            if resolved_value_type != scalar_type {
                 return Err(invalid());
-            };
+            }
+            let value_integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
             let proof = match operation.kind {
                 LegalizedScalarInstructionKind::ExactShiftLeft {
                     obligation,
@@ -1818,22 +1819,9 @@ pub(crate) fn emit(
                 crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(scalar_type)
             };
             if let Some(folded) = immediate_constants.shift_immediate(operation) {
-                let count_type = if folded.folded_constant.is_some() {
-                    folded.count_type
-                } else {
-                    builder.resolve(*count).ok_or_else(invalid)?.3
-                };
-                let semantic_vocabulary::ClosedScalarType::Integer(count_integer) = count_type
-                else {
-                    return Err(invalid());
-                };
-                if resolved_value_type != scalar_type
-                    || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !(1..=64).contains(&value_integer.bits())
-                    || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !(1..=64).contains(&count_integer.bits())
-                {
-                    return Err(invalid());
+                if folded.folded_constant.is_none() {
+                    let (_, _, _, count_type) = builder.resolve(*count).ok_or_else(invalid)?;
+                    fixed_integer_word(count_type).ok_or_else(invalid)?;
                 }
                 let (kind, key) = if folded.shift == 0 {
                     (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
@@ -1878,17 +1866,7 @@ pub(crate) fn emit(
             }
             let (_, mut count_register, count_site, count_type) =
                 builder.resolve(*count).ok_or_else(invalid)?;
-            let semantic_vocabulary::ClosedScalarType::Integer(count_integer) = count_type else {
-                return Err(invalid());
-            };
-            if resolved_value_type != scalar_type
-                || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                || !(1..=64).contains(&value_integer.bits())
-                || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                || !(1..=64).contains(&count_integer.bits())
-            {
-                return Err(invalid());
-            }
+            let count_integer = fixed_integer_word(count_type).ok_or_else(invalid)?;
             if proof.is_none() && value_integer.bits() < 64 {
                 count_register = super::super::ValueSequence {
                     state: builder,
