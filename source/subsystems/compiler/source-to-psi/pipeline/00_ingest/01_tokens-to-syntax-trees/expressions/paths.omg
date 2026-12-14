@@ -25,7 +25,8 @@ public machine parse_path_handle_span(
     table: @mutable |values|::ExpressionTable
 ) -> PathResult {
     let base: u32 = table.path_count;
-    transition head_start(stream, start, generation) {
+    transition head_start(stream, start, generation, table) {
+        Head::Full -> PathResult::Full,
         Head::Expected { expected, site } -> PathResult::Expected { expected: expected, site: site },
         Head::Found { cursor, head_tokens } -> {
             transition head_tokens <= 5 {
@@ -37,6 +38,7 @@ public machine parse_path_handle_span(
 }
 
 data Head [copy] {
+    case Full;
     case Found(cursor: |input|::ParserCursor, head_tokens: u64);
     case Expected(expected: u8, site: |input|::ParserCursor);
 }
@@ -44,16 +46,17 @@ data Head [copy] {
 machine head_start(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
-    generation: u32
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
 ) -> Head {
     transition |input|::take_optional_file_qualifier(stream, start, generation) {
         |input|::FileQualifierResult::Expected { site, code } -> Head::Expected { expected: code, site: site },
-        |input|::FileQualifierResult::Taken { qualifier, rest,.. } -> {
-            let count: u64 = match qualifier.kind == |ids|::IDENT_KIND_MISSING {
-                true -> 1,
-                false -> 5
-            };
-            Head::Found { cursor: rest, head_tokens: count }
+        |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
+            transition {
+                qualifier.kind == |ids|::IDENT_KIND_MISSING -> Head::Found { cursor: rest, head_tokens: 1 },
+                |values|::record_qualifier(table, qualifier, offset) -> Head::Found { cursor: rest, head_tokens: 5 },
+                _ -> Head::Full
+            }
         }
     }
 }
@@ -71,9 +74,10 @@ public machine field_name(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     generation: u32,
-    arena: @mutable |ids|::IdentifierTextArena
+    table: @mutable |values|::ExpressionTable
 ) -> FieldName {
-    transition head_start(stream, start, generation) {
+    transition head_start(stream, start, generation, table) {
+        Head::Full -> FieldName::Full,
         Head::Expected { .. } -> FieldName::ExpectedIdentifier { site: start },
         Head::Found { cursor, head_tokens } -> {
             transition |input|::take_identifier(stream, cursor, generation) {
@@ -82,7 +86,7 @@ public machine field_name(
                     transition {
                         |input|::cursor_code(stream, rest) == SEPARATOR -> {
                             let qualifier: |ids|::Identifier = match head_tokens == 5 {
-                                true -> spelling(source, stream, start, cursor, generation, head_tokens, arena),
+                                true -> spelling(source, stream, start, cursor, generation, head_tokens, @mutable table.path_text),
                                 false -> member
                             };
                             qualified_field(stream, |input|::cursor_advance(stream, rest), generation, qualifier)

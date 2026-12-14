@@ -362,3 +362,57 @@ public machine test_machine_head_and_signature_share_the_qualified_owner()
     check(|syntax|::parse_text("use lib.omg; machine |lib|::T::f() {} machine |lib|::() {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
 }
+
+public machine test_expression_qualifiers_keep_signature_and_body_uses_in_source_order()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine Box::f(a: [u8; |lib|::N]) -> |lib|::T { | /*x*/ lib | :: T::value + a. |lib|::T::size } use lib.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 4 && file.roots.imports[0].qualifiers.count == 4);
+    let extent: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+    let result: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+    let path: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+    let member: |page|::FileQualifier = file.roots.qualifiers.rows[3];
+    check(extent.offset == 23 && result.offset == 37 && path.offset == 48 && member.offset == 79);
+    check(!extent.in_machine_body && !result.in_machine_body && path.in_machine_body && member.in_machine_body);
+    check(extent.declaration.start == 8 && extent.declaration.end == 14);
+    check(path.declaration.start == 8 && member.declaration.end == 14);
+    check(path.role in |page|::FileQualifierRole::Code && member.role in |page|::FileQualifierRole::Code);
+}
+
+public machine test_expression_qualifiers_group_by_alias_and_rewind()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use lib.omg; public data Row = [u8; |lib|::T::N]; machine g() { |other|::V; |lib|::X } use other.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 3 && file.roots.imports[0].qualifiers.count == 2);
+    check(file.roots.imports[1].qualifiers.start.arena_index == 3 && file.roots.imports[1].qualifiers.count == 1);
+    let extent: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+    let last: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+    let other: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+    check(extent.offset == 36 && !extent.in_machine_body && extent.declaration.start == 13 && extent.declaration.end == 49);
+    check(last.offset == 76 && last.in_machine_body && last.declaration.start == 58);
+    check(other.offset == 64 && other.in_machine_body && other.declaration.end == 59);
+    check(|syntax|::parse_text("use lib.omg; machine bad() { |lib|::T + }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
+    check(|syntax|::parse_text("use lib.omg; machine clean() { a.b }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 0 && file.roots.imports[0].qualifiers.count == 0);
+}
+
+public machine test_constructor_and_field_qualifiers_are_recorded_once()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("use lib.omg; machine build_it() { |lib|::T { | lib | :: Foo::x: |lib|::V } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 3 && file.roots.imports[0].qualifiers.count == 3);
+    let field: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+    check(file.roots.qualifiers.rows[0].offset == 34 && field.offset == 45 && file.roots.qualifiers.rows[2].offset == 64);
+    check(field.in_machine_body && field.declaration.start == 21 && field.declaration.end == 29);
+    check(|syntax|::parse_text("use lib.omg; machine f() { T { |lib|::Other::field: } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
+}

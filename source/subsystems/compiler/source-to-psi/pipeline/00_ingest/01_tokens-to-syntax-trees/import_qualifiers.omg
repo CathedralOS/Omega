@@ -1,11 +1,13 @@
 // parser.rs::parse_input_items and declarations/imports.rs::mark_product_operand_imports.
-// Collect only committed machine heads and type nodes. A failed or speculative parse leaves no uses.
+// Collect only committed heads, type references and expressions.
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/import_qualifiers.omg as page;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/expressions/values.omg;
 use {psi_tokens}/keywords.omg;
 
 public data Pending {
@@ -18,28 +20,66 @@ public data QualifierPage {
     used: u64;
 }
 
+public data Start [copy] {
+    types: u64;
+    expressions: u64;
+}
+
+public machine begin_declaration(
+    tables: @|trees|::SyntaxTreeTables
+) -> Start {
+    Start {
+        types: tables.type_references.count,
+        expressions: tables.expressions.qualifier_count
+    }
+}
+
 public machine close_declaration(
     pending: @mutable Pending,
-    table: @|types|::TypeReferenceTable,
-    first: u64,
+    tables: @|trees|::SyntaxTreeTables,
+    first: Start,
     region: |spans|::SyntaxSpan,
     owner: |spans|::SyntaxSpan,
+    body: |spans|::SyntaxSpan,
     head: |ids|::Identifier
 ) -> bool {
-    let end: u64 = table.count;
-    let used: u64 = table.constraint_count;
+    let end: u64 = tables.type_references.count;
+    let recorded: u64 = tables.expressions.qualifier_count;
+    let used: u64 = tables.type_references.constraint_count;
     let start: u64 = pending.count;
     transition {
-        first > end || end > table.nodes.length || used > table.constraints.length || owner.start >= owner.end -> false,
+        first.types > end || end > tables.type_references.nodes.length || used > tables.type_references.constraints.length || owner.start >= owner.end -> false,
+        first.expressions > recorded || recorded > tables.expressions.qualifiers.length -> false,
         !record_qualifier(pending, head, owner.start) -> false,
-        !collect(pending, @table.nodes[first..end], @table.constraints[0..used], 0) -> false,
+        !collect(pending, @tables.type_references.nodes[first.types..end], @tables.type_references.constraints[0..used], 0) -> false,
+        !record_expressions(pending, @tables.expressions.qualifiers[first.expressions..recorded], 0) -> false,
         _ -> {
             let limit: u64 = pending.count;
             transition start <= limit && limit <= pending.rows.length {
                 false -> false,
                 true -> {
-                    |uses|::close_declaration(@mutable pending.rows[start..limit], region, owner, |spans|::SyntaxSpan { .. });
+                    |uses|::close_declaration(@mutable pending.rows[start..limit], region, owner, body);
                     true
+                }
+            }
+        }
+    }
+
+    machine record_expressions(
+        pending: @mutable Pending,
+        rows: @[|values|::ExpressionQualifier],
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index == rows.length {
+            true -> true,
+            false -> {
+                let row: |values|::ExpressionQualifier = rows[index];
+                transition row.alias.start < row.alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, row.offset, row.alias) {
+                    true -> record_expressions(pending, rows, index + 1),
+                    false -> false
                 }
             }
         }

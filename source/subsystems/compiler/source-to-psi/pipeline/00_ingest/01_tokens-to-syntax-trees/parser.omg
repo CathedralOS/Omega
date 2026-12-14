@@ -213,7 +213,7 @@ machine parse_input_items(
                         true -> |input|::cursor_advance(stream, after),
                         false -> after
                     };
-                    let first: u64 = roots.tables.type_references.count;
+                    let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     transition |machines|::parse_machine(
                             source,
                             @mutable roots.clauses,
@@ -227,7 +227,7 @@ machine parse_input_items(
                             @mutable roots.members[..],
                             used
                         ) {
-                        |machines|::MachineResult::Parsed { declaration, rest } -> {
+                        |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
                             let n: u32 = declaration.path.count;
                             transition used < 128u32 && n > 0u32 && n <= 128u32 - used && rest.pos > cursor.pos {
                                 false -> ParseResult::Incomplete,
@@ -241,10 +241,11 @@ machine parse_input_items(
                                     };
                                     transition |qualifiers|::close_declaration(
                                             pending,
-                                            @roots.tables.type_references,
+                                            @roots.tables,
                                             first,
                                             declaration.span.span,
                                             owner,
+                                            body_span,
                                             declaration.file_qualifier
                                         ) {
                                         false -> ParseResult::Incomplete,
@@ -271,13 +272,21 @@ machine parse_input_items(
                     }
                 },
                 word == |items|::ITEM_WORD_DATA -> {
-                    let first: u64 = roots.tables.type_references.count;
+                    let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     let parsed: |records|::DataResult = |records|::parse_data_definition(source, stream, after, generation, visible, @mutable roots.tables);
                     transition parsed {
                         |records|::DataResult::Parsed { item, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
-                            transition |qualifiers|::close_declaration(pending, @roots.tables.type_references, first, owner, owner, |ids|::ident_missing()) {
+                            transition |qualifiers|::close_declaration(
+                                    pending,
+                                    @roots.tables,
+                                    first,
+                                    owner,
+                                    owner,
+                                    |spans|::SyntaxSpan { .. },
+                                    |ids|::ident_missing()
+                                ) {
                                 false -> ParseResult::Incomplete,
                                 true -> {
                                     roots.items[slot] = Root::Data { item: item };

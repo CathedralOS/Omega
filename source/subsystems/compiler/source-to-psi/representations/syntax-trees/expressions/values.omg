@@ -63,7 +63,16 @@ public data ExpressionNode [copy] {
     case Binary(expression: TableBinaryExpression);
 }
 
+// Keep the original alias span even when a path's spelling is normalized.
+// These rows follow the expression checkpoint, including speculative parses.
+public data ExpressionQualifier [copy] {
+    offset: u64;
+    alias: |rel|::SyntaxSpan;
+}
+
 public data ExpressionTable {
+    qualifiers: [ExpressionQualifier; 128];
+    qualifier_count: u64;
     nodes: [ExpressionNode; 128];
     spans: [|rel|::SyntaxSourceSpan; 128];
     count: u64;
@@ -76,7 +85,25 @@ public data ExpressionTable {
     field_count: u32;
 }
 
+public machine record_qualifier(
+    table: @mutable ExpressionTable,
+    qualifier: |identifiers|::Identifier,
+    offset: u64
+) -> bool {
+    let slot: u64 = table.qualifier_count;
+    transition {
+        qualifier.kind == |identifiers|::IDENT_KIND_MISSING -> true,
+        slot >= table.qualifiers.length -> false,
+        _ -> {
+            table.qualifiers[slot] = ExpressionQualifier { offset: offset, alias: qualifier.source_span.span };
+            table.qualifier_count = slot + 1;
+            true
+        }
+    }
+}
+
 public data ExpressionCheckpoint [copy] {
+    qualifier_count: u64;
     count: u64;
     handle_count: u32;
     path_count: u32;
@@ -88,6 +115,7 @@ public machine checkpoint(
     table: @ExpressionTable
 ) -> ExpressionCheckpoint {
     ExpressionCheckpoint {
+        qualifier_count: table.qualifier_count,
         count: table.count,
         handle_count: table.handle_count,
         path_count: table.path_count,
@@ -100,6 +128,7 @@ public machine rewind(
     table: @mutable ExpressionTable,
     saved: ExpressionCheckpoint
 ) {
+    table.qualifier_count = saved.qualifier_count;
     table.count = saved.count;
     table.handle_count = saved.handle_count;
     table.path_count = saved.path_count;
