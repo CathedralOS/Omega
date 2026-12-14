@@ -14,6 +14,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory-extents" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage-access" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/numerics" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/host-imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "numeric-imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "atomics-and-call-args" }));
     _ = builder.tests.group::<|scalar_test|::InterpreterScalarOperationsTests::run>();
