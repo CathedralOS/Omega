@@ -950,25 +950,27 @@ machine insert_planned_edit(
 ) -> u8
     reaches none
 {
-    let count: u64 = match table.edit_count <= MAX_PLANNED_EDITS {
-        true -> table.edit_count,
-        false -> MAX_PLANNED_EDITS
-    };
-    let slot_index: u64 = find_edit_slot(@table.edits[0u64..count], edit.span, 0u64, count);
-    let is_duplicate: bool = match slot_index < count {
-        true -> table.edits[slot_index].span.start == edit.span.start && table.edits[slot_index].span.end == edit.span.end,
-        false -> false
-    };
-    transition is_duplicate {
-        true -> PLAN_OK,
+    transition table.edit_count > MAX_PLANNED_EDITS {
+        true -> PLAN_ERR_CAPACITY_EXCEEDED,
         _ -> {
-            transition count >= MAX_PLANNED_EDITS {
-                true -> PLAN_ERR_CAPACITY_EXCEEDED,
+            let count: u64 = table.edit_count;
+            let slot_index: u64 = find_edit_slot(@table.edits[0u64..count], edit.span, 0u64, count);
+            let is_duplicate: bool = match slot_index < count {
+                true -> table.edits[slot_index].span.start == edit.span.start && table.edits[slot_index].span.end == edit.span.end,
+                false -> false
+            };
+            transition is_duplicate {
+                true -> PLAN_OK,
                 _ -> {
-                    shift_edits_right(table, slot_index, count);
-                    table.edits[slot_index] = edit;
-                    table.edit_count = count + 1u64;
-                    PLAN_OK
+                    transition count >= MAX_PLANNED_EDITS {
+                        true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                        _ -> {
+                            shift_edits_right(table, slot_index, count);
+                            table.edits[slot_index] = edit;
+                            table.edit_count = count + 1u64;
+                            PLAN_OK
+                        }
+                    }
                 }
             }
         }
@@ -1247,11 +1249,10 @@ public machine plan_file_edits(
                     transition plan_status != PLAN_OK {
                         true -> plan_status,
                         _ -> {
-                            let count: u64 = match output_table.edit_count <= MAX_PLANNED_EDITS {
-                                true -> output_table.edit_count,
-                                false -> MAX_PLANNED_EDITS
-                            };
-                            check_non_overlapping(@output_table.edits[0u64..count], 0u64)
+                            transition output_table.edit_count > MAX_PLANNED_EDITS {
+                                true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                _ -> check_non_overlapping(@output_table.edits[0u64..output_table.edit_count], 0u64)
+                            }
                         }
                     }
                 }
@@ -1381,11 +1382,10 @@ public machine apply_deletion_edits(
 ) -> ApplyEditsResult
     reaches none
 {
-    let count: u64 = match table.edit_count <= MAX_PLANNED_EDITS {
-        true -> table.edit_count,
-        false -> MAX_PLANNED_EDITS
-    };
-    apply_from(source, @table.edits[0u64..count], output_buffer, 0u64, 0u64, 0u64)
+    transition table.edit_count > MAX_PLANNED_EDITS {
+        true -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+        _ -> apply_from(source, @table.edits[0u64..table.edit_count], output_buffer, 0u64, 0u64, 0u64)
+    }
 
     machine copy_range(
         source: @[u8],
