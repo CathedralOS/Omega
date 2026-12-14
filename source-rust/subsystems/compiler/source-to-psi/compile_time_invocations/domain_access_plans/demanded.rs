@@ -224,6 +224,7 @@ struct DomainDemandCollector<'a> {
     type_scan_stamps: Vec<(u32, u32)>,
     type_scan_stamp: u32,
     type_scan_pending: Vec<(TypeReferenceHandle, bool)>,
+    active_return_type: TypeReferenceHandle,
 }
 
 impl<'a> DomainDemandCollector<'a> {
@@ -255,6 +256,7 @@ impl<'a> DomainDemandCollector<'a> {
                 type_scan_stamps: Vec::new(),
                 type_scan_stamp: 0,
                 type_scan_pending: Vec::new(),
+                active_return_type: TypeReferenceHandle::invalid(),
             };
         }
 
@@ -293,6 +295,7 @@ impl<'a> DomainDemandCollector<'a> {
             type_scan_stamps: vec![(0, 0); program.type_reference_table.type_reference_count() * 2],
             type_scan_stamp: 0,
             type_scan_pending: Vec::new(),
+            active_return_type: TypeReferenceHandle::invalid(),
         }
     }
 
@@ -324,13 +327,37 @@ impl<'a> DomainDemandCollector<'a> {
         }
     }
 
-    fn demand_proof_facts(&mut self, facts: arena::HandleSpan<ProofFact>) {
+    fn demand_proof_facts(
+        &mut self,
+        facts: arena::HandleSpan<ProofFact>,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        seen_exprs: &mut ExprSeenStamps,
+    ) {
         if self.remaining_undemanded == 0 {
             return;
         }
         for fact in self.program.proof_facts.span_or_empty(facts) {
-            if let ProofFact::Membership(membership) = fact {
-                self.demand_domain(membership.domain_symbol);
+            if self.remaining_undemanded == 0 {
+                break;
+            }
+            match fact {
+                ProofFact::Expression(expression) => {
+                    self.scan_expression(*expression, locals, params, seen_exprs);
+                }
+                ProofFact::Membership(membership) => {
+                    self.demand_domain(membership.domain_symbol);
+                    self.scan_expression(membership.value, locals, params, seen_exprs);
+                }
+                ProofFact::Proposition(application) => {
+                    for &argument in self
+                        .program
+                        .expression_table
+                        .expression_handles(application.arguments)
+                    {
+                        self.scan_expression(argument, locals, params, seen_exprs);
+                    }
+                }
             }
         }
     }
@@ -643,6 +670,24 @@ impl<'a> DomainDemandCollector<'a> {
         }
         match self.program.expression_table.expression(expr) {
             ExpressionNode::Name(path) => {
+                if path.reserved_result_of.is_valid() {
+                    if self.active_return_type.is_valid() {
+                        self.scan_type_domains(self.active_return_type, false, true);
+                    } else if let Some(machine) = self
+                        .program
+                        .machine_by_symbol(path.reserved_result_of)
+                        .or_else(|| self.program.machine_holding_state(path.reserved_result_of))
+                    {
+                        for state in self.program.machine_states(machine) {
+                            self.scan_type_domains(state.return_type, false, true);
+                        }
+                    } else if let Some((_, sig)) = self
+                        .program
+                        .trait_machine_signature(path.reserved_result_of)
+                    {
+                        self.scan_type_domains(sig.return_type, false, true);
+                    }
+                }
                 if path.symbol.is_valid() {
                     for &(sym, ty) in locals {
                         if sym == path.symbol {
@@ -1032,7 +1077,12 @@ impl<'a> DomainDemandCollector<'a> {
                 }
             }
             StatementNode::AssemblyFact(fact) => {
-                self.demand_proof_facts(arena::HandleSpan::from_parts(fact.fact, 1));
+                self.demand_proof_facts(
+                    arena::HandleSpan::from_parts(fact.fact, 1),
+                    locals,
+                    params,
+                    seen_exprs,
+                );
             }
             StatementNode::Expression(expr) => {
                 self.scan_expression(*expr, locals, params, seen_exprs);
@@ -1081,18 +1131,34 @@ impl<'a> DomainDemandCollector<'a> {
             .machine_by_symbol(decl)
             .or_else(|| self.program.machine_holding_state(decl))
         {
-            for contract in self
-                .program
-                .tables
-                .signature_contracts
-                .span_or_empty(machine.contracts)
-            {
-                self.demand_proof_facts(contract.facts);
-            }
+            let states = self.program.machine_states(machine);
             locals.clear();
             seen_exprs.reset();
-            for state in self.program.machine_states(machine) {
+            if let Some(entry_state) = states.first() {
+                let entry_params = self.program.state_parameters(entry_state);
+                self.active_return_type = entry_state.return_type;
+                for contract in self
+                    .program
+                    .tables
+                    .signature_contracts
+                    .span_or_empty(machine.contracts)
+                {
+                    self.demand_proof_facts(contract.facts, locals, Some(entry_params), seen_exprs);
+                }
+            } else {
+                self.active_return_type = TypeReferenceHandle::invalid();
+                for contract in self
+                    .program
+                    .tables
+                    .signature_contracts
+                    .span_or_empty(machine.contracts)
+                {
+                    self.demand_proof_facts(contract.facts, locals, None, seen_exprs);
+                }
+            }
+            for state in states {
                 let params = self.program.state_parameters(state);
+                self.active_return_type = state.return_type;
                 for param in params.iter() {
                     self.scan_type_domains(param.type_reference, true, false);
                 }
@@ -1103,7 +1169,7 @@ impl<'a> DomainDemandCollector<'a> {
                     .signature_contracts
                     .span_or_empty(state.contracts)
                 {
-                    self.demand_proof_facts(contract.facts);
+                    self.demand_proof_facts(contract.facts, locals, Some(params), seen_exprs);
                 }
                 for stmt in self
                     .program
@@ -1113,9 +1179,11 @@ impl<'a> DomainDemandCollector<'a> {
                     self.scan_statement(stmt, locals, Some(params), seen_exprs);
                 }
             }
+            self.active_return_type = TypeReferenceHandle::invalid();
             return;
         }
         if let Some(constant) = self.program.const_declaration_by_symbol(decl) {
+            self.active_return_type = constant.declared_type;
             self.scan_type_domains(constant.declared_type, true, false);
             locals.clear();
             seen_exprs.reset();
@@ -1126,27 +1194,43 @@ impl<'a> DomainDemandCollector<'a> {
             ] {
                 self.scan_expression(expr, locals, None, seen_exprs);
             }
+            self.active_return_type = TypeReferenceHandle::invalid();
             return;
         }
         if let Some(data) = self.program.data_definition_by_symbol(decl) {
-            self.demand_proof_facts(data.requires_facts);
+            self.active_return_type = TypeReferenceHandle::invalid();
+            locals.clear();
+            seen_exprs.reset();
+            if data.predicate_subject_symbol.is_valid() && data.predicate_subject_type.is_valid() {
+                locals.push((data.predicate_subject_symbol, data.predicate_subject_type));
+            }
+            self.demand_proof_facts(data.requires_facts, locals, None, seen_exprs);
+            let base_local_count = locals.len();
             for member in self.program.data_members(data).iter() {
                 match member {
                     crate::source_state::data::DataMember::Field(field) => {
                         self.scan_type_domains(field.type_reference, true, false);
                     }
                     crate::source_state::data::DataMember::Variant(variant) => {
-                        self.demand_proof_facts(variant.requires_facts);
-                        for field in self.program.data_payload_fields(variant).iter() {
+                        let payload_fields = self.program.data_payload_fields(variant);
+                        for field in payload_fields.iter() {
                             self.scan_type_domains(field.type_reference, true, false);
+                            if field.symbol.is_valid() && field.type_reference.is_valid() {
+                                locals.push((field.symbol, field.type_reference));
+                            }
                         }
+                        self.demand_proof_facts(variant.requires_facts, locals, None, seen_exprs);
+                        locals.truncate(base_local_count);
                     }
                 }
             }
             return;
         }
         if let Some(trait_def) = self.program.trait_definition_by_symbol(decl) {
-            self.demand_proof_facts(trait_def.requires_facts);
+            self.active_return_type = TypeReferenceHandle::invalid();
+            locals.clear();
+            seen_exprs.reset();
+            self.demand_proof_facts(trait_def.requires_facts, locals, None, seen_exprs);
             for signature in self
                 .program
                 .trait_machine_signatures(trait_def)
@@ -1158,7 +1242,7 @@ impl<'a> DomainDemandCollector<'a> {
                         .map(|clause| &clause.signature),
                 )
             {
-                self.scan_trait_signature(signature);
+                self.scan_trait_signature(signature, locals, seen_exprs);
             }
             for field in self.program.trait_fields(trait_def).iter() {
                 self.scan_type_domains(field.type_reference, true, false);
@@ -1166,12 +1250,20 @@ impl<'a> DomainDemandCollector<'a> {
             return;
         }
         if let Some((_, signature)) = self.program.trait_machine_signature(decl) {
-            self.scan_trait_signature(signature);
+            locals.clear();
+            seen_exprs.reset();
+            self.scan_trait_signature(signature, locals, seen_exprs);
             return;
         }
         if let Some(domain) = self.program.domain_definition(decl) {
+            self.active_return_type = TypeReferenceHandle::invalid();
             self.scan_type_domains(domain.target_type, true, false);
-            self.demand_proof_facts(domain.facts);
+            locals.clear();
+            seen_exprs.reset();
+            if domain.subject_symbol.is_valid() && domain.target_type.is_valid() {
+                locals.push((domain.subject_symbol, domain.target_type));
+            }
+            self.demand_proof_facts(domain.facts, locals, None, seen_exprs);
             return;
         }
         if let Some(measure) = self
@@ -1180,6 +1272,7 @@ impl<'a> DomainDemandCollector<'a> {
             .iter()
             .find(|measure| measure.symbol == decl)
         {
+            self.active_return_type = measure.return_type;
             if let Some(param) = &measure.parameter {
                 self.scan_type_domains(param.type_reference, true, false);
             }
@@ -1193,30 +1286,42 @@ impl<'a> DomainDemandCollector<'a> {
             {
                 self.scan_expression(expr, locals, None, seen_exprs);
             }
+            self.active_return_type = TypeReferenceHandle::invalid();
             return;
         }
         if let Some(operator) = self.program.operators().iter().find(|op| op.symbol == decl) {
+            let params = self
+                .program
+                .tables
+                .state_parameters
+                .span_or_empty(operator.parameters);
+            self.active_return_type = operator.return_type;
+            locals.clear();
+            seen_exprs.reset();
             for contract in self
                 .program
                 .tables
                 .signature_contracts
                 .span_or_empty(operator.contracts)
             {
-                self.demand_proof_facts(contract.facts);
+                self.demand_proof_facts(contract.facts, locals, Some(params), seen_exprs);
             }
-            for param in self
-                .program
-                .tables
-                .state_parameters
-                .span_or_empty(operator.parameters)
-            {
+            for param in params.iter() {
                 self.scan_type_domains(param.type_reference, true, false);
             }
             self.scan_type_domains(operator.return_type, true, false);
+            self.active_return_type = TypeReferenceHandle::invalid();
         }
     }
 
-    fn scan_trait_signature(&mut self, sig: &crate::source_state::signature::StateSignature) {
+    fn scan_trait_signature(
+        &mut self,
+        sig: &crate::source_state::signature::StateSignature,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        seen_exprs: &mut ExprSeenStamps,
+    ) {
+        let params = self.program.state_signature_parameters(sig);
+        self.active_return_type = sig.return_type;
         for contract in self
             .program
             .tables
@@ -1226,18 +1331,24 @@ impl<'a> DomainDemandCollector<'a> {
             if is_synthesized_parameter_domain_contract(self.program, sig, contract) {
                 continue;
             }
-            self.demand_proof_facts(contract.facts);
+            self.demand_proof_facts(contract.facts, locals, Some(params), seen_exprs);
         }
-        for param in self.program.state_signature_parameters(sig).iter() {
+        for param in params.iter() {
             self.scan_type_domains(param.type_reference, true, false);
         }
         self.scan_type_domains(sig.return_type, true, false);
+        self.active_return_type = TypeReferenceHandle::invalid();
     }
 
     /// Walks parameter types the way `Psi 05`'s `Inputs::prepare` (`projected_arrival`)
     /// does: every domain constraint on the parameter type, unwrapped references,
     /// and checked-shape data fields triggers `DomainIssuance::Planned` checks.
-    fn scan_logical_input_type(&mut self, root_ty: TypeReferenceHandle) {
+    fn scan_logical_input_type(
+        &mut self,
+        root_ty: TypeReferenceHandle,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        seen_exprs: &mut ExprSeenStamps,
+    ) {
         let mut visited_types = FlatKeySet::default();
         let mut visited_data = FlatKeySet::default();
         let mut pending = vec![root_ty];
@@ -1261,7 +1372,15 @@ impl<'a> DomainDemandCollector<'a> {
                         && data.supply_mode == language_core::DataSupplyMode::CheckedShape
                         && visited_data.insert(symbol_key(data.symbol))
                     {
-                        self.demand_proof_facts(data.requires_facts);
+                        locals.clear();
+                        seen_exprs.reset();
+                        if data.predicate_subject_symbol.is_valid()
+                            && data.predicate_subject_type.is_valid()
+                        {
+                            locals
+                                .push((data.predicate_subject_symbol, data.predicate_subject_type));
+                        }
+                        self.demand_proof_facts(data.requires_facts, locals, None, seen_exprs);
                         for member in self.program.data_members(data).iter() {
                             if let crate::source_state::data::DataMember::Field(field) = member {
                                 pending.push(field.type_reference);
@@ -1402,6 +1521,8 @@ pub(super) fn demanded_policy_domains(
         );
     }
 
+    let mut decl_locals = Vec::new();
+    let mut decl_seen_exprs = ExprSeenStamps::new(program.expression_table.expression_count());
     let mut initial = Vec::with_capacity(
         request.entries.len()
             + request.selected.len()
@@ -1417,7 +1538,11 @@ pub(super) fn demanded_policy_domains(
             && let Some(entry_state) = program.machine_states(machine).first()
         {
             for param in program.state_parameters(entry_state).iter() {
-                collector.scan_logical_input_type(param.type_reference);
+                collector.scan_logical_input_type(
+                    param.type_reference,
+                    &mut decl_locals,
+                    &mut decl_seen_exprs,
+                );
             }
         }
         if let Some((_, sig)) = program.trait_machine_signature(binding.requirement_symbol) {
@@ -1430,7 +1555,11 @@ pub(super) fn demanded_policy_domains(
                         occurrence.ordinal == ordinal && occurrence.symbol == param.symbol
                     })
                 {
-                    collector.scan_logical_input_type(param.type_reference);
+                    collector.scan_logical_input_type(
+                        param.type_reference,
+                        &mut decl_locals,
+                        &mut decl_seen_exprs,
+                    );
                 }
             }
         } else if let Some(owner) =
@@ -1446,7 +1575,11 @@ pub(super) fn demanded_policy_domains(
                             occurrence.ordinal == ordinal && occurrence.symbol == param.symbol
                         })
                     {
-                        collector.scan_logical_input_type(param.type_reference);
+                        collector.scan_logical_input_type(
+                            param.type_reference,
+                            &mut decl_locals,
+                            &mut decl_seen_exprs,
+                        );
                     }
                 }
             }
@@ -1545,8 +1678,6 @@ pub(super) fn demanded_policy_domains(
 
     let mut visited = vec![false; dependencies.len()];
     let mut seen_unindexed = FlatKeySet::default();
-    let mut decl_locals = Vec::new();
-    let mut decl_seen_exprs = ExprSeenStamps::new(program.expression_table.expression_count());
     collector.pending_roots = initial;
 
     while let Some(symbol) = collector.pending_roots.pop() {

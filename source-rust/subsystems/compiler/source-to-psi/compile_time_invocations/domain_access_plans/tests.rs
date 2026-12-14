@@ -5371,3 +5371,97 @@ public machine launch(ext: |extent|::Extent in |extent|::Extent::Granted & |exte
         "writing a read-only domain-guarded Cell through 2-hop Run::as_mut_slice forwarding must be refused"
     );
 }
+
+#[test]
+fn contract_expression_field_reads_demand_policy_governed_domains() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Ticket { value: u64; }
+public domain Ticket::Guarded access TicketAccess;
+public TicketAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public data Claim { inner: Ticket in Ticket::Guarded; }
+
+public data Untouched { value: u64; }
+public domain Untouched::SignatureOnly access UntouchedAccess;
+public UntouchedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public data UntouchedWrapper { inner: Untouched in Untouched::SignatureOnly; }
+
+public machine relay_with_contract(
+    claim: Claim,
+    untouched: UntouchedWrapper
+) -> Claim
+reaches none
+requires claim.inner.value > 0u64
+ensures result.inner.value == claim.inner.value {
+    let _u: UntouchedWrapper = move untouched;
+    move claim
+}
+"#;
+    let mut typed = typed_source(source);
+    let relay_sym = typed
+        .realized_machine_named("relay_with_contract")
+        .unwrap()
+        .symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[relay_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("demand-scoped access plan evaluation should succeed");
+
+    let plan_of = |name: &str| {
+        typed
+            .domain_definitions
+            .iter()
+            .map(|(_, d)| d)
+            .find(|d| d.name.as_str() == name)
+            .and_then(|d| d.access_policy.as_ref())
+            .map(|p| p.plan.clone())
+            .unwrap()
+    };
+    assert!(
+        matches!(
+            plan_of("Ticket::Guarded"),
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "field read in requires/ensures contract must evaluate Ticket::Guarded's access plan"
+    );
+    assert_eq!(
+        plan_of("Untouched::SignatureOnly"),
+        crate::source_state::domain::AccessPlanJudgment::Unevaluated,
+        "wrapped domain never read in contracts or body must remain unevaluated"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("contract field reads on governed parameter and result must lower and check");
+}
