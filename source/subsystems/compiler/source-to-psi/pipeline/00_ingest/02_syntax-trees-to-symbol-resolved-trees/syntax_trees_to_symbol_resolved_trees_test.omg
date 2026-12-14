@@ -1,0 +1,35 @@
+use syntax_trees_to_symbol_resolved_trees.omg as stage02;
+
+public trait SyntaxTreesToSymbolResolvedTreesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage02_resolve_envelope()
+    satisfies SyntaxTreesToSymbolResolvedTreesTests::run
+    crashes? Trap
+{
+    let ok_res: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::validate_stage02_resolve_envelope(1u64);
+    require_ok(ok_res.status == |stage02|::STAGE02_OK);
+    require_ok(ok_res.arg_resolution_active);
+    require_ok(ok_res.checked_subpackages == 30u64);
+    require_ok(|stage02|::stage02_syntax_trees_to_symbol_resolved_trees_ready());
+
+    // Negative twin: zero machine arguments must be refused by the resolution gate.
+    let bad_res: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::validate_stage02_resolve_envelope(0u64);
+    require_ok(bad_res.status == |stage02|::STAGE02_ERR_ARG_GATE);
+    require_ok(!bad_res.arg_resolution_active);
+}
