@@ -405,7 +405,7 @@ public machine validate_patched_preferred_pointers(
             false -> REBASE_OK,
             true -> {
                 let s: MachoRebaseSite = sites[idx];
-                match s.symbol_section == SECTION_NONE || data.length < 8u64 || s.offset > data.length - 8u64 {
+                match s.symbol_section < 1u8 || s.symbol_section > 3u8 || data.length < 8u64 || s.offset > data.length - 8u64 {
                     true -> REBASE_ERR_OUT_OF_DATA,
                     false -> {
                         let base: u64 = section_base(s.symbol_section, text_addr, data_addr, bss_addr);
@@ -413,35 +413,32 @@ public machine validate_patched_preferred_pointers(
                             true -> REBASE_ERR_POINTER_MISMATCH,
                             false -> {
                                 let sym_addr: u64 = base + s.symbol_offset;
-                                let expected: u64 = match s.addend >= 0i64 {
-                                    true -> {
-                                        let a: u64 = s.addend as u64;
-                                        match sym_addr <= 18446744073709551615u64 - a {
-                                            true -> sym_addr + a,
-                                            false -> 0u64
-                                        }
-                                    },
+                                let in_bounds: bool = match s.addend >= 0i64 {
+                                    true -> sym_addr <= 18446744073709551615u64 - (s.addend as u64),
+                                    false -> sym_addr >= ((0i64 - (s.addend + 1i64)) as u64) + 1u64
+                                };
+                                match !in_bounds {
+                                    true -> REBASE_ERR_POINTER_MISMATCH,
                                     false -> {
-                                        let neg_a: u64 = ((0i64 - (s.addend + 1i64)) as u64) + 1u64;
-                                        match sym_addr >= neg_a {
-                                            true -> sym_addr - neg_a,
-                                            false -> 0u64
+                                        let expected: u64 = match s.addend >= 0i64 {
+                                            true -> sym_addr + (s.addend as u64),
+                                            false -> sym_addr - (((0i64 - (s.addend + 1i64)) as u64) + 1u64)
+                                        };
+                                        let actual: u64 = |cb|::u64_from_le_bytes(
+                                            data [s.offset],
+                                            data [s.offset + 1u64],
+                                            data [s.offset + 2u64],
+                                            data [s.offset + 3u64],
+                                            data [s.offset + 4u64],
+                                            data [s.offset + 5u64],
+                                            data [s.offset + 6u64],
+                                            data [s.offset + 7u64]
+                                        );
+                                        match actual == expected {
+                                            true -> check(sites, data, text_addr, data_addr, bss_addr, idx + 1u64),
+                                            false -> REBASE_ERR_POINTER_MISMATCH
                                         }
                                     }
-                                };
-                                let actual: u64 = |cb|::u64_from_le_bytes(
-                                    data [s.offset],
-                                    data [s.offset + 1u64],
-                                    data [s.offset + 2u64],
-                                    data [s.offset + 3u64],
-                                    data [s.offset + 4u64],
-                                    data [s.offset + 5u64],
-                                    data [s.offset + 6u64],
-                                    data [s.offset + 7u64]
-                                );
-                                match actual == expected {
-                                    true -> check(sites, data, text_addr, data_addr, bss_addr, idx + 1u64),
-                                    false -> REBASE_ERR_POINTER_MISMATCH
                                 }
                             }
                         }

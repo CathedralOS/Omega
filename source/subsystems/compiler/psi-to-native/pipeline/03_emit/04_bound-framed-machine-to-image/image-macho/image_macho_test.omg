@@ -199,7 +199,7 @@ public machine test_macho_isa_and_container_plan(
         strtab_size: 0u64
     };
     let p1: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp1);
-    assert_true(p1.has_dyld_info && p1.has_data_segment && p1.has_data_segment_index && p1.data_segment_index == 2u8);
+    assert_true(p1.ok && p1.has_dyld_info && p1.has_data_segment && p1.has_data_segment_index && p1.data_segment_index == 2u8);
     assert_true(p1.command_count == 13u64);
     assert_true(p1.text_offset < page && p1.data_offset == page);
     assert_true(p1.text_address == |mplan|::MACHO_EXECUTABLE_BASE + p1.text_offset);
@@ -231,11 +231,32 @@ public machine test_macho_isa_and_container_plan(
         strtab_size: 0u64
     };
     let p2: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp2);
-    assert_true(p2.has_dyld_info);
+    assert_true(p2.ok && p2.has_dyld_info);
     assert_true(p2.rebase_offset == page * 2u64);
     assert_true(p2.bind_offset == page * 2u64 + 8u64);
     assert_true(p2.linkedit_offset == page * 2u64);
     assert_true(p2.code_signature_offset == page * 3u64);
+
+    // Negative twin: code_signature_offset exceeding 256 MiB fails closed with ok == false instead of clamping.
+    let inp_over: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: 67108864u64,
+        data_len: 67108864u64,
+        bss_size: 0u64,
+        bss_alignment: 1u64,
+        import_count: 0u64,
+        rebase_size: 67108864u64,
+        bind_size: 67108864u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 56u64,
+        code_signature_identifier_len: 13u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 67108864u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    };
+    assert_true(!|mplan|::plan_macho_container(inp_over).ok);
 }
 
 public machine test_code_signature_sha256_and_identifier_roundtrip(
@@ -373,6 +394,31 @@ public machine test_macho_rebase_encoding_and_pointer_validation(
 
     bufs.data_bytes[0] = bufs.data_bytes[0] ^ 1u8;
     assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 0x100001000u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_ERR_POINTER_MISMATCH);
+
+    // Negative twins: unknown symbol_section and addend overflow/underflow fail closed even against zeroed bytes.
+    let zero_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    copy_slice(@zero_bytes[..], @mutable bufs.data_bytes[..], 0u64);
+    bufs.sites[0] = |mreb|::MachoRebaseSite {
+        offset: 0u64,
+        symbol_section: 99u8,
+        symbol_offset: 0u64,
+        addend: 0i64
+    };
+    assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 0x100001000u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_ERR_OUT_OF_DATA);
+    bufs.sites[0] = |mreb|::MachoRebaseSite {
+        offset: 0u64,
+        symbol_section: |mreb|::SECTION_TEXT,
+        symbol_offset: 0u64,
+        addend: -100i64
+    };
+    assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 10u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_ERR_POINTER_MISMATCH);
+    bufs.sites[0] = |mreb|::MachoRebaseSite {
+        offset: 0u64,
+        symbol_section: |mreb|::SECTION_TEXT,
+        symbol_offset: 0u64,
+        addend: 100i64
+    };
+    assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 18446744073709551610u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_ERR_POINTER_MISMATCH);
 }
 
 machine read_le_u32_test(

@@ -402,7 +402,7 @@ public machine emit_macho_executable_image(
     };
     let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64 {
+    match !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64 {
         true -> MachoEmitResult { status: EMIT_ERR_INVALID_INPUT, bytes_written: 0u64, plan: p },
         false ->
             match p.code_signature_size > out.length || p.code_signature_offset > out.length - p.code_signature_size || p.code_signature_size > sig_scratch.length

@@ -95,17 +95,21 @@ public machine execution_realization_pair_is_exact(
     builtin_kind: u32,
     realization_kind: u32
 ) -> bool {
-    match execution_kind == EXEC_ADMITTED_PROVIDER && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32 {
-        true -> true,
+    match realization_kind > REALIZATION_HOSTED_WRITE_BYTE_I32 {
+        true -> false,
         false ->
-            match execution_kind == EXEC_COMPILER_BUILTIN {
-                true ->
-                    (builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 && realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32) || (builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32
-                        && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32),
+            match execution_kind == EXEC_ADMITTED_PROVIDER {
+                true -> realization_kind != REALIZATION_HOSTED_EXIT_PROCESS_I32,
                 false ->
-                    match execution_kind == EXEC_NATIVE_BINDING {
-                        true -> false,
-                        false -> realization_kind != REALIZATION_HOSTED_EXIT_PROCESS_I32
+                    match execution_kind == EXEC_COMPILER_BUILTIN {
+                        true ->
+                            (builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 && realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32) || (builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32
+                                && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32),
+                        false ->
+                            match execution_kind == EXEC_OTHER {
+                                true -> realization_kind != REALIZATION_HOSTED_EXIT_PROCESS_I32,
+                                false -> false
+                            }
                     }
             }
     }
@@ -115,11 +119,10 @@ machine path_has_absent_field(
     segments: @[PathSegment; 4],
     segment_len: u64
 ) -> bool {
-    let clamped_len: u64 = match segment_len <= MAX_PATH_SEGMENTS {
-        true -> segment_len,
-        false -> MAX_PATH_SEGMENTS
-    };
-    scan(segments, 0u64, clamped_len)
+    match segment_len > MAX_PATH_SEGMENTS {
+        true -> true,
+        false -> scan(segments, 0u64, segment_len)
+    }
 
     machine scan(
         segments: @[PathSegment; 4],
@@ -146,11 +149,10 @@ machine content_segments_are_nonempty(
     segments: @[PathSegment; 4],
     segment_len: u64
 ) -> bool {
-    let clamped_len: u64 = match segment_len <= MAX_PATH_SEGMENTS {
-        true -> segment_len,
-        false -> MAX_PATH_SEGMENTS
-    };
-    scan(segments, 0u64, clamped_len)
+    match segment_len > MAX_PATH_SEGMENTS {
+        true -> false,
+        false -> scan(segments, 0u64, segment_len)
+    }
 
     machine scan(
         segments: @[PathSegment; 4],
