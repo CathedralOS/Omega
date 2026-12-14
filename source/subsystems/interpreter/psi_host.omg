@@ -18,6 +18,7 @@ This file implements M27's authority-gated Psi host services (`PsiHostEnv`,
 use {compiler_psi}/psi.omg;
 use {wire}/codec_bytes.omg as wire_bytes;
 use {interpreter_byte_sequences}/equality.omg as byte_equality;
+use {interpreter_host_numerics}/c_integer_word.omg as host_cword;
 use {interpreter_host_numerics}/integer_division.omg as host_division;
 use scalar-operations/float_result_policy.omg as floats;
 use psi_wire.omg;
@@ -537,39 +538,8 @@ machine path_matches_mount(
     path: @[u8]
 ) -> bool {
     transition ml > 0 && ms <= pool.length && ml <= pool.length - ms && ml <= path.length {
-        true -> walk(pool, ms, ml, path, 0),
+        true -> |byte_equality|::byte_sequences_are_equal(@pool[ms..ms + ml], ml, path[0..ml], ml) && (ml == path.length || path[ml] == 47),
         _ -> false
-    }
-    machine walk(
-        pool: @[u8],
-        ms: u64,
-        ml: u64,
-        path: @[u8],
-        i: u64
-    ) -> bool
-        requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length, i <= ml
-        terminates by ml - i
-    {
-        transition i < ml {
-            true -> {
-                transition pool[ms + i] == path[i] {
-                    true -> walk(pool, ms, ml, path, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> check_boundary(ml, path)
-        }
-    }
-    machine check_boundary(
-        ml: u64,
-        path: @[u8]
-    ) -> bool
-        requires ml <= path.length
-    {
-        transition ml == path.length {
-            true -> true,
-            _ -> (path[ml] == 47) // '/'
-        }
     }
 }
 
@@ -1406,14 +1376,10 @@ machine copy_provider_result(
     result_bytes: @[u8],
     guest_address: u64,
     byte_index: u64
-)
-    requires byte_index <= |pw_cod|::PSI_MAX_MEM
-    terminates by |pw_cod|::PSI_MAX_MEM - byte_index
-{
-    transition guest_address < |pw_cod|::PSI_MAX_MEM && byte_index < |pw_cod|::PSI_MAX_MEM && byte_index < result_bytes.length && byte_index < |pw_cod|::PSI_MAX_MEM - guest_address {
+) {
+    transition guest_address <= |pw_cod|::PSI_MAX_MEM && byte_index <= result_bytes.length && byte_index <= |pw_cod|::PSI_MAX_MEM - guest_address {
         true -> {
-            |pw_cod|::mem_write_le(state, guest_address + byte_index, 1, result_bytes[byte_index] as u64);
-            copy_provider_result(state, result_bytes, guest_address, byte_index + 1)
+            _ = |wire_bytes|::write_bytes(@mutable state.mem[..], guest_address + byte_index, result_bytes[byte_index..result_bytes.length]);
         },
         _ -> {}
     }
@@ -1626,12 +1592,18 @@ machine dispatch_host_svc_call(
         ch: u64,
         out_rval: @mutable u64
     ) -> u8 {
-        let c32: u64 = ch & 4294967295u64;
-        $out_rval = match c32 >= 97 && c32 <= 122 {
-            true -> c32 - 32,
-            _ -> c32
-        };
-        CHK_HOST_OK
+        let signed_arg: i64 = |wire_bytes|::i32_from_u32_bits((ch & 4294967295u64) as u32) as i64;
+        let outcome: |host_cword|::CIntegerWordEvalOutcome = |host_cword|::evaluate_c_integer_word(|host_cword|::C_INT_FUNC_TOUPPER, signed_arg);
+        transition outcome.status == |host_cword|::C_INT_STATUS_OK_SCALAR {
+            true -> {
+                $out_rval = match outcome.value >= 0i64 {
+                    true -> outcome.value as u64,
+                    _ -> 4294967295u64
+                };
+                CHK_HOST_OK
+            },
+            _ -> CHK_HOST_DENIED
+        }
     }
 
     machine bswap32(
