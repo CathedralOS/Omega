@@ -15,8 +15,15 @@ public data FixedArrayLength [copy] {
     case Expression(type_reference: |spans|::PageHandle);
 }
 
+// A constraint names a domain. Only resolution determines its meaning.
+public data DomainConstraint [copy] {
+    name: StaticName;
+    arguments: |spans|::PageHandleSpan;
+}
+
 public data TypeReferenceNode [copy] {
     case Unit;
+    case Constrained(base_type: |spans|::PageHandle, constraints: |spans|::PageHandleSpan);
     case Named(name: StaticName);
     case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
     case Slice(element_type: |spans|::PageHandle);
@@ -29,4 +36,6 @@ public data TypeReferenceTable {
     count: u64;
     names: [|ids|::Identifier; 128];
     used: u64;
+    constraints: [DomainConstraint; 128];
+    constraint_count: u64;
 }
