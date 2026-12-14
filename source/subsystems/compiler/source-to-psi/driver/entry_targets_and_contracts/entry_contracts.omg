@@ -244,6 +244,7 @@ public machine select_entry_contract_schema(
     profile: |targets|::SourceTargetProfile,
     has_override_schema: bool,
     override_schema_id: u64,
+    input: @[u8],
     source_files: @[|targets|::EntryContractSourceFile],
     trait_candidates: @[BoundaryTraitCandidate]
 ) -> SchemaSelectionResult
@@ -262,7 +263,7 @@ public machine select_entry_contract_schema(
                         status: SCHEMA_SELECT_NO_BOUNDARY_SCHEMA,
                         schema_symbol_id: 0u64
                     },
-                false -> find_unique_owned_file(profile.entry_contract, resolved_schema_id, source_files, trait_candidates, 0u64, 0u64, 0u64)
+                false -> find_unique_owned_file(profile.entry_contract, resolved_schema_id, input, source_files, trait_candidates, 0u64, 0u64, 0u64)
             }
         }
     }
@@ -270,6 +271,7 @@ public machine select_entry_contract_schema(
     machine find_unique_owned_file(
         contract: |targets|::SourceEntryContractDescriptor,
         schema_id: u64,
+        input: @[u8],
         source_files: @[|targets|::EntryContractSourceFile],
         trait_candidates: @[BoundaryTraitCandidate],
         file_index: u64,
@@ -291,7 +293,7 @@ public machine select_entry_contract_schema(
                 },
             false -> {
                 let candidate_file: |targets|::EntryContractSourceFile = source_files[file_index];
-                match candidate_file.is_selected && |targets|::entry_contract_owns_file(contract, candidate_file) {
+                match candidate_file.is_selected && |targets|::entry_contract_owns_file(contract, candidate_file, input) {
                     true ->
                         match match_count >= 1u64 {
                             true -> SchemaSelectionResult {
@@ -299,9 +301,18 @@ public machine select_entry_contract_schema(
                                     schema_symbol_id: 0u64
                                 },
                             false ->
-                                find_unique_owned_file(contract, schema_id, source_files, trait_candidates, file_index + 1u64, 1u64, candidate_file.source_id)
+                                find_unique_owned_file(
+                                    contract,
+                                    schema_id,
+                                    input,
+                                    source_files,
+                                    trait_candidates,
+                                    file_index + 1u64,
+                                    1u64,
+                                    candidate_file.source_id
+                                )
                         },
-                    false -> find_unique_owned_file(contract, schema_id, source_files, trait_candidates, file_index + 1u64, match_count, owned_source_id)
+                    false -> find_unique_owned_file(contract, schema_id, input, source_files, trait_candidates, file_index + 1u64, match_count, owned_source_id)
                 }
             }
         }
