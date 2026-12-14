@@ -96,29 +96,32 @@ fn standalone_static_integers_need_no_expression_or_type_rows() {
         .unwrap();
     let mut syntax = SyntaxTrees::new(source_id);
     let input = Input::new(source_id, &tokens, &mut syntax);
-    let types = syntax.type_references.type_reference_count();
+    let initial_type_count = syntax.type_references.type_reference_count();
     let (call, rest) = try_parse_static_machine_arguments(&mut syntax, input)
         .unwrap()
         .unwrap();
     assert!(rest.at_punctuation(PunctuationKind::LeftParen));
     assert_eq!(call.arguments.len(), 2);
-    for (argument, expected, landed) in [
+    for (argument, expected_value, has_landing) in [
         (&call.arguments[0], 42, false),
         (&call.arguments[1], 255, true),
     ] {
         let literal = argument.const_literal.as_ref().unwrap();
-        assert_eq!(literal.value_i64(), Some(expected));
-        assert_eq!(literal.landing().is_some(), landed);
+        assert_eq!(literal.value_i64(), Some(expected_value));
+        assert_eq!(literal.landing().is_some(), has_landing);
         assert!(!argument.type_reference.is_valid());
         assert!(argument.path.is_empty());
     }
     assert_eq!(syntax.expressions.iter_expressions().count(), 0);
-    assert_eq!(syntax.type_references.type_reference_count(), types);
+    assert_eq!(
+        syntax.type_references.type_reference_count(),
+        initial_type_count
+    );
 }
 
 #[test]
-fn integer_led_static_expressions_keep_the_operator_and_right_operand() {
-    let source = "machine f() { g::<42 + 1>() }";
+fn static_addition_keeps_both_operands_and_the_operator() {
+    let source = "machine prepare_buffer() { reserve_bytes::<42 + 1>() }";
     let parsed = crate::tests::parse_source(source);
     let call = parsed
         .expressions
