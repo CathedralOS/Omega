@@ -569,4 +569,102 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 0u32, 6u32));
     require_true(!|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 0u32, 7u32));
     require_true(!|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 7u32, 6u32));
+
+    // 7. Fail-closed provenance checks: oversized (>64) or corrupt graphs, OOB IDs, and unknown operation_kind must never pass.
+    require_true(!|prov|::structural_type_contains_in_graph(65u64, @type_edges[..], 4u32, 4u32));
+    require_true(!|prov|::structural_type_contains_in_graph(5u64, @type_edges[..], 9u32, 9u32));
+    let corrupt_edges: [|prov|::StructuralTypeEdge; 1] = [|prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 99u32 }];
+    require_true(!|prov|::structural_type_contains_in_graph(5u64, @corrupt_edges[..], 0u32, 0u32));
+
+    // Oversized type_count (65) or OOB parameter/edge must fail anti-laundering instead of bypassing containment.
+    require_true(!|prov|::validate_wrapper_issuer_parameters(65u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_params[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @corrupt_edges[..], 3u32, true, 1u32, 4u32, @good_params[..]));
+    let oob_params: [|prov|::WrapperIssuerParameter; 2] = [
+        good_params[0u64],
+        |prov|::WrapperIssuerParameter {
+            structural_type_id: 99u32,
+            access_kind: |prov|::ACCESS_READING_BORROW,
+            has_granted_domain: false,
+            has_admitted_extent_domain: false
+        }
+    ];
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @oob_params[..]));
+
+    // Oversized type graph, unknown operation_kind (4u8), OOB owner_machine_id, and OOB result_type_id fail closed in wrapper closure.
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @safe_closure_ops[..],
+        65u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
+    let unknown_op_kind: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_ops[0u64],
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 0u32,
+            operation_kind: 4u8,
+            boundary_id: 0u32,
+            result_type_id: 0u32,
+            has_structural_result: false
+        }
+    ];
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @unknown_op_kind[..],
+        5u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
+
+    let oob_owner_op: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_ops[0u64],
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 9u32,
+            operation_kind: |prov|::WRAPPER_OP_OTHER,
+            boundary_id: 0u32,
+            result_type_id: 0u32,
+            has_structural_result: false
+        }
+    ];
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @oob_owner_op[..],
+        5u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
+
+    let oob_result_op: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_ops[0u64],
+        |prov|::WrapperMachineOperation {
+            owner_machine_id: 0u32,
+            operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
+            boundary_id: 0u32,
+            result_type_id: 9u32,
+            has_structural_result: true
+        }
+    ];
+    require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
+        3u64,
+        0u32,
+        @call_edges[..],
+        @oob_result_op[..],
+        5u64,
+        @type_edges[..],
+        3u32,
+        4u32,
+        @allowed_views[..]
+    ));
 }
