@@ -25,6 +25,7 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
+use commands/inspection_error.omg;
 
 public const MAX_ARTIFACT_INPUT_BYTES: u64 = 8388608u64;
 const REPORT_BUF_BYTES: u64 = 8388608u64;
@@ -504,8 +505,8 @@ machine inspect_in_scratch(
                                 }
                             }
                         },
-                        _ -> {
-                            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: invalid or rejected PSIART module");
+                        refusal -> {
+                            |inspection_error|::report(refusal);
                             false
                         }
                     }
