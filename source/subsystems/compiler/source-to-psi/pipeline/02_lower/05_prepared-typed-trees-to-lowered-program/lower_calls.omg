@@ -4939,7 +4939,7 @@ public machine lower_indirect_place_call(
     }
 }
 
-machine resolve_call_return(
+public machine resolve_call_return(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,

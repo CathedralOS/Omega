@@ -343,32 +343,18 @@ machine classify_path_call_kind(
 }
 
 machine sys_bnd_has_impl(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    base_s: u64,
-    base_l: u64,
+    boundary: u64,
     slot_arg_hash: u64
 ) -> bool
     terminates?
 {
-    let bnd_did: u64 = match prov.count > 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
-        _ -> 0
-    };
-    transition bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
-        true -> chk_pl(prov, bnd_did, slot_arg_hash),
+    transition prov.count > 0 && boundary > 0 && boundary < |arena|::MAX_DECLS {
+        true -> {
+            let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, boundary, slot_arg_hash);
+            pl.found && !pl.ambiguous && (pl.prov_kind == |arena|::PROV_CHECKED || (pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl > 5))
+        },
         _ -> false
-    }
-    machine chk_pl(
-        prov: @|ptab|::ProviderTable,
-        bnd_did: u64,
-        slot_arg_hash: u64
-    ) -> bool
-        terminates?
-    {
-        let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, bnd_did, slot_arg_hash);
-        pl.found && !pl.ambiguous && (pl.prov_kind == |arena|::PROV_CHECKED || (pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl > 5))
     }
 }
 
@@ -511,19 +497,32 @@ public machine lower_path_call(
 {
     let builtin: u8 = classify_path_call_kind(src, base_s, base_l, op_s, op_l);
     let is_con: bool = builtin >= 2 && builtin <= 7;
-    let con_bnd_did: u64 = match is_con || (builtin != 0 && prog.has_native_callbacks) {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
+    let boundary: u64 = match {
+        builtin == 13 && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && arg_i >= 8 && arg_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg_i - 8) == |lex|::TOK_PIPE ->
+            |lcor|::lookup_qualified_decl(
+                src,
+                prog,
+                prog.decls[ir.decl_id].file_id,
+                |lcor|::tok_abs_start(ts, arg_i - 7, base),
+                |lcor|::tok_len(ts, arg_i - 7),
+                base_s,
+                base_l,
+                |arena|::DECL_BOUNDARY
+            ),
+        is_con || builtin == 13 || (builtin != 0 && prog.has_native_callbacks) ->
+            |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
+        _ -> 0
+    };
+    let requirement: u64 = match boundary > 0 && boundary < |arena|::MAX_DECLS {
+        true -> |lcor|::find_boundary_req_op(src, prog, boundary, op_s, op_l),
         _ -> 0
     };
     // A matching builtin spelling cannot replace a declared native argument.
-    let pk: u8 = match prog.has_native_callbacks && con_bnd_did > 0 && |lcor|::needs_callback_placement(
-            prog,
-            |lcor|::find_boundary_req_op(src, prog, con_bnd_did, op_s, op_l)
-        ) {
+    let pk: u8 = match prog.has_native_callbacks && requirement > 0 && |lcor|::needs_callback_placement(prog, requirement) {
         true -> 0,
         false -> builtin
     };
-    let use_user_con: bool = is_con && is_user_console_call(src, prog, prov, ts, con_bnd_did, op_s, op_l, arg_i, slot_arg_hash);
+    let use_user_con: bool = is_con && is_user_console_call(prog, prov, ts, boundary, requirement, arg_i, slot_arg_hash);
     let akind: u8 = match pk == 0 {
         true -> |lcor|::match_atomic_kind(src, base_s, base_l),
         _ -> 0
@@ -581,9 +580,9 @@ public machine lower_path_call(
             ),
         10 -> |llfp|::lower_simd_path_call(src, prog, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         13 ->
-            match sys_bnd_has_impl(src, prog, prov, base_s, base_l, slot_arg_hash) {
+            match sys_bnd_has_impl(prov, boundary, slot_arg_hash) {
                 true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir),
-                _ -> lower_sys_bnd_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir)
+                _ -> lower_sys_bnd_call(src, prog, mono, requirement, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir)
             },
         14 -> lower_act_claim_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, ir),
         16 -> {
@@ -731,23 +730,17 @@ public machine lower_path_call(
     }
 
     machine is_user_console_call(
-        src: @[u8],
         prog: @|pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
         bnd_did: u64,
-        op_s: u64,
-        op_l: u64,
+        req_did: u64,
         arg_i: u64,
         slot_arg_hash: u64
     ) -> bool
         terminates?
     {
         let zero_arg: bool = arg_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_RPAREN;
-        let req_did: u64 = match bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
-            true -> |lcor|::find_boundary_req_op(src, prog, bnd_did, op_s, op_l),
-            _ -> 0
-        };
         let non1_sig: bool = req_did > 0 && req_did < |arena|::MAX_DECLS && prog.decls[req_did].param_count != 1;
         let is_root_bnd: bool = bnd_did > 0 && bnd_did < |arena|::MAX_DECLS && bnd_in_root_pkg(prog, bnd_did);
         let has_user_prov: bool = is_root_bnd && prov.count > 0 && has_prov_impl(prov, bnd_did, slot_arg_hash);
@@ -825,7 +818,7 @@ public machine lower_path_call(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
+        requirement: u64,
         ts: @|lex|::TokenStream,
         base_s: u64,
         base_l: u64,
@@ -839,9 +832,18 @@ public machine lower_path_call(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let out_ty: u16 = match expected_ty != |psi|::TY_NONE {
+        let contextual: u16 = match expected_ty != |psi|::TY_NONE {
             true -> expected_ty,
             _ -> |psi|::TY_UNIT
+        };
+        // A match subject has no expected type. Read the operation signature
+        // in its declaring file, including the resolved types of streamed stubs.
+        let out_ty: u16 = match requirement > 0 && requirement < |arena|::MAX_DECLS {
+            true -> {
+                let subst: |mcor|::TypeSubst = |mono|::empty_subst();
+                |lcal|::resolve_call_return(src, prog, mono, requirement, @subst, expected_ty).type_id
+            },
+            _ -> contextual
         };
         let is_cmd: bool = |lcor|::span_eq(src, base_s, base_l, "CommandLine") && |lcor|::span_eq(src, op_s, op_l, "read_command_line");
         let is_fs: bool = |lcor|::span_eq(src, base_s, base_l, "Filesystem");
@@ -859,6 +861,7 @@ public machine lower_path_call(
         let is_fs_meta_path: bool = is_fs && |lcor|::span_eq(src, op_s, op_l, "metadata_path");
         transition {
             is_cmd -> lower_cmd_read(src, prog, ts, arg_i, pos, base, ir),
+            out_ty == |psi|::TY_NONE || !|lcor|::ret_ty_compat(prog, out_ty, expected_ty) -> |lcor|::err_expr_d(ir, 156, pos),
             is_fs_open -> lower_fs_1(src, prog, ts, arg_i, |psi|::IO_FS_OPEN, false, pos, base, out_ty, ir),
             is_fs_create -> lower_fs_1(src, prog, ts, arg_i, |psi|::IO_FS_CREATE, false, pos, base, out_ty, ir),
             is_fs_create_new -> lower_fs_1(src, prog, ts, arg_i, |psi|::IO_FS_CREATE_NEW, false, pos, base, out_ty, ir),
@@ -871,7 +874,7 @@ public machine lower_path_call(
             is_fs_write -> lower_fs_2(src, prog, ts, arg_i, |psi|::IO_FS_WRITE, false, pos, base, out_ty, ir),
             is_fs_read_at -> lower_fs_rwat(src, prog, ts, arg_i, |psi|::IO_FS_READ_AT, true, pos, base, out_ty, ir),
             is_fs_write_at -> lower_fs_rwat(src, prog, ts, arg_i, |psi|::IO_FS_WRITE_AT, false, pos, base, out_ty, ir),
-            _ -> fallback_sb(ts, arg_i, pos, out_ty, ir)
+            _ -> fallback_sb(ts, arg_i, pos, contextual, ir)
         }
         machine lower_cmd_read(
             src: @[u8],
