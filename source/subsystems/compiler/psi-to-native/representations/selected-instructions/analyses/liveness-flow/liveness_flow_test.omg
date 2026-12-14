@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -188,9 +187,15 @@ public machine test_sorted_unit_union_diff_and_incoming_arg()
     let kills: [u16; 2] = [130u16, 190u16];
     let uses: [u16; 3] = [5u16, 130u16, 200u16];
     mutable out: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
-    let n: u64 = |lf|::sorted_unit_union_diff(@exit_units[..], 4u64, @kills[..], 2u64, @uses[..], 3u64, @mutable out[..]);
+    let res: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[..], 4u64, @kills[..], 2u64, @uses[..], 3u64, @mutable out[..]);
     // ( {10,130,140,200} \ {130,190} ) U {5,130,200} = {5, 10, 130, 140, 200}
-    let units_ok: bool = n == 5u64 && out[0] == 5u16 && out[1] == 10u16 && out[2] == 130u16 && out[3] == 140u16 && out[4] == 200u16;
+    let units_ok: bool = res.ok && res.len == 5u64 && out[0] == 5u16 && out[1] == 10u16 && out[2] == 130u16 && out[3] == 140u16 && out[4] == 200u16;
+
+    // Negative twin: undersized output buffer fails closed instead of silently dropping live register units.
+    let ov_res: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[..], 4u64, @kills[..], 2u64, @uses[..], 3u64, @mutable out[0..3]);
+    let ov_ok: bool = !ov_res.ok && ov_res.len == 3u64;
+    let ov_tail: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[0..0], 0u64, @kills[0..0], 0u64, @uses[..], 3u64, @mutable out[0..2]);
+    let ov_tail_ok: bool = !ov_tail.ok && ov_tail.len == 2u64;
 
     let subs: [|lf|::EdgeSub; 3] = [
         |lf|::EdgeSub { parameter: 4u32, argument: 40u32 },
@@ -199,5 +204,5 @@ public machine test_sorted_unit_union_diff_and_incoming_arg()
     ];
     let arg_ok: bool = |lf|::incoming_argument(@subs[..], 3u64, 12u32) == 120u32 && |lf|::incoming_argument(@subs[..], 3u64, 99u32) == 990u32
         && |lf|::incoming_argument(@subs[..], 3u64, 50u32) == 50u32;
-    require_ok(units_ok && arg_ok);
+    require_ok(units_ok && ov_ok && ov_tail_ok && arg_ok);
 }
