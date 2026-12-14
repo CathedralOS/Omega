@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -163,4 +162,55 @@ public machine test_move_store_and_observe_structural_fields()
         |sf|::ACCESS_SHARED_BORROW,
         false
     ) == |sf|::ERR_OK);
+
+    // Unknown disposition, backing_access, and multiplicity tags fail closed.
+    let store_bad_disp: |sf|::StoreStructuralFieldSpec = |sf|::StoreStructuralFieldSpec {
+        is_unit_result: true,
+        disposition: 99u32,
+        value_is_whole_owned_admitted: true,
+        has_owned_root: true,
+        owned_root_discardable: false,
+        has_window_root: false,
+        declared_field_type: 10u64,
+        has_override_type: false,
+        override_field_type: 0u64,
+        value_type: 10u64,
+        dest_has_memberships_decl: true,
+        dest_memberships_empty: true,
+        dest_restorable_ok: true,
+        value_has_memberships_decl: true,
+        value_restores_all: true
+    };
+    require_true(|sf|::validate_store_structural_field(store_bad_disp) == |sf|::ERR_INVALID_TAG);
+    require_true(!|sf|::scalar_observation_authorized(true, 99u32, false));
+    require_true(|sf|::validate_scalar_structural_field(
+        true,
+        true,
+        true,
+        false,
+        false,
+        99u32,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        true,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false
+    ) == |sf|::ERR_OBS_LOCAL_CUSTODY);
+    require_true(|sf|::validate_scalar_structural_field(
+        true,
+        true,
+        false,
+        true,
+        false,
+        99u32,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        true,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false
+    ) == |sf|::ERR_OBS_PARAM_CUSTODY);
 }

@@ -18,6 +18,8 @@ public const ERR_ROW_LOST_DECLARATION: u32 = 9u32;
 public const ERR_ROW_CHANGES_CARRIER: u32 = 10u32;
 public const ERR_ROW_DOMAIN_CARRIER: u32 = 11u32;
 public const ERR_CAPACITY: u32 = 12u32;
+public const ERR_INVALID_SPAN: u32 = 13u32;
+public const ERR_INVALID_TAG: u32 = 14u32;
 
 public const ACCESS_OWNED: u32 = 0u32;
 public const ACCESS_SHARED_BORROW: u32 = 1u32;
@@ -157,10 +159,10 @@ public machine validate_write(
                                         true -> ERR_ABSENT_QUAL_SET,
                                         false ->
                                             match row.dom_start > req_doms_pool.length {
-                                                true -> ERR_OK,
+                                                true -> ERR_INVALID_SPAN,
                                                 false ->
                                                     match row.dom_count > req_doms_pool.length - row.dom_start {
-                                                        true -> ERR_OK,
+                                                        true -> ERR_INVALID_SPAN,
                                                         false ->
                                                             match all_contained(req_doms_pool, row.dom_start, row.dom_count, actual_doms, 0u64) {
                                                                 true -> ERR_OK,
@@ -466,7 +468,7 @@ public machine contains_membership(
                                                     }
                                                 },
                                             false ->
-                                                match node.shape_kind != TYPE_SHAPE_COMPOSITE {
+                                                match node.shape_kind == TYPE_SHAPE_OTHER {
                                                     true ->
                                                         walk(
                                                             nodes,
@@ -480,33 +482,11 @@ public machine contains_membership(
                                                             next_rem_v
                                                         ),
                                                     false ->
-                                                        match node.field_start > edges.length {
-                                                            true ->
-                                                                walk(
-                                                                    nodes,
-                                                                    edges,
-                                                                    sorted_field_rows,
-                                                                    pending,
-                                                                    next_p,
-                                                                    visited_bits,
-                                                                    visited_overflow,
-                                                                    next_overflow_len,
-                                                                    next_rem_v
-                                                                ),
+                                                        match node.shape_kind != TYPE_SHAPE_COMPOSITE {
+                                                            true -> MembershipCheck { code: ERR_INVALID_TAG, found: false },
                                                             false ->
-                                                                match node.field_count > edges.length - node.field_start {
-                                                                    true ->
-                                                                        walk(
-                                                                            nodes,
-                                                                            edges,
-                                                                            sorted_field_rows,
-                                                                            pending,
-                                                                            next_p,
-                                                                            visited_bits,
-                                                                            visited_overflow,
-                                                                            next_overflow_len,
-                                                                            next_rem_v
-                                                                        ),
+                                                                match node.field_start > edges.length || node.field_count > edges.length - node.field_start {
+                                                                    true -> MembershipCheck { code: ERR_INVALID_SPAN, found: false },
                                                                     false -> {
                                                                         let er: EdgeScan = scan_edges(
                                                                             edges,

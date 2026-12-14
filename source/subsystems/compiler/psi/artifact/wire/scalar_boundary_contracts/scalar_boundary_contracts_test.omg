@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -59,4 +58,12 @@ public machine test_boundary_declarations_arguments_and_providers()
     require_true(|sbc|::validate_provider(@reqs_ok[..], @prov_ok[..], @sets[..], @pool[..]) == |sbc|::ERR_OK);
     require_true(|sbc|::validate_provider(@reqs_ok[..], @prov_extra[..], @sets[..], @pool[..]) == |sbc|::ERR_PROVIDER_UNDECLARED_DOMAIN);
     require_true(|sbc|::validate_provider(@empty_reqs[..], @prov_ok[..], @sets[..], @pool[..]) == |sbc|::ERR_PROVIDER_UNDECLARED_DOMAIN);
+
+    // Out-of-bounds spans fail closed instead of returning ERR_OK
+    let sets_oob: [|sbc|::QualSetRow; 1] = [|sbc|::QualSetRow { id: 1u64, dom_start: 1u64, dom_count: 5u64 }];
+    let boundaries_oob: [|sbc|::BoundaryScalarSpec; 1] = [|sbc|::BoundaryScalarSpec { has_scalar_result: false, result_scalar_type: 0u64, result_qual_set: 0u64, param_start: 0u64, param_count: 10u64, req_start: 0u64, req_count: 1u64 }];
+    require_true(|sbc|::validate_declarations(@boundaries_ok[..], @param_types[..], @reqs_ok[..], @domains[..], @sets_oob[..], @pool[..]) == |sbc|::ERR_INVALID_SPAN);
+    require_true(|sbc|::validate_declarations(@boundaries_oob[..], @param_types[..], @reqs_ok[..], @domains[..], @sets[..], @pool[..]) == |sbc|::ERR_INVALID_SPAN);
+    require_true(|sbc|::validate_arguments(@reqs_ok[..], @args_ok[..], @vals[..], @sets_oob[..], @pool[..]) == |sbc|::ERR_INVALID_SPAN);
+    require_true(|sbc|::validate_provider(@reqs_ok[..], @prov_ok[..], @sets_oob[..], @pool[..]) == |sbc|::ERR_INVALID_SPAN);
 }

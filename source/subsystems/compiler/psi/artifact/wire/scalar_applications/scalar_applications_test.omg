@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -83,6 +82,14 @@ public machine test_catalog_subjects_and_observations()
     let obs_wrong_machine: [|sa|::RangeObsSpec; 1] = [|sa|::RangeObsSpec { kind: |sa|::OBS_ENTRY_RESULT, app_idx: 1u64, machine_id: 8u64, is_integer: true, occurrence_matches: true }];
     require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_ok[..]) == |sa|::ERR_OK);
     require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_wrong_machine[..]) == |sa|::ERR_OBS_ENTRY_MISMATCH);
+
+    // Unknown application, subject, and observation kind tags fail closed.
+    let apps_bad_kind: [|sa|::ScalarAppSpec; 1] = [|sa|::ScalarAppSpec { kind: 99u32, subject_known: true, semantics_version: 1u32, is_fixed_u64: true, is_integer: true, entry_machine_id: 7u64, entry_is_machine: true, entry_zero_args: true, entry_result_matches: true }];
+    require_true(|sa|::validate_scalar_application_catalog(@apps_bad_kind[..]) == |sa|::ERR_INVALID_KIND);
+    let subjects_bad_kind: [|sa|::ConditionSubjectSpec; 1] = [|sa|::ConditionSubjectSpec { kind: 99u32, id: 1u64, present: true }];
+    require_true(|sa|::validate_subjects_and_observations(@subjects_bad_kind[..], @apps_ok[..], @obs_ok[..]) == |sa|::ERR_INVALID_KIND);
+    let obs_bad_kind: [|sa|::RangeObsSpec; 1] = [|sa|::RangeObsSpec { kind: 99u32, app_idx: 1u64, machine_id: 7u64, is_integer: true, occurrence_matches: true }];
+    require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_bad_kind[..]) == |sa|::ERR_INVALID_KIND);
 }
 
 public machine test_pending_conditions_ranges_and_operator_demands()

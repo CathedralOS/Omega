@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -222,4 +221,9 @@ public machine test_observation_terms_and_selector_checks()
     // Undeclared selector value under StructuralRead fails with ERR_SELECTOR_VALUE.
     let roots_bad_sel: [u64; 1] = [4u64];
     require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots_bad_sel[..], @struct_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_SELECTOR_VALUE);
+
+    // Unknown term kind fails closed with ERR_INVALID_TERM_KIND.
+    let bad_kind_nodes: [|so|::ObsTermNode; 1] = [|so|::ObsTermNode { kind: 99u32, scalar_type_id: 64u32, value_or_app_id: 0u64, catalog_scalar_type_id: 0u32, root_place: 0u64, is_closed_fixed_array_tip: false, resolved_read_scalar_type_id: 0u32, child_start: 0u64, child_len: 0u64 }];
+    let bad_kind_roots: [u64; 1] = [0u64];
+    require_true(|so|::validate_observation_terms(@bad_kind_nodes[..], @children[..], @bad_kind_roots[..], @struct_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_INVALID_TERM_KIND);
 }

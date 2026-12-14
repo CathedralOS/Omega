@@ -35,6 +35,7 @@ public const ERR_OBS_INVALID_TYPE: u32 = 26u32;
 public const ERR_OBS_LOCAL_CUSTODY: u32 = 27u32;
 public const ERR_OBS_PARAM_CUSTODY: u32 = 28u32;
 public const ERR_OBS_NO_SOURCE: u32 = 29u32;
+public const ERR_INVALID_TAG: u32 = 30u32;
 
 public const ACCESS_OWNED: u32 = 0u32;
 public const ACCESS_SHARED_BORROW: u32 = 1u32;
@@ -224,40 +225,44 @@ public machine validate_store_structural_field(
     match !spec.is_unit_result {
         true -> ERR_STORE_FIELD_UNIT,
         false ->
-            match !spec.value_is_whole_owned_admitted {
-                true -> ERR_STORE_FIELD_VALUE_OWNED,
+            match spec.disposition != DISP_INIT_UNINIT && spec.disposition != DISP_REPLACE_DISCARDABLE {
+                true -> ERR_INVALID_TAG,
                 false ->
-                    match spec.has_owned_root && spec.disposition == DISP_REPLACE_DISCARDABLE && !spec.owned_root_discardable {
-                        true -> ERR_STORE_FIELD_DISCARD_OWNED,
+                    match !spec.value_is_whole_owned_admitted {
+                        true -> ERR_STORE_FIELD_VALUE_OWNED,
                         false ->
-                            match !spec.has_owned_root && !spec.has_window_root {
-                                true -> ERR_STORE_FIELD_WINDOW,
-                                false -> {
-                                    let expected: u64 = match spec.has_override_type {
-                                        true -> spec.override_field_type,
-                                        false -> spec.declared_field_type
-                                    };
-                                    match spec.value_type != expected {
-                                        true -> ERR_STORE_FIELD_TYPE,
-                                        false ->
-                                            match !spec.dest_has_memberships_decl {
-                                                true -> ERR_STORE_FIELD_MEMB_DECL,
+                            match spec.has_owned_root && spec.disposition == DISP_REPLACE_DISCARDABLE && !spec.owned_root_discardable {
+                                true -> ERR_STORE_FIELD_DISCARD_OWNED,
+                                false ->
+                                    match !spec.has_owned_root && !spec.has_window_root {
+                                        true -> ERR_STORE_FIELD_WINDOW,
+                                        false -> {
+                                            let expected: u64 = match spec.has_override_type {
+                                                true -> spec.override_field_type,
+                                                false -> spec.declared_field_type
+                                            };
+                                            match spec.value_type != expected {
+                                                true -> ERR_STORE_FIELD_TYPE,
                                                 false ->
-                                                    match !spec.dest_memberships_empty && !spec.dest_restorable_ok {
-                                                        true -> ERR_STORE_FIELD_MEMB_RESTORE,
+                                                    match !spec.dest_has_memberships_decl {
+                                                        true -> ERR_STORE_FIELD_MEMB_DECL,
                                                         false ->
-                                                            match !spec.value_has_memberships_decl {
-                                                                true -> ERR_STORE_FIELD_MEMB_DECL,
+                                                            match !spec.dest_memberships_empty && !spec.dest_restorable_ok {
+                                                                true -> ERR_STORE_FIELD_MEMB_RESTORE,
                                                                 false ->
-                                                                    match spec.dest_memberships_empty || spec.value_restores_all {
-                                                                        true -> ERR_OK,
-                                                                        false -> ERR_STORE_FIELD_MEMB_RESTORE
+                                                                    match !spec.value_has_memberships_decl {
+                                                                        true -> ERR_STORE_FIELD_MEMB_DECL,
+                                                                        false ->
+                                                                            match spec.dest_memberships_empty || spec.value_restores_all {
+                                                                                true -> ERR_OK,
+                                                                                false -> ERR_STORE_FIELD_MEMB_RESTORE
+                                                                            }
                                                                     }
                                                             }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -269,7 +274,8 @@ public machine scalar_observation_authorized(
     backing_access: u32,
     is_atomic_field: bool
 ) -> bool {
-    match !has_backing_access || backing_access == ACCESS_WRITE_ONLY_BORROW {
+    let readable: bool = backing_access == ACCESS_OWNED || backing_access == ACCESS_SHARED_BORROW || backing_access == ACCESS_MUTABLE_BORROW;
+    match !has_backing_access || !readable {
         true -> false,
         false ->
             match is_atomic_field {
@@ -300,10 +306,12 @@ public machine validate_scalar_structural_field(
             match !result_type_matches_op_kind {
                 true -> ERR_OBS_INVALID_TYPE,
                 false -> {
+                    let mult_valid: bool = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
+                    let non_linear: bool = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE;
                     let authorized: bool = field_scalar_matches && scalar_observation_authorized(has_backing_access, backing_access, is_atomic_field);
                     match is_local {
                         true -> {
-                            let custody_ok: bool = owns_composite_storage || (multiplicity != MULT_LINEAR && claims_empty);
+                            let custody_ok: bool = mult_valid && (owns_composite_storage || (non_linear && claims_empty));
                             match custody_ok && authorized {
                                 true -> ERR_OK,
                                 false -> ERR_OBS_LOCAL_CUSTODY
@@ -313,7 +321,7 @@ public machine validate_scalar_structural_field(
                             match is_param {
                                 true -> {
                                     let readable: bool = access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW;
-                                    let custody_ok: bool = (owns_composite_storage || multiplicity != MULT_LINEAR) && readable && (owns_composite_storage
+                                    let custody_ok: bool = mult_valid && (owns_composite_storage || non_linear) && readable && (owns_composite_storage
                                         || !has_entry_claims);
                                     match custody_ok && authorized {
                                         true -> ERR_OK,

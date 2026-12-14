@@ -12,8 +12,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -165,5 +164,17 @@ public machine test_invalid_sites_targets_and_omissions()
     assert_eq_u32(
         |ub|::validate(@body_with_cap[..], @retained_service[..], @captured_crash[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
         |ub|::ERR_OMITTED_CONTRIBUTION
+    );
+
+    // Unknown op kind or site role fails closed.
+    let bad_op_kind: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: 99u8, site_role: |ub|::SITE_NORMAL, target_id: 1u64 }];
+    assert_eq_u32(
+        |ub|::validate(@one_body[..], @bad_op_kind[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_INVALID_OP_OR_SITE
+    );
+    let bad_site_role: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_CRASH, site_role: 99u8, target_id: 1u64 }];
+    assert_eq_u32(
+        |ub|::validate(@one_body[..], @bad_site_role[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_INVALID_OP_OR_SITE
     );
 }
