@@ -1,9 +1,4 @@
-// 1:1 port of `references/representation_geometry.rs` and
-// `references/resident_references.rs`:
-// reference view source validation, proof-gated boolean view classification,
-// target validity & deferred establishment checks, total bit-pattern DFS,
-// outer/inner target layout input agreement, target carrier geometry, and
-// resident reference owner/plan validation.
+// Port of `references/representation_geometry.rs`.
 
 public const ACCESS_OWNED: u64 = 1u64;
 public const ACCESS_SHARED_BORROW: u64 = 2u64;
@@ -27,10 +22,6 @@ public const FIELD_SCALAR_NONTOTAL: u64 = 2u64;
 public const FIELD_STRUCTURAL: u64 = 3u64;
 public const FIELD_OTHER: u64 = 4u64;
 
-public const RES_SCALAR_ADDRESS: u64 = 1u64;
-public const RES_SCALAR_U64: u64 = 2u64;
-public const RES_SCALAR_OTHER: u64 = 3u64;
-
 public const ERR_OK: u64 = 0u64;
 public const ERR_NO_FIXED_WIDTH: u64 = 1u64;
 public const ERR_WIDTH_CHANGED: u64 = 2u64;
@@ -40,12 +31,6 @@ public const ERR_MISSING_TYPE: u64 = 5u64;
 public const ERR_EMPTY_TARGET_INPUTS: u64 = 6u64;
 public const ERR_DIFFERENT_TARGET_INPUTS: u64 = 7u64;
 public const ERR_CARRIER_OVERFLOW: u64 = 8u64;
-public const ERR_RESIDENT_NOT_RECORD: u64 = 9u64;
-public const ERR_RESIDENT_CUSTODY: u64 = 10u64;
-public const ERR_RESIDENT_FIELD_TYPES: u64 = 11u64;
-public const ERR_RESIDENT_REF_ACCESS: u64 = 12u64;
-public const ERR_RESIDENT_DOMAINS: u64 = 13u64;
-public const ERR_RESIDENT_PLAN_COUNT: u64 = 14u64;
 public const ERR_LAYOUT_CAPACITY: u64 = 15u64;
 public const ERR_LAYOUT_FIELD_SPAN: u64 = 16u64;
 
@@ -90,27 +75,6 @@ public data TargetCarrierResult [copy] {
     descriptor_align: u64;
     case_tag_size: u64;
     case_tag_align: u64;
-}
-
-public data ResidentFieldRow [copy] {
-    id: u64;
-    is_erased: bool;
-    scalar_kind: u64;
-}
-
-public data ResidentPlanInput [copy] {
-    owner_is_record: bool;
-    owns_linear_claim: bool;
-    base_id: u64;
-    length_id: u64;
-    result_is_ref: bool;
-    source_access: u64;
-    requested_access: u64;
-    granted_domain: u64;
-    resident_domain: u64;
-    granted_carrier_matches: bool;
-    resident_carrier_matches: bool;
-    matching_plan_count: u64;
 }
 
 // =========================================================================
@@ -548,88 +512,5 @@ public machine collect_view_layouts(
             };
             scan_layouts(types, fields, pending_ty, pending_outer, visited_outer, visited_inner, roots, empty, types.length * 2u64)
         }
-    }
-}
-
-// =========================================================================
-// 1:1 port of `resident_references.rs`
-// =========================================================================
-
-data ResidentFieldScan [copy] {
-    base_ok: bool;
-    length_ok: bool;
-}
-
-machine scan_resident_fields_loop(
-    fields: @[ResidentFieldRow],
-    base_id: u64,
-    length_id: u64,
-    idx: u64,
-    has_base: bool,
-    base_ok: bool,
-    has_length: bool,
-    length_ok: bool
-) -> ResidentFieldScan
-    requires idx <= fields.length
-    terminates by fields.length - idx
-{
-    match idx == fields.length || (has_base && has_length) {
-        true -> ResidentFieldScan {
-                base_ok: has_base && base_ok,
-                length_ok: has_length && length_ok
-            },
-        false -> {
-            let f: ResidentFieldRow = fields[idx];
-            match f.is_erased {
-                true -> scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, has_base, base_ok, has_length, length_ok),
-                false ->
-                    match f.id == base_id && !has_base {
-                        true ->
-                            scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, true, f.scalar_kind == RES_SCALAR_ADDRESS, has_length, length_ok),
-                        false ->
-                            match f.id == length_id && !has_length {
-                                true ->
-                                    scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, has_base, base_ok, true, f.scalar_kind == RES_SCALAR_U64),
-                                false -> scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, has_base, base_ok, has_length, length_ok)
-                            }
-                    }
-            }
-        }
-    }
-}
-
-public machine validate_resident_reference_plan(
-    inp: ResidentPlanInput,
-    fields: @[ResidentFieldRow]
-) -> u64 {
-    match !inp.owner_is_record {
-        true -> ERR_RESIDENT_NOT_RECORD,
-        false ->
-            match !inp.owns_linear_claim || inp.base_id == inp.length_id {
-                true -> ERR_RESIDENT_CUSTODY,
-                false -> {
-                    let scan: ResidentFieldScan = scan_resident_fields_loop(fields, inp.base_id, inp.length_id, 0u64, false, false, false, false);
-                    match !(scan.base_ok && scan.length_ok) {
-                        true -> ERR_RESIDENT_FIELD_TYPES,
-                        false -> {
-                            let borrow_ok: bool = inp.result_is_ref && (inp.source_access == ACCESS_SHARED_BORROW || inp.source_access == ACCESS_MUTABLE_BORROW)
-                                && (inp.requested_access == ACCESS_SHARED_BORROW || inp.requested_access == ACCESS_MUTABLE_BORROW) && !(inp.requested_access == ACCESS_MUTABLE_BORROW
-                                && inp.source_access == ACCESS_SHARED_BORROW);
-                            match !borrow_ok {
-                                true -> ERR_RESIDENT_REF_ACCESS,
-                                false ->
-                                    match inp.granted_domain == inp.resident_domain || !inp.granted_carrier_matches || !inp.resident_carrier_matches {
-                                        true -> ERR_RESIDENT_DOMAINS,
-                                        false ->
-                                            match inp.matching_plan_count == 1u64 {
-                                                true -> ERR_OK,
-                                                false -> ERR_RESIDENT_PLAN_COUNT
-                                            }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
     }
 }
