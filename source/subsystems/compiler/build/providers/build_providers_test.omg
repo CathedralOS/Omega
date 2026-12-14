@@ -1062,3 +1062,127 @@ public machine test_root_service_reach_and_earliest_duplicate(
     let r_hi: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 50u64, 1u64);
     require_true(r_hi.status == |sel|::REACH_ERR_UNRESOLVED);
 }
+
+public machine test_provider_plan_soundness_rejections_and_function_field_fingerprint(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    // 1. `validate_provider_plan_rows` accepts valid FunctionField/Import bindings
+    // and rejects unknown binding_kind discriminants fail-closed.
+    let methods: [|sel|::SchemaMethodSummary; 1] = [|sel|::SchemaMethodSummary { requirement_id: 100u64, is_template: false, has_calling_commitment: true }];
+    let valid_ff_row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: |sel|::BINDING_FUNCTION_FIELD, has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @valid_ff_row[..]) == |sel|::PLAN_OK);
+
+    let bad_kinds: [u8; 5] = [4u8, 5u8, 7u8, 8u8, 99u8];
+    check_bad_kinds(@methods[..], @bad_kinds[..], 0u64);
+
+    // 2. `provider_plan_report_fingerprint` includes FunctionField selector_digest
+    // and receipt_digest so mutations change the fingerprint.
+    let name_ff: [u8; 7] = "ff.plan";
+    let ptype: [u8; 6] = "FfHost";
+    let papp: [u8; 9] = "FfHost::h";
+    let trait_n: [u8; 3] = "Api";
+    let m_call: [u8; 4] = "call";
+    let req_call: [u8; 9] = "Api::call";
+    let pkg_d: [u8; 32] = fill32(11u8);
+    let schema_d: [u8; 32] = fill32(22u8);
+
+    mutable ff_row: |pl|::ProviderPlanRowRecord;
+    ff_row.method = |pl|::make_short_text(@m_call[..]);
+    ff_row.requirement_identity = |pl|::make_short_text(@req_call[..]);
+    ff_row.declared_requirement_identity = |pl|::make_short_text(@req_call[..]);
+    ff_row.has_calling_signature = false;
+    ff_row.calling_signature = 0u64;
+    ff_row.lifetime_partition_len = 0u64;
+    ff_row.admitted_same_stack_bytes = 0u64;
+    ff_row.binding.kind = |ss|::BIND_FUNCTION_FIELD;
+    ff_row.binding.text_a = |pl|::make_short_text(@TARGET_X64_NAME[..]);
+    ff_row.binding.selector_digest = fill32(31u8);
+    ff_row.binding.receipt_digest = fill32(41u8);
+
+    bufs.plan_a.name = |pl|::make_short_text(@name_ff[..]);
+    bufs.plan_a.provider_type = |pl|::make_short_text(@ptype[..]);
+    bufs.plan_a.provider_application = |pl|::make_short_text(@papp[..]);
+    bufs.plan_a.provider_type_package_identity = |pl|::some_digest32(pkg_d);
+    bufs.plan_a.has_provider_declaration = false;
+    bufs.plan_a.target = |pl|::make_short_text(@TARGET_X64_NAME[..]);
+    bufs.plan_a.trait_name = |pl|::make_short_text(@trait_n[..]);
+    bufs.plan_a.trait_package_identity = |pl|::none_digest32();
+    bufs.plan_a.schema_digest = schema_d;
+    bufs.plan_a.origin_package_identity = |pl|::some_digest32(pkg_d);
+    bufs.plan_a.rows[0u64] = ff_row;
+    bufs.plan_a.row_count = 1u64;
+
+    let fp_base: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
+    bufs.plan_a.rows[0u64].binding.selector_digest = fill32(32u8);
+    let fp_sel_mut: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
+    require_true(fp_base != fp_sel_mut);
+
+    bufs.plan_a.rows[0u64].binding.selector_digest = fill32(31u8);
+    bufs.plan_a.rows[0u64].binding.receipt_digest = fill32(42u8);
+    let fp_rcpt_mut: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
+    require_true(fp_base != fp_rcpt_mut);
+
+    // 3. `provider_plan_identity_digest_checked` accepts well-formed plans and
+    // refuses oversized lengths or unknown binding/locator discriminants.
+    mutable digest_out: [u8; 32];
+    let raw_d: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_a, @mutable bufs.enc);
+    require_true(|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(|acc|::digest32_eq(@digest_out[..], @raw_d[..]) && !|acc|::digest32_is_zero(@digest_out[..]));
+
+    // Oversized row_count.
+    bufs.plan_a.row_count = |pl|::MAX_PLAN_ROWS + 1u64;
+    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+    bufs.plan_a.row_count = 1u64;
+
+    // Oversized ShortText length.
+    let saved_name_len: u64 = bufs.plan_a.name.len;
+    bufs.plan_a.name.len = |pl|::MAX_SHORT_TEXT + 1u64;
+    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+    bufs.plan_a.name.len = saved_name_len;
+
+    // Oversized lifetime_partition_len.
+    bufs.plan_a.rows[0u64].lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
+    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+    bufs.plan_a.rows[0u64].lifetime_partition_len = 0u64;
+
+    // Unknown binding kind discriminant.
+    bufs.plan_a.rows[0u64].binding.kind = 99u8;
+    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+
+    // Import with unknown locator kind discriminant.
+    bufs.plan_a.rows[0u64].binding.kind = |ss|::BIND_IMPORT;
+    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
+    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+
+    // Valid Import locator succeeds.
+    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
+    require_true(|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    require_true(!|acc|::digest32_is_zero(@digest_out[..]));
+
+    machine check_bad_kinds(
+        methods: @[|sel|::SchemaMethodSummary],
+        kinds: @[u8],
+        i: u64
+    )
+        requires i <= kinds.length
+        crashes? Trap
+        terminates by kinds.length - i
+    {
+        match i < kinds.length {
+            true -> {
+                let row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: kinds[i], has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
+                require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, methods, @row[..]) == |sel|::PLAN_ERR_INVALID_BINDING);
+                check_bad_kinds(methods, kinds, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

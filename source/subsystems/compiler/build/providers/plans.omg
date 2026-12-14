@@ -844,6 +844,16 @@ public machine provider_plan_report_fingerprint(
                                 |fnv|::fnv1a_u64(hash, r.binding.compat_fingerprint);
                                 fnv_hex_digest32(hash, @r.binding.receipt_digest[..]);
                             },
+                            8u8 -> {
+                                fnv_short_text(hash, @r.binding.text_a);
+                                fnv_hex_digest32(hash, @r.binding.selector_digest[..]);
+                                fnv_hex_digest32(hash, @r.binding.receipt_digest[..]);
+                            },
+                            2u8 -> {
+                                let slot_bytes: [u8; 8] = |cb|::i64_to_le_bytes(r.binding.number_or_slot);
+                                |fnv|::fnv1a_bytes(hash, @slot_bytes[..]);
+                            },
+                            3u8 -> fnv_short_text(hash, @r.binding.text_a),
                             7u8 -> {
                                 fnv_short_text(hash, @r.binding.text_a);
                                 fnv_package_identity(hash, lbl_cap, @r.binding.package_identity);
@@ -853,6 +863,8 @@ public machine provider_plan_report_fingerprint(
                                 fnv_short_text(hash, @r.binding.text_b);
                                 let slot_bytes: [u8; 8] = |cb|::i64_to_le_bytes(r.binding.number_or_slot);
                                 |fnv|::fnv1a_bytes(hash, @slot_bytes[..]);
+                                fnv_hex_digest32(hash, @r.binding.selector_digest[..]);
+                                fnv_hex_digest32(hash, @r.binding.receipt_digest[..]);
                             }
                         };
                         hash_rows(rows, ord, n, i + 1u64, lbl_cap, hash)
@@ -863,6 +875,77 @@ public machine provider_plan_report_fingerprint(
             _ -> done()
         }
         machine done() {
+        }
+    }
+}
+
+// Verify every bounded length and binding discriminant in `plan` so
+// cryptographic digests never silently truncate oversized preimages.
+public machine provider_plan_record_is_well_formed(
+    plan: @ProviderPlanRecord
+) -> bool {
+    let hdr_ok: bool = plan.name.len <= MAX_SHORT_TEXT && plan.provider_type.len <= MAX_SHORT_TEXT && plan.provider_application.len <= MAX_SHORT_TEXT
+        && (!plan.has_provider_declaration || plan.provider_declaration.len <= MAX_SHORT_TEXT) && plan.target.len <= MAX_SHORT_TEXT && plan.trait_name.len <= MAX_SHORT_TEXT
+        && plan.row_count <= MAX_PLAN_ROWS;
+    transition hdr_ok {
+        true -> check_rows(@plan.rows[..], plan.row_count, 0u64),
+        _ -> false
+    }
+
+    machine binding_ok(
+        b: ProviderBindingRecord
+    ) -> bool {
+        let texts_ok: bool = b.text_a.len <= MAX_SHORT_TEXT && b.text_b.len <= MAX_SHORT_TEXT && b.text_c.len <= MAX_SHORT_TEXT && b.text_d.len <= MAX_SHORT_TEXT;
+        let kind_ok: bool = match b.kind {
+            0u8 -> b.locator_kind <= LOCATOR_WASM_IMPORT,
+            2u8 -> true,
+            3u8 -> true,
+            7u8 -> true,
+            8u8 -> true,
+            _ -> false
+        };
+        texts_ok && kind_ok
+    }
+
+    machine check_rows(
+        rows: @[ProviderPlanRowRecord],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= rows.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let r: ProviderPlanRowRecord = rows[i];
+                let row_ok: bool = r.method.len <= MAX_SHORT_TEXT && r.requirement_identity.len <= MAX_SHORT_TEXT && r.declared_requirement_identity.len <= MAX_SHORT_TEXT
+                    && r.lifetime_partition_len <= MAX_LIFETIME_PARTS && binding_ok(r.binding);
+                transition row_ok {
+                    true -> check_rows(rows, n, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Fail-closed BLAKE3 identity digest: refuses truncated/out-of-bounds plan
+// records or unknown binding discriminants instead of hashing truncated preimages.
+public machine provider_plan_identity_digest_checked(
+    plan: @ProviderPlanRecord,
+    enc: @mutable |dde|::DomainDigestEncoder,
+    out: @mutable [u8; 32]
+) -> bool {
+    transition provider_plan_record_is_well_formed(plan) {
+        true -> {
+            $out = provider_plan_identity_digest(plan, enc);
+            true
+        },
+        _ -> {
+            mutable z: [u8; 32];
+            $out = z;
+            false
         }
     }
 }

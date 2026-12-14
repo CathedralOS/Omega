@@ -393,33 +393,29 @@ public machine validate_provider_plan_rows(
         has_ptype: bool,
         row: PlanRowSummary
     ) -> u8 {
-        match row.binding_kind == BINDING_SYSCALL {
-            true ->
+        match row.binding_kind {
+            0u8 -> PLAN_OK, // BINDING_FUNCTION_FIELD
+            1u8 -> PLAN_OK, // BINDING_IMPORT
+            2u8 -> // BINDING_SYSCALL
                 match row.numeric_arg < 0i64 || row.numeric_arg > 4294967295i64 {
                     true -> PLAN_ERR_INVALID_BINDING,
                     false -> PLAN_OK
                 },
-            false ->
-                match row.binding_kind == BINDING_COMPILER_INTRINSIC {
-                    true ->
-                        match row.machine_id == 0u64 {
-                            true -> PLAN_ERR_INVALID_BINDING,
-                            false -> PLAN_OK
-                        },
+            3u8 -> // BINDING_COMPILER_INTRINSIC
+                match row.machine_id == 0u64 {
+                    true -> PLAN_ERR_INVALID_BINDING,
+                    false -> PLAN_OK
+                },
+            6u8 -> // BINDING_CHECKED_ADAPTER
+                match row.machine_id == 0u64 || !has_ptype {
+                    true -> PLAN_ERR_INVALID_BINDING,
                     false ->
-                        match row.binding_kind == BINDING_CHECKED_ADAPTER {
-                            true ->
-                                match row.machine_id == 0u64 || !has_ptype {
-                                    true -> PLAN_ERR_INVALID_BINDING,
-                                    false ->
-                                        match row.machine_pkg_id != origin_pkg {
-                                            true -> PLAN_ERR_ADAPTER_PKG_MISMATCH,
-                                            false -> PLAN_OK
-                                        }
-                                },
+                        match row.machine_pkg_id != origin_pkg {
+                            true -> PLAN_ERR_ADAPTER_PKG_MISMATCH,
                             false -> PLAN_OK
                         }
-                }
+                },
+            _ -> PLAN_ERR_INVALID_BINDING
         }
     }
 
