@@ -780,7 +780,7 @@ a profile without an entry slot or a changed invocation refuses with exit 3.
 Planning stops before Product admission, provider execution, optimization
 or tape publication. Omit `--plan-target` for ordinary Alpha construction.
 
-#### Pack spaces in an approved deployment
+#### Pack spaces and repeated bytes in an approved deployment
 
 Use `--pack-spaces` with `--deployment-revision` when the embedded source files
 leave too little of the 64 MiB Delta source budget for the compiler. It works
@@ -793,13 +793,22 @@ python3 "$tools/whole_request.py" "$work/packed-plan" --product-cli \
 
 The embedding encodes runs of four to 94 ASCII spaces as a tilde followed
 by the run length plus 31. It doubles a literal tilde. Longer runs use
-multiple codes and up to three trailing literal spaces. Package roots,
-`product.bin` and the invocation format stay unchanged.
+multiple codes and up to three trailing literal spaces.
+
+For other repeated bytes, `~!` introduces a backward distance and a length.
+Each digit is an ASCII byte from `#` to `}` with 35 subtracted. The first two
+digits encode the distance minus one in base 91, most significant first.
+The last digit encodes the length minus six. A match can therefore cover
+6 to 96 bytes at a distance of 1 to 8,281 bytes. Package roots, `product.bin`
+and the invocation format stay unchanged.
 
 The Epsilon constructor checks the literal against the independent input
 before reading the header. It compares each space in place and requires
-both streams to end together. A dangling escape, invalid count, changed
-byte or length mismatch exits 3 with no guest output. Only the embedding
+both streams to end together. For a back-reference it checks the distance
+against the verified prefix and the length against the remaining request.
+Each byte must match a strictly earlier byte, including when the ranges
+overlap. A malformed code, changed byte or length mismatch exits 3 with
+no guest output. Only the embedding
 selects this encoding. The matched frame bounds the source arena.
 
 ### Find the first Product refusal after hosted Build replay
