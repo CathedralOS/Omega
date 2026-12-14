@@ -2333,6 +2333,47 @@ public machine integer_literal_carrier(
     }
 }
 
+public machine borrow_type_after_at(
+    modifier: u16
+) -> u16 {
+    match modifier {
+        |lex|::TOK_MUTABLE -> |psi|::TY_BORROW_MUT,
+        |lex|::TOK_WRITE -> |psi|::TY_BORROW_WRITE,
+        _ -> |psi|::TY_BORROW
+    }
+}
+
+public machine borrow_access(
+    base_ty: u16
+) -> u64 {
+    match base_ty {
+        |psi|::TY_BORROW_MUT -> |psi|::ACCESS_MUT,
+        |psi|::TY_BORROW_WRITE -> |psi|::ACCESS_WRITE,
+        _ -> |psi|::ACCESS_SHARED
+    }
+}
+
+public machine emit_whole_reborrow(
+    next_i: u64,
+    pid: u64,
+    ty: u16,
+    access: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires pid < |psi|::MAX_PLACES
+    terminates?
+{
+    let vid: u64 = |lcor|::emit_val_inst(|psi|::OP_REBORROW, ty, pid, |psi|::FIELD_WHOLE, access << 32, pos, ir);
+    transition vid > 0 && vid < |psi|::MAX_VALS {
+        true -> {
+            ir.val_elem_types[vid] = ir.places[pid].elem_type;
+            |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i }
+        },
+        _ -> |lcor|::err_expr_d(ir, 126, pos)
+    }
+}
+
 public machine lower_leaf(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -2434,7 +2475,13 @@ public machine lower_leaf_slice(
         // The spelling must still identify an in-scope, correctly typed place.
         _ ->
             match |lcor|::local_name_token(k) {
-                true -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
+                true -> {
+                    let view_ty: u16 = match as_next == |lex|::TOK_AT && atom_end < 4093 {
+                        true -> borrow_type_after_at(|lcor|::stok_kind(toks, tcnt, atom_end + 2)),
+                        _ -> |psi|::TY_NONE
+                    };
+                    lower_ident_read(src, i, pos, len, leaf_ty, view_ty, ir)
+                },
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             }
     }
@@ -2908,13 +2955,20 @@ public machine lower_leaf_slice(
         pos: u64,
         len: u64,
         expected_ty: u16,
+        view_ty: u16,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, len);
         transition pid > 0 && pid < |psi|::MAX_PLACES && i < |lex|::TOK_LAST {
-            true -> check_place_type(i + 1, pos, pid, expected_ty, false, ir),
+            // A named view borrows the original referent. Only an explicit move
+            // transfers the descriptor when it is the operand of a recast.
+            true ->
+                match view_ty != |psi|::TY_NONE && |psi|::is_borrow_type(ir.places[pid].type_id) {
+                    true -> emit_whole_reborrow(i + 1, pid, view_ty, borrow_access(view_ty), pos, ir),
+                    _ -> check_place_type(i + 1, pos, pid, expected_ty, false, ir)
+                },
             _ -> |lcor|::err_expr_d(ir, 214, pos)
         }
     }
