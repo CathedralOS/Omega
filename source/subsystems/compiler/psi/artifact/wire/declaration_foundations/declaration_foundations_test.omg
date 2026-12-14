@@ -1,3 +1,5 @@
+use provider_and_schema_catalog.omg as providers;
+use declaration_foundations/entry_contracts.omg as entries;
 use service_reach_catalog.omg as svc;
 use foundation_validation/foundation_validation.omg as fv;
 use declaration_foundations/declaration_foundations.omg as df;
@@ -431,4 +433,22 @@ public machine test_service_graph_precedes_root_reach()
         let empty: [u64; 0] = [];
         |df|::validate_services(services, parents, visits, root, @deps[..], @empty[..], @boundaries[..], @empty[..], @empty[..])
     }
+}
+
+public machine test_program_entry_uses_only_one_live_target()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    let names: @[u8] = "linux_arm64linux_x86_64";
+    mutable rows: [|providers|::ProgramEntryContractRow; 3];
+    rows[0] = |providers|::ProgramEntryContractRow { target_start: 0, target_length: 11, entry: 43, .. };
+    rows[1] = |providers|::ProgramEntryContractRow { target_start: 11, target_length: 12, entry: 17, .. };
+    rows[2] = rows[0];
+    assert_eq_u32(|entries|::entry_for_target(names, @rows[..], 2, "linux_arm64") as u32, 43);
+    assert_eq_u32(|entries|::entry_for_target(names, @rows[..], 2, "linux_x86_64") as u32, 17);
+    assert_eq_u32(|entries|::entry_for_target(names, @rows[..], 2, "linux") as u32, 0);
+    assert_eq_u32(|entries|::entry_for_target(names, @rows[..], 3, "linux_arm64") as u32, 0);
+    assert_eq_u32(|entries|::entry_for_target(names, @rows[..], 4, "linux_x86_64") as u32, 0);
+    rows[1].target_length = 13;
+    assert_eq_u32(|entries|::entry_for_target(names, @rows[..], 2, "linux_x86_64") as u32, 0);
 }

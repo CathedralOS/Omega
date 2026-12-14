@@ -209,7 +209,7 @@ public machine run()
             |usage|::run(true);
             |process_exit|::ProcessExit::exit_process(64);
         },
-        |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index } -> {
+        |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index, target_arg_index } -> {
             transition length <= argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -223,7 +223,8 @@ public machine run()
                         has_work_budget,
                         work_budget,
                         has_trusted_artifact,
-                        trusted_arg_index
+                        trusted_arg_index,
+                        target_arg_index
                     );
                 }
             }

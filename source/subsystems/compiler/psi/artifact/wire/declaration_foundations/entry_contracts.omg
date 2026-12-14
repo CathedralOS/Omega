@@ -1,6 +1,7 @@
 // Resolve references from the decoded service and program entry tables.
 // A valid reference is only one part of validating a service surface.
 use module_catalog.omg as catalog;
+use {wire}/record_views.omg as views;
 use semantic_prefix.omg as prefix;
 use provider_and_schema_catalog.omg as providers;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
@@ -118,5 +119,44 @@ machine valid_entries(
             }
         },
         _ -> true
+    }
+}
+
+// The closed module has already checked the digest, declaration and schema.
+// Select a single retained machine for the requested target. Zero is not a wire ID.
+public machine entry_for_target(
+    semantic: @[u8],
+    entries: @[|providers|::ProgramEntryContractRow],
+    count: u64,
+    target: @[u8]
+) -> u64 {
+    transition count <= entries.length && target.length > 0 {
+        true -> select_entry(semantic, @entries[..count], target, 0, 0),
+        false -> 0u64
+    }
+
+    machine select_entry(
+        semantic: @[u8],
+        entries: @[|providers|::ProgramEntryContractRow],
+        target: @[u8],
+        index: u64,
+        selected: u64
+    ) -> u64
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            false -> selected,
+            true -> {
+                let row: |providers|::ProgramEntryContractRow = entries[index];
+                let span: |views|::FieldSpan = |views|::FieldSpan { offset: row.target_start, length: row.target_length };
+                transition {
+                    span.offset > semantic.length || span.length > semantic.length - span.offset || row.entry == 0 -> 0u64,
+                    !|views|::view_bytes_equal(semantic, span, target) -> select_entry(semantic, entries, target, index + 1, selected),
+                    selected != 0 -> 0u64,
+                    _ -> select_entry(semantic, entries, target, index + 1, row.entry)
+                }
+            }
+        }
     }
 }

@@ -12,6 +12,10 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
+use host_target.omg as hosted;
+use {backend_target}/target_profile.omg as targets;
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/storage.omg as vmst;
 use {psi_artifact_codec}/closed_module.omg as closed;
@@ -288,6 +292,98 @@ machine drive_execution(
     }
 }
 
+// Slot zero holds the executable name. Resolve explicit targets after artifact
+// inspection and trust checks so a bad artifact retains diagnostic priority.
+machine run_target(
+    target_arg_index: u64
+) -> u8
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
+    mutable text: [u8; 4096];
+    transition target_arg_index == 0 {
+        true -> |hosted|::HostTarget::profile(),
+        false ->
+            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable text[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= text.length {
+                        true -> {
+                            let name: @[u8] = @text[..length];
+                            let profile: u8 = |targets|::profile_from_target_name(name);
+                            match profile == |targets|::PROFILE_NONE {
+                                true -> {
+                                    mutable message: [u8; 18432];
+                                    let written: u64 = |compile|::render_target_refusal(name, false, false, @mutable message[..]);
+                                    |err|::ErrorConsole::write("Psi compile FAILED:");
+                                    match written > 0 && written <= message.length {
+                                        true -> |err|::ErrorConsole::write_line(@message[..written]),
+                                        false -> |err|::ErrorConsole::write_line("\n  error: invalid target profile")
+                                    };
+                                },
+                                false -> {}
+                            };
+                            profile
+                        },
+                        false -> |targets|::PROFILE_NONE
+                    }
+                },
+                _ -> |targets|::PROFILE_NONE
+            }
+    }
+}
+
+machine execute_entry(
+    sem_start: u64,
+    sem_len: u64,
+    summary: |mi|::ModuleSummary,
+    target_arg_index: u64,
+    budget: u64,
+    scratch: @mutable RunScratch
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError
+    terminates?
+    requires sem_start <= MAX_RUN_ARTIFACT_BYTES, sem_len <= MAX_RUN_ARTIFACT_BYTES - sem_start
+{
+    let target: u8 = run_target(target_arg_index);
+    transition target == |targets|::PROFILE_NONE {
+        true -> 200i32,
+        false -> {
+            let selected_id: u64 = |contracts|::entry_for_target(
+                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                @scratch.tables.program_entry_contracts[..],
+                summary.counts.program_entry_contract_count,
+                |targets|::profile_target_name(target)
+            );
+            transition selected_id == 0 {
+                true -> {
+                    |err|::ErrorConsole::write_line("Psi compile FAILED:");
+                    |err|::ErrorConsole::write("  error: target `");
+                    |err|::ErrorConsole::write(|targets|::profile_target_name(target));
+                    |err|::ErrorConsole::write_line("` has no unique checked entry contract");
+                    200i32
+                },
+                false -> {
+                    mutable selected: |mi|::ModuleSummary = summary;
+                    selected.entry = |prefix|::CallableEntry::Machine { id: selected_id };
+                    let init_status: u8 = |engine|::init(
+                        @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                        @selected,
+                        @scratch.tables,
+                        budget,
+                        @mutable scratch.vm
+                    );
+                    transition init_status == |engine|::INIT_OK {
+                        false -> {
+                            |err|::ErrorConsole::write_line("Psi execution FAILED: could not initialize saved Psi program entry");
+                            200i32
+                        },
+                        true -> drive_execution(sem_start, sem_len, @selected, scratch)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine run_in_scratch(
     path: @[u8],
     has_max_bytes: bool,
@@ -296,6 +392,7 @@ machine run_in_scratch(
     work_budget: u64,
     has_trusted_artifact: bool,
     trusted_arg_index: u64,
+    target_arg_index: u64,
     scratch: @mutable RunScratch
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -379,20 +476,7 @@ machine run_in_scratch(
                                                 true -> work_budget,
                                                 false -> DEFAULT_PSI_WORK_BUDGET
                                             };
-                                            let init_status: u8 = |engine|::init(
-                                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
-                                                @summary,
-                                                @scratch.tables,
-                                                budget,
-                                                @mutable scratch.vm
-                                            );
-                                            transition init_status == |engine|::INIT_OK {
-                                                false -> {
-                                                    |err|::ErrorConsole::write_line("Psi execution FAILED: could not initialize saved Psi program entry");
-                                                    200i32
-                                                },
-                                                true -> drive_execution(sem_start, sem_len, @summary, scratch)
-                                            }
+                                            execute_entry(sem_start, sem_len, summary, target_arg_index, budget, scratch)
                                         }
                                     }
                                 }
@@ -419,6 +503,7 @@ machine run_in_scratch_slots(
     work_budget: u64,
     has_trusted_artifact: bool,
     trusted_arg_index: u64,
+    target_arg_index: u64,
     slots: @mutable [RunScratch]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -431,7 +516,17 @@ machine run_in_scratch_slots(
             200i32
         },
         true ->
-            blocks? run_in_scratch(path, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index, @mutable slots[0u64])
+            blocks? run_in_scratch(
+                path,
+                has_max_bytes,
+                max_bytes,
+                has_work_budget,
+                work_budget,
+                has_trusted_artifact,
+                trusted_arg_index,
+                target_arg_index,
+                @mutable slots[0u64]
+            )
     }
 }
 
@@ -442,7 +537,8 @@ public machine run_artifact(
     has_work_budget: bool,
     work_budget: u64,
     has_trusted_artifact: bool,
-    trusted_arg_index: u64
+    trusted_arg_index: u64,
+    target_arg_index: u64
 )
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
@@ -469,6 +565,7 @@ public machine run_artifact(
                         work_budget,
                         has_trusted_artifact,
                         trusted_arg_index,
+                        target_arg_index,
                         |run|::Run::as_mut_slice::<RunScratch in RunScratch::RunMemory, RunScratch>(@mutable storage)
                     );
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RunScratch in RunScratch::RunMemory, RunScratch>(move storage);
