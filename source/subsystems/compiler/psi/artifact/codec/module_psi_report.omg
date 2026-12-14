@@ -7812,6 +7812,117 @@ machine write_establish_reference_op(
     }
 }
 
+// The wire encodes each operand as a nonzero ID. Keep the type and field
+// name at the call site so the order stays visible beside the operation tag.
+machine write_operand_id(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    prefix: @[u8]
+) {
+    match cursor.ok {
+        false -> {},
+        true -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match id.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, prefix);
+                    write_u64(cursor, out, id.value);
+                    write_slice(cursor, out, ")");
+                }
+            };
+        }
+    }
+}
+
+machine write_element_view_region(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let region: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match {
+        region.status != |codec|::CODEC_OK -> {
+            cursor.ok = false;
+        },
+        region.value == 0u8 -> write_slice(cursor, out, "WholeCollection"),
+        region.value == 1u8 -> {
+            write_operand_id(cursor, out, reader, bytes, "RepresentationBytes { start: ValueId(");
+            write_operand_id(cursor, out, reader, bytes, ", end: ValueId(");
+            write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            write_slice(cursor, out, " }");
+        },
+        region.value == 2u8 -> {
+            write_operand_id(cursor, out, reader, bytes, "WholeRepresentation { source_length: ValueId(");
+            write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            write_slice(cursor, out, " }");
+        },
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_sequence_access(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    op_tag: u8
+) {
+    match op_tag {
+        113u8 -> write_slice(cursor, out, "ByteSequenceSubslice { source: "),
+        114u8 -> write_slice(cursor, out, "ElementViewSubslice { source: "),
+        151u8 -> write_slice(cursor, out, "ByteSequenceRead { source: "),
+        152u8 -> write_slice(cursor, out, "ByteSequenceWrite { destination: "),
+        _ -> {
+            cursor.ok = false;
+        }
+    };
+    write_structural_argument_debug(cursor, out, reader, bytes);
+    match op_tag == 113u8 || op_tag == 114u8 {
+        true -> {
+            write_operand_id(cursor, out, reader, bytes, ", start: ValueId(");
+            write_operand_id(cursor, out, reader, bytes, ", end: ValueId(");
+        },
+        false -> {
+            write_operand_id(cursor, out, reader, bytes, ", index: ValueId(");
+            match op_tag == 152u8 {
+                true -> write_operand_id(cursor, out, reader, bytes, ", value: ValueId("),
+                false -> {}
+            };
+        }
+    };
+    write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+    write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+    write_slice(cursor, out, " }");
+}
+
+machine write_element_view_op(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    op_tag: u8
+) {
+    match op_tag == 98u8 {
+        true -> write_slice(cursor, out, "EstablishMutableElementView"),
+        false -> write_slice(cursor, out, "EstablishElementView")
+    };
+    write_operand_id(cursor, out, reader, bytes, " { destination: PlaceId(");
+    write_slice(cursor, out, ", source: ");
+    write_structural_argument_debug(cursor, out, reader, bytes);
+    write_operand_id(cursor, out, reader, bytes, ", element: StructuralTypeId(");
+    write_slice(cursor, out, ", region: ");
+    write_element_view_region(cursor, out, reader, bytes);
+    write_slice(cursor, out, " }");
+}
+
 machine write_structural_op_kind(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -7852,6 +7963,36 @@ machine write_structural_op_kind(
                     write_u64(cursor, out, case_id.value);
                     write_slice(cursor, out, "), fields: ");
                     write_scalar_case_fields_debug(cursor, out, reader, bytes);
+                    write_slice(cursor, out, " }");
+                }
+            };
+        },
+        64u8 -> {
+            write_slice(cursor, out, "EstablishScalarArray { elements: ");
+            write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
+            write_slice(cursor, out, " }");
+        },
+        79u8 -> write_element_view_op(cursor, out, reader, bytes, op_tag),
+        98u8 -> write_element_view_op(cursor, out, reader, bytes, op_tag),
+        113u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
+        114u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
+        151u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
+        152u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
+        115u8 -> {
+            write_slice(cursor, out, "ByteSequenceLength { source: ");
+            write_structural_argument_debug(cursor, out, reader, bytes);
+            write_slice(cursor, out, " }");
+        },
+        117u8 -> {
+            write_operand_id(cursor, out, reader, bytes, "EstablishPrimitiveLocal { value: ValueId(");
+            let obligation: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
+            match obligation.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, ", range_obligation: ");
+                    write_optional_obligation_debug(cursor, out, obligation.present, obligation.value);
                     write_slice(cursor, out, " }");
                 }
             };
