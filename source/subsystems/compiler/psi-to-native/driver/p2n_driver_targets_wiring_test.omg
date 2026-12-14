@@ -1,0 +1,64 @@
+// Consolidated wiring test for `compiler_p2n_driver_targets_wiring`.
+
+use {native_driver_callback_thunks}/callback_thunks.omg as pkg_0;
+use {native_driver_compile_body_and_observations}/compile_body_and_observations.omg as pkg_1;
+use {native_driver_component_settlement}/component_settlement.omg as pkg_2;
+use {native_driver_component_suppliers}/component_suppliers.omg as pkg_3;
+use {native_driver_dispatch_and_runtime}/driver_dispatch_and_runtime.omg as pkg_4;
+use {native_driver_handler_order}/handler_order.omg as pkg_5;
+use {native_driver_image_and_callables}/image_and_callables.omg as pkg_6;
+use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg as pkg_7;
+use {native_driver_installation_inputs}/installation_inputs.omg as pkg_8;
+use {native_driver_psi_to_native_facade}/psi_to_native.omg as pkg_9;
+use {native_intrinsics}/intrinsics.omg as pkg_10;
+use {backend_target_layout}/boundary_values.omg as pkg_11;
+use {backend_register_environment}/register_environment.omg as pkg_12;
+use {backend_runtime_abi}/borrowed_storage.omg as pkg_13;
+use {backend_x86_64_encoding}/crypto.omg as pkg_14;
+use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as pkg_15;
+use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as pkg_16;
+use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as pkg_17;
+use {backend_wasm_lower_ops}/lower_ops.omg as pkg_18;
+
+public trait P2nDriverTargetsWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies P2nDriverTargetsWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::OK == |pkg_0|::OK);
+    require_ok(|pkg_1|::STAGE_TARGET_BOUND_TO_ABSTRACT == |pkg_1|::STAGE_TARGET_BOUND_TO_ABSTRACT);
+    require_ok(|pkg_2|::OK == |pkg_2|::OK);
+    require_ok(|pkg_3|::OK == |pkg_3|::OK);
+    require_ok(|pkg_4|::ENGINE_PSI == |pkg_4|::ENGINE_PSI);
+    require_ok(|pkg_5|::OK == |pkg_5|::OK);
+    require_ok(|pkg_6|::MAX_CALLBACK_OCCURRENCES == |pkg_6|::MAX_CALLBACK_OCCURRENCES);
+    require_ok(|pkg_7|::MAX_ASSUMPTIONS == |pkg_7|::MAX_ASSUMPTIONS);
+    require_ok(|pkg_8|::OK == |pkg_8|::OK);
+    require_ok(|pkg_9|::MAX_SUPPLIER_DESCRIPTIONS == |pkg_9|::MAX_SUPPLIER_DESCRIPTIONS);
+    require_ok(|pkg_10|::TAG_HOSTED_EXIT_PROCESS_I32 == |pkg_10|::TAG_HOSTED_EXIT_PROCESS_I32);
+    require_ok(|pkg_11|::BOUNDARY_VALUE_SHAPE_CAPACITY == |pkg_11|::BOUNDARY_VALUE_SHAPE_CAPACITY);
+    require_ok(|pkg_12|::FRAME_ABI_SYSTEM_V_AMD64 == |pkg_12|::FRAME_ABI_SYSTEM_V_AMD64);
+    require_ok(|pkg_13|::PATH_SEG_FIELD == |pkg_13|::PATH_SEG_FIELD);
+    require_ok(|pkg_14|::CRYPTO_AES_ENCRYPT_ROUND == |pkg_14|::CRYPTO_AES_ENCRYPT_ROUND);
+    require_ok(|pkg_15|::NULL_GUARD_END == |pkg_15|::NULL_GUARD_END);
+    require_ok(|pkg_16|::MAX_FLAT_ENTRIES == |pkg_16|::MAX_FLAT_ENTRIES);
+    require_ok(|pkg_17|::CORO_HEADER_BYTES == |pkg_17|::CORO_HEADER_BYTES);
+    require_ok(|pkg_18|::WASM_VALUE_I32 == |pkg_18|::WASM_VALUE_I32);
+}

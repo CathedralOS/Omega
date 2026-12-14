@@ -1,0 +1,96 @@
+// Consolidated wiring test for `interpreter_wiring`.
+
+use {interpreter_activation_funding}/activation_funding.omg as pkg_0;
+use {interpreter_block_bindings}/arrival_memberships.omg as pkg_1;
+use {interpreter_call_frames}/call_arguments_and_references.omg as pkg_2;
+use {interpreter_calls_and_components}/boundary_completion.omg as pkg_3;
+use {interpreter_element_views}/element_views.omg as pkg_4;
+use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as pkg_5;
+use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as pkg_6;
+use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as pkg_7;
+use {interpreter_embedding_instance_and_program}/call_observations_and_adapters.omg as pkg_8;
+use {interpreter_execution_capabilities}/execution_capabilities.omg as pkg_9;
+use {interpreter_facade}/components.omg as pkg_10;
+use {interpreter_frame_and_cleanup}/cleanup_delta.omg as pkg_11;
+use {interpreter_host_imports}/descriptor_mode_and_grants.omg as pkg_12;
+use {interpreter_host_filesystem}/darwin_mapped.omg as pkg_13;
+use {linux_arguments}/linux_arguments.omg as pkg_14;
+use {native_sponsor}/native_sponsor.omg as pkg_15;
+use {retained_image}/retained_image.omg as pkg_16;
+use {storage_allocation}/allocation_admission.omg as pkg_17;
+use {interpreter_memory_custody}/affine_frontier.omg as pkg_18;
+use {interpreter_memory_materialization}/fragment_writes.omg as pkg_19;
+use {interpreter_memory_primitives}/activation_storage.omg as pkg_20;
+use {interpreter_memory_providers}/entry_supply.omg as pkg_21;
+use {interpreter_memory_references}/aggregate_views.omg as pkg_22;
+use {interpreter_memory_storage}/resident_custody.omg as pkg_23;
+use {interpreter_native_worker_descriptors}/guest_descriptor_table.omg as pkg_24;
+use {interpreter_original_homes}/original_homes.omg as pkg_25;
+use {interpreter_record_constructors}/owned_value_staging.omg as pkg_26;
+use {interpreter_record_operands}/constructor_claims.omg as pkg_27;
+use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.omg as pkg_28;
+use {interpreter_scalar_array_init_loans}/array_initialization.omg as pkg_29;
+use {interpreter_structural_copy_observe}/byte_record.omg as pkg_30;
+use {interpreter_structural_establish_mutate}/establishment_contracts.omg as pkg_31;
+use {interpreter_structural_storage}/aggregate_view_regions.omg as pkg_32;
+use {interpreter_terminators}/cleanup_delta.omg as pkg_33;
+use {interpreter_vm_and_processor}/processor_state.omg as pkg_34;
+
+public trait InterpreterWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies InterpreterWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::STORAGE_FIXED == |pkg_0|::STORAGE_FIXED);
+    require_ok(|pkg_1|::MULT_UNRESTRICTED == |pkg_1|::MULT_UNRESTRICTED);
+    require_ok(|pkg_2|::CALL_ARG_OK == |pkg_2|::CALL_ARG_OK);
+    require_ok(|pkg_3|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT == |pkg_3|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
+    require_ok(|pkg_4|::ACCESS_OWNED == |pkg_4|::ACCESS_OWNED);
+    require_ok(|pkg_5|::OBSERVATION_PHASE_ENTRY == |pkg_5|::OBSERVATION_PHASE_ENTRY);
+    require_ok(|pkg_6|::STRUCTURAL_ACCESS_OWNED == |pkg_6|::STRUCTURAL_ACCESS_OWNED);
+    require_ok(|pkg_7|::COMPLETION_NORMAL_RETURN == |pkg_7|::COMPLETION_NORMAL_RETURN);
+    require_ok(|pkg_8|::PARAMETER_KIND_SCALAR == |pkg_8|::PARAMETER_KIND_SCALAR);
+    require_ok(|pkg_9|::CAP_OK == |pkg_9|::CAP_OK);
+    require_ok(|pkg_10|::MAX_RUNTIME_COMPONENTS == |pkg_10|::MAX_RUNTIME_COMPONENTS);
+    require_ok(|pkg_11|::DELTA_ABSENT == |pkg_11|::DELTA_ABSENT);
+    require_ok(|pkg_12|::WIN_HANDLE_EMPTY == |pkg_12|::WIN_HANDLE_EMPTY);
+    require_ok(|pkg_13|::DARWIN_MAPPED_OP_NONE == |pkg_13|::DARWIN_MAPPED_OP_NONE);
+    require_ok(|pkg_14|::ELF_ARGS_OK == |pkg_14|::ELF_ARGS_OK);
+    require_ok(|pkg_15|::INSTALL_COMMAND_TAG == |pkg_15|::INSTALL_COMMAND_TAG);
+    require_ok(|pkg_16|::TARGET_INVALID == |pkg_16|::TARGET_INVALID);
+    require_ok(|pkg_17|::ALLOC_OP_NONE == |pkg_17|::ALLOC_OP_NONE);
+    require_ok(|pkg_18|::MAX_FRONTIER == |pkg_18|::MAX_FRONTIER);
+    require_ok(|pkg_19|::BYTE_ORDER_LITTLE == |pkg_19|::BYTE_ORDER_LITTLE);
+    require_ok(|pkg_20|::ACTIVATION_OK == |pkg_20|::ACTIVATION_OK);
+    require_ok(|pkg_21|::SUPPLY_OK == |pkg_21|::SUPPLY_OK);
+    require_ok(|pkg_22|::TIP_NONE == |pkg_22|::TIP_NONE);
+    require_ok(|pkg_23|::ACCESSOR_KIND_READ == |pkg_23|::ACCESSOR_KIND_READ);
+    require_ok(|pkg_24|::SLOT_FREE == |pkg_24|::SLOT_FREE);
+    require_ok(|pkg_25|::FD_SLOT_EMPTY == |pkg_25|::FD_SLOT_EMPTY);
+    require_ok(|pkg_26|::MAX_OWNED_FRONTIER == |pkg_26|::MAX_OWNED_FRONTIER);
+    require_ok(|pkg_27|::MAX_OP_CLAIMS == |pkg_27|::MAX_OP_CLAIMS);
+    require_ok(|pkg_28|::FIELD_CARRIER_BOOLEAN == |pkg_28|::FIELD_CARRIER_BOOLEAN);
+    require_ok(|pkg_29|::VALUE_EMPTY_ARRAY == |pkg_29|::VALUE_EMPTY_ARRAY);
+    require_ok(|pkg_30|::MAX_RECORD_BYTES == |pkg_30|::MAX_RECORD_BYTES);
+    require_ok(|pkg_31|::SHAPE_RECORD == |pkg_31|::SHAPE_RECORD);
+    require_ok(|pkg_32|::AGGREGATE_TIP_INVALID == |pkg_32|::AGGREGATE_TIP_INVALID);
+    require_ok(|pkg_33|::RETIRE_STRUCTURAL == |pkg_33|::RETIRE_STRUCTURAL);
+    require_ok(|pkg_34|::SYSREG_CR0 == |pkg_34|::SYSREG_CR0);
+}

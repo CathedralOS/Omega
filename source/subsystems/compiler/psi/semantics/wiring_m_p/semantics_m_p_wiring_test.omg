@@ -1,0 +1,212 @@
+// Consolidated wiring test for `compiler_psi_semantics_m_p_wiring`.
+
+use {membership_analysis}/membership_analysis.omg as pkg_0;
+use {membership_contracts}/membership_contracts.omg as pkg_1;
+use {membership_inputs}/membership_inputs.omg as pkg_2;
+use {psi_semantics_membership_presentations}/byte_carriers.omg as pkg_3;
+use {membership_promises}/membership_promises.omg as pkg_4;
+use {membership_state}/membership_state.omg as pkg_5;
+use {membership_validation}/membership_validation.omg as pkg_6;
+use {native_borrows}/native_borrows.omg as pkg_7;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg as pkg_8;
+use {normal_completion}/normal_completion.omg as pkg_9;
+use {psi_semantics_numeric_primitives}/numeric_primitives.omg as pkg_10;
+use {psi_semantics_operation_cohorts}/proof_bearing_scalar.omg as pkg_11;
+use {psi_semantics_operation_rows}/byte_sequence_predicates.omg as pkg_12;
+use {operational_dependencies}/operational_dependencies.omg as pkg_13;
+use {owned_shape_transfers}/owned_shape_transfers.omg as pkg_14;
+use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as pkg_15;
+use {psi_semantics_package_construction}/construction.omg as pkg_16;
+use {package_field_paths}/package_field_paths.omg as pkg_17;
+use {psi_semantics_package_opening}/opening.omg as pkg_18;
+use {psi_semantics_package_restoration}/fields.omg as pkg_19;
+use {package_returned}/package_returned.omg as pkg_20;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as pkg_21;
+use {package_substitution}/package_substitution.omg as pkg_22;
+use {package_witnesses}/package_witnesses.omg as pkg_23;
+use {packages}/packages.omg as pkg_24;
+use {partial_affine}/partial_affine.omg as pkg_25;
+use {psi_semantics_payload_contracts}/predicates.omg as pkg_26;
+use {psi_semantics_payload_entry}/entry.omg as pkg_27;
+use {psi_semantics_payload_history}/contract_at_cut.omg as pkg_28;
+use {payload_premises}/payload_premises.omg as pkg_29;
+use {payload_reachability}/entry_reachability_and_homes.omg as pkg_30;
+use {psi_semantics_payload_retirement}/entry_snapshots.omg as pkg_31;
+use {psi_semantics_payload_versions}/scalar_captures.omg as pkg_32;
+use {plain_affine}/fences.omg as pkg_33;
+use {psi_semantics_plain_affine_claims_and_indices}/claims_plan_tables.omg as pkg_34;
+use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as pkg_35;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as pkg_36;
+use {psi_semantics_plain_affine_regions_and_access}/residence_and_decomposition.omg as pkg_37;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as pkg_38;
+use {primitive_store_memberships}/primitive_store_memberships.omg as pkg_39;
+use {psi_semantics_private_cell_control_and_effects}/control_coverage_and_frontier.omg as pkg_40;
+use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as pkg_41;
+use {private_cell_operands_and_sequence}/private_cell_operands_sequence.omg as pkg_42;
+use {psi_semantics_private_cell_waits_and_continuations}/continuation_and_readiness.omg as pkg_43;
+use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as pkg_44;
+use {private_cells_aggregate_and_opaque}/private_cells_aggregate_and_opaque.omg as pkg_45;
+use {private_cells_engine}/private_cells_engine.omg as pkg_46;
+use {private_cells_storage_and_dispatch}/private_cells_storage_and_dispatch.omg as pkg_47;
+use {private_cells_storage_location}/private_cells_storage_location.omg as pkg_48;
+use {private_parameters}/private_parameters.omg as pkg_49;
+use {psi_semantics_private_storage_contents_and_views}/stored_contents_and_defaults.omg as pkg_50;
+use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as pkg_51;
+use {program_launcher}/program_launcher.omg as pkg_52;
+use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as pkg_53;
+use {psi_proof_admission}/admission_and_classicality.omg as pkg_54;
+use {psi_bounded_affine_bound_mapping}/affine_bound_mapping.omg as pkg_56;
+use {bounded_affine_remainder}/affine_remainder.omg as pkg_57;
+use {bounded_affine_witness_checking}/affine_witness_checking.omg as pkg_58;
+use {bounded_arithmetic_bounds}/arithmetic_bounds.omg as pkg_60;
+use {bounded_arithmetic_multiple_remainder}/arithmetic_multiple_remainder.omg as pkg_61;
+use {bounded_arithmetic_numerals}/arithmetic_numerals.omg as pkg_62;
+use {proof_admission_bounded_denotation_core}/flat_set_and_tier_scan.omg as pkg_63;
+use {bounded_bounds_chain}/bounds_chain.omg as pkg_64;
+use {bounded_bounds_chain_parse}/bounds_chain_parse.omg as pkg_65;
+use {bounded_bounds_correlated_rem}/bounds_correlated_rem.omg as pkg_66;
+use {bounded_bounds_order_cast}/bounds_order_cast.omg as pkg_67;
+use {bounded_bounds_shift_mul_quot}/bounds_shift_mul_quot.omg as pkg_68;
+use {bounded_data_subjects_and_theorems}/data_subjects_and_theorems.omg as pkg_69;
+use {bounded_denotation_carriers}/denotation_carriers.omg as pkg_70;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg as pkg_71;
+use {psi_bounded_elaboration_term_cache}/elaboration_term_cache.omg as pkg_72;
+use {psi_bounded_equality_closed_eval}/equality_closed_eval.omg as pkg_74;
+use {psi_bounded_equality_transport}/equality_transport.omg as pkg_75;
+use {psi_bounded_float_integer_conversion}/float_integer_conversion.omg as pkg_76;
+use {proof_admission_float_rules_and_admission}/egraph_hashcons.omg as pkg_77;
+use {bounded_forbidden_root_chains}/forbidden_root_chains.omg as pkg_78;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as pkg_79;
+use {bounded_propositions_booleans}/propositions_booleans.omg as pkg_82;
+use {psi_bounded_propositions_equality}/propositions_equality.omg as pkg_83;
+use {psi_bounded_propositions_float_meaning}/propositions_float_meaning.omg as pkg_84;
+use {psi_bounded_propositions_logical}/propositions_logical.omg as pkg_85;
+use {bounded_source_theories}/source_theories.omg as pkg_87;
+use {proof_admission_value_equalities}/value_equalities.omg as pkg_89;
+use {bounded_vocabulary_and_bound_rules}/vocabulary_and_bound_rules.omg as pkg_90;
+use {psi_mathematical_kernel}/batch_and_abstraction.omg as pkg_91;
+use {psi_mathematical_binary_arithmetic_and_whnf}/binary_and_div_laws.omg as pkg_92;
+use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as pkg_93;
+use {psi_mathematical_division_and_remainder}/div_proof_arena.omg as pkg_94;
+use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as pkg_95;
+use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as pkg_96;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as pkg_97;
+use {psi_semantics_provider_candidates}/provider_candidates.omg as pkg_99;
+use {psi_semantics_provider_invocations}/provider.omg as pkg_100;
+
+public trait PsiSemanticsMPWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies PsiSemanticsMPWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::MAX_NODES == |pkg_0|::MAX_NODES);
+    require_ok(|pkg_1|::BIND_UNIT == |pkg_1|::BIND_UNIT);
+    require_ok(|pkg_2|::MAX_SELECTED_ALTERNATIVES == |pkg_2|::MAX_SELECTED_ALTERNATIVES);
+    require_ok(|pkg_3|::LEAF_BOOL == |pkg_3|::LEAF_BOOL);
+    require_ok(|pkg_4|::DOM_SCALAR == |pkg_4|::DOM_SCALAR);
+    require_ok(|pkg_5|::MAX_PATH == |pkg_5|::MAX_PATH);
+    require_ok(|pkg_6|::BIND_NON_VALUE == |pkg_6|::BIND_NON_VALUE);
+    require_ok(|pkg_7|::DEF_STORAGE == |pkg_7|::DEF_STORAGE);
+    _ = |pkg_8|::status_ok();
+    require_ok(|pkg_9|::ACCESS_OWNED == |pkg_9|::ACCESS_OWNED);
+    require_ok(|pkg_10|::FMT_F32 == |pkg_10|::FMT_F32);
+    require_ok(|pkg_11|::COHORT_OK == |pkg_11|::COHORT_OK);
+    require_ok(|pkg_12|::THEORY_NONE == |pkg_12|::THEORY_NONE);
+    require_ok(|pkg_13|::AXIS_SUSPENSION == |pkg_13|::AXIS_SUSPENSION);
+    require_ok(|pkg_14|::SHAPE_OWNED_LEAF == |pkg_14|::SHAPE_OWNED_LEAF);
+    require_ok(|pkg_15|::CAT_OK == |pkg_15|::CAT_OK);
+    require_ok(|pkg_16|::ACCESS_OWNED == |pkg_16|::ACCESS_OWNED);
+    require_ok(|pkg_17|::SHAPE_SCALAR == |pkg_17|::SHAPE_SCALAR);
+    require_ok(|pkg_18|::ACCESS_OWNED == |pkg_18|::ACCESS_OWNED);
+    require_ok(|pkg_19|::FIELD_SCALAR_PLAIN == |pkg_19|::FIELD_SCALAR_PLAIN);
+    require_ok(|pkg_20|::FIELD_PRIMITIVE == |pkg_20|::FIELD_PRIMITIVE);
+    require_ok(|pkg_21|::PLACE_OTHER == |pkg_21|::PLACE_OTHER);
+    require_ok(|pkg_22|::SHAPE_OTHER == |pkg_22|::SHAPE_OTHER);
+    require_ok(|pkg_23|::ERR_OK == |pkg_23|::ERR_OK);
+    require_ok(|pkg_24|::MAX_WITNESSES == |pkg_24|::MAX_WITNESSES);
+    require_ok(|pkg_25|::MAX_SEGMENT_BUFFER == |pkg_25|::MAX_SEGMENT_BUFFER);
+    require_ok(|pkg_26|::INTRO_NONE == |pkg_26|::INTRO_NONE);
+    require_ok(|pkg_27|::SHAPE_SCALAR == |pkg_27|::SHAPE_SCALAR);
+    require_ok(|pkg_28|::CUT_BEFORE_OP == |pkg_28|::CUT_BEFORE_OP);
+    require_ok(|pkg_29|::ALL_ONES == |pkg_29|::ALL_ONES);
+    require_ok(|pkg_30|::ER_MAX_POSITIONS == |pkg_30|::ER_MAX_POSITIONS);
+    require_ok(|pkg_31|::ACCESS_OWNED == |pkg_31|::ACCESS_OWNED);
+    require_ok(|pkg_32|::CAP_OK == |pkg_32|::CAP_OK);
+    require_ok(|pkg_33|::FENCE_NONE == |pkg_33|::FENCE_NONE);
+    require_ok(|pkg_34|::SITE_OPERATION == |pkg_34|::SITE_OPERATION);
+    require_ok(|pkg_35|::FENCE_NONE == |pkg_35|::FENCE_NONE);
+    require_ok(|pkg_36|::U64_MAX == |pkg_36|::U64_MAX);
+    require_ok(|pkg_37|::MAX_PATH_SEGMENTS == |pkg_37|::MAX_PATH_SEGMENTS);
+    require_ok(|pkg_38|::ACCESS_SHARED == |pkg_38|::ACCESS_SHARED);
+    require_ok(|pkg_39|::BYTE_PRED_NONE == |pkg_39|::BYTE_PRED_NONE);
+    require_ok(|pkg_40|::COV_ALL == |pkg_40|::COV_ALL);
+    require_ok(|pkg_41|::CALL_NONE == |pkg_41|::CALL_NONE);
+    require_ok(|pkg_42|::STORED_UNKNOWN == |pkg_42|::STORED_UNKNOWN);
+    require_ok(|pkg_43|::CYCLE_NONE == |pkg_43|::CYCLE_NONE);
+    require_ok(|pkg_44|::MAX_CERTAIN_BLOCK_REVISITS == |pkg_44|::MAX_CERTAIN_BLOCK_REVISITS);
+    require_ok(|pkg_45|::STATUS_NONE == |pkg_45|::STATUS_NONE);
+    require_ok(|pkg_46|::SCOPE_EXECUTABLE == |pkg_46|::SCOPE_EXECUTABLE);
+    require_ok(|pkg_47|::INDEX_NONE == |pkg_47|::INDEX_NONE);
+    require_ok(|pkg_48|::ALLOC_PRIVATE == |pkg_48|::ALLOC_PRIVATE);
+    require_ok(|pkg_49|::SEG_FIELD == |pkg_49|::SEG_FIELD);
+    require_ok(|pkg_50|::FILL_ZERO == |pkg_50|::FILL_ZERO);
+    require_ok(|pkg_51|::ALLOC_PRIVATE == |pkg_51|::ALLOC_PRIVATE);
+    require_ok(|pkg_52|::SCALAR_OTHER == |pkg_52|::SCALAR_OTHER);
+    require_ok(|pkg_53|::SIGN_UNSIGNED == |pkg_53|::SIGN_UNSIGNED);
+    require_ok(|pkg_54|::RULE_PRIMITIVE == |pkg_54|::RULE_PRIMITIVE);
+    require_ok(|pkg_56|::ERR_NONE == |pkg_56|::ERR_NONE);
+    require_ok(|pkg_57|::MAX_MULTIPLE_DEPTH == |pkg_57|::MAX_MULTIPLE_DEPTH);
+    require_ok(|pkg_58|::STEP_NONE == |pkg_58|::STEP_NONE);
+    require_ok(|pkg_60|::PROP_TRUTH == |pkg_60|::PROP_TRUTH);
+    require_ok(|pkg_61|::NEG_ROUTE_ZERO == |pkg_61|::NEG_ROUTE_ZERO);
+    require_ok(|pkg_62|::CMP_LT == |pkg_62|::CMP_LT);
+    require_ok(|pkg_63|::FLAT_U64_INLINE_CAP == |pkg_63|::FLAT_U64_INLINE_CAP);
+    require_ok(|pkg_64|::OP_ADD == |pkg_64|::OP_ADD);
+    require_ok(|pkg_65|::DIV_OP_EXACT == |pkg_65|::DIV_OP_EXACT);
+    require_ok(|pkg_66|::ADD_SUB_REJECTED == |pkg_66|::ADD_SUB_REJECTED);
+    require_ok(|pkg_67|::QUOT_LAW_POS_UPPER == |pkg_67|::QUOT_LAW_POS_UPPER);
+    require_ok(|pkg_68|::MUL_POLICY_EXACT == |pkg_68|::MUL_POLICY_EXACT);
+    require_ok(|pkg_69|::CARRIER_BOOLEAN == |pkg_69|::CARRIER_BOOLEAN);
+    require_ok(|pkg_70|::MEANING_NAN == |pkg_70|::MEANING_NAN);
+    require_ok(|pkg_71|::MAX_ELABORATION_STEPS == |pkg_71|::MAX_ELABORATION_STEPS);
+    require_ok(|pkg_72|::EMPTY_CACHE_BUCKET == |pkg_72|::EMPTY_CACHE_BUCKET);
+    require_ok(|pkg_74|::INVALID_U32 == |pkg_74|::INVALID_U32);
+    require_ok(|pkg_75|::INVALID_U32 == |pkg_75|::INVALID_U32);
+    require_ok(|pkg_76|::FMT_BINARY32 == |pkg_76|::FMT_BINARY32);
+    require_ok(|pkg_77|::EGRAPH_MAX_NODES == |pkg_77|::EGRAPH_MAX_NODES);
+    require_ok(|pkg_78|::BIN_ADD == |pkg_78|::BIN_ADD);
+    require_ok(|pkg_79|::CARRIER_FIXED == |pkg_79|::CARRIER_FIXED);
+    require_ok(|pkg_82|::NODE_FALSE == |pkg_82|::NODE_FALSE);
+    require_ok(|pkg_83|::INVALID_U32 == |pkg_83|::INVALID_U32);
+    require_ok(|pkg_84|::INVALID_U32 == |pkg_84|::INVALID_U32);
+    require_ok(|pkg_85|::INVALID_U32 == |pkg_85|::INVALID_U32);
+    require_ok(|pkg_87|::DECL_KIND_ORDINARY == |pkg_87|::DECL_KIND_ORDINARY);
+    require_ok(|pkg_89|::VE_OK == |pkg_89|::VE_OK);
+    require_ok(|pkg_90|::OP_FAMILY_UNARY == |pkg_90|::OP_FAMILY_UNARY);
+    require_ok(|pkg_91|::ABS_OK == |pkg_91|::ABS_OK);
+    require_ok(|pkg_92|::I64_MIN_BOUND == |pkg_92|::I64_MIN_BOUND);
+    require_ok(|pkg_93|::BIN_VAL_ZERO == |pkg_93|::BIN_VAL_ZERO);
+    require_ok(|pkg_94|::DIV_STATUS_OK == |pkg_94|::DIV_STATUS_OK);
+    require_ok(|pkg_95|::LAW_INT_DOUBLE_ADD == |pkg_95|::LAW_INT_DOUBLE_ADD);
+    require_ok(|pkg_96|::FMT_BINARY32 == |pkg_96|::FMT_BINARY32);
+    require_ok(|pkg_97|::ARITH_STATUS_OK == |pkg_97|::ARITH_STATUS_OK);
+    require_ok(|pkg_99|::SELECT_OK == |pkg_99|::SELECT_OK);
+    require_ok(|pkg_100|::SLOT_VIEWS == |pkg_100|::SLOT_VIEWS);
+}

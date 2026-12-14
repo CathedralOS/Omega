@@ -1,0 +1,36 @@
+use {omega}/build/dependency.omg;
+use s2p_repr_wiring_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_s2p_repr_wiring" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/finite_families" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../pipeline/03_check/06_lowered-program-to-checked-program/obligations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../pipeline/03_check/06_lowered-program-to-checked-program/verdict_checks" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../pipeline/03_check/06_lowered-program-to-checked-program/verdict_publication" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "checked-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "evaluation-receipts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered-source-publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "prepared-source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-choice-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-source-invocation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-target-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-target-providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "retained-product-selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-files" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-files/bundled-declarations" }));
+    _ = builder.tests.group::<|s2p_repr_wiring_test|::S2pReprWiringTests::run>();
+}

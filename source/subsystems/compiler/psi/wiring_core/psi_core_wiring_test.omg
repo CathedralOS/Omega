@@ -1,0 +1,98 @@
+// Consolidated wiring test for `compiler_psi_core_wiring`.
+
+use {psi_access_extents}/extents.omg as pkg_1;
+use {psi_access_policies}/access_operations.omg as pkg_2;
+use {psi_validated_placements}/access_fields.omg as pkg_3;
+use {psi_execution}/callable_reach.omg as pkg_4;
+use {psi_entry_memory}/entry_memory.omg as pkg_5;
+use {psi_provider_selections}/call_paths.omg as pkg_6;
+use {psi_scalar_applications}/abi_storage.omg as pkg_7;
+use {psi_target_layouts}/target_context.omg as pkg_8;
+use {psi_application_identity_type_identity_grammar}/type_identity_grammar.omg as pkg_11;
+use {psi_application_identity_type_identity_index}/type_identity_index.omg as pkg_12;
+use {psi_program_identity}/identity.omg as pkg_13;
+use {psi_identities_table}/table.omg as pkg_14;
+use {psi_interfaces_boundary_machines}/boundary_machines.omg as pkg_15;
+use {psi_interfaces_callbacks}/calling_policies.omg as pkg_16;
+use {psi_interfaces_provider_contracts}/applications.omg as pkg_17;
+use {psi_interfaces_service_contracts}/non_observation.omg as pkg_18;
+use {psi_service_surface}/identities.omg as pkg_19;
+use {psi_layouts_native_layouts}/native_layouts.omg as pkg_20;
+use {psi_layouts_overlays}/overlay.omg as pkg_21;
+use {psi_machine_calls}/call_contexts.omg as pkg_22;
+use {psi_machines_core}/machine.omg as pkg_23;
+use {psi_machine_operations}/instructions.omg as pkg_24;
+use {psi_machine_primitives}/atomic.omg as pkg_25;
+use {psi_proof_applications}/proof_applications.omg as pkg_26;
+use {psi_proofs_evidence}/content_and_recursion.omg as pkg_27;
+use {psi_proof_evidence}/proof_evidence.omg as pkg_28;
+use {psi_proofs_theorems}/proof_application_scope.omg as pkg_29;
+use {psi_scalars}/folded_constants.omg as pkg_30;
+use {psi_descriptor_locations}/descriptor_locations.omg as pkg_31;
+use {psi_types_portable_propositions}/portable_propositions.omg as pkg_32;
+use {psi_types_qualifications}/qualifications.omg as pkg_33;
+use {psi_schema_reflection}/nodes.omg as pkg_34;
+use {psi_representation_views}/representation_views.omg as pkg_35;
+use {psi_home_layout}/home_layout.omg as pkg_36;
+use {psi_types_structural_queries}/atomic_outcomes.omg as pkg_37;
+use {psi_types_values}/opaque_storage.omg as pkg_38;
+
+public trait PsiCoreWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies PsiCoreWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_1|::EXT_ID_ADDRESS_SPACE == |pkg_1|::EXT_ID_ADDRESS_SPACE);
+    require_ok(|pkg_2|::POLARITY_SHARED == |pkg_2|::POLARITY_SHARED);
+    require_ok(|pkg_3|::U64_MAX == |pkg_3|::U64_MAX);
+    require_ok(|pkg_4|::MAX_POSSIBILITY_ITEMS == |pkg_4|::MAX_POSSIBILITY_ITEMS);
+    require_ok(|pkg_5|::MAX_ENTRY_RAM_BYTES == |pkg_5|::MAX_ENTRY_RAM_BYTES);
+    require_ok(|pkg_6|::MAX_NODES == |pkg_6|::MAX_NODES);
+    require_ok(|pkg_7|::MAX_ABI_APPLICATIONS == |pkg_7|::MAX_ABI_APPLICATIONS);
+    require_ok(|pkg_8|::TARGET_CALLABLE_MACHINE == |pkg_8|::TARGET_CALLABLE_MACHINE);
+    require_ok(|pkg_11|::ERR_OK == |pkg_11|::ERR_OK);
+    require_ok(|pkg_12|::ERR_OK == |pkg_12|::ERR_OK);
+    require_ok(|pkg_13|::VOCABULARY_MARKER_CURRENT == |pkg_13|::VOCABULARY_MARKER_CURRENT);
+    require_ok(|pkg_14|::INDEX_ABSENT == |pkg_14|::INDEX_ABSENT);
+    require_ok(|pkg_15|::FNV1A_OFFSET_BASIS == |pkg_15|::FNV1A_OFFSET_BASIS);
+    require_ok(|pkg_16|::FNV1A_OFFSET_BASIS == |pkg_16|::FNV1A_OFFSET_BASIS);
+    require_ok(|pkg_17|::ARG_KIND_TYPE == |pkg_17|::ARG_KIND_TYPE);
+    require_ok(|pkg_18|::ACCESS_OWNED == |pkg_18|::ACCESS_OWNED);
+    require_ok(|pkg_19|::MAX_PROVIDER_IDENTITIES == |pkg_19|::MAX_PROVIDER_IDENTITIES);
+    require_ok(|pkg_20|::ABSENT_ID == |pkg_20|::ABSENT_ID);
+    require_ok(|pkg_21|::OVERLAY_OK == |pkg_21|::OVERLAY_OK);
+    require_ok(|pkg_22|::CALL_SITE_OPERATION == |pkg_22|::CALL_SITE_OPERATION);
+    require_ok(|pkg_23|::NOT_FOUND == |pkg_23|::NOT_FOUND);
+    require_ok(|pkg_24|::MAX_MACHINES == |pkg_24|::MAX_MACHINES);
+    require_ok(|pkg_25|::ORDER_NO_ORDERING == |pkg_25|::ORDER_NO_ORDERING);
+    require_ok(|pkg_26|::MAX_MACHINES == |pkg_26|::MAX_MACHINES);
+    require_ok(|pkg_27|::CUSTODY_DERIVED == |pkg_27|::CUSTODY_DERIVED);
+    require_ok(|pkg_28|::PROOF_SYSTEM_MARKER_CURRENT == |pkg_28|::PROOF_SYSTEM_MARKER_CURRENT);
+    require_ok(|pkg_29|::SCOPE_DECL_MISSING == |pkg_29|::SCOPE_DECL_MISSING);
+    require_ok(|pkg_30|::FC_OK == |pkg_30|::FC_OK);
+    require_ok(|pkg_31|::SEG_FIELD == |pkg_31|::SEG_FIELD);
+    require_ok(|pkg_32|::FNV1A_OFFSET_BASIS == |pkg_32|::FNV1A_OFFSET_BASIS);
+    require_ok(|pkg_33|::ROUTE_CHECKED_REQUIREMENT == |pkg_33|::ROUTE_CHECKED_REQUIREMENT);
+    require_ok(|pkg_34|::SCHEMA_MAX_NODES == |pkg_34|::SCHEMA_MAX_NODES);
+    require_ok(|pkg_35|::SHAPE_PRIMITIVE_SCALAR == |pkg_35|::SHAPE_PRIMITIVE_SCALAR);
+    require_ok(|pkg_36|::MAX_WRAPPER_DEPTH == |pkg_36|::MAX_WRAPPER_DEPTH);
+    require_ok(|pkg_37|::OBS_OBSERVING == |pkg_37|::OBS_OBSERVING);
+    require_ok(|pkg_38|::SHAPE_OPAQUE == |pkg_38|::SHAPE_OPAQUE);
+}
