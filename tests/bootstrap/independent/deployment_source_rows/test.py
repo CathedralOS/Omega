@@ -161,7 +161,7 @@ def main(reader):
         struct.pack_into('<I', damaged, offset, value)
         bad_packets.append(damaged)
 
-    for offset, value in [(0, 1), (4, 1), (8, 0), (8, 65), (12, 257),
+    for offset, value in [(0, 1), (4, 1), (8, 0), (8, 65), (12, 513),
                           (16, 0), (16, 513), (32, 0xffffffff), (36, 0), (36, 513)]:
         replacing(offset, value)
     unit_table = 40 + 2 * 12 + 16
@@ -189,6 +189,32 @@ def main(reader):
                    build_sources=[(0, 'build.omg', build), (1, 'defaults/build.omg', build)],
                    build_entries=[(0, 0), (1, 1)])[0]
     bad_packets.append(changed(local, 40 + 2 * 12 + 20 + 4, 1))
+
+    # The reader skips the edge table before reading source descriptors.
+    # A complete frame at the limit must preserve their source coordinates.
+    def many_edges(count):
+        edges = [(0, 1, f'alias{i}') for i in range(count)]
+        return encode([('app', 0), ('dep', 0)], edges, [(0, lib)], 0, b'main',
+                      paths=['main.omg'], build_sources=[(0, 'build.omg', build), (1, 'build.omg', build)],
+                      build_entries=[(0, 0), (1, 1)])[0]
+
+    for count in (256, 257, 512):
+        packet = many_edges(count)
+        accepted = subprocess.run([reader], input=packet, capture_output=True, check=True)
+        assert accepted.stdout[:8] == b'DRW2' + struct.pack('<I', 2) and not accepted.stderr
+        rows = list(struct.iter_unpack('<5I', accepted.stdout[12:]))
+        assert [row[0] for row in rows] == [0, 0, 1]
+        arena = packet[-struct.unpack_from('<I', packet, 32)[0]:]
+        assert arena[rows[0][1]:rows[0][2]] == lib
+
+    try:
+        many_edges(513)
+    except ValueError as error:
+        assert 'capacity exceeded' in str(error)
+    else:
+        raise AssertionError('captured 513 dependencies')
+    oversized = subprocess.run([reader], input=changed(packet, 12, 513), capture_output=True)
+    assert oversized.returncode == 1 and not oversized.stdout and b'unsupported deployment header' in oversized.stderr
 
     # The final package supplies both the Product and a local Build. Every
     # other requester uses the unique core default, including requester 64.
