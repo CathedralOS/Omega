@@ -37,6 +37,22 @@ public data SplitSummary [copy] {
     updated_users: u32;
 }
 
+machine zero_stamps(
+    stamps: @mutable [u32],
+    pos: u64
+)
+    requires pos <= stamps.length
+    terminates by stamps.length - pos
+{
+    transition pos < stamps.length {
+        true -> {
+            stamps[pos] = 0u32;
+            zero_stamps(stamps, pos + 1u64)
+        },
+        _ -> {}
+    }
+}
+
 // Compact K-candidate AArch64 large-offset page splitter using O(1) stamp-indexed
 // `cand_stamps`/`cand_slots` mapping vreg -> compact candidate table.
 public machine split_aarch64_large_offsets_in_block(
@@ -47,6 +63,7 @@ public machine split_aarch64_large_offsets_in_block(
 ) -> SplitSummary
     requires cand_stamps.length == cand_slots.length
 {
+    zero_stamps(cand_stamps, 0u64);
     let cand_count: u64 = collect_candidates(@insts[..], cand_stamps, cand_slots, cands, 1u32);
     match cand_count == 0u64 {
         true -> SplitSummary { split_defs: 0u32, updated_users: 0u32 },
@@ -90,8 +107,8 @@ machine collect_candidates(
                 let hi: u32 = row.byte_offset & 4294963200u32;
                 let lo: u32 = row.byte_offset & 4095u32;
                 let dst_idx: u64 = row.def_vreg as u64;
-                let eligible: bool = row.kind == 1u8 && hi > 0u32 && lo > 0u32 && !row.is_protected && !row.is_multi_def_dst && dst_idx < cand_stamps.length
-                    && count < cands.length && count <= 4294967295u64;
+                let eligible: bool = !row.deleted && row.dst_block_local && row.kind == 1u8 && hi > 0u32 && lo > 0u32 && !row.is_protected && !row.is_multi_def_dst
+                    && dst_idx < cand_stamps.length && count < cands.length && count <= 4294967295u64;
                 match eligible {
                     true -> {
                         cands[count] = SplitCandidateMeta {
@@ -141,19 +158,18 @@ machine verify_uses(
             true -> {
                 let row: AddrInstRow = insts[pos];
                 let src_idx: u64 = row.base_or_src as u64;
-                match src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
+                match !row.deleted && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
                     true -> {
                         let slot: u64 = cand_slots[src_idx] as u64;
                         match slot < cands.length {
                             true -> {
                                 let meta: SplitCandidateMeta = cands[slot];
                                 match meta.disqualified {
-                                    true -> {
-                                    },
+                                    true -> {},
                                     false -> {
                                         let scale_ok: bool = row.mem_scale == 1u32 || row.mem_scale == 2u32 || row.mem_scale == 4u32 || row.mem_scale == 8u32;
                                         let no_overflow: bool = row.byte_offset <= 4294967295u32 - meta.off1;
-                                        match row.kind == 2u8 && !row.is_protected && scale_ok && no_overflow {
+                                        match pos > meta.def_idx && row.kind == 2u8 && !row.is_protected && scale_ok && no_overflow {
                                             true -> {
                                                 let combined: u32 = meta.off1 + row.byte_offset;
                                                 let hi: u32 = combined & 4294963200u32;
@@ -201,17 +217,14 @@ machine verify_uses(
                                     }
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 walk(insts, cand_stamps, cand_slots, cands, gen, pos + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -315,7 +328,7 @@ machine rewrite_users(
             true -> {
                 let row: AddrInstRow = insts[pos];
                 let src_idx: u64 = row.base_or_src as u64;
-                let updated: bool = match row.kind == 2u8 && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
+                let updated: bool = match !row.deleted && row.kind == 2u8 && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
                     true -> {
                         let slot: u64 = cand_slots[src_idx] as u64;
                         match slot < cands.length {
@@ -430,6 +443,7 @@ public machine cse_same_block_pure_defs(
 ) -> CseSummary
     requires repl_stamps.length == repl_vals.length
 {
+    zero_stamps(repl_stamps, 0u64);
     let eliminated: u32 = collect_cse(insts, seen, repl_stamps, repl_vals, 1u32);
     match eliminated == 0u32 {
         true -> CseSummary { eliminated_count: 0u32, rewritten_uses: 0u32 },
@@ -469,99 +483,105 @@ machine collect_cse(
         transition pos < insts.length {
             true -> {
                 let row: AddrInstRow = insts[pos];
-                match row.kind == 3u8 {
-                    true -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, 0u64, eliminated),
-                    false -> {
-                        let raw_base_idx: u64 = row.base_or_src as u64;
-                        let resolved_base: u32 = match raw_base_idx < repl_stamps.length && repl_stamps[raw_base_idx] == gen {
-                            true -> repl_vals[raw_base_idx],
-                            false -> row.base_or_src
-                        };
-                        let is_addr: bool = !row.is_protected && row.kind == 1u8 && resolved_base != row.def_vreg && !row.is_multi_def_base && !row.is_multi_def_dst;
-                        let is_mat: bool = !row.is_protected && row.kind == 4u8 && !row.is_multi_def_dst;
-                        match is_addr || is_mat {
-                            false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated),
-                            true -> {
-                                let max_dist: u64 = match is_addr {
-                                    true -> MAX_ADDR_CSE_DISTANCE,
-                                    false -> MAX_MAT_CSE_DISTANCE
+                match row.deleted {
+                    true -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated),
+                    false ->
+                        match row.kind == 3u8 {
+                            true -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, 0u64, eliminated),
+                            false -> {
+                                let raw_base_idx: u64 = row.base_or_src as u64;
+                                let resolved_base: u32 = match raw_base_idx < repl_stamps.length && repl_stamps[raw_base_idx] == gen {
+                                    true -> repl_vals[raw_base_idx],
+                                    false -> row.base_or_src
                                 };
-                                let hit: u64 = find_seen_match(
-                                    @seen[..],
-                                    seen_len,
-                                    row.kind,
-                                    resolved_base,
-                                    row.byte_offset,
-                                    row.imm_value,
-                                    row.vreg_class,
-                                    row.scalar_type
-                                );
-                                match hit < seen_len {
+                                let is_addr: bool = !row.is_protected && row.kind == 1u8 && resolved_base != row.def_vreg && !row.is_multi_def_base
+                                    && !row.is_multi_def_dst;
+                                let is_mat: bool = !row.is_protected && row.kind == 4u8 && !row.is_multi_def_dst;
+                                match is_addr || is_mat {
+                                    false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated),
                                     true -> {
-                                        let prev: PureSeenEntry = seen[hit];
-                                        let dst_idx: u64 = row.def_vreg as u64;
-                                        let can_cse: bool = row.dst_block_local && dst_idx < repl_stamps.length && prev.inst_idx <= pos && pos - prev.inst_idx <= max_dist;
-                                        match can_cse {
+                                        let max_dist: u64 = match is_addr {
+                                            true -> MAX_ADDR_CSE_DISTANCE,
+                                            false -> MAX_MAT_CSE_DISTANCE
+                                        };
+                                        let hit: u64 = find_seen_match(
+                                            @seen[..],
+                                            seen_len,
+                                            row.kind,
+                                            resolved_base,
+                                            row.byte_offset,
+                                            row.imm_value,
+                                            row.vreg_class,
+                                            row.scalar_type
+                                        );
+                                        match hit < seen_len {
                                             true -> {
-                                                repl_stamps[dst_idx] = gen;
-                                                repl_vals[dst_idx] = prev.vreg;
-                                                insts[pos] = AddrInstRow {
-                                                    kind: row.kind,
-                                                    base_or_src: row.base_or_src,
-                                                    def_vreg: row.def_vreg,
-                                                    byte_offset: row.byte_offset,
-                                                    mem_scale: row.mem_scale,
-                                                    imm_value: row.imm_value,
-                                                    vreg_class: row.vreg_class,
-                                                    scalar_type: row.scalar_type,
-                                                    is_protected: row.is_protected,
-                                                    is_multi_def_base: row.is_multi_def_base,
-                                                    is_multi_def_dst: row.is_multi_def_dst,
-                                                    dst_block_local: row.dst_block_local,
-                                                    deleted: true
-                                                };
-                                                let next_el: u32 = match eliminated < 4294967295u32 {
-                                                    true -> eliminated + 1u32,
-                                                    false -> eliminated
-                                                };
-                                                walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, next_el)
+                                                let prev: PureSeenEntry = seen[hit];
+                                                let dst_idx: u64 = row.def_vreg as u64;
+                                                let can_cse: bool = row.dst_block_local && dst_idx < repl_stamps.length && prev.inst_idx <= pos
+                                                    && pos - prev.inst_idx <= max_dist;
+                                                match can_cse {
+                                                    true -> {
+                                                        repl_stamps[dst_idx] = gen;
+                                                        repl_vals[dst_idx] = prev.vreg;
+                                                        insts[pos] = AddrInstRow {
+                                                            kind: row.kind,
+                                                            base_or_src: row.base_or_src,
+                                                            def_vreg: row.def_vreg,
+                                                            byte_offset: row.byte_offset,
+                                                            mem_scale: row.mem_scale,
+                                                            imm_value: row.imm_value,
+                                                            vreg_class: row.vreg_class,
+                                                            scalar_type: row.scalar_type,
+                                                            is_protected: row.is_protected,
+                                                            is_multi_def_base: row.is_multi_def_base,
+                                                            is_multi_def_dst: row.is_multi_def_dst,
+                                                            dst_block_local: row.dst_block_local,
+                                                            deleted: true
+                                                        };
+                                                        let next_el: u32 = match eliminated < 4294967295u32 {
+                                                            true -> eliminated + 1u32,
+                                                            false -> eliminated
+                                                        };
+                                                        walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, next_el)
+                                                    },
+                                                    false -> {
+                                                        seen[hit] = PureSeenEntry {
+                                                            kind: row.kind,
+                                                            base: resolved_base,
+                                                            byte_offset: row.byte_offset,
+                                                            imm_value: row.imm_value,
+                                                            vreg_class: row.vreg_class,
+                                                            scalar_type: row.scalar_type,
+                                                            vreg: row.def_vreg,
+                                                            inst_idx: pos
+                                                        };
+                                                        walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated)
+                                                    }
+                                                }
                                             },
-                                            false -> {
-                                                seen[hit] = PureSeenEntry {
-                                                    kind: row.kind,
-                                                    base: resolved_base,
-                                                    byte_offset: row.byte_offset,
-                                                    imm_value: row.imm_value,
-                                                    vreg_class: row.vreg_class,
-                                                    scalar_type: row.scalar_type,
-                                                    vreg: row.def_vreg,
-                                                    inst_idx: pos
-                                                };
-                                                walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated)
-                                            }
+                                            false ->
+                                                match seen_len < seen.length {
+                                                    true -> {
+                                                        seen[seen_len] = PureSeenEntry {
+                                                            kind: row.kind,
+                                                            base: resolved_base,
+                                                            byte_offset: row.byte_offset,
+                                                            imm_value: row.imm_value,
+                                                            vreg_class: row.vreg_class,
+                                                            scalar_type: row.scalar_type,
+                                                            vreg: row.def_vreg,
+                                                            inst_idx: pos
+                                                        };
+                                                        walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len + 1u64, eliminated)
+                                                    },
+                                                    false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated)
+                                                }
                                         }
-                                    },
-                                    false ->
-                                        match seen_len < seen.length {
-                                            true -> {
-                                                seen[seen_len] = PureSeenEntry {
-                                                    kind: row.kind,
-                                                    base: resolved_base,
-                                                    byte_offset: row.byte_offset,
-                                                    imm_value: row.imm_value,
-                                                    vreg_class: row.vreg_class,
-                                                    scalar_type: row.scalar_type,
-                                                    vreg: row.def_vreg,
-                                                    inst_idx: pos
-                                                };
-                                                walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len + 1u64, eliminated)
-                                            },
-                                            false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated)
-                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                 }
             },
             _ -> eliminated

@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -461,4 +460,170 @@ public machine test_aarch64_large_offset_split_and_same_block_address_cse()
     require_true(cse.rewritten_uses == 1u32);
     require_true(insts[1u64].deleted);
     require_true(insts[4u64].base_or_src == 2u32);
+
+    // 3. Negative twins:
+    //    (a) Cross-block AddressOffset (dst_block_local == false) must NOT be split.
+    //    (b) Dirty reused cand_stamps (still containing 1u32 from block 1) must NOT corrupt block 2!
+    mutable block2: [|acse|::AddrInstRow; 2] = [
+        |acse|::AddrInstRow {
+            kind: 1u8,
+            base_or_src: 1u32,
+            def_vreg: 6u32,
+            byte_offset: 98312u32,
+            mem_scale: 0u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: false,
+            deleted: false
+        },
+        |acse|::AddrInstRow {
+            kind: 2u8,
+            base_or_src: 2u32,
+            def_vreg: 7u32,
+            byte_offset: 4u32,
+            mem_scale: 8u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        }
+    ];
+    let split2: |acse|::SplitSummary = |acse|::split_aarch64_large_offsets_in_block(
+        @mutable block2[..],
+        @mutable cand_stamps[..],
+        @mutable cand_slots[..],
+        @mutable cands[..]
+    );
+    require_true(split2.split_defs == 0u32 && split2.updated_users == 0u32);
+    require_true(block2[0u64].byte_offset == 98312u32 && block2[1u64].byte_offset == 4u32);
+
+    //    (c) Dirty reused repl_stamps (containing 1u32 for vreg 3 -> vreg 2) must NOT rewrite unrelated block!
+    mutable block3: [|acse|::AddrInstRow; 2] = [
+        |acse|::AddrInstRow {
+            kind: 4u8,
+            base_or_src: 0u32,
+            def_vreg: 5u32,
+            byte_offset: 0u32,
+            mem_scale: 0u32,
+            imm_value: 77u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        |acse|::AddrInstRow {
+            kind: 2u8,
+            base_or_src: 3u32,
+            def_vreg: 6u32,
+            byte_offset: 0u32,
+            mem_scale: 8u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        }
+    ];
+    let cse2: |acse|::CseSummary = |acse|::cse_same_block_pure_defs(@mutable block3[..], @mutable seen[..], @mutable repl_stamps[..], @mutable repl_vals[..]);
+    require_true(cse2.eliminated_count == 0u32 && cse2.rewritten_uses == 0u32);
+    require_true(block3[1u64].base_or_src == 3u32);
+
+    //    (d) Use-before-def disqualifies candidate split.
+    mutable block4: [|acse|::AddrInstRow; 2] = [
+        |acse|::AddrInstRow {
+            kind: 2u8,
+            base_or_src: 2u32,
+            def_vreg: 4u32,
+            byte_offset: 0u32,
+            mem_scale: 8u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        |acse|::AddrInstRow {
+            kind: 1u8,
+            base_or_src: 1u32,
+            def_vreg: 2u32,
+            byte_offset: 98312u32,
+            mem_scale: 0u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        }
+    ];
+    let split4: |acse|::SplitSummary = |acse|::split_aarch64_large_offsets_in_block(
+        @mutable block4[..],
+        @mutable cand_stamps[..],
+        @mutable cand_slots[..],
+        @mutable cands[..]
+    );
+    require_true(split4.split_defs == 0u32 && split4.updated_users == 0u32);
+    require_true(block4[1u64].byte_offset == 98312u32);
+
+    //    (e) Dirty reused bool_stamps (containing 1u32) in fold_block_flag_reuse must NOT fold compares.
+    mutable dirty_const_stamps: [u32; 8] = [1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    mutable dirty_const_vals: [u8; 8] = [1u8, 0u8, 1u8, 0u8, 1u8, 0u8, 1u8, 0u8];
+    mutable dirty_bool_stamps: [u32; 8] = [1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    mutable dirty_bool_conds: [u8; 8] = [4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8];
+    mutable flag_block: [|frc|::FlagReuseInst; 2] = [
+        |frc|::FlagReuseInst {
+            kind: 3u8,
+            cond: 255u8,
+            op0: 4u32,
+            op1: 0u32,
+            def_vreg: 0u32,
+            has_def: false,
+            imm_val: 0u64,
+            reads_nzcv: false,
+            writes_nzcv: true,
+            is_protected: false,
+            deleted: false
+        },
+        |frc|::FlagReuseInst {
+            kind: 6u8,
+            cond: 1u8,
+            op0: 1u32,
+            op1: 2u32,
+            def_vreg: 5u32,
+            has_def: true,
+            imm_val: 0u64,
+            reads_nzcv: true,
+            writes_nzcv: false,
+            is_protected: false,
+            deleted: false
+        }
+    ];
+    let dirty_stats: |frc|::FlagReuseStats = |frc|::fold_block_flag_reuse(
+        @mutable flag_block[..],
+        false,
+        @mutable dirty_const_stamps[..],
+        @mutable dirty_const_vals[..],
+        @mutable dirty_bool_stamps[..],
+        @mutable dirty_bool_conds[..]
+    );
+    require_true(dirty_stats.folded_bool_compares == 0u32 && !flag_block[0u64].deleted && flag_block[1u64].cond == 1u8);
 }

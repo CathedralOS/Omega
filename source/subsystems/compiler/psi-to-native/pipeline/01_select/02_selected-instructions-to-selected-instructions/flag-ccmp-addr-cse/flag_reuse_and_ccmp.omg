@@ -127,20 +127,24 @@ machine scan_select_targets(
         transition pos < insts.length {
             true -> {
                 let row: FlagReuseInst = insts[pos];
-                match row.reads_nzcv {
-                    true ->
-                        match row.kind == 6u8 && (row.cond == 0u8 || row.cond == 1u8) {
-                            false -> 0u8,
-                            true ->
-                                match row.writes_nzcv {
-                                    true -> 1u8,
-                                    false -> walk(insts, pos + 1u64, term_reads_nzcv, 1u8)
-                                }
-                        },
+                match row.deleted {
+                    true -> walk(insts, pos + 1u64, term_reads_nzcv, found_any),
                     false ->
-                        match row.writes_nzcv {
-                            true -> found_any,
-                            false -> walk(insts, pos + 1u64, term_reads_nzcv, found_any)
+                        match row.reads_nzcv {
+                            true ->
+                                match row.kind == 6u8 && !row.is_protected && (row.cond == 0u8 || row.cond == 1u8) {
+                                    false -> 0u8,
+                                    true ->
+                                        match row.writes_nzcv {
+                                            true -> 1u8,
+                                            false -> walk(insts, pos + 1u64, term_reads_nzcv, 1u8)
+                                        }
+                                },
+                            false ->
+                                match row.writes_nzcv {
+                                    true -> found_any,
+                                    false -> walk(insts, pos + 1u64, term_reads_nzcv, found_any)
+                                }
                         }
                 }
             },
@@ -176,47 +180,68 @@ machine rewrite_select_targets(
         transition pos < insts.length {
             true -> {
                 let row: FlagReuseInst = insts[pos];
-                let next_count: u32 = match row.reads_nzcv && row.kind == 6u8 {
-                    true -> {
-                        let new_cond: u8 = match row.cond == 1u8 {
-                            true ->
-                                match nonzero_is_true {
-                                    true -> orig_cond,
-                                    false -> invert_condition(orig_cond)
-                                },
-                            false ->
-                                match nonzero_is_true {
-                                    true -> invert_condition(orig_cond),
-                                    false -> orig_cond
+                match row.deleted {
+                    true -> walk(insts, pos + 1u64, orig_cond, nonzero_is_true, count),
+                    false -> {
+                        let next_count: u32 = match row.reads_nzcv && row.kind == 6u8 && !row.is_protected {
+                            true -> {
+                                let new_cond: u8 = match row.cond == 1u8 {
+                                    true ->
+                                        match nonzero_is_true {
+                                            true -> orig_cond,
+                                            false -> invert_condition(orig_cond)
+                                        },
+                                    false ->
+                                        match nonzero_is_true {
+                                            true -> invert_condition(orig_cond),
+                                            false -> orig_cond
+                                        }
+                                };
+                                insts[pos] = FlagReuseInst {
+                                    kind: row.kind,
+                                    cond: new_cond,
+                                    op0: row.op0,
+                                    op1: row.op1,
+                                    def_vreg: row.def_vreg,
+                                    has_def: row.has_def,
+                                    imm_val: row.imm_val,
+                                    reads_nzcv: row.reads_nzcv,
+                                    writes_nzcv: row.writes_nzcv,
+                                    is_protected: row.is_protected,
+                                    deleted: row.deleted
+                                };
+                                match count < 4294967295u32 {
+                                    true -> count + 1u32,
+                                    false -> count
                                 }
-                        };
-                        insts[pos] = FlagReuseInst {
-                            kind: row.kind,
-                            cond: new_cond,
-                            op0: row.op0,
-                            op1: row.op1,
-                            def_vreg: row.def_vreg,
-                            has_def: row.has_def,
-                            imm_val: row.imm_val,
-                            reads_nzcv: row.reads_nzcv,
-                            writes_nzcv: row.writes_nzcv,
-                            is_protected: row.is_protected,
-                            deleted: row.deleted
-                        };
-                        match count < 4294967295u32 {
-                            true -> count + 1u32,
+                            },
                             false -> count
+                        };
+                        match row.writes_nzcv {
+                            true -> next_count,
+                            false -> walk(insts, pos + 1u64, orig_cond, nonzero_is_true, next_count)
                         }
-                    },
-                    false -> count
-                };
-                match row.writes_nzcv {
-                    true -> next_count,
-                    false -> walk(insts, pos + 1u64, orig_cond, nonzero_is_true, next_count)
+                    }
                 }
             },
             _ -> count
         }
+    }
+}
+
+machine zero_flag_stamps(
+    stamps: @mutable [u32],
+    pos: u64
+)
+    requires pos <= stamps.length
+    terminates by stamps.length - pos
+{
+    transition pos < stamps.length {
+        true -> {
+            stamps[pos] = 0u32;
+            zero_flag_stamps(stamps, pos + 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -233,6 +258,8 @@ public machine fold_block_flag_reuse(
     requires const_stamps.length == const_vals.length
     requires bool_stamps.length == bool_conds.length
 {
+    zero_flag_stamps(const_stamps, 0u64);
+    zero_flag_stamps(bool_stamps, 0u64);
     walk(insts, term_reads_nzcv, const_stamps, const_vals, bool_stamps, bool_conds, 0u64, 1u32, 1u32, 0u8, 0u32, 0u32, 0u64, 0u32, 0u32, 0u32)
 
     machine walk(
@@ -261,40 +288,8 @@ public machine fold_block_flag_reuse(
         transition pos < insts.length {
             true -> {
                 let row: FlagReuseInst = insts[pos];
-                // 1. Try bool-compare flag-reuse fold
-                let is_bool_cmp: bool = !row.is_protected && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64 || row.imm_val == 1u64)));
-                let nonzero_is_true: bool = row.kind == 3u8 || row.imm_val == 0u64;
-                let op0_idx: u64 = row.op0 as u64;
-                let has_bool_prod: bool = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen;
-                let can_fold_bool: bool = match has_bool_prod {
-                    true -> scan_select_targets(@insts[..], pos + 1u64, term_reads_nzcv) == 1u8,
-                    false -> false
-                };
-                match can_fold_bool && op0_idx < bool_conds.length {
-                    true -> {
-                        let orig_cond: u8 = bool_conds[op0_idx];
-                        let sel_rewrites: u32 = rewrite_select_targets(insts, pos + 1u64, orig_cond, nonzero_is_true);
-                        insts[pos] = FlagReuseInst {
-                            kind: row.kind,
-                            cond: row.cond,
-                            op0: row.op0,
-                            op1: row.op1,
-                            def_vreg: row.def_vreg,
-                            has_def: row.has_def,
-                            imm_val: row.imm_val,
-                            reads_nzcv: row.reads_nzcv,
-                            writes_nzcv: row.writes_nzcv,
-                            is_protected: row.is_protected,
-                            deleted: true
-                        };
-                        let next_fb: u32 = match folded_bools < 4294967295u32 {
-                            true -> folded_bools + 1u32,
-                            false -> folded_bools
-                        };
-                        let next_rs: u32 = match sel_rewrites <= 4294967295u32 - rewritten_sels {
-                            true -> rewritten_sels + sel_rewrites,
-                            false -> 4294967295u32
-                        };
+                match row.deleted {
+                    true ->
                         walk(
                             insts,
                             term_reads_nzcv,
@@ -309,17 +304,24 @@ public machine fold_block_flag_reuse(
                             live_cmp_op0,
                             live_cmp_op1,
                             live_cmp_imm,
-                            next_fb,
+                            folded_bools,
                             elided_dups,
-                            next_rs
-                        )
-                    },
+                            rewritten_sels
+                        ),
                     false -> {
-                        // 2. Try duplicate consecutive compare elision
-                        let is_dup_cmp: bool = !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) && row.kind == live_cmp_kind
-                            && row.op0 == live_cmp_op0 && (row.kind != 1u8 || row.op1 == live_cmp_op1) && (row.kind != 2u8 || row.imm_val == live_cmp_imm);
-                        match is_dup_cmp {
+                        // 1. Try bool-compare flag-reuse fold
+                        let is_bool_cmp: bool = !row.is_protected && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64 || row.imm_val == 1u64)));
+                        let nonzero_is_true: bool = row.kind == 3u8 || row.imm_val == 0u64;
+                        let op0_idx: u64 = row.op0 as u64;
+                        let has_bool_prod: bool = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen;
+                        let can_fold_bool: bool = match has_bool_prod {
+                            true -> scan_select_targets(@insts[..], pos + 1u64, term_reads_nzcv) == 1u8,
+                            false -> false
+                        };
+                        match can_fold_bool && op0_idx < bool_conds.length {
                             true -> {
+                                let orig_cond: u8 = bool_conds[op0_idx];
+                                let sel_rewrites: u32 = rewrite_select_targets(insts, pos + 1u64, orig_cond, nonzero_is_true);
                                 insts[pos] = FlagReuseInst {
                                     kind: row.kind,
                                     cond: row.cond,
@@ -333,9 +335,13 @@ public machine fold_block_flag_reuse(
                                     is_protected: row.is_protected,
                                     deleted: true
                                 };
-                                let next_dup: u32 = match elided_dups < 4294967295u32 {
-                                    true -> elided_dups + 1u32,
-                                    false -> elided_dups
+                                let next_fb: u32 = match folded_bools < 4294967295u32 {
+                                    true -> folded_bools + 1u32,
+                                    false -> folded_bools
+                                };
+                                let next_rs: u32 = match sel_rewrites <= 4294967295u32 - rewritten_sels {
+                                    true -> rewritten_sels + sel_rewrites,
+                                    false -> 4294967295u32
                                 };
                                 walk(
                                     insts,
@@ -351,168 +357,207 @@ public machine fold_block_flag_reuse(
                                     live_cmp_op0,
                                     live_cmp_op1,
                                     live_cmp_imm,
-                                    folded_bools,
-                                    next_dup,
-                                    rewritten_sels
+                                    next_fb,
+                                    elided_dups,
+                                    next_rs
                                 )
                             },
                             false -> {
-                                // 3. Advance NZCV / const_01 / bool_producers state in O(1)
-                                let next_bool_gen: u32 = match row.writes_nzcv && bool_gen < 4294967295u32 {
-                                    true -> bool_gen + 1u32,
-                                    false -> bool_gen
-                                };
-                                let cmp_kind_after_nzcv: u8 = match row.writes_nzcv {
-                                    true ->
-                                        match !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) {
-                                            true -> row.kind,
-                                            false -> 0u8
-                                        },
-                                    false -> live_cmp_kind
-                                };
-                                let cmp_op0_after_nzcv: u32 = match row.writes_nzcv {
-                                    true -> row.op0,
-                                    false -> live_cmp_op0
-                                };
-                                let cmp_op1_after_nzcv: u32 = match row.writes_nzcv {
-                                    true -> row.op1,
-                                    false -> live_cmp_op1
-                                };
-                                let cmp_imm_after_nzcv: u64 = match row.writes_nzcv {
-                                    true -> row.imm_val,
-                                    false -> live_cmp_imm
-                                };
-
-                                // Invalidate overwritten def_vreg in O(1)
-                                let def_idx: u64 = row.def_vreg as u64;
-                                match row.has_def {
+                                // 2. Try duplicate consecutive compare elision
+                                let is_dup_cmp: bool = !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) && row.kind == live_cmp_kind
+                                    && row.op0 == live_cmp_op0 && (row.kind != 1u8 || row.op1 == live_cmp_op1) && (row.kind != 2u8 || row.imm_val == live_cmp_imm);
+                                match is_dup_cmp {
                                     true -> {
-                                        match def_idx < const_stamps.length {
-                                            true -> {
-                                                const_stamps[def_idx] = 0u32;
-                                            },
-                                            false -> {
-                                            }
+                                        insts[pos] = FlagReuseInst {
+                                            kind: row.kind,
+                                            cond: row.cond,
+                                            op0: row.op0,
+                                            op1: row.op1,
+                                            def_vreg: row.def_vreg,
+                                            has_def: row.has_def,
+                                            imm_val: row.imm_val,
+                                            reads_nzcv: row.reads_nzcv,
+                                            writes_nzcv: row.writes_nzcv,
+                                            is_protected: row.is_protected,
+                                            deleted: true
                                         };
-                                        match def_idx < bool_stamps.length {
-                                            true -> {
-                                                bool_stamps[def_idx] = 0u32;
-                                            },
-                                            false -> {
-                                            }
+                                        let next_dup: u32 = match elided_dups < 4294967295u32 {
+                                            true -> elided_dups + 1u32,
+                                            false -> elided_dups
                                         };
+                                        walk(
+                                            insts,
+                                            term_reads_nzcv,
+                                            const_stamps,
+                                            const_vals,
+                                            bool_stamps,
+                                            bool_conds,
+                                            pos + 1u64,
+                                            const_gen,
+                                            bool_gen,
+                                            live_cmp_kind,
+                                            live_cmp_op0,
+                                            live_cmp_op1,
+                                            live_cmp_imm,
+                                            folded_bools,
+                                            next_dup,
+                                            rewritten_sels
+                                        )
                                     },
                                     false -> {
-                                    }
-                                };
+                                        // 3. Advance NZCV / const_01 / bool_producers state in O(1)
+                                        let next_bool_gen: u32 = match row.writes_nzcv {
+                                            false -> bool_gen,
+                                            true ->
+                                                match bool_gen < 4294967295u32 {
+                                                    true -> bool_gen + 1u32,
+                                                    false -> {
+                                                        zero_flag_stamps(bool_stamps, 0u64);
+                                                        1u32
+                                                    }
+                                                }
+                                        };
+                                        let cmp_kind_after_nzcv: u8 = match row.writes_nzcv {
+                                            true ->
+                                                match !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) {
+                                                    true -> row.kind,
+                                                    false -> 0u8
+                                                },
+                                            false -> live_cmp_kind
+                                        };
+                                        let cmp_op0_after_nzcv: u32 = match row.writes_nzcv {
+                                            true -> row.op0,
+                                            false -> live_cmp_op0
+                                        };
+                                        let cmp_op1_after_nzcv: u32 = match row.writes_nzcv {
+                                            true -> row.op1,
+                                            false -> live_cmp_op1
+                                        };
+                                        let cmp_imm_after_nzcv: u64 = match row.writes_nzcv {
+                                            true -> row.imm_val,
+                                            false -> live_cmp_imm
+                                        };
 
-                                let cmp_clobbered: bool = row.has_def && cmp_kind_after_nzcv != 0u8 && (cmp_op0_after_nzcv == row.def_vreg || (cmp_kind_after_nzcv == 1u8
-                                    && cmp_op1_after_nzcv == row.def_vreg));
-                                let final_cmp_kind: u8 = match cmp_clobbered {
-                                    true -> 0u8,
-                                    false -> cmp_kind_after_nzcv
-                                };
-
-                                // Record new const_01 or bool_producers fact
-                                match !row.is_protected && row.has_def {
-                                    true ->
-                                        match row.kind {
-                                            4u8 ->
-                                                match (row.imm_val == 0u64 || row.imm_val == 1u64) && def_idx < const_stamps.length {
+                                        // Invalidate overwritten def_vreg in O(1)
+                                        let def_idx: u64 = row.def_vreg as u64;
+                                        match row.has_def {
+                                            true -> {
+                                                match def_idx < const_stamps.length {
                                                     true -> {
-                                                        const_stamps[def_idx] = const_gen;
-                                                        const_vals[def_idx] = row.imm_val as u8;
+                                                        const_stamps[def_idx] = 0u32;
                                                     },
-                                                    false -> {
-                                                    }
-                                                },
-                                            5u8 ->
-                                                match row.reads_nzcv && def_idx < bool_stamps.length {
-                                                    true -> {
-                                                        bool_stamps[def_idx] = next_bool_gen;
-                                                        bool_conds[def_idx] = row.cond;
-                                                    },
-                                                    false -> {
-                                                    }
-                                                },
-                                            6u8 ->
-                                                match row.reads_nzcv && def_idx < bool_stamps.length {
-                                                    true -> {
-                                                        let t_idx: u64 = row.op0 as u64;
-                                                        let f_idx: u64 = row.op1 as u64;
-                                                        let t_valid: bool = t_idx < const_stamps.length && const_stamps[t_idx] == const_gen;
-                                                        let f_valid: bool = f_idx < const_stamps.length && const_stamps[f_idx] == const_gen;
-                                                        match t_valid && f_valid {
-                                                            true -> {
-                                                                let tv: u8 = const_vals[t_idx];
-                                                                let fv: u8 = const_vals[f_idx];
-                                                                match tv == 1u8 && fv == 0u8 {
-                                                                    true -> {
-                                                                        bool_stamps[def_idx] = next_bool_gen;
-                                                                        bool_conds[def_idx] = row.cond;
-                                                                    },
-                                                                    false ->
-                                                                        match tv == 0u8 && fv == 1u8 {
-                                                                            true -> {
-                                                                                bool_stamps[def_idx] = next_bool_gen;
-                                                                                bool_conds[def_idx] = invert_condition(row.cond);
-                                                                            },
-                                                                            false -> {
-                                                                            }
-                                                                        }
-                                                                };
-                                                            },
-                                                            false -> {
-                                                            }
-                                                        };
-                                                    },
-                                                    false -> {
-                                                    }
-                                                },
-                                            7u8 -> {
-                                                let src_idx: u64 = row.op0 as u64;
-                                                match src_idx < bool_stamps.length && bool_stamps[src_idx] == next_bool_gen && def_idx < bool_stamps.length {
-                                                    true -> {
-                                                        bool_stamps[def_idx] = next_bool_gen;
-                                                        bool_conds[def_idx] = bool_conds[src_idx];
-                                                    },
-                                                    false -> {
-                                                    }
+                                                    false -> {}
                                                 };
-                                                match src_idx < const_stamps.length && const_stamps[src_idx] == const_gen && def_idx < const_stamps.length {
+                                                match def_idx < bool_stamps.length {
                                                     true -> {
-                                                        const_stamps[def_idx] = const_gen;
-                                                        const_vals[def_idx] = const_vals[src_idx];
+                                                        bool_stamps[def_idx] = 0u32;
                                                     },
-                                                    false -> {
-                                                    }
+                                                    false -> {}
                                                 };
                                             },
-                                            _ -> {
-                                            }
-                                        },
-                                    false -> {
-                                    }
-                                };
+                                            false -> {}
+                                        };
 
-                                walk(
-                                    insts,
-                                    term_reads_nzcv,
-                                    const_stamps,
-                                    const_vals,
-                                    bool_stamps,
-                                    bool_conds,
-                                    pos + 1u64,
-                                    const_gen,
-                                    next_bool_gen,
-                                    final_cmp_kind,
-                                    cmp_op0_after_nzcv,
-                                    cmp_op1_after_nzcv,
-                                    cmp_imm_after_nzcv,
-                                    folded_bools,
-                                    elided_dups,
-                                    rewritten_sels
-                                )
+                                        let cmp_clobbered: bool = row.has_def && cmp_kind_after_nzcv != 0u8 && (cmp_op0_after_nzcv == row.def_vreg
+                                            || (cmp_kind_after_nzcv == 1u8 && cmp_op1_after_nzcv == row.def_vreg));
+                                        let final_cmp_kind: u8 = match cmp_clobbered {
+                                            true -> 0u8,
+                                            false -> cmp_kind_after_nzcv
+                                        };
+
+                                        // Record new const_01 or bool_producers fact
+                                        match !row.is_protected && row.has_def {
+                                            true ->
+                                                match row.kind {
+                                                    4u8 ->
+                                                        match (row.imm_val == 0u64 || row.imm_val == 1u64) && def_idx < const_stamps.length {
+                                                            true -> {
+                                                                const_stamps[def_idx] = const_gen;
+                                                                const_vals[def_idx] = row.imm_val as u8;
+                                                            },
+                                                            false -> {}
+                                                        },
+                                                    5u8 ->
+                                                        match row.reads_nzcv && row.cond <= 9u8 && def_idx < bool_stamps.length {
+                                                            true -> {
+                                                                bool_stamps[def_idx] = next_bool_gen;
+                                                                bool_conds[def_idx] = row.cond;
+                                                            },
+                                                            false -> {}
+                                                        },
+                                                    6u8 ->
+                                                        match row.reads_nzcv && row.cond <= 9u8 && def_idx < bool_stamps.length {
+                                                            true -> {
+                                                                let t_idx: u64 = row.op0 as u64;
+                                                                let f_idx: u64 = row.op1 as u64;
+                                                                let t_valid: bool = t_idx < const_stamps.length && const_stamps[t_idx] == const_gen;
+                                                                let f_valid: bool = f_idx < const_stamps.length && const_stamps[f_idx] == const_gen;
+                                                                match t_valid && f_valid {
+                                                                    true -> {
+                                                                        let tv: u8 = const_vals[t_idx];
+                                                                        let fv: u8 = const_vals[f_idx];
+                                                                        match tv == 1u8 && fv == 0u8 {
+                                                                            true -> {
+                                                                                bool_stamps[def_idx] = next_bool_gen;
+                                                                                bool_conds[def_idx] = row.cond;
+                                                                            },
+                                                                            false ->
+                                                                                match tv == 0u8 && fv == 1u8 {
+                                                                                    true -> {
+                                                                                        bool_stamps[def_idx] = next_bool_gen;
+                                                                                        bool_conds[def_idx] = invert_condition(row.cond);
+                                                                                    },
+                                                                                    false -> {}
+                                                                                }
+                                                                        };
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        },
+                                                    7u8 -> {
+                                                        let src_idx: u64 = row.op0 as u64;
+                                                        match src_idx < bool_stamps.length && bool_stamps[src_idx] == next_bool_gen && def_idx < bool_stamps.length {
+                                                            true -> {
+                                                                bool_stamps[def_idx] = next_bool_gen;
+                                                                bool_conds[def_idx] = bool_conds[src_idx];
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        match src_idx < const_stamps.length && const_stamps[src_idx] == const_gen && def_idx < const_stamps.length {
+                                                            true -> {
+                                                                const_stamps[def_idx] = const_gen;
+                                                                const_vals[def_idx] = const_vals[src_idx];
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    _ -> {}
+                                                },
+                                            false -> {}
+                                        };
+
+                                        walk(
+                                            insts,
+                                            term_reads_nzcv,
+                                            const_stamps,
+                                            const_vals,
+                                            bool_stamps,
+                                            bool_conds,
+                                            pos + 1u64,
+                                            const_gen,
+                                            next_bool_gen,
+                                            final_cmp_kind,
+                                            cmp_op0_after_nzcv,
+                                            cmp_op1_after_nzcv,
+                                            cmp_imm_after_nzcv,
+                                            folded_bools,
+                                            elided_dups,
+                                            rewritten_sels
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
