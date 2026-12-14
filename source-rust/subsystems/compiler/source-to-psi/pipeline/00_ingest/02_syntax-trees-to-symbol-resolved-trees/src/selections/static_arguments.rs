@@ -752,13 +752,13 @@ fn prepare_requirement_selections(
             )
         };
         argument.signature_free_requirement =
-            Some(
-                resolved_requirement.map(|selected| ResolvedSignatureFreeRequirement {
+            Some(Box::new(resolved_requirement.map(|selected| {
+                ResolvedSignatureFreeRequirement {
                     trait_definition: selected.trait_definition.symbol,
                     declaring_trait: selected.declaring_trait.symbol,
                     requirement: selected.requirement.symbol,
-                }),
-            );
+                }
+            })));
         if let Some(application) = &mut argument.application {
             prepare_requirement_selections(program, &mut application.arguments, path_scratch)?;
         }
@@ -805,7 +805,12 @@ mod requirement_handoff_tests {
                     .filter(|argument| argument.path.len() == 2)
             })
             .expect("authored static requirement operand");
-        let selected = argument.signature_free_requirement.unwrap().unwrap();
+        let selected = argument
+            .signature_free_requirement
+            .as_deref()
+            .copied()
+            .unwrap()
+            .unwrap();
         let definition = program
             .traits
             .iter()
@@ -831,7 +836,11 @@ mod requirement_handoff_tests {
         }];
         let mut path_scratch = Vec::new();
         prepare_requirement_selections(&program, &mut arguments, &mut path_scratch).unwrap();
-        assert_eq!(arguments[0].signature_free_requirement,
-            Some(Err(crate::source_resolved::expression::SignatureFreeRequirementResolutionError::RequirementNotUnique)));
+        assert_eq!(
+            arguments[0].signature_free_requirement.as_deref().copied(),
+            Some(Err(
+                crate::source_resolved::expression::SignatureFreeRequirementResolutionError::RequirementNotUnique
+            ))
+        );
     }
 }

@@ -156,8 +156,7 @@ pub(super) fn substitute_values(
         }
     }
     for (handle, value) in named {
-        let node = value.expression(program)?;
-        *program.expression_table.expression_mut(handle) = node;
+        value.materialize_into(program, handle)?;
     }
     if projection_candidates.is_empty() {
         return Ok(());
@@ -224,10 +223,19 @@ pub(super) fn substitute_values(
         for &(slot, handle, projected_value) in &projections {
             program.finalize_folded_builtin_index(handle);
             let copied = program.expression_table.copy_graph(None, projected_value);
+            let plan = program
+                .expression_table
+                .resolved_domain_cast(copied.root)
+                .cloned();
             let node = program.expression_table.expression(copied.root).clone();
             let remains_projection =
                 matches!(node, ExpressionNode::Member(_) | ExpressionNode::Indexed(_));
             *program.expression_table.expression_mut(handle) = node;
+            if let Some(plan) = plan {
+                program
+                    .expression_table
+                    .set_resolved_domain_cast(handle, plan);
+            }
             if !remains_projection {
                 projection_candidates[slot] = ExpressionHandle::invalid();
             }
@@ -594,8 +602,7 @@ fn substituted_const_element(
             .find(|operand| operand.parameter == path.symbol)
             .and_then(|operand| operand.closed_value.as_ref())
         {
-            let node = value.expression(program)?;
-            let inserted = program.expression_table.insert(node);
+            let inserted = value.materialize_inserted(program)?;
             return Ok(Some((inserted, true)));
         }
         if program.const_declaration_by_symbol(path.symbol).is_some() {

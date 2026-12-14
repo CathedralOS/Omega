@@ -1139,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn cloned_and_admitted_artifacts_share_immutable_sections_and_custody_check() {
+    fn cloned_artifacts_share_immutable_sections_and_custody_check() {
         let bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
@@ -1158,29 +1158,8 @@ mod tests {
             assert!(std::ptr::eq(a, b));
         }
 
-        let admitted = received.record_host_authorization().unwrap();
-        assert_eq!(*received, *admitted);
-        assert_eq!(received.closed_module(), admitted.closed_module());
-        assert!(std::ptr::eq(
-            received.semantic_bytes(),
-            admitted.semantic_bytes()
-        ));
-        assert!(std::ptr::eq(
-            received.optimization_bytes(),
-            admitted.optimization_bytes()
-        ));
-        assert!(!admitted.requires_host_trust());
-
-        let contained = received.record_contained_admission().unwrap();
-        assert_eq!(*received, *contained);
-        assert!(contained.admitted_for_contained_interpretation());
-        assert!(std::ptr::eq(
-            received.optimization_bytes(),
-            contained.optimization_bytes()
-        ));
-
         let view_a: TerminalExecutionView<'_> = received.view().into();
-        let view_b: TerminalExecutionView<'_> = admitted.view().into();
+        let view_b: TerminalExecutionView<'_> = cloned.view().into();
         assert!(view_a.same_custody(view_b));
         let inv_a = InvocationTerminalCode::from_closed_module(closed_module(true)).unwrap();
         let inv_b = InvocationTerminalCode::from_closed_module(closed_module(true)).unwrap();

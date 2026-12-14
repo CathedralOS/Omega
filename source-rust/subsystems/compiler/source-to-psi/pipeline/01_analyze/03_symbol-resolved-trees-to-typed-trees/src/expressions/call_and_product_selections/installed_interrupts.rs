@@ -101,6 +101,8 @@ pub(crate) fn lower_request(
     };
     let selected = registrar
         .signature_free_requirement
+        .as_deref()
+        .copied()
         .ok_or_else(|| {
             Diagnostic::error(
                 "interrupt registrar lost its prepared signature-free requirement selection",

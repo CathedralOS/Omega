@@ -23,13 +23,11 @@ pub(crate) use goals::{
     decide_identity, decide_indexed, decide_indexed_with_arrivals, goal,
     split_mixed_identity_conjunction, unproved_conservation,
 };
-#[cfg(test)]
-pub(crate) use knowledge_index::NarrowedKnowledge;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use knowledge_index::connected;
 pub(crate) use knowledge_index::{
     KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms, search_proof_evidence, unproved,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use knowledge_index::{NarrowedKnowledge, connected};
 use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use preparation::prepare;

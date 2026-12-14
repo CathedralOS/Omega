@@ -164,10 +164,10 @@ pub(crate) use discharge::{
     semantics_refusal, storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
     terminal_machine, unproved, unproved_conservation, verify, verify_proof_evidence,
 };
-#[cfg(test)]
-pub(crate) use discharge::{NarrowedKnowledge, formed_observation_axioms, published};
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use discharge::{connected, prepare};
+pub(crate) use discharge::{NarrowedKnowledge, connected, prepare};
+#[cfg(test)]
+pub(crate) use discharge::{formed_observation_axioms, published};
 
 /// Default summand limit per attempted automatic compatibility-proof product
 /// expansion (`wiki/spec/build/configuration.md#proof-work-policy`).

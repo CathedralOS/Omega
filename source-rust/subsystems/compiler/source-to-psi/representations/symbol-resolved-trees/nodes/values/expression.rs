@@ -1173,8 +1173,9 @@ pub struct StaticMachineArgument {
     pub projected_requirement: Option<Box<ProjectedRequirement>>,
     /// Resolution records the whole qualified operand's requirement lookup.
     /// A refusal is retained too: typing must not retry with a call signature.
-    pub signature_free_requirement:
-        Option<Result<ResolvedSignatureFreeRequirement, SignatureFreeRequirementResolutionError>>,
+    pub signature_free_requirement: Option<
+        Box<Result<ResolvedSignatureFreeRequirement, SignatureFreeRequirementResolutionError>>,
+    >,
 }
 
 impl record_storage::Record for StaticMachineArgument {

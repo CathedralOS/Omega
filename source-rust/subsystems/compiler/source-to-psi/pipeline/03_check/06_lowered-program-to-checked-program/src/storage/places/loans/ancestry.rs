@@ -340,20 +340,29 @@ impl<'a> super::super::Storage<'a> {
             segments: descriptor.path.clone(),
         };
         let entry = (self.lowered.entry, 0);
+        // Canonical direct views carry their borrow access on the formal
+        // parameter rather than inside the view shape itself.
+        let direct_incoming = descriptor
+            .path
+            .is_empty()
+            .then(|| self.incoming(descriptor.root))
+            .flatten();
+        let view_access = |access: Option<StructuralAccess>| {
+            reference_access(
+                access
+                    .or(direct_incoming)
+                    .unwrap_or(StructuralAccess::SharedBorrow),
+            )
+        };
         let byte_carrier_access = |carrier: ByteSequenceCarrier| match carrier {
             ByteSequenceCarrier::BorrowedView { access }
-            | ByteSequenceCarrier::BoundedView { access, .. } => {
-                reference_access(access.unwrap_or(StructuralAccess::SharedBorrow))
-            }
+            | ByteSequenceCarrier::BoundedView { access, .. } => view_access(access),
             ByteSequenceCarrier::BoundedOwned { .. } => None,
         };
         let (access, is_reference) = match self.shape(&raw, concerns)? {
             super::super::Shape::Typed(ty) => match self.declaration(ty, concerns)?.shape {
                 StructuralTypeShape::Reference { access, .. } => (reference_access(access), true),
-                StructuralTypeShape::ElementView { access, .. } => (
-                    reference_access(access.unwrap_or(StructuralAccess::SharedBorrow)),
-                    false,
-                ),
+                StructuralTypeShape::ElementView { access, .. } => (view_access(access), false),
                 StructuralTypeShape::ByteSequence(carrier) => (byte_carrier_access(carrier), false),
                 StructuralTypeShape::BorrowingOpaque { .. } => (
                     self.incoming(descriptor.root).and_then(reference_access),
@@ -361,7 +370,7 @@ impl<'a> super::super::Storage<'a> {
                 ),
                 _ => (None, false),
             },
-            super::super::Shape::View => (Some(ReferenceAccess::Shared), false),
+            super::super::Shape::View => (view_access(None), false),
             super::super::Shape::ArrayWindow { .. }
             | super::super::Shape::Scalar(_)
             | super::super::Shape::Atomic(_)

@@ -331,11 +331,11 @@ fn a_case_test_is_no_scalar_value() {
         "requires (outcome in Outcome::Good) < flag",
     );
     match judge_build(&source) {
-        Ok(RouteVerdict::FallBack(refusal)) => assert!(
-            refusal
-                .detail
-                .contains("case test as a value outside a Boolean comparison"),
-            "{refusal:?}"
+        Ok(RouteVerdict::Rejected { violations, .. }) => assert!(
+            violations.iter().any(|violation| violation
+                .statement
+                .contains("case test is a proposition and cannot be used as a scalar value")),
+            "{violations:?}"
         ),
         other => panic!("the clause must be refused by name: {other:?}"),
     }

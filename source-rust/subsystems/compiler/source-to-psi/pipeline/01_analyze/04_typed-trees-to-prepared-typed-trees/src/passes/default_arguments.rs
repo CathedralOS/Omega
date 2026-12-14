@@ -233,8 +233,9 @@ fn bind_uses(
     };
     if let Some(value) = &operand.closed_value {
         for read in uses {
-            let replacement = value.expression(program).map_err(reason)?;
-            *program.expression_table.expression_mut(read.expression) = replacement;
+            value
+                .materialize_into(program, read.expression)
+                .map_err(reason)?;
         }
     } else if let Identity::Declaration(forwarded)
     | Identity::BoundCallable {
