@@ -4,6 +4,7 @@ use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
 public trait CallTests {
     machine run()
@@ -728,4 +729,45 @@ public machine test_zero_value_requires_one_type_and_an_empty_call()
     check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::ZeroValue);
     check(|syntax|::parse_text("machine m() { zero_value(x) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Call);
+}
+
+public machine test_contextual_prefixes_reuse_operand_handles()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { move value }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.spans[0].span.start == 19);
+    check(|syntax|::parse_text("machine f() { suspends? blocks wait(move value) }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 3);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.operational_acknowledgement.suspend_modality == |semantics|::MODALITY_MAY);
+            check(value.operational_acknowledgement.block_modality == |semantics|::MODALITY_MUST);
+            check(value.arguments.count == 1 && file.roots.tables.expressions.expression_handles[0].arena_index == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { blocks(move) }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Call { value } -> check(!|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement)),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_call_modifiers_require_a_call_and_rewind()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { blocks? wait().field }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0);
+    check(|syntax|::parse_text("machine f() { blocks()() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { block wait() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { blocks? suspends wait() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { suspends suspends? wait() }", @mutable file) in |syntax|::ParseResult::Parse);
 }

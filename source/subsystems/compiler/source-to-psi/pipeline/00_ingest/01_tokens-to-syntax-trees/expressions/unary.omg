@@ -2,7 +2,8 @@
 // The expression stack owns precedence. Each prefix keeps its operator site.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
-use {psi_tokens}/punctuation.omg as punct;
+use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as classifier;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/float_spelling.omg as floats;
 use {syntax_trees_text}/relocation.omg as spans;
@@ -13,44 +14,138 @@ public data Prefix [copy] {
     case Borrow(access: u8);
     case Operator(operator: |values|::UnaryOperator);
     case Negate;
+    case Move;
+    case Acknowledge(site: |input|::ParserCursor, suspend: u8, block: u8);
+}
+
+public data Issue [copy] {
+    case Retired;
+    case DuplicateSuspends;
+    case DuplicateBlocks;
+    case Reversed;
+    case ExpectedSuspendCall;
+    case ExpectedBlockCall;
+}
+
+public machine message(
+    issue: Issue
+) -> @[u8] {
+    match issue {
+        Issue::Retired -> "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
+        Issue::DuplicateSuspends -> "duplicate `suspends` call acknowledgement; write it exactly once",
+        Issue::DuplicateBlocks -> "duplicate `blocks` call acknowledgement; write it exactly once",
+        Issue::Reversed -> "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
+        Issue::ExpectedSuspendCall -> "`suspends`/`suspends?` is a call acknowledgement and must appear immediately before a call",
+        Issue::ExpectedBlockCall -> "`blocks`/`blocks?` is a call acknowledgement and must appear immediately before a call"
+    }
 }
 
 public data Take [copy] {
     case Taken(prefix: Prefix, location: |spans|::SyntaxSourceSpan, rest: |input|::ParserCursor);
+    case Refused(issue: Issue, site: |input|::ParserCursor);
     case Absent;
 }
 
 public machine take_unary_prefix(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
+    cursor: |input|::ParserCursor,
+    allows_type_expression: bool
 ) -> Take {
-    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        false -> Take::Absent,
+        true -> {
+            let found: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, cursor.pos, cursor.end, allows_type_expression);
+            mutable rest: |input|::ParserCursor = cursor;
+            rest.pos = found.next_index;
+            transition found.status {
+                |classifier|::PREFIX_OK -> take(stream, cursor, rest, found),
+                |classifier|::PREFIX_ERR_RETIRED_ACK -> Take::Refused { issue: Issue::Retired, site: rest },
+                |classifier|::PREFIX_ERR_DUPLICATE_SUSPENDS -> Take::Refused { issue: Issue::DuplicateSuspends, site: rest },
+                |classifier|::PREFIX_ERR_DUPLICATE_BLOCKS -> Take::Refused { issue: Issue::DuplicateBlocks, site: rest },
+                _ -> Take::Refused { issue: Issue::Reversed, site: rest }
+            }
+        }
+    }
+}
+
+machine take(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
+    found: |classifier|::UnaryPrefixResult
+) -> Take {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
         source_id: cursor.source_id as u64,
         span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
     };
-    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> {
-            let access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after);
-            Take::Taken {
-                prefix: Prefix::Borrow { access: access.mode },
-                location: location,
-                rest: access.rest
-            }
-        },
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS -> Take::Taken { prefix: Prefix::Negate, location: location, rest: after },
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> {
-            let prefix: Prefix = match {
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE -> Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR -> Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
-                _ -> Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot }
+    transition found.prefix_kind {
+        |classifier|::PREFIX_NONE -> Take::Absent,
+        _ -> {
+            let prefix: Prefix = match found.prefix_kind {
+                |classifier|::PREFIX_MOVE -> Prefix::Move,
+                |classifier|::PREFIX_BORROW_MUTABLE -> Prefix::Borrow { access: |semantics|::REF_MUTABLE },
+                |classifier|::PREFIX_BORROW_WRITE_ONLY -> Prefix::Borrow { access: |semantics|::REF_WRITE_ONLY },
+                |classifier|::PREFIX_BORROW_SHARED -> Prefix::Borrow { access: |semantics|::REF_SHARED },
+                |classifier|::PREFIX_BITWISE_NOT -> Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
+                |classifier|::PREFIX_LOGICAL_NOT -> Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot },
+                |classifier|::PREFIX_DEREFERENCE -> Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
+                |classifier|::PREFIX_ACKNOWLEDGE -> Prefix::Acknowledge {
+                        site: rest,
+                        suspend: found.suspend_modality,
+                        block: found.block_modality
+                    },
+                _ -> Prefix::Negate
             };
-            Take::Taken { prefix: prefix, location: location, rest: after }
-        },
-        _ -> Take::Absent
+            Take::Taken { prefix: prefix, location: location, rest: rest }
+        }
+    }
+}
+
+public data Applied [copy] {
+    case Value(handle: |spans|::PageHandle);
+    case Refused(issue: Issue, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine value(
+    handle: |spans|::PageHandle
+) -> Applied {
+    transition handle.arena_index != 0 {
+        true -> Applied::Value { handle: handle },
+        false -> Applied::Incomplete
+    }
+}
+
+machine acknowledge(
+    table: @mutable |values|::ExpressionTable,
+    operand: |spans|::PageHandle,
+    site: |input|::ParserCursor,
+    suspend: u8,
+    block: u8
+) -> Applied {
+    let index: u64 = operand.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> Applied::Incomplete,
+        true ->
+            match table.nodes[index - 1] {
+                |values|::ExpressionNode::Call { value } -> {
+                    mutable call: |values|::TableCallExpression = value;
+                    call.operational_acknowledgement = |semantics|::ack_default();
+                    call.operational_acknowledgement.suspend_modality = suspend;
+                    call.operational_acknowledgement.block_modality = block;
+                    table.nodes[index - 1] = |values|::ExpressionNode::Call { value: call };
+                    Applied::Value { handle: operand }
+                },
+                _ -> {
+                    let issue: Issue = match |semantics|::modality_is_possible(suspend) {
+                        true -> Issue::ExpectedSuspendCall,
+                        false -> Issue::ExpectedBlockCall
+                    };
+                    Applied::Refused { issue: issue, site: site }
+                }
+            }
     }
 }
 
@@ -60,18 +155,20 @@ public machine apply_unary_prefix(
     prefix: Prefix,
     location: |spans|::SyntaxSourceSpan,
     operand: |spans|::PageHandle
-) -> |spans|::PageHandle {
+) -> Applied {
     let generation: u32 = operand.generation;
     transition prefix {
         Prefix::Operator { operator } -> {
             let expression: |values|::TableUnaryExpression = |values|::TableUnaryExpression { operator: operator, operand: operand };
-            |values|::insert(table, generation, location, |values|::ExpressionNode::Unary { expression: expression })
+            value(|values|::insert(table, generation, location, |values|::ExpressionNode::Unary { expression: expression }))
         },
         Prefix::Borrow { access } -> {
             let expression: |values|::TableBorrowExpression = |values|::TableBorrowExpression { target: operand, access: access };
-            |values|::insert(table, generation, location, |values|::ExpressionNode::Borrow { expression: expression })
+            value(|values|::insert(table, generation, location, |values|::ExpressionNode::Borrow { expression: expression }))
         },
-        Prefix::Negate -> negate(source, table, location, operand)
+        Prefix::Move -> value(operand),
+        Prefix::Acknowledge { site, suspend, block } -> acknowledge(table, operand, site, suspend, block),
+        Prefix::Negate -> value(negate(source, table, location, operand))
     }
 }
 
