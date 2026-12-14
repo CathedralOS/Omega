@@ -1072,6 +1072,37 @@ machine ref_conflicts(
     }
 }
 
+machine loan_conflicts(
+    mem: @PsiMemArena,
+    ext_slot: u64,
+    off: u64,
+    len: u64
+) -> bool {
+    walk(mem, ext_slot, off, len, 0)
+    machine walk(
+        mem: @PsiMemArena,
+        ext_slot: u64,
+        off: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= 16
+        terminates by 16 - i
+    {
+        transition i < 16 {
+            true -> {
+                let same_ext: bool = mem.loan_active[i] != 0 && (mem.loan_ext_slot[i] as u64) == ext_slot;
+                let ov: bool = same_ext && ranges_overlap(off, len, mem.loan_off[i] as u64, mem.loan_len[i] as u64);
+                transition ov {
+                    true -> true,
+                    _ -> walk(mem, ext_slot, off, len, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine alloc_ref_slot(
     mem: @PsiMemArena
 ) -> u64 {
@@ -1132,7 +1163,7 @@ public machine psi_ref_borrow(
             st != EXT_STATE_LIVE -> CHK_MEM_UAF,
             (perm & need) != need -> CHK_MEM_PERM,
             len == 0 || off > 16384 || len > 16384 || off > elen || len > elen - off -> CHK_MEM_OOB,
-            ref_conflicts(mem, ext_slot, off, len, is_mut) -> CHK_MEM_ALIAS,
+            ref_conflicts(mem, ext_slot, off, len, is_mut) || loan_conflicts(mem, ext_slot, off, len) -> CHK_MEM_ALIAS,
             _ -> commit_ref(mem, ext_slot, off, len, frame_depth, is_mut, out_ref)
         }
     }
@@ -1423,6 +1454,7 @@ public machine psi_loan_begin_bytes(
             st != EXT_STATE_LIVE -> CHK_MEM_UAF,
             (mem.ext_perm[eidx] & EXT_PERM_RW) != EXT_PERM_RW -> CHK_MEM_PERM,
             len == 0 || off > 16384 || len > 16384 || off > elen || len > elen - off -> CHK_MEM_OOB,
+            ref_conflicts(mem, ext_slot, off, len, true) || loan_conflicts(mem, ext_slot, off, len) -> CHK_MEM_ALIAS,
             _ -> commit(mem, ext_slot, off, len, out_loan)
         }
     }
@@ -1494,6 +1526,7 @@ public machine psi_loan_begin_scalar(
             st != EXT_STATE_LIVE -> CHK_MEM_UAF,
             (mem.ext_perm[eidx] & EXT_PERM_RW) != EXT_PERM_RW -> CHK_MEM_PERM,
             off > 16384 || off > elen || 8 > elen - off -> CHK_MEM_OOB,
+            ref_conflicts(mem, ext_slot, off, 8, true) || loan_conflicts(mem, ext_slot, off, 8) -> CHK_MEM_ALIAS,
             _ -> commit(mem, ext_slot, off, min_val, max_val, out_loan)
         }
     }
@@ -1556,11 +1589,13 @@ public machine psi_loan_write_byte(
         requires lidx < 16
     {
         let active: bool = mem.loan_active[lidx] != 0;
+        let is_sc: bool = mem.loan_is_scalar[lidx] != 0;
         let eslot: u64 = mem.loan_ext_slot[lidx] as u64;
         let base_off: u64 = mem.loan_off[lidx] as u64;
         let len: u64 = mem.loan_len[lidx] as u64;
         transition {
             !active -> CHK_MEM_LOAN_ENDED,
+            is_sc -> CHK_MEM_AUTH_ACCESS,
             rel_off >= len -> CHK_MEM_OOB,
             _ -> psi_mem_store_u8(mem, eslot, base_off + rel_off, val)
         }
@@ -1735,7 +1770,7 @@ public machine psi_authorize_field_access(
             st != EXT_STATE_LIVE -> CHK_MEM_UAF,
             field_len == 0 || field_off > elen || field_len > elen - field_off -> CHK_MEM_OOB,
             auth_status != |storage_auth|::AUTH_OK -> CHK_MEM_PERM,
-            is_mut && ref_conflicts(mem, ext_slot, field_off, field_len, true) -> CHK_MEM_ALIAS,
+            ref_conflicts(mem, ext_slot, field_off, field_len, is_mut) || loan_conflicts(mem, ext_slot, field_off, field_len) -> CHK_MEM_ALIAS,
             _ -> CHK_MEM_OK
         }
     }
