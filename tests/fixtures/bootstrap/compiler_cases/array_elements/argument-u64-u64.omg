@@ -1,0 +1,9 @@
+data Cell { values: [u64; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[1] = 42;
+    accept(c.values[1])
+}
+
+machine accept(n: u64) -> u8 { 42 }

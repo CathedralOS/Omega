@@ -1,0 +1,12 @@
+data Cell { values: [u8; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[0] = 42;
+    read(@c.values[0..1])
+}
+
+machine read(s: @[u8]) -> u8 requires s.length > 0 {
+    let x: u64 = s.length;
+    42
+}
