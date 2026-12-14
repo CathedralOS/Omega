@@ -317,6 +317,11 @@ fn validate_bounds(
         }
     }
     if let TerminalCallableTermination::Terminates { premises } = envelope.termination {
+        let types = &module.types.structural_types;
+        let declarations =
+            crate::structural::primitive_place::declarations_with_lookup(types.iter(), |id| {
+                lookup_structural_type(types, dense_types, Some(id))
+            });
         for (ordinal, premise) in premises.iter().enumerate() {
             if premises[..ordinal].contains(premise) {
                 return Err("callable termination ceiling repeats a premise");
@@ -337,7 +342,7 @@ fn validate_bounds(
                 .structural_domain(premise.domain)
                 .ok_or("callable progress premise names an unknown domain")?;
             if crate::qualification_path_carrier(
-                module.types.structural_types.iter(),
+                declarations.clone(),
                 formal.structural_type,
                 &premise.path,
             ) != Some(domain.carrier)
@@ -577,10 +582,13 @@ pub fn validate_callable_bounds(
     scalars: &[ValueDeclaration],
     structures: &[StructuralParameterDeclaration],
 ) -> Result<(), &'static str> {
-    let dense_types = envelope
-        .invocations
-        .iter()
-        .any(|entry| matches!(entry, TerminalCallableInvocation::ProjectedParameter { .. }))
+    let has_premises = matches!(envelope.termination,
+        TerminalCallableTermination::Terminates { premises } if !premises.is_empty());
+    let dense_types = (has_premises
+        || envelope
+            .invocations
+            .iter()
+            .any(|entry| matches!(entry, TerminalCallableInvocation::ProjectedParameter { .. })))
         && structural_types_are_dense(&module.types.structural_types);
     validate_bounds(
         module,
