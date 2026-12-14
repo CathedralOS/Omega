@@ -1599,7 +1599,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     input,
                 ));
             }
-            let (row, rest) = parse_dispatch_row(syntax_trees, input, subjects)?;
+            let (row, rest) = parse_dispatch_row(syntax_trees, input, subjects.iter().copied())?;
             return self.match_after_pattern(syntax_trees, state, row, rest);
         }
         let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;

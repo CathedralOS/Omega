@@ -108,14 +108,11 @@ public machine test_math_bindings_arrow_domains_and_block_values()
     assert_true(|m|::classify_arrow_domain_head(@simple_binder[..], 0u64) == |m|::ARROW_DOMAIN_NAMED_BINDER);
     assert_true(|m|::classify_arrow_domain_head(@nested_paren[..], 0u64) == |m|::ARROW_DOMAIN_PARENTHESIZED);
 
-    // Block-value statement admission and inline transition capture threshold.
+    // Block-value statement admission.
     assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_LOCAL_DATA, false) == |m|::BLOCK_STMT_ALLOWED);
     assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_TRANSITION_CRASH, false) == |m|::BLOCK_STMT_ALLOWED);
     assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_TRANSITION_ORDINARY_VALUE, true) == |m|::BLOCK_STMT_TAIL_VALUE);
     assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_TRANSITION_ORDINARY_VALUE, false) == |m|::BLOCK_STMT_FORBIDDEN);
     assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_ASSEMBLY, false) == |m|::BLOCK_STMT_FORBIDDEN);
     assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_ROOT_BINDING, false) == |m|::BLOCK_STMT_FORBIDDEN);
-    assert_true(|m|::uses_inline_transition_captures(0u64));
-    assert_true(|m|::uses_inline_transition_captures(4u64));
-    assert_true(!|m|::uses_inline_transition_captures(5u64));
 }

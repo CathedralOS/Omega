@@ -1,0 +1,55 @@
+// Match subjects are captured once in the current expression page.
+use relocation.omg as rel;
+
+public data SubjectCapturePurpose [copy] {
+    case Match;
+    case Transition;
+}
+
+public data MatchSubjectCapture [copy] {
+    purpose: SubjectCapturePurpose;
+    subject: |rel|::PageHandle;
+}
+
+// The caller reserves space for the complete row after parsing all subjects.
+// Page indices are one-based. An empty span always has the invalid start.
+public machine insert_transition_subjects(
+    captures: @mutable [MatchSubjectCapture],
+    used: u32,
+    generation: u32,
+    subjects: @[|rel|::PageHandle]
+) -> |rel|::PageHandleSpan
+    requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
+    requires subjects.length <= 4294967295u64 - (used as u64)
+{
+    transition used < 4294967295u32 && subjects.length > 0u64 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            append(@mutable captures[(used as u64)..], subjects, 0u64);
+            |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+                count: subjects.length as u32
+            }
+        }
+    }
+
+    machine append(
+        output: @mutable [MatchSubjectCapture],
+        subjects: @[|rel|::PageHandle],
+        index: u64
+    )
+        requires index <= subjects.length, subjects.length <= output.length
+        terminates by subjects.length - index
+    {
+        transition index < subjects.length {
+            true -> {
+                output[index] = MatchSubjectCapture {
+                    purpose: SubjectCapturePurpose::Transition,
+                    subject: subjects[index]
+                };
+                append(output, subjects, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

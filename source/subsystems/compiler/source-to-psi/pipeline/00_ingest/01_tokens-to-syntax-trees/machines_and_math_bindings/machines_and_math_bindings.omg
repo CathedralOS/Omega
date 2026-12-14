@@ -1,5 +1,5 @@
 // Stage 01 machine path splitting, mathematical let/arrow binder lookahead, and block-value validation.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{declarations/machines.rs,declarations/mathematical_bindings.rs,transitions/blocks.rs,statements/sequence.rs}.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{declarations/machines.rs,declarations/mathematical_bindings.rs,statements/sequence.rs}.
 
 public const MACHINE_HEADER_OK: u32 = 0u32;
 public const MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES: u32 = 1u32;
@@ -378,11 +378,4 @@ public machine classify_block_value_statement(
         6u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_TRANSITION_CRASH
         _ -> BLOCK_STMT_FORBIDDEN
     }
-}
-
-// Mirrors `transitions/blocks.rs`: up to 4 transition subjects stay in the inline capture buffer.
-public machine uses_inline_transition_captures(
-    subject_count: u64
-) -> bool {
-    subject_count <= 4u64
 }

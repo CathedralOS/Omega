@@ -168,10 +168,33 @@ impl ExpressionTable {
         &mut self,
         subject: ExpressionHandle,
     ) -> Handle<MatchSubjectCapture> {
-        self.match_subjects.insert(MatchSubjectCapture {
-            purpose: SubjectCapturePurpose::Transition,
-            subject,
-        })
+        self.insert_transition_subjects([subject]).start()
+    }
+
+    /// Append the whole dispatch after parsing its subjects. Nested matches
+    /// have already inserted their own captures and cannot split this span.
+    pub fn insert_transition_subjects(
+        &mut self,
+        subjects: impl IntoIterator<Item = ExpressionHandle>,
+    ) -> HandleSpan<MatchSubjectCapture> {
+        self.match_subjects
+            .insert_many(subjects.into_iter().map(|subject| MatchSubjectCapture {
+                purpose: SubjectCapturePurpose::Transition,
+                subject,
+            }))
+    }
+
+    pub fn transition_subject_values(
+        &self,
+        captures: HandleSpan<MatchSubjectCapture>,
+    ) -> impl ExactSizeIterator<Item = ExpressionHandle> + '_ {
+        self.match_subjects
+            .span_or_empty(captures)
+            .iter()
+            .map(|capture| {
+                debug_assert_eq!(capture.purpose, SubjectCapturePurpose::Transition);
+                capture.subject
+            })
     }
 
     pub fn set_transition_subject(

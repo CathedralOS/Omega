@@ -1,7 +1,7 @@
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::parse_expression_handle_without_struct_literals;
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
-use arena::Handle;
+use arena::{Handle, HandleSpan};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
@@ -13,7 +13,7 @@ use tokens::{KeywordKind, PunctuationKind};
 use crate::patterns::bindings::{DestructureBinding, DestructureBindings, rewrite_row_bindings};
 
 struct Decomposition {
-    capture: arena::Handle<syntax_trees::expression::MatchSubjectCapture>,
+    capture: Handle<MatchSubjectCapture>,
     pattern: TableDestructurePattern,
     bindings: DestructureBindings,
 }
@@ -100,14 +100,16 @@ impl ParsedRow {
 pub(crate) fn parse_dispatch_row<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    subject: &[Handle<MatchSubjectCapture>],
+    mut subjects: impl ExactSizeIterator<Item = Handle<MatchSubjectCapture>>,
 ) -> ParseResult<'tokens, 'source, ParsedRow> {
     let (pattern_input, rest) =
         input.split_at_top_level_punctuation(PunctuationKind::Arrow, "expected `->`")?;
 
-    if let [subject] = subject
+    let subject_count = subjects.len();
+    if subject_count == 1
+        && let Some(subject) = subjects.next()
         && let (Some(decomposition), tail) =
-            parse_decomposition(syntax_trees, pattern_input, *subject)?
+            parse_decomposition(syntax_trees, pattern_input, subject)?
     {
         let guard = parse_row_guard(
             syntax_trees,
@@ -125,15 +127,15 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         ));
     }
 
-    if subject.len() >= 2 && pattern_input.at_punctuation(PunctuationKind::LeftParen) {
-        let condition = parse_tuple_pattern_arm(syntax_trees, pattern_input, subject)?;
+    if subject_count >= 2 && pattern_input.at_punctuation(PunctuationKind::LeftParen) {
+        let condition = parse_tuple_pattern_arm(syntax_trees, pattern_input, subjects)?;
         return Ok((condition, rest));
     }
 
     // Tuple patterns were handled above. The remaining rows can keep only
     // one component. Parse the entire list to preserve syntax and arity errors.
     // A subjectless guard such as (a + b) > a is one ordinary expression.
-    let component_list = if subject.is_empty() {
+    let component_list = if subject_count == 0 {
         pattern_input.leading_paren_group_has_top_level_comma()
     } else {
         pattern_input.at_punctuation(PunctuationKind::LeftParen)
@@ -151,7 +153,7 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         (value, 1, tail)
     };
 
-    if subject.is_empty() {
+    if subject_count == 0 {
         if !pattern_rest.is_empty() {
             return Err(pattern_rest.error_here("expected transition pattern"));
         }
@@ -167,10 +169,9 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
     if count == 1 && !component.is_valid() {
         return Ok((ParsedRow::guard(guard), rest));
     }
-    if count != subject.len() {
+    if count != subject_count {
         return Err(input.error_here(format!(
-            "pattern arity {count} does not match subject arity {}",
-            subject.len()
+            "pattern arity {count} does not match subject arity {subject_count}"
         )));
     }
 
@@ -187,16 +188,16 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
 fn parse_tuple_pattern_arm<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    subjects: &[Handle<MatchSubjectCapture>],
+    mut subjects: impl ExactSizeIterator<Item = Handle<MatchSubjectCapture>>,
 ) -> Result<ParsedRow, ParseError> {
     let mut cursor = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-    let mut patterns = Vec::with_capacity(subjects.len());
+    let subject_count = subjects.len();
+    let mut patterns = Vec::with_capacity(subject_count);
     let mut all_bindings = Vec::new();
     while !cursor.at_punctuation(PunctuationKind::RightParen) {
-        let Some(&subject) = subjects.get(patterns.len()) else {
+        let Some(subject) = subjects.next() else {
             return Err(cursor.error_here(format!(
-                "pattern has more than the {} components its subjects require",
-                subjects.len()
+                "pattern has more than the {subject_count} components its subjects require"
             )));
         };
         let (decomposition, tail) = parse_decomposition(syntax_trees, cursor, subject)?;
@@ -221,11 +222,10 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
     }
     let cursor = cursor.take_punctuation(PunctuationKind::RightParen, ")")?;
-    if patterns.len() != subjects.len() {
+    if patterns.len() != subject_count {
         return Err(input.error_here(format!(
-            "pattern arity {} does not match subject arity {}",
-            patterns.len(),
-            subjects.len()
+            "pattern arity {} does not match subject arity {subject_count}",
+            patterns.len()
         )));
     }
 
@@ -335,17 +335,37 @@ fn value_pattern(value: ExpressionHandle) -> DispatchPattern {
     }
 }
 
-pub(crate) fn parse_dispatch_subjects<'tokens, 'source>(
+pub(crate) fn parse_dispatch_subjects(
     syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Vec<ExpressionHandle>> {
+    input: Input<'_, '_>,
+) -> Result<HandleSpan<MatchSubjectCapture>, ParseError> {
+    let require_end = |rest: Input<'_, '_>| {
+        if rest.is_empty() {
+            Ok(())
+        } else {
+            Err(rest.error_here("expected transition subject expression"))
+        }
+    };
     if !input.leading_paren_group_has_top_level_comma() {
         let (subject, rest) = parse_expression_handle_without_struct_literals(syntax_trees, input)?;
-        return Ok((vec![subject], rest));
+        require_end(rest)?;
+        return Ok(syntax_trees
+            .expressions
+            .insert_transition_subjects([subject]));
     }
-    let mut subjects = Vec::new();
+    let mut subjects = input
+        .file
+        .map(|file| file.transition_subjects.take())
+        .unwrap_or_default();
     let rest = parse_component_list(syntax_trees, input, false, |subject| subjects.push(subject))?;
-    Ok((subjects, rest))
+    require_end(rest)?;
+    let captures = syntax_trees
+        .expressions
+        .insert_transition_subjects(subjects.drain(..));
+    if let Some(file) = input.file {
+        file.transition_subjects.set(subjects);
+    }
+    Ok(captures)
 }
 
 fn parse_component_list<'tokens, 'source>(
