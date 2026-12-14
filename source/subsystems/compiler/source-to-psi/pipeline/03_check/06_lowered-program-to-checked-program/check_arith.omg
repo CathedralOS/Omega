@@ -805,6 +805,55 @@ machine refine_entry_operand(
     }
 }
 
+// A guard or postcondition can bound a difference more tightly than either
+// endpoint's interval. Reuse only a live comparison of the same snapshots.
+machine difference_upper_bound(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    end_value: u64,
+    start_value: u64,
+    upper: |cint|::SmInt,
+    index: u64
+) -> |cint|::SmInt
+    requires index <= 32
+    terminates by 32 - index
+{
+    transition index < 32 && (index < cs.rel_count || index < cs.rel_le_count) {
+        true -> {
+            let strict: |cint|::SmInt = match index < cs.rel_count {
+                true -> narrow(ir, cs, end_value, start_value, upper, cs.rel_lhs[index]),
+                _ -> upper
+            };
+            let bound: |cint|::SmInt = match index < cs.rel_le_count {
+                true -> narrow(ir, cs, end_value, start_value, strict, cs.rel_le_lhs[index]),
+                _ -> strict
+            };
+            difference_upper_bound(ir, cs, end_value, start_value, bound, index + 1)
+        },
+        _ -> upper
+    }
+
+    machine narrow(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        end_value: u64,
+        start_value: u64,
+        upper: |cint|::SmInt,
+        prior: u64
+    ) -> |cint|::SmInt {
+        transition prior > 0 && prior < |psi|::MAX_VALS && cs.val_known[prior] == 1 && cs.val_hi_neg[prior] == 0 && cs.val_hi[prior] < upper.mag {
+            true -> {
+                let prior_start: u64 = difference_endpoint(ir, cs, prior, end_value, true);
+                match prior_start > 0 && |crel|::same_integer_value(ir, cs, prior_start, start_value) {
+                    true -> |cint|::SmInt { neg: 0, mag: cs.val_hi[prior] },
+                    _ -> upper
+                }
+            },
+            _ -> upper
+        }
+    }
+}
+
 public machine check_sub_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -869,7 +918,13 @@ public machine check_sub_inst(
             ins.imm == |psi|::ARITH_WRAP -> record_wrapping_image(ins.op, bty, dst, left_interval, right_interval, cs),
             ins.imm == |psi|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
             ins.imm == |psi|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
-            rlo.ok && rhi.ok && in_range -> commit(ir, dst, a0, a1, lo1, rlo.val, rhi.val, cs),
+            rlo.ok && rhi.ok && in_range -> {
+                let upper: |cint|::SmInt = match ins.imm == |psi|::ARITH_EXACT && exact_safe && rhi.val.neg == 0 {
+                    true -> difference_upper_bound(ir, cs, a0, a1, rhi.val, 0),
+                    _ -> rhi.val
+                };
+                commit(ir, dst, a0, a1, lo1, rlo.val, upper, cs)
+            },
             _ -> |cint|::reject(cs, |cst|::CHK_SUB_UNDERFLOW, idx, ins.src_tok)
         }
     }

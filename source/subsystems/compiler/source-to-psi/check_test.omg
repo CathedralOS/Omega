@@ -4460,6 +4460,31 @@ machine check_unsigned_distance_endpoints(
     require_true(!compile_and_check_mono(growing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_repeated_difference_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let tail: @[u8] = "machine write(bytes:@[u8],pos:u64) requires pos<=bytes.length, bytes.length-pos < 64u64 { mutable buf:[u8;64]; let cursor:u64=pos; let used:u64=bytes.length-cursor; buf[used]=1u8; }";
+    require_true(compile_and_check_mono(tail, ts, prog, mono, ir, cs));
+    let returned: @[u8] = "machine start(bytes:@[u8],p:u64)->u64 requires p<=bytes.length, bytes.length-p<64u64 ensures result<=bytes.length, bytes.length-result<64u64 { p } machine write(bytes:@[u8],pos:u64) requires pos<=bytes.length, bytes.length-pos<64u64 { mutable buf:[u8;64]; let cursor:u64=start(bytes,pos); let used:u64=bytes.length-cursor; buf[used]=1u8; }";
+    require_true(compile_and_check_mono(returned, ts, prog, mono, ir, cs));
+    let inclusive: @[u8] = "machine write(n:u64,p:u64) requires p<=n, n-p<=63u64 { mutable buf:[u8;64]; let used:u64=n-p; buf[used]=1u8; }";
+    require_true(compile_and_check_mono(inclusive, ts, prog, mono, ir, cs));
+    let loose: @[u8] = "machine write(n:u64,p:u64) requires p<=n, n-p<=64u64 { mutable buf:[u8;64]; let used:u64=n-p; buf[used]=1u8; }";
+    require_true(!compile_and_check_mono(loose, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let other: @[u8] = "machine write(a:@[u8],b:@[u8],p:u64) requires p<=a.length, p<=b.length, a.length-p<64u64 { mutable buf:[u8;64]; let used:u64=b.length-p; buf[used]=1u8; }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let changed: @[u8] = "machine write(n:u64,p:u64) requires p<=n, n-p<64u64 { mutable buf:[u8;64]; mutable cursor:u64=p; cursor=0u64; let used:u64=n-cursor; buf[used]=1u8; }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
 machine check_difference_endpoints(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
