@@ -39,7 +39,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 machine start()
-reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
 {
     |console|::Console::write_line("Hello, Omega.");
     |process_exit|::ProcessExit::exit_process(0);
@@ -86,9 +86,9 @@ data Result {
 }
 
 machine start() terminates? blocks?
-reaches |process_authority|::StandardInput
-      + |process_authority|::StandardOutput
-      + |process_exit|::ProcessExit
+    reaches |process_authority|::StandardInput
+          + |process_authority|::StandardOutput
+          + |process_exit|::ProcessExit
 {
     let result: Result = blocks? read(false);
     let status: i32 = match result {
@@ -100,9 +100,7 @@ reaches |process_authority|::StandardInput
     |process_exit|::ProcessExit::exit_process(status);
 }
 
-machine read(seen: bool) -> Result
-terminates? blocks?
-{
+machine read(seen: bool) -> Result terminates? blocks? {
     mutable buf: [u8; 4];
     let line: |console|::LineReadResult =
         blocks? |console|::Console::read_line(@mutable buf[..]);
@@ -788,20 +786,18 @@ machine main() {
           kind: "code",
           code: `use {omega}/language/core/collections/vec.omg;
 
-machine has_room(values: @|vec|::Vec<u32>) -> bool
-reaches none
-{
+machine has_room(values: @|vec|::Vec<u32>) -> bool reaches none {
     let used: u64 = |vec|::length::<u32>(values);
     let slots: u64 = |vec|::capacity::<u32>(values);
     used < slots
 }`,
-          highlight: [6, 7, 8],
+          highlight: [3, 4, 5, 6],
         },
         notes: [
-          { for: 3, text: "`Vec<u32>` is a vector of unsigned 32-bit integers. The `@` lets this machine inspect the vector while its caller keeps ownership." },
-          { for: 4, text: "Reading the length and capacity needs no external service." },
-          { for: 6, text: "Both calls use `::<u32>` to specify the element type. The capacity calculation uses the size of each element." },
-          { for: 8, text: "At the start, `3 < 4` is true. After pushing 40, `4 < 4` is false. Moving to B makes `4 < 8` true before the fifth value is added." },
+          { for: 3, text: "The `@` borrows a vector of unsigned 32-bit integers. Its caller keeps ownership. `reaches none` rules out calls that use services." },
+          { for: 4, text: "`length` counts the values in use. Both calls use `::<u32>` to specify the element type." },
+          { for: 5, text: "`capacity` counts how many elements fit in the block, including empty slots." },
+          { for: 6, text: "At the start, `3 < 4` is true. After pushing 40, `4 < 4` is false. Moving to B makes `4 < 8` true before the fifth value is added." },
         ],
       },
       {
@@ -891,15 +887,14 @@ machine main() {
     part: "Services and input",
     question: "How does a program get access to a service?",
     title: "Traits and services",
-    standfirst: "A trait specifies operations that an implementation must provide. A boundary trait lets a program call a service through that contract while the build selects the implementation.",
+    standfirst: "A trait lists the operations an implementation must provide. This example defines its own service with `public boundary trait Clock`. The name `Clock` comes from that line. It’s neither built in nor imported. The test build selects `FakeClock` as the provider. It always returns 1000 without reading the operating system’s clock. Even with this local provider, `reaches Clock` records the call’s dependency on the service.",
     staves: [
       {
         title: "A clock and a test provider",
         figure: {
           kind: "code",
           code: `public boundary trait Clock {
-    machine now() -> u64
-        reaches Clock;
+    machine now() -> u64 reaches Clock;
 }
 
 public FakeClock satisfies Clock {
@@ -911,13 +906,15 @@ public FakeClock satisfies Clock {
 machine timestamp() -> u64 reaches Clock {
     Clock::now()
 }`,
-          highlight: [1, 6, 13],
+          highlight: [1, 2, 5, 7, 11, 12],
         },
         notes: [
-          { for: 2, text: "The requirement tells callers that `now` takes no arguments and returns an unsigned integer. The trait leaves the implementation to a provider." },
-          { for: 3, text: "The operation explicitly declares the service it reaches. The compiler uses that declaration when checking callers." },
-          { for: 6, text: "`satisfies` gives this implementation a name and identifies the trait it implements. A test build can select `FakeClock` to make the reading predictable." },
-          { for: 13, text: "`timestamp` calls the trait operation. With the test provider selected, it gets 1000. A different provider can read a real clock without changing this call." },
+          { for: 1, text: "This declaration introduces the name `Clock`. A boundary trait lets callers use the same operation with different providers." },
+          { for: 2, text: "Read the whole line as one signature. `now()` takes no arguments, `-> u64` gives the result type and `reaches Clock` declares the service dependency. The semicolon ends the declaration." },
+          { for: 5, text: "`satisfies` makes `FakeClock` a candidate to provide `Clock`. The build selects the provider separately." },
+          { for: 7, text: "The test provider returns the constant `1000u64` every time. A test can predict the answer." },
+          { for: 11, text: "The call to `Clock::now()` uses the service declared in the trait. If you change `timestamp` to say `reaches none`, the compiler rejects that call." },
+          { for: 12, text: "`Clock::now()` calls the selected provider’s operation. A build can choose a real clock without changing this line." },
         ],
       },
       {
@@ -1156,7 +1153,7 @@ use {system}/console.omg;
 
 // Expected exit: 4
 machine start()
-reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
 {
     let answer: i32 = count(2026u64, 1);
     |console|::Console::write_line("Counted the digits.");
@@ -1217,23 +1214,23 @@ reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
           code: reader,
           filename: "main.omg",
           companion: inputBuild,
-          highlight: [17, 32, 36, 42, 53, 67],
+          highlight: [17, 30, 34, 40, 51, 65],
         },
         notes: [
           { for: 5, text: "Four cases keep valid text, empty input, bad characters and read errors distinct." },
           { for: 12, text: "The entry may wait. A stream of digits that never ends could keep it running indefinitely." },
           { for: 17, text: "Start with `seen` set to `false`. The `blocks?` at the call site acknowledges a possible wait." },
           { for: 18, text: "Each arm prints one message and returns an exit status. The program reads only the first line and stops early on a bad chunk." },
-          { for: 30, text: "The fixed array gives each read four writable bytes. The next step only needs a Boolean, so no borrow of this buffer has to survive the next call." },
-          { for: 34, text: "`Full` means there was no LF in the chunk. Check all four bytes." },
-          { for: 36, text: "On success, carry `true` to the next read. No digits need to be stored between calls." },
-          { for: 41, text: "The line count includes LF. Testing for a positive count justifies subtracting one. The library contract says a complete line always includes that byte." },
-          { for: 46, text: "At end of input there is no LF to remove. The last chunk can still contain digits." },
-          { for: 48, text: "Treat an input error or an unexpected result as a failed read." },
-          { for: 53, text: "After four digits, a second chunk containing only LF has zero digits of its own. `seen` keeps that line distinct from an empty one." },
-          { for: 63, text: "Each recursive call checks a shorter prefix. This check finishes even though reading the entire stream may not." },
-          { for: 65, text: "The guard puts `n` between 1 and 4, so `n - 1` is a valid index from 0 to 3." },
-          { for: 68, text: "Check the last byte first and work backwards. Only codes 48 through 57 count as digits. A carriage return, byte 13, fails this rule." },
+          { for: 28, text: "The fixed array gives each read four writable bytes. The next step only needs a Boolean, so no borrow of this buffer has to survive the next call." },
+          { for: 32, text: "`Full` means there was no LF in the chunk. Check all four bytes." },
+          { for: 34, text: "On success, carry `true` to the next read. No digits need to be stored between calls." },
+          { for: 39, text: "The line count includes LF. Testing for a positive count justifies subtracting one. The library contract says a complete line always includes that byte." },
+          { for: 44, text: "At end of input there is no LF to remove. The last chunk can still contain digits." },
+          { for: 46, text: "Treat an input error or an unexpected result as a failed read." },
+          { for: 51, text: "After four digits, a second chunk containing only LF has zero digits of its own. `seen` keeps that line distinct from an empty one." },
+          { for: 61, text: "Each recursive call checks a shorter prefix. This check finishes even though reading the entire stream may not." },
+          { for: 63, text: "The guard puts `n` between 1 and 4, so `n - 1` is a valid index from 0 to 3." },
+          { for: 66, text: "Check the last byte first and work backwards. Only codes 48 through 57 count as digits. A carriage return, byte 13, fails this rule." },
         ],
       },
       {
