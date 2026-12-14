@@ -344,7 +344,7 @@ machine ledger_record_machine(
         }
     }
 }
-machine do_mid_flush(
+machine flush_output(
     pool: @|pl_pool|::ProjectPool,
     src: @[u8],
     sidx: @|pops|::StreamDeclIndex,
@@ -372,7 +372,6 @@ machine do_mid_flush(
                 },
                 _ -> {}
             };
-            stats.out_overflowed = true;
             |emit|::reset_output(out);
             true
         }
@@ -404,7 +403,15 @@ machine emit_machine(
 {
     let need_mid_flush: bool = out.len > 49152 || out.fixup_count > 1536 || out.dirty_decl_max >= |arena|::MAX_DECLS - 32;
     let mid_ok: bool = match need_mid_flush {
-        true -> blocks? do_mid_flush(pool, src, sidx, fidx, pkg_id, fhash, prog, out, stats, link, fk, fp, ft),
+        true -> {
+            match !link.enabled {
+                true -> {
+                    stats.out_overflowed = true;
+                },
+                _ -> {}
+            };
+            blocks? flush_output(pool, src, sidx, fidx, pkg_id, fhash, prog, out, stats, link, fk, fp, ft)
+        },
         _ -> true
     };
     let emitted: bool = mid_ok && |native|::emit_body_with_plan(target, prog, ir, cs, @mutable stats.plan, out);
@@ -1082,8 +1089,14 @@ machine compile_batch_machines(
         },
         _ -> {}
     };
-    let fl_ok: bool = match term_ok && link.enabled {
-        true -> blocks? |lr_pol|::flush_batch_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fk, fp, ft),
+    // A scan retains byte counts. Declaration slots and provider evidence
+    // belong to this batch, even when one of its machines failed.
+    let flush: bool = match link.enabled {
+        true -> term_ok,
+        _ -> mode == |loader|::STREAM_MODE_SCAN
+    };
+    let fl_ok: bool = match flush {
+        true -> blocks? flush_output(pool, src, sidx, fidx, pkg_id, fhash, prog, out, stats, link, fk, fp, ft),
         _ -> true
     };
     transition walked && !term_ok {
