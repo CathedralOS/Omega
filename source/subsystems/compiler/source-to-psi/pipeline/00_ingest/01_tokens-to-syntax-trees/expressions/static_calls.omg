@@ -124,10 +124,13 @@ public machine try_parse_static_machine_arguments(
     callee: |rel|::PageHandle
 ) -> Result {
     let index: u64 = callee.arena_index as u64;
-    let allows_selection: bool = index > 0 && index <= table.nodes.length && table.nodes[index - 1] in |values|::ExpressionNode::Name;
-    transition allows_selection {
-        true -> parse_application(source, stream, separator, generation, table, SelectionPosition::Expression),
-        false -> parse_static_argument_list(source, stream, separator, generation, table, SelectionPosition::Expression, false)
+    // A rewind shortens the published prefix without clearing its tail.
+    // The default handle requests only the argument list of an invoked call.
+    transition {
+        index > table.count || index > table.nodes.length || (index != 0 && callee.generation != generation) -> Result::Invalid,
+        index > 0 && table.nodes[index - 1] in |values|::ExpressionNode::Name ->
+            parse_application(source, stream, separator, generation, table, SelectionPosition::Expression),
+        _ -> parse_static_argument_list(source, stream, separator, generation, table, SelectionPosition::Expression, false)
     }
 }
 
