@@ -1,0 +1,86 @@
+// Read-only queries over Psi for the native range passes. Keep flat type IDs
+// and instruction encodings out of the representation's interval arithmetic.
+use {compiler_psi}/psi.omg;
+use representations/operation-evidence/value_ranges.omg as ranges;
+
+public machine carrier_range(
+    type_id: u16
+) -> |ranges|::OptValueRange {
+    let width: u64 = |psi|::int_bit_width(type_id);
+    transition {
+        type_id == |psi|::TY_BOOL -> |ranges|::value_range_from_scalar_type(|ranges|::SCALAR_BOOL, 1u8),
+        width == 0 || width > 64 -> |ranges|::value_range_from_scalar_type(|ranges|::SCALAR_OTHER, 0u8),
+        |psi|::is_signed_type(type_id) -> |ranges|::value_range_from_scalar_type(|ranges|::SCALAR_SINT, width as u8),
+        _ -> |ranges|::value_range_from_scalar_type(|ranges|::SCALAR_UINT, width as u8)
+    }
+}
+
+// OP_CONST_INT stores the sign separately from the magnitude. Interpret
+// the resulting word using the constant's own type, including in comparisons.
+public machine integer_constant(
+    instruction: @|psi|::Inst
+) -> |ranges|::I128 {
+    let bits: u64 = match instruction.arg0 != 0 {
+        true -> 0u64 -% instruction.imm,
+        _ -> instruction.imm
+    };
+    transition |psi|::is_signed_type(instruction.type_id) && bits >= 9223372036854775808u64 {
+        true -> |ranges|::I128 { hi: -1i64, lo: bits },
+        _ -> |ranges|::i128_from_u64(bits)
+    }
+}
+
+// A zero handle means the value has no matching definition in this body.
+machine defining_instruction(
+    body: @|psi|::TerminalMachine,
+    value_id: u64,
+    opcode: u8
+) -> u64 {
+    transition value_id > 0 && value_id <= body.val_count && value_id < |psi|::MAX_VALS {
+        true -> {
+            let index: u64 = body.vals[value_id].def_inst;
+            match index > 0 && index <= body.inst_count && index < |psi|::MAX_INSTS {
+                true ->
+                    match body.insts[index].op == opcode && body.insts[index].dst == value_id {
+                        true -> index,
+                        _ -> 0
+                    },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+public machine constant_for_value(
+    body: @|psi|::TerminalMachine,
+    value_id: u64
+) -> |ranges|::OptI128 {
+    let index: u64 = defining_instruction(body, value_id, |psi|::OP_CONST_INT);
+    transition index > 0 && index < |psi|::MAX_INSTS {
+        true -> |ranges|::OptI128 { some: true, value: integer_constant(@body.insts[index]) },
+        _ -> |ranges|::OptI128 { some: false, value: |ranges|::i128_from_u64(0u64) }
+    }
+}
+
+// Only a direct read of an immutable entry parameter can carry its range.
+public machine immutable_parameter_place(
+    body: @|psi|::TerminalMachine,
+    value_id: u64
+) -> u64 {
+    let index: u64 = defining_instruction(body, value_id, |psi|::OP_READ);
+    transition index > 0 && index < |psi|::MAX_INSTS {
+        true -> {
+            let place_id: u64 = body.insts[index].arg0;
+            match place_id > 0 && place_id <= body.place_count && place_id < |psi|::MAX_PLACES {
+                true ->
+                    match body.places[place_id].kind == |psi|::PLACE_PARAM && body.places[place_id].mutable_flag == 0 {
+                        true -> place_id,
+                        _ -> 0
+                    },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}

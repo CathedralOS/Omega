@@ -8,7 +8,7 @@ Mirrors `source-rust/` `#10731` (`cleanup_passes::eliminate_redundant_extensions
   and signed two's-complement bit width `sb` (`1..=64`, `255` = unknown) from
   Stage 03's `ProvedValueRanges` side-table.
 - Enforces narrow-ABI entry soundness: a raw `OP_READ` of a narrow entry
-  parameter (`width < 64`) is marked unnormalized (`raw_narrow = 1`) so its
+  parameter (`width < 64`) is tracked by its nonzero parameter place so its
   entry-block carrier-normalizing `OP_CAST` or mask is NEVER elided; `cb`/`sb`
   are seeded only on post-normalization values (or wide 64-bit parameters).
 - Propagates ISA-invariant bit widths across `OP_CONST_INT`, `OP_CMP_*`,
@@ -23,7 +23,7 @@ Mirrors `source-rust/` `#10731` (`cleanup_passes::eliminate_redundant_extensions
 use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
-use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/value_ranges_extract.omg as vre;
+use representations/psi_value_ranges.omg as psi_ranges;
 
 const UNKNOWN_BITS: u8 = 255u8;
 
@@ -160,10 +160,10 @@ public machine eliminate_redundant_extensions(
             true -> {
                 mutable cb: [u8; 1024];
                 mutable sb: [u8; 1024];
-                mutable raw_narrow: [u8; 1024];
+                mutable unnormalized_place: [u8; 1024];
                 mutable alias: [u16; 1024];
-                init_tables(@mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 0);
-                let elided: u32 = pass_insts(ir, ranges, @mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 1, 0u32);
+                init_tables(@mutable cb, @mutable sb, @mutable unnormalized_place, @mutable alias, 0);
+                let elided: u32 = pass_insts(ir, ranges, @mutable cb, @mutable sb, @mutable unnormalized_place, @mutable alias, 1, 0u32);
                 match elided > 0u32 {
                     true -> rewrite_all_uses(ir, @alias, 1),
                     _ -> {}
@@ -177,7 +177,7 @@ public machine eliminate_redundant_extensions(
     machine init_tables(
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
+        unnormalized_place: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64
     )
@@ -188,9 +188,9 @@ public machine eliminate_redundant_extensions(
             true -> {
                 cb[i] = UNKNOWN_BITS;
                 sb[i] = UNKNOWN_BITS;
-                raw_narrow[i] = 0u8;
+                unnormalized_place[i] = 0u8;
                 alias[i] = 0u16;
-                init_tables(cb, sb, raw_narrow, alias, i + 1)
+                init_tables(cb, sb, unnormalized_place, alias, i + 1)
             },
             _ -> {}
         }
@@ -201,7 +201,7 @@ public machine eliminate_redundant_extensions(
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
+        unnormalized_place: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
         elided: u32
@@ -215,9 +215,9 @@ public machine eliminate_redundant_extensions(
                 let ins: |psi|::Inst = ir.insts[i];
                 let next_e: u32 = match erased || ins.dst == 0 || ins.dst >= 1024 {
                     true -> elided,
-                    _ -> handle_inst(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided)
+                    _ -> handle_inst(ir, ranges, cb, sb, unnormalized_place, alias, i, ins, elided)
                 };
-                pass_insts(ir, ranges, cb, sb, raw_narrow, alias, i + 1, next_e)
+                pass_insts(ir, ranges, cb, sb, unnormalized_place, alias, i + 1, next_e)
             },
             _ -> elided
         }
@@ -228,7 +228,7 @@ public machine eliminate_redundant_extensions(
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
+        unnormalized_place: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
         ins: |psi|::Inst,
@@ -239,51 +239,23 @@ public machine eliminate_redundant_extensions(
         let d: u64 = ins.dst;
         transition ins.op {
             1 -> {
-                // OP_CONST_INT
-                let is_sig: bool = |psi|::is_signed_type(ins.type_id);
-                let c128: |vr|::I128 = |vre|::i128_from_const_bits(ins.imm, is_sig);
-                let r: |vr|::ValueRange = |vr|::ValueRange { min: c128, max: c128 };
-                let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r);
-                let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r);
-                cb[d] = match u_w.some {
-                    true -> u_w.bits,
-                    _ -> UNKNOWN_BITS
-                };
-                sb[d] = match s_w.some {
-                    true -> s_w.bits,
-                    _ -> UNKNOWN_BITS
-                };
+                let constant: |vr|::I128 = |psi_ranges|::integer_constant(@ins);
+                record_widths(cb, sb, d, |vr|::ValueRange { min: constant, max: constant });
                 elided
             },
             2 -> {
-                // OP_READ: seed from Stage 03 ProvedValueRanges for wide immutable
-                // entry params; mark narrow-ABI entry params as unnormalized!
-                let pid: u64 = |vre|::val_immutable_param_place(ir, d);
-                match pid > 0 {
-                    true ->
-                        match |vre|::is_narrow_abi_entry_param(ir, pid) {
+                let place_id: u64 = |psi_ranges|::immutable_parameter_place(ir, d);
+                match place_id > 0 && place_id < |psi|::MAX_PLACES {
+                    true -> {
+                        let width: u64 = |psi|::int_bit_width(ir.places[place_id].type_id);
+                        match width > 0 && width < 64 {
                             true -> {
-                                raw_narrow[d] = 1u8;
+                                // MAX_PLACES is 128. Zero means no normalization is pending.
+                                unnormalized_place[d] = place_id as u8;
                             },
-                            _ -> {
-                                let opt_r: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, pid);
-                                match opt_r.some {
-                                    true -> {
-                                        let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(opt_r.value);
-                                        let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(opt_r.value);
-                                        cb[d] = match u_w.some {
-                                            true -> u_w.bits,
-                                            _ -> UNKNOWN_BITS
-                                        };
-                                        sb[d] = match s_w.some {
-                                            true -> s_w.bits,
-                                            _ -> UNKNOWN_BITS
-                                        };
-                                    },
-                                    _ -> {}
-                                };
-                            }
-                        },
+                            _ -> record_parameter_widths(ranges, cb, sb, d, place_id)
+                        };
+                    },
                     _ -> {}
                 };
                 elided
@@ -365,75 +337,62 @@ public machine eliminate_redundant_extensions(
                 };
                 elided
             },
-            22 -> handle_bit_and(ir, cb, sb, raw_narrow, alias, i, ins, elided),
+            22 -> handle_bit_and(ir, cb, sb, unnormalized_place, alias, i, ins, elided),
             23 -> handle_bit_or_xor(cb, sb, alias, ins, elided),
             41 -> handle_bit_or_xor(cb, sb, alias, ins, elided),
             27 -> handle_shr(ir, cb, sb, alias, ins, elided),
             26 -> handle_shl(ir, cb, sb, alias, ins, elided),
             4 -> handle_add(cb, sb, alias, ins, elided),
             33 -> handle_add(cb, sb, alias, ins, elided),
-            24 -> handle_cast(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided),
+            24 -> handle_cast(ir, ranges, cb, sb, unnormalized_place, alias, i, ins, elided),
             _ -> elided
         }
     }
 
-    machine const_bits_if_const(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> u64 {
-        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
-            true -> chk_v(ir, vid),
-            _ -> 0
-        }
-        machine chk_v(
-            ir: @|psi|::TerminalMachine,
-            vid: u64
-        ) -> u64
-            requires vid < |psi|::MAX_VALS
-        {
-            let di: u64 = ir.vals[vid].def_inst;
-            transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
-                true -> chk_d(ir, di),
-                _ -> 0
-            }
-        }
-        machine chk_d(
-            ir: @|psi|::TerminalMachine,
-            di: u64
-        ) -> u64
-            requires di < |psi|::MAX_INSTS
-        {
-            ir.insts[di].imm
-        }
+    machine record_widths(
+        unsigned_widths: @mutable [u8; 1024],
+        signed_widths: @mutable [u8; 1024],
+        value_id: u64,
+        bounds: |vr|::ValueRange
+    )
+        requires value_id < 1024
+    {
+        let unsigned_width: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(bounds);
+        let signed_width: |vr|::OptWidth = |vr|::value_range_signed_bit_width(bounds);
+        unsigned_widths[value_id] = match unsigned_width.some {
+            true -> unsigned_width.bits,
+            _ -> UNKNOWN_BITS
+        };
+        signed_widths[value_id] = match signed_width.some {
+            true -> signed_width.bits,
+            _ -> UNKNOWN_BITS
+        };
     }
 
-    machine val_is_const(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> bool {
-        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
-            true -> chk_vc(ir, vid),
-            _ -> false
-        }
-        machine chk_vc(
-            ir: @|psi|::TerminalMachine,
-            vid: u64
-        ) -> bool
-            requires vid < |psi|::MAX_VALS
-        {
-            let di: u64 = ir.vals[vid].def_inst;
-            transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
-                true -> chk_dc(ir, di),
-                _ -> false
-            }
-        }
-        machine chk_dc(
-            ir: @|psi|::TerminalMachine,
-            di: u64
-        ) -> bool
-            requires di < |psi|::MAX_INSTS
-        {
-            ir.insts[di].op == |psi|::OP_CONST_INT
+    machine record_parameter_widths(
+        ranges: @|vr|::MachineValueRanges,
+        unsigned_widths: @mutable [u8; 1024],
+        signed_widths: @mutable [u8; 1024],
+        value_id: u64,
+        place_id: u64
+    )
+        requires value_id < 1024
+    {
+        let bounds: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, place_id);
+        match bounds.some {
+            true -> record_widths(unsigned_widths, signed_widths, value_id, bounds.value),
+            _ -> {}
+        };
+    }
+
+    machine constant_mask_width(
+        body: @|psi|::TerminalMachine,
+        value_id: u64
+    ) -> u8 {
+        let constant: |vr|::OptI128 = |psi_ranges|::constant_for_value(body, value_id);
+        transition constant.some {
+            true -> low_bit_mask_width(constant.value.lo),
+            _ -> UNKNOWN_BITS
         }
     }
 
@@ -441,7 +400,7 @@ public machine eliminate_redundant_extensions(
         ir: @mutable |psi|::TerminalMachine,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
+        unnormalized_place: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
         ins: |psi|::Inst,
@@ -454,18 +413,10 @@ public machine eliminate_redundant_extensions(
         let b: u64 = resolve_alias(alias, ins.arg1);
         transition a > 0 && a < 1024 && b > 0 && b < 1024 {
             true -> {
-                let a_is_c: bool = val_is_const(ir, a);
-                let b_is_c: bool = val_is_const(ir, b);
-                let b_mw: u8 = match b_is_c {
-                    true -> low_bit_mask_width(const_bits_if_const(ir, b)),
-                    _ -> UNKNOWN_BITS
-                };
-                let a_mw: u8 = match a_is_c {
-                    true -> low_bit_mask_width(const_bits_if_const(ir, a)),
-                    _ -> UNKNOWN_BITS
-                };
-                let elide_b: bool = b_mw != UNKNOWN_BITS && cb[a] != UNKNOWN_BITS && cb[a] <= b_mw && raw_narrow[a] == 0u8;
-                let elide_a: bool = !elide_b && a_mw != UNKNOWN_BITS && cb[b] != UNKNOWN_BITS && cb[b] <= a_mw && raw_narrow[b] == 0u8;
+                let b_mw: u8 = constant_mask_width(ir, b);
+                let a_mw: u8 = constant_mask_width(ir, a);
+                let elide_b: bool = b_mw != UNKNOWN_BITS && cb[a] != UNKNOWN_BITS && cb[a] <= b_mw && unnormalized_place[a] == 0u8;
+                let elide_a: bool = !elide_b && a_mw != UNKNOWN_BITS && cb[b] != UNKNOWN_BITS && cb[b] <= a_mw && unnormalized_place[b] == 0u8;
                 match elide_b || elide_a {
                     true -> {
                         let keep: u64 = match elide_b {
@@ -556,9 +507,10 @@ public machine eliminate_redundant_extensions(
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
-        match !|psi|::is_signed_type(ins.type_id) && a > 0 && a < 1024 && val_is_const(ir, b) {
+        let shift: |vr|::OptI128 = |psi_ranges|::constant_for_value(ir, b);
+        match !|psi|::is_signed_type(ins.type_id) && a > 0 && a < 1024 && shift.some && shift.value.hi == 0i64 {
             true -> {
-                let sh: u64 = const_bits_if_const(ir, b);
+                let sh: u64 = shift.value.lo;
                 match sh <= 63 {
                     true -> {
                         let tw: u64 = |psi|::int_bit_width(ins.type_id);
@@ -599,9 +551,10 @@ public machine eliminate_redundant_extensions(
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
-        match a > 0 && a < 1024 && val_is_const(ir, b) {
+        let shift: |vr|::OptI128 = |psi_ranges|::constant_for_value(ir, b);
+        match a > 0 && a < 1024 && shift.some && shift.value.hi == 0i64 {
             true -> {
-                let sh: u64 = const_bits_if_const(ir, b);
+                let sh: u64 = shift.value.lo;
                 let acb: u8 = cb[a];
                 match acb <= 64u8 && sh <= 63 && (acb as u64) + sh <= 64 {
                     true -> {
@@ -665,7 +618,7 @@ public machine eliminate_redundant_extensions(
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
+        unnormalized_place: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
         ins: |psi|::Inst,
@@ -681,32 +634,10 @@ public machine eliminate_redundant_extensions(
                 let dst_sig: bool = |psi|::is_signed_type(ins.type_id);
                 let src_ty: u16 = ir.vals[a].type_id;
                 let src_w: u64 = |psi|::int_bit_width(src_ty);
-                // Narrow-ABI entry soundness: NEVER elide a cast directly on a
-                // raw narrow-ABI entry param; instead seed post-normalization bounds!
-                match raw_narrow[a] != 0u8 {
+                // Keep the entry cast. Its result can use the parameter's proved range.
+                match unnormalized_place[a] != 0u8 {
                     true -> {
-                        let pid: u64 = |vre|::val_immutable_param_place(ir, a);
-                        match pid > 0 {
-                            true -> {
-                                let opt_r: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, pid);
-                                match opt_r.some {
-                                    true -> {
-                                        let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(opt_r.value);
-                                        let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(opt_r.value);
-                                        cb[d] = match u_w.some {
-                                            true -> u_w.bits,
-                                            _ -> UNKNOWN_BITS
-                                        };
-                                        sb[d] = match s_w.some {
-                                            true -> s_w.bits,
-                                            _ -> UNKNOWN_BITS
-                                        };
-                                    },
-                                    _ -> {}
-                                };
-                            },
-                            _ -> {}
-                        };
+                        record_parameter_widths(ranges, cb, sb, d, unnormalized_place[a] as u64);
                         elided
                     },
                     _ -> {
