@@ -1,4 +1,5 @@
 use arena::{Handle, HandleSpan};
+use std::borrow::Cow;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchSubjectCapture, StaticMachineArgument,
@@ -64,6 +65,42 @@ pub(crate) struct DestructureBindings {
 }
 
 type BoundField<'a> = (ExpressionHandle, &'a DestructureBinding);
+
+// Check each outer binding once. Keep borrowing a contiguous range until
+// a gap forces compaction, then reuse that storage for later declarations.
+fn filter_shadowed_bindings<T: Copy>(
+    visible: &mut Cow<'_, [T]>,
+    mut is_shadowed: impl FnMut(&T) -> bool,
+) {
+    let fields = match visible {
+        Cow::Owned(fields) => {
+            fields.retain(|field| !is_shadowed(field));
+            return;
+        }
+        Cow::Borrowed(fields) => *fields,
+    };
+    let mut survivors = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| !is_shadowed(field));
+    let Some((start, _)) = survivors.next() else {
+        *visible = Cow::Borrowed(&[]);
+        return;
+    };
+    let mut end = start + 1;
+    while let Some((index, field)) = survivors.next() {
+        if index != end {
+            let mut compacted = Vec::with_capacity(end - start + (fields.len() - index));
+            compacted.extend_from_slice(&fields[start..end]);
+            compacted.push(*field);
+            compacted.extend(survivors.map(|(_, field)| *field));
+            *visible = Cow::Owned(compacted);
+            return;
+        }
+        end += 1;
+    }
+    *visible = Cow::Borrowed(&fields[start..end]);
+}
 
 /// Resolve an arm's payload aliases together. Each alias names its own
 /// completed subject, including when several components bind fields.
@@ -232,8 +269,7 @@ fn rewrite_expression(
                     .expressions
                     .match_patterns(arm.patterns)
                     .to_vec();
-                let mut visible: std::borrow::Cow<'_, [BoundField<'_>]> =
-                    std::borrow::Cow::Borrowed(fields);
+                let mut visible = Cow::Borrowed(fields);
                 let mut patterns_changed = false;
                 for pattern in &mut patterns {
                     match pattern {
@@ -256,7 +292,7 @@ fn rewrite_expression(
                                     let selectors = syntax_trees
                                         .statements
                                         .outcome_proof_selectors(pattern.proof_selectors);
-                                    let shadows_any = visible.iter().any(|(_, outer)| {
+                                    filter_shadowed_bindings(&mut visible, |(_, outer)| {
                                         let name = outer.binding.as_str(syntax_trees);
                                         whole_name == Some(name)
                                             || members.iter().any(|inner| {
@@ -270,22 +306,6 @@ fn rewrite_expression(
                                                 selector.binding.as_str(syntax_trees) == name
                                             })
                                     });
-                                    if shadows_any {
-                                        visible.to_mut().retain(|(_, outer)| {
-                                            let name = outer.binding.as_str(syntax_trees);
-                                            whole_name != Some(name)
-                                                && !members.iter().any(|inner| {
-                                                    matches!(
-                                                        &inner.action,
-                                                        MatchFieldAction::Bind(binding)
-                                                            if binding.as_str(syntax_trees) == name
-                                                    )
-                                                })
-                                                && !selectors.iter().any(|selector| {
-                                                    selector.binding.as_str(syntax_trees) == name
-                                                })
-                                        });
-                                    }
                                 }
                                 members.iter().any(|member| {
                                     matches!(member.action, MatchFieldAction::Equal(_))
@@ -555,7 +575,7 @@ fn rewrite_block_statements(
     captures: &mut SubjectCopies,
 ) -> Option<ExpressionNode> {
     use syntax_trees::statement::{StatementNode, TableAssignment};
-    let mut visible: std::borrow::Cow<'_, [BoundField<'_>]> = std::borrow::Cow::Borrowed(fields);
+    let mut visible = Cow::Borrowed(fields);
     for offset in 0..block.statements.len() {
         if visible.is_empty() && captures.is_empty() {
             break;
@@ -604,14 +624,9 @@ fn rewrite_block_statements(
                         syntax_trees.statements.statement(statement)
                 {
                     let name = local.name.as_str(syntax_trees);
-                    if visible
-                        .iter()
-                        .any(|(_, field)| field.binding.as_str(syntax_trees) == name)
-                    {
-                        visible
-                            .to_mut()
-                            .retain(|(_, field)| field.binding.as_str(syntax_trees) != name);
-                    }
+                    filter_shadowed_bindings(&mut visible, |(_, field)| {
+                        field.binding.as_str(syntax_trees) == name
+                    });
                 }
             }
             StmtPlan::Assignment(assignment) => {
@@ -706,8 +721,7 @@ fn rewrite_dispatch_statement(
     };
     let mut arms = Vec::with_capacity(original.arms.len());
     for arm in original.arms.iter() {
-        let mut visible: std::borrow::Cow<'_, [BoundField<'_>]> =
-            std::borrow::Cow::Borrowed(fields);
+        let mut visible = Cow::Borrowed(fields);
         let mut patterns = Vec::with_capacity(arm.patterns.len());
         for entry in arm.patterns.iter() {
             let pattern = match entry.pattern {
@@ -721,7 +735,7 @@ fn rewrite_dispatch_statement(
                     if !visible.is_empty() {
                         let match_fields =
                             syntax_trees.expressions.match_fields(destructure.fields);
-                        let shadows_any = visible.iter().any(|(_, field)| {
+                        filter_shadowed_bindings(&mut visible, |(_, field)| {
                             let outer_name = field.binding.as_str(syntax_trees);
                             match_fields.iter().any(|inner| {
                                 matches!(
@@ -731,18 +745,6 @@ fn rewrite_dispatch_statement(
                                 )
                             })
                         });
-                        if shadows_any {
-                            visible.to_mut().retain(|(_, field)| {
-                                let outer_name = field.binding.as_str(syntax_trees);
-                                !match_fields.iter().any(|inner| {
-                                    matches!(
-                                        &inner.action,
-                                        MatchFieldAction::Bind(name)
-                                            if name.as_str(syntax_trees) == outer_name
-                                    )
-                                })
-                            });
-                        }
                     }
                     let new_guard = rewrite_optional_expression(
                         syntax_trees,
@@ -872,4 +874,40 @@ fn single_destructured_field_name<'fields>(
         .iter()
         .copied()
         .find(|(_, field)| field.binding.as_str(syntax_trees) == member_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cow, filter_shadowed_bindings};
+
+    #[test]
+    fn shadowing_checks_each_binding_once_and_borrows_contiguous_survivors() {
+        let fields = [0usize, 1, 2, 3];
+        for hidden in 0..16 {
+            let mut visible = Cow::Borrowed(fields.as_slice());
+            let mut checks = [0; 4];
+            filter_shadowed_bindings(&mut visible, |&index| {
+                checks[index] += 1;
+                hidden & (1 << index) != 0
+            });
+            let expected: Vec<_> = fields
+                .into_iter()
+                .filter(|&index| hidden & (1 << index) == 0)
+                .collect();
+            assert_eq!(checks, [1; 4]);
+            assert_eq!(visible.as_ref(), expected);
+            let contiguous = expected.windows(2).all(|pair| pair[0] + 1 == pair[1]);
+            assert_eq!(matches!(visible, Cow::Borrowed(_)), contiguous);
+        }
+    }
+
+    #[test]
+    fn successive_shadows_reuse_the_compacted_binding_storage() {
+        let mut visible = Cow::Borrowed([0, 1, 2, 3].as_slice());
+        filter_shadowed_bindings(&mut visible, |&index| index == 1);
+        let storage = visible.as_ptr();
+        filter_shadowed_bindings(&mut visible, |&index| index == 0);
+        assert_eq!(visible.as_ref(), [2, 3]);
+        assert_eq!(visible.as_ptr(), storage);
+    }
 }
