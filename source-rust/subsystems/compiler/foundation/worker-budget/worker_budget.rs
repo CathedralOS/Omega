@@ -24,7 +24,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -55,8 +55,60 @@ fn configured_host_workers() -> usize {
     default_host_workers(available)
 }
 
+static NEXT_LINEAGE_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TaskLineage {
+    id: u64,
+    parent: Option<Arc<TaskLineage>>,
+}
+
+impl TaskLineage {
+    fn is_descendant_of(&self, ancestor_id: u64) -> bool {
+        let mut cursor = Some(self);
+        while let Some(node) = cursor {
+            if node.id == ancestor_id {
+                return true;
+            }
+            cursor = node.parent.as_deref();
+        }
+        false
+    }
+}
+
 thread_local! {
     static CURRENT_POOL: RefCell<Option<Arc<PoolState>>> = const { RefCell::new(None) };
+    static CURRENT_LINEAGE: RefCell<Option<Arc<TaskLineage>>> = const { RefCell::new(None) };
+}
+
+fn current_lineage() -> Option<Arc<TaskLineage>> {
+    CURRENT_LINEAGE.with(|cell| cell.borrow().clone())
+}
+
+fn next_child_lineage() -> Arc<TaskLineage> {
+    Arc::new(TaskLineage {
+        id: NEXT_LINEAGE_ID.fetch_add(1, Ordering::Relaxed),
+        parent: current_lineage(),
+    })
+}
+
+struct LineageGuard {
+    previous: Option<Arc<TaskLineage>>,
+}
+
+impl LineageGuard {
+    fn enter(lineage: Option<Arc<TaskLineage>>) -> Self {
+        let previous = CURRENT_LINEAGE.with(|cell| cell.replace(lineage));
+        Self { previous }
+    }
+}
+
+impl Drop for LineageGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        CURRENT_LINEAGE.with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
+    }
 }
 
 /// Error returned when the host OS refuses to spawn a worker thread.
@@ -78,6 +130,7 @@ impl std::error::Error for WorkerPoolBuildError {
 pub(crate) struct Task {
     run: unsafe fn(*mut ()),
     data: *mut (),
+    lineage: Option<Arc<TaskLineage>>,
 }
 
 // SAFETY: `Task` is only created from `Send` closures or `Sync` scoped descriptors
@@ -87,6 +140,7 @@ unsafe impl Send for Task {}
 impl Task {
     #[inline]
     fn execute(self) {
+        let _lineage_guard = LineageGuard::enter(self.lineage);
         // SAFETY: Creator guarantees `data` is valid for this single execution.
         unsafe { (self.run)(self.data) };
     }
@@ -100,6 +154,7 @@ struct QueueState {
 pub(crate) struct PoolState {
     workers: usize,
     queued: AtomicUsize,
+    push_epoch: AtomicU64,
     state: Mutex<QueueState>,
     cv: Condvar,
 }
@@ -109,6 +164,7 @@ impl PoolState {
         Self {
             workers,
             queued: AtomicUsize::new(0),
+            push_epoch: AtomicU64::new(1),
             state: Mutex::new(QueueState {
                 queue: VecDeque::with_capacity(workers * 4),
                 shutdown: false,
@@ -125,6 +181,7 @@ impl PoolState {
         queue_guard.queue.push_back(task);
         self.queued
             .store(queue_guard.queue.len(), Ordering::Release);
+        self.push_epoch.fetch_add(1, Ordering::Release);
         drop(queue_guard);
         self.cv.notify_one();
     }
@@ -143,6 +200,7 @@ impl PoolState {
         }
         self.queued
             .store(queue_guard.queue.len(), Ordering::Release);
+        self.push_epoch.fetch_add(1, Ordering::Release);
         drop(queue_guard);
         if task_count == 1 {
             self.cv.notify_one();
@@ -151,13 +209,31 @@ impl PoolState {
         }
     }
 
-    pub(crate) fn try_pop(&self) -> Option<Task> {
+    pub(crate) fn try_pop_descendant_of(
+        &self,
+        ancestor_id: u64,
+        last_missed_epoch: &mut u64,
+    ) -> Option<Task> {
         if self.queued.load(Ordering::Acquire) == 0 {
             return None;
         }
+        if self.push_epoch.load(Ordering::Acquire) == *last_missed_epoch {
+            return None;
+        }
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        // LIFO for cooperative helping keeps hot nested work cache-local.
-        let task = guard.queue.pop_back();
+        let current_epoch = self.push_epoch.load(Ordering::Acquire);
+        // LIFO search keeps hot nested work cache-local while refusing to steal
+        // ancestor, sibling, or detached tasks that could re-enter a
+        // non-reentrant `OnceLock` or `Mutex` held on the waiting thread's stack.
+        let Some(task_index) = guard.queue.iter().rposition(|task| {
+            task.lineage
+                .as_deref()
+                .is_some_and(|lineage| lineage.is_descendant_of(ancestor_id))
+        }) else {
+            *last_missed_epoch = current_epoch;
+            return None;
+        };
+        let task = guard.queue.remove(task_index);
         self.queued.store(guard.queue.len(), Ordering::Release);
         task
     }
@@ -217,6 +293,9 @@ impl ExecutionBudget {
                         task.execute();
                     }
                     CURRENT_POOL.with(|cell| {
+                        *cell.borrow_mut() = None;
+                    });
+                    CURRENT_LINEAGE.with(|cell| {
                         *cell.borrow_mut() = None;
                     });
                 })
@@ -285,6 +364,7 @@ impl ExecutionBudget {
         self.pool.push_one(Task {
             run: run_trampoline::<F, Output>,
             data: ptr,
+            lineage: None,
         });
 
         let mut result = latch.result.lock().unwrap_or_else(|e| e.into_inner());
@@ -351,6 +431,7 @@ where
         pool.push_one(Task {
             run: run_boxed::<F>,
             data,
+            lineage: None,
         });
     } else {
         let _ = thread::Builder::new()
@@ -424,10 +505,13 @@ where
         done_mu: Mutex::new(()),
         done_cv: Condvar::new(),
     });
+    let lineage = next_child_lineage();
+    let _lineage_guard = LineageGuard::enter(Some(Arc::clone(&lineage)));
     let worker_slot = Arc::into_raw(Arc::clone(&slot)).cast_mut().cast::<()>();
     pool.push_one(Task {
         run: run_b_task::<B, RB>,
         data: worker_slot,
+        lineage: Some(Arc::clone(&lineage)),
     });
 
     let res_a = std::panic::catch_unwind(std::panic::AssertUnwindSafe(oper_a));
@@ -442,9 +526,11 @@ where
         let right_operation = job.oper_b.take().expect("join right closure available");
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(right_operation))
     } else {
-        // Another worker claimed `job`; cooperatively help until it completes.
+        // Another worker claimed `job`; cooperatively help only descendants of
+        // this `join` until it completes.
+        let mut last_missed_epoch = 0u64;
         while !slot.done.load(Ordering::Acquire) {
-            if let Some(task) = pool.try_pop() {
+            if let Some(task) = pool.try_pop_descendant_of(lineage.id, &mut last_missed_epoch) {
                 task.execute();
             } else {
                 let guard = slot.done_mu.lock().unwrap_or_else(|e| e.into_inner());
@@ -477,6 +563,7 @@ unsafe impl Send for Scope<'_> {}
 
 struct ScopeState {
     pool: Option<Arc<PoolState>>,
+    lineage: Option<Arc<TaskLineage>>,
     pending: AtomicUsize,
     panic: Mutex<Option<Box<dyn Any + Send>>>,
     done_mu: Mutex<bool>,
@@ -540,6 +627,7 @@ impl<'scope> Scope<'scope> {
         let task = Task {
             run: run_scope_job::<'scope, F>,
             data,
+            lineage: state.lineage.clone(),
         };
         if let Some(pool) = state.pool.as_ref() {
             pool.push_one(task);
@@ -561,10 +649,13 @@ where
     R: Send,
 {
     let pool = current_pool().filter(|p| p.workers > 1);
+    let lineage = pool.as_ref().map(|_| next_child_lineage());
+    let _lineage_guard = LineageGuard::enter(lineage.clone());
     // Start `pending` at 1 for the root `op` call so spawned tasks cannot drive
     // `pending` to 0 (and touch `done_mu`) before `op` finishes spawning.
     let state = ScopeState {
         pool,
+        lineage,
         pending: AtomicUsize::new(1),
         panic: Mutex::new(None),
         done_mu: Mutex::new(false),
@@ -579,9 +670,16 @@ where
     let body_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&scope_handle)));
 
     if let Some(pool) = state.pool.as_ref() {
+        let ancestor_id = state
+            .lineage
+            .as_ref()
+            .expect("pooled scope always carries a task lineage")
+            .id;
         if state.pending.fetch_sub(1, Ordering::AcqRel) > 1 {
+            let mut last_missed_epoch = 0u64;
             while state.pending.load(Ordering::Acquire) > 0 {
-                if let Some(task) = pool.try_pop() {
+                if let Some(task) = pool.try_pop_descendant_of(ancestor_id, &mut last_missed_epoch)
+                {
                     task.execute();
                 } else {
                     let guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
@@ -690,10 +788,13 @@ where
         done_cv: Condvar::new(),
         run_worker: &run_worker,
     };
+    let lineage = next_child_lineage();
+    let _lineage_guard = LineageGuard::enter(Some(Arc::clone(&lineage)));
     let ptr = (&raw const shared).cast_mut().cast::<()>();
     pool.push_many(helpers, || Task {
         run: run_helper::<W>,
         data: ptr,
+        lineage: Some(Arc::clone(&lineage)),
     });
 
     let caller_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -703,8 +804,9 @@ where
         shared.next_item_index.store(item_count, Ordering::Relaxed);
     }
 
+    let mut last_missed_epoch = 0u64;
     while shared.remaining_helpers.load(Ordering::Acquire) > 0 {
-        if let Some(task) = pool.try_pop() {
+        if let Some(task) = pool.try_pop_descendant_of(lineage.id, &mut last_missed_epoch) {
             task.execute();
         } else {
             let guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
@@ -1046,5 +1148,161 @@ mod tests {
                 (0..16usize).zip(100..116usize).collect::<Vec<_>>()
             );
         });
+    }
+
+    #[test]
+    fn nested_parallel_once_lock_and_mutex_initializers_never_reenter_outer_work() {
+        use std::sync::OnceLock;
+
+        for worker_count in [3usize, 4usize] {
+            let budget = ExecutionBudget::with_workers(worker_count).unwrap();
+            budget.run(|| {
+                for round in 0..48usize {
+                    let shared_table: OnceLock<Vec<usize>> = OnceLock::new();
+                    let nested_sidecar: OnceLock<usize> = OnceLock::new();
+                    let join_cache: OnceLock<(usize, usize)> = OnceLock::new();
+                    let scope_cache: OnceLock<usize> = OnceLock::new();
+                    let guarded_total = Mutex::new(0usize);
+
+                    let (_, outer_results) = join(
+                        || {
+                            thread::yield_now();
+                            round
+                        },
+                        || {
+                            (0..16usize)
+                                .into_par_iter()
+                                .with_max_len(1)
+                                .map(|outer_index| {
+                                    let table = shared_table.get_or_init(|| {
+                                        (0..12usize)
+                                            .into_par_iter()
+                                            .with_max_len(1)
+                                            .map(|inner_index| {
+                                                thread::yield_now();
+                                                let sidecar_value =
+                                                    *nested_sidecar.get_or_init(|| {
+                                                        let (left, right) = join(
+                                                            || {
+                                                                (0..8usize)
+                                                                    .into_par_iter()
+                                                                    .with_max_len(1)
+                                                                    .map(|slot| slot + 1)
+                                                                    .sum::<usize>()
+                                                            },
+                                                            || {
+                                                                thread::yield_now();
+                                                                7usize
+                                                            },
+                                                        );
+                                                        left + right
+                                                    });
+                                                inner_index + sidecar_value
+                                            })
+                                            .collect::<Vec<_>>()
+                                    });
+                                    let &(left_sum, right_sum) = join_cache.get_or_init(|| {
+                                        join(
+                                            || {
+                                                thread::yield_now();
+                                                (0..6usize)
+                                                    .into_par_iter()
+                                                    .with_max_len(1)
+                                                    .sum::<usize>()
+                                            },
+                                            || {
+                                                thread::yield_now();
+                                                (6..12usize)
+                                                    .into_par_iter()
+                                                    .with_max_len(1)
+                                                    .sum::<usize>()
+                                            },
+                                        )
+                                    });
+                                    let scoped_sum = *scope_cache.get_or_init(|| {
+                                        let accumulator = AtomicUsize::new(0);
+                                        let accumulator_ref = &accumulator;
+                                        scope(|inner_scope| {
+                                            for value in 1..=8usize {
+                                                inner_scope.spawn(move |_| {
+                                                    thread::yield_now();
+                                                    accumulator_ref
+                                                        .fetch_add(value, Ordering::Relaxed);
+                                                });
+                                            }
+                                        });
+                                        accumulator.load(Ordering::Relaxed)
+                                    });
+                                    if outer_index % 4 == 0 {
+                                        let mut total_guard = guarded_total
+                                            .lock()
+                                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                        let partial: usize = (0..6usize)
+                                            .into_par_iter()
+                                            .with_max_len(1)
+                                            .map(|offset| {
+                                                thread::yield_now();
+                                                offset + 1
+                                            })
+                                            .sum();
+                                        *total_guard += partial;
+                                    }
+                                    table[outer_index % table.len()]
+                                        + left_sum
+                                        + right_sum
+                                        + scoped_sum
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    );
+                    assert_eq!(outer_results.len(), 16);
+                    assert_eq!(
+                        *guarded_total
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                        4 * (1..=6usize).sum::<usize>()
+                    );
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn ancestor_join_cooperatively_helps_descendant_parallel_work() {
+        let budget = ExecutionBudget::with_workers(2).unwrap();
+        let distinct_workers = budget.run(|| {
+            let right_started = AtomicBool::new(false);
+            let (_, worker_names) = join(
+                || {
+                    // Wait briefly so the second worker claims `oper_b` and pushes
+                    // descendant `par_iter` tasks onto the pool.
+                    for _ in 0..200 {
+                        if right_started.load(Ordering::Acquire) {
+                            break;
+                        }
+                        thread::yield_now();
+                    }
+                },
+                || {
+                    right_started.store(true, Ordering::Release);
+                    (0..16usize)
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .map(|_| {
+                            thread::sleep(Duration::from_millis(2));
+                            thread::current().name().map(str::to_owned)
+                        })
+                        .collect::<Vec<_>>()
+                },
+            );
+            let mut names = worker_names;
+            names.sort_unstable();
+            names.dedup();
+            names.len()
+        });
+        assert_eq!(
+            distinct_workers, 2,
+            "ancestor join worker should cooperatively help descendant par_iter tasks"
+        );
     }
 }
