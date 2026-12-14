@@ -365,9 +365,10 @@ public machine validate_ieee_float_call(
                 _ -> {
                     let expected_arity: u64 = match spec.operation_kind {
                         0u8 -> 2u64,
-                        _ -> 1u64
+                        1u8 -> 1u64,
+                        _ -> 0u64
                     };
-                    match (spec.result_kind != RESULT_SCALAR || spec.result_scalar_kind != spec.float_scalar_kind || spec.arg_count != expected_arity) {
+                    match (expected_arity == 0u64 || spec.result_kind != RESULT_SCALAR || spec.result_scalar_kind != spec.float_scalar_kind || spec.arg_count != expected_arity) {
                         true -> ERR_BOUNDARY_MISMATCH,
                         _ -> {
                             let arg_status: u8 = check_float_args_loop(tables, @spec.args, spec.arg_count, spec.float_scalar_kind);

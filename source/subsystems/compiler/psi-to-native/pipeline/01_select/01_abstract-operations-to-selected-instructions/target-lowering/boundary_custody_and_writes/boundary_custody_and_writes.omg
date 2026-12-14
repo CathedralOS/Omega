@@ -358,7 +358,8 @@ public machine validate_run_custody_op(
                         _ -> ERR_RUN_CUSTODY_INVALID
                     },
                 _ ->
-                    match spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED {
+                    match (spec.op_kind == RUN_EMPTY_RELEASE || spec.op_kind == RUN_INIT_ZEROED_BYTES || spec.op_kind == RUN_RETIRE_BYTES) && spec.struct_arg_count == 1u64
+                            && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED {
                         true -> ERR_OK,
                         _ -> ERR_RUN_CUSTODY_INVALID
                     }

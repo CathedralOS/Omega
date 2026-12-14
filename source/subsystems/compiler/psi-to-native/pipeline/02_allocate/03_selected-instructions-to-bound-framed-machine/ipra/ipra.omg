@@ -184,7 +184,11 @@ machine pop_scc_loop(
                         _ -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len + 1u64)
                     }
                 },
-                _ -> next_len
+                _ ->
+                    match w == root {
+                        true -> next_len,
+                        _ -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len)
+                    }
             }
         },
         _ -> 0u64
@@ -722,37 +726,46 @@ public machine compute_call_graph_order(
     requires node_count <= 128u64 && node_count <= functions.length
     ensures result <= out.length
 {
-    mutable has_self_loop: [bool; 128];
-    mutable has_direct_caller: [bool; 128];
-    mutable indices: [u32; 128];
-    mutable lowlink: [u32; 128];
-    mutable on_stack: [bool; 128];
-    mutable tarjan_stack: [u32; 128];
-    mutable call_stack: [TarjanFrame; 128];
-    mutable scc_buf: [u32; 128];
-    mutable next_index: u32 = 0u32;
-    init_bool_false(@mutable has_self_loop[..], node_count, 0u64);
-    init_bool_false(@mutable has_direct_caller[..], node_count, 0u64);
-    init_bool_false(@mutable on_stack[..], node_count, 0u64);
-    init_u32_unvisited(@mutable indices[..], node_count, 0u64);
-    mark_graph_flags_loop(node_count, edges, 0u64, @mutable has_self_loop[..], @mutable has_direct_caller[..]);
-    tarjan_roots_loop(
-        node_count,
-        0u64,
-        edges,
-        functions,
-        @has_self_loop[..],
-        @has_direct_caller[..],
-        @mutable indices[..],
-        @mutable lowlink[..],
-        @mutable on_stack[..],
-        @mutable tarjan_stack[..],
-        @mutable call_stack[..],
-        @mutable scc_buf[..],
-        out,
-        0u64,
-        @mutable next_index
-    )
+    match out.length < node_count || edges.length > 1048576u64 {
+        true -> 0u64,
+        false -> {
+            mutable has_self_loop: [bool; 128];
+            mutable has_direct_caller: [bool; 128];
+            mutable indices: [u32; 128];
+            mutable lowlink: [u32; 128];
+            mutable on_stack: [bool; 128];
+            mutable tarjan_stack: [u32; 128];
+            mutable call_stack: [TarjanFrame; 128];
+            mutable scc_buf: [u32; 128];
+            mutable next_index: u32 = 0u32;
+            init_bool_false(@mutable has_self_loop[..], node_count, 0u64);
+            init_bool_false(@mutable has_direct_caller[..], node_count, 0u64);
+            init_bool_false(@mutable on_stack[..], node_count, 0u64);
+            init_u32_unvisited(@mutable indices[..], node_count, 0u64);
+            mark_graph_flags_loop(node_count, edges, 0u64, @mutable has_self_loop[..], @mutable has_direct_caller[..]);
+            let emitted: u64 = tarjan_roots_loop(
+                node_count,
+                0u64,
+                edges,
+                functions,
+                @has_self_loop[..],
+                @has_direct_caller[..],
+                @mutable indices[..],
+                @mutable lowlink[..],
+                @mutable on_stack[..],
+                @mutable tarjan_stack[..],
+                @mutable call_stack[..],
+                @mutable scc_buf[..],
+                out,
+                0u64,
+                @mutable next_index
+            );
+            match emitted == node_count {
+                true -> emitted,
+                false -> 0u64
+            }
+        }
+    }
 }
 
 // =========================================================================

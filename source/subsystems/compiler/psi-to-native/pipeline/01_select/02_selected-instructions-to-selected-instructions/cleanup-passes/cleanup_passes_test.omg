@@ -330,3 +330,114 @@ public machine test_sorted_split_store32_flat_map_forwarding_and_invalidation()
     assert_eq_bool(|cp|::lookup_split_store32_pair(@entries[..], count_after_inv, 2u32, 8u32).matched, false);
     assert_eq_bool(|cp|::lookup_split_store32_pair(@entries[..], count_after_inv, 1u32, 0u32).matched, true);
 }
+
+public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    // 1. Out-of-order vreg def-site placement: v2 defined at inst 0, v1 defined at inst 1.
+    //    Sanitizer for v2 must land immediately after inst 0 (at pos 1), and sanitizer for v1
+    //    must land immediately after def(v1) (shifted to pos 3) — never before def(v1)!
+    mutable func: |cb|::TblFunction;
+    func.block_count = 1u64;
+    func.entry_block_index = 0u64;
+    func.vreg_count = 5u64;
+    func.blocks[0u64].instruction_count = 4u64;
+    // [0] def v2 (higher vreg defined earlier)
+    func.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 1u32,
+        kind_tag: |cb|::INST_OTHER,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 2u32
+    };
+    // [1] def v1 (lower vreg defined later)
+    func.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+        instruction_id: 2u32,
+        kind_tag: |cb|::INST_OTHER,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    // [2] TBL(v0, v2 -> v3)
+    func.blocks[0u64].instructions[2u64] = |cb|::TblInstruction {
+        instruction_id: 3u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 2u32,
+        operand_2: 3u32,
+        has_def: true,
+        def_vreg: 3u32
+    };
+    // [3] TBL(v0, v1 -> v4)
+    func.blocks[0u64].instructions[3u64] = |cb|::TblInstruction {
+        instruction_id: 4u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 1u32,
+        operand_2: 4u32,
+        has_def: true,
+        def_vreg: 4u32
+    };
+
+    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable func, 100u32, 10u32);
+    // Expected block 0: [0] def(v2), [1] Sanitize(v2->v11), [2] def(v1), [3] Sanitize(v1->v10), [4] TblRaw(v11), [5] TblRaw(v10)
+    require_true(res.changed && res.sanitizers_inserted == 2u64 && func.blocks[0u64].instruction_count == 6u64 && func.blocks[0u64].instructions[0u64].def_vreg == 2u32
+        && func.blocks[0u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16 && func.blocks[0u64].instructions[1u64].operand_0 == 2u32
+        && func.blocks[0u64].instructions[2u64].def_vreg == 1u32 && func.blocks[0u64].instructions[3u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && func.blocks[0u64].instructions[3u64].operand_0 == 1u32 && func.blocks[0u64].instructions[4u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
+        && func.blocks[0u64].instructions[4u64].operand_1 == func.blocks[0u64].instructions[1u64].def_vreg && func.blocks[0u64].instructions[5u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
+        && func.blocks[0u64].instructions[5u64].operand_1 == func.blocks[0u64].instructions[3u64].def_vreg);
+
+    // 2. Full block (MAX_BLOCK_INSTS = 12): must NOT rewrite TBL to TBL_RAW without room for sanitizer.
+    mutable full_fn: |cb|::TblFunction;
+    full_fn.block_count = 1u64;
+    full_fn.entry_block_index = 0u64;
+    full_fn.vreg_count = 3u64;
+    full_fn.blocks[0u64].instruction_count = |cb|::MAX_BLOCK_INSTS;
+    full_fn.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 1u32,
+        kind_tag: |cb|::INST_OTHER,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    full_fn.blocks[0u64].instructions[11u64] = |cb|::TblInstruction {
+        instruction_id: 12u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 1u32,
+        operand_2: 2u32,
+        has_def: true,
+        def_vreg: 2u32
+    };
+    let full_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable full_fn, 100u32, 10u32);
+    require_true(!full_res.changed && full_res.sanitizers_inserted == 0u64 && full_fn.blocks[0u64].instructions[11u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16
+        && full_fn.blocks[0u64].instructions[11u64].operand_1 == 1u32);
+
+    // 3. Saturated next_vreg_id (u32::MAX) or out-of-cap block_count refuses to alias/clamp.
+    mutable sat_fn: |cb|::TblFunction;
+    sat_fn.block_count = 1u64;
+    sat_fn.entry_block_index = 0u64;
+    sat_fn.vreg_count = 3u64;
+    sat_fn.blocks[0u64].instruction_count = 2u64;
+    sat_fn.blocks[0u64].instructions[0u64] = full_fn.blocks[0u64].instructions[0u64];
+    sat_fn.blocks[0u64].instructions[1u64] = full_fn.blocks[0u64].instructions[11u64];
+    let sat_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable sat_fn, 100u32, 4294967295u32);
+    require_true(!sat_res.changed && sat_res.sanitizers_inserted == 0u64 && sat_fn.blocks[0u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
+    sat_fn.block_count = |cb|::MAX_BLOCKS + 1u64;
+    let ovf_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable sat_fn, 100u32, 10u32);
+    require_true(!ovf_res.changed && ovf_res.sanitizers_inserted == 0u64);
+}
