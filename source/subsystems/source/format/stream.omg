@@ -4,6 +4,8 @@
 // ZII `u32` handles where `0 = NONE` for `trailing_idx`).
 // --- Token kinds (1:1 with Rust `TokenKind` / `KeywordKind` / `PunctuationKind`) ---
 use {omega_source_text}/source_text.omg as src_text;
+use {source_lexer_literals}/identifiers.omg;
+use {source_lexer_literals}/numbers.omg;
 use keywords.omg as kw;
 use utf8.omg;
 
@@ -211,28 +213,10 @@ public machine spans_eq(
     }
 }
 
-machine is_ident_start(
-    b: u8
-) -> bool {
-    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
-}
-
-machine is_digit(
-    b: u8
-) -> bool {
-    b >= 48 && b <= 57
-}
-
-machine is_ident_cont(
-    b: u8
-) -> bool {
-    is_ident_start(b) || is_digit(b)
-}
-
 machine is_hex_digit(
     b: u8
 ) -> bool {
-    is_digit(b) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+    |identifiers|::is_digit(b) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
 }
 
 machine is_ws(
@@ -366,24 +350,6 @@ machine scan_string(
     }
 }
 
-machine scan_ident_end(
-    src: @[u8],
-    pos: u64
-) -> u64
-    requires pos <= src.length
-    terminates by src.length - pos
-{
-    transition pos < src.length {
-        true -> {
-            transition is_ident_cont(src[pos]) {
-                true -> scan_ident_end(src, pos + 1),
-                _ -> pos
-            }
-        },
-        _ -> pos
-    }
-}
-
 machine is_raw_quote_start(
     src: @[u8],
     pos: u64
@@ -401,195 +367,6 @@ machine is_raw_quote_start(
             }
         },
         _ -> false
-    }
-}
-
-// Match `literals/numbers.rs` exactly (bases 2/8/10/16, fractional `.`, exponent `e`/`E`, suffix).
-machine scan_number(
-    src: @[u8],
-    first: u8,
-    pos: u64
-) -> ScanStep
-    requires pos <= src.length
-{
-    let base: u8 = detect_base(src, first, pos);
-    let p1: u64 = match base != 10 && pos < src.length {
-        true -> pos + 1,
-        _ -> pos
-    };
-    let p2: u64 = scan_digits(src, p1, base);
-    let is_flt0: bool = first == 46;
-    let do_frac: bool = base == 10 && !is_flt0 && has_frac_dot(src, p2) && p2 < src.length;
-    let p3: u64 = match do_frac {
-        true -> scan_digits(src, p2 + 1, 10),
-        _ -> p2
-    };
-    let is_flt: bool = is_flt0 || do_frac;
-    let has_exp: bool = base == 10 && has_exp_e(src, p3) && p3 < src.length;
-    let p4: u64 = match has_exp {
-        true -> scan_exp(src, p3 + 1),
-        _ -> p3
-    };
-    let p5: u64 = scan_suffix(src, p4);
-    let kind: u8 = match is_flt || has_exp {
-        true -> FK_FLOAT,
-        _ -> FK_INT
-    };
-    ok_step(p5, kind)
-
-    machine detect_base(
-        src: @[u8],
-        first: u8,
-        pos: u64
-    ) -> u8 {
-        transition first == 48 && pos < src.length {
-            true -> chk(src, pos),
-            _ -> 10
-        }
-        machine chk(
-            src: @[u8],
-            pos: u64
-        ) -> u8
-            requires pos < src.length
-        {
-            let b: u8 = src[pos];
-            match {
-                b == 98 || b == 66 -> 2,
-                b == 111 || b == 79 -> 8,
-                b == 120 || b == 88 -> 16,
-                _ -> 10
-            }
-        }
-    }
-    machine digit_in_base(
-        b: u8,
-        base: u8
-    ) -> bool {
-        match base {
-            2 -> b == 48 || b == 49,
-            8 -> b >= 48 && b <= 55,
-            16 -> is_hex_digit(b),
-            _ -> is_digit(b)
-        }
-    }
-    machine scan_digits(
-        src: @[u8],
-        pos: u64,
-        base: u8
-    ) -> u64
-        requires pos <= src.length
-        ensures result >= pos && result <= src.length
-        terminates by src.length - pos
-    {
-        transition pos < src.length {
-            true -> {
-                let b: u8 = src[pos];
-                transition b == 95 || digit_in_base(b, base) {
-                    true -> scan_digits(src, pos + 1, base),
-                    _ -> pos
-                }
-            },
-            _ -> pos
-        }
-    }
-    machine has_frac_dot(
-        src: @[u8],
-        pos: u64
-    ) -> bool {
-        transition pos < src.length {
-            true -> chk_dot(src, pos),
-            _ -> false
-        }
-        machine chk_dot(
-            src: @[u8],
-            pos: u64
-        ) -> bool
-            requires pos < src.length
-        {
-            transition src[pos] == 46 {
-                true ->
-                    match pos + 1 < src.length {
-                        true -> chk_after(src, pos + 1),
-                        _ -> true
-                    },
-                _ -> false
-            }
-        }
-        machine chk_after(
-            src: @[u8],
-            next_pos: u64
-        ) -> bool
-            requires next_pos < src.length
-        {
-            let nb: u8 = src[next_pos];
-            !(nb == 46 || is_ident_start(nb))
-        }
-    }
-    machine has_exp_e(
-        src: @[u8],
-        pos: u64
-    ) -> bool {
-        transition pos < src.length {
-            true -> chk_e(src, pos),
-            _ -> false
-        }
-        machine chk_e(
-            src: @[u8],
-            pos: u64
-        ) -> bool
-            requires pos < src.length
-        {
-            let b: u8 = src[pos];
-            b == 101 || b == 69
-        }
-    }
-    machine scan_exp(
-        src: @[u8],
-        pos: u64
-    ) -> u64
-        requires pos <= src.length
-        ensures result >= pos && result <= src.length
-    {
-        let p1: u64 = match pos < src.length {
-            true -> skip_sign(src, pos),
-            _ -> pos
-        };
-        scan_digits(src, p1, 10)
-        machine skip_sign(
-            src: @[u8],
-            pos: u64
-        ) -> u64
-            requires pos < src.length
-            ensures result >= pos && result <= src.length
-        {
-            let b: u8 = src[pos];
-            match b == 43 || b == 45 {
-                true -> pos + 1,
-                _ -> pos
-            }
-        }
-    }
-    machine scan_suffix(
-        src: @[u8],
-        pos: u64
-    ) -> u64
-        requires pos <= src.length
-    {
-        transition pos < src.length {
-            true -> chk_s(src, pos),
-            _ -> pos
-        }
-        machine chk_s(
-            src: @[u8],
-            pos: u64
-        ) -> u64
-            requires pos < src.length
-        {
-            transition is_ident_start(src[pos]) {
-                true -> scan_ident_end(src, pos + 1),
-                _ -> pos
-            }
-        }
     }
 }
 
@@ -953,23 +730,23 @@ public machine build_token_model(
                     _ -> state_err(STREAM_ERR_LEX, sc.err_pos)
                 }
             },
-            is_ident_start(b0) -> {
+            |identifiers|::is_ident_start(b0) -> {
                 transition b0 == 114 && is_raw_quote_start(src, pos + 1) {
                     true -> state_err(STREAM_ERR_LEX, pos),
                     _ -> {
-                        let i_end: u64 = scan_ident_end(src, pos + 1);
-                        let i_len: u64 = match i_end >= pos {
-                            true -> i_end - pos,
-                            _ -> 0
-                        };
-                        let kw: u8 = |kw|::classify_keyword(src, pos, i_len);
+                        let i_end: u64 = |identifiers|::identifier_end(src, pos + 1);
+                        let kw: u8 = |kw|::classify_keyword(src, pos, i_end - pos);
                         on_code_token(tokens, pos, i_end, kw, st)
                     }
                 }
             },
-            is_digit(b0) || (b0 == 46 && is_digit(b1)) -> {
-                let sc: ScanStep = scan_number(src, b0, pos + 1);
-                on_code_token(tokens, pos, sc.next_pos, sc.kind, st)
+            |identifiers|::is_digit(b0) || (b0 == 46 && |identifiers|::is_digit(b1)) -> {
+                let number: |numbers|::NumericSpan = |numbers|::scan_number(src, pos);
+                let kind: u8 = match number.is_float {
+                    true -> FK_FLOAT,
+                    false -> FK_INT
+                };
+                on_code_token(tokens, pos, number.end_offset, kind, st)
             },
             _ -> {
                 let sc: ScanStep = scan_punct(src, pos, b0);

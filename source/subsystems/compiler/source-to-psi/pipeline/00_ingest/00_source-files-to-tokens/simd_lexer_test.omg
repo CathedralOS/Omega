@@ -8,6 +8,7 @@ refusal positions.
 */
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {source_lexer_literals}/numbers.omg;
 use {omega_source}/lexer.omg as lex;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
 use representations/ingest.omg as ing;
@@ -272,7 +273,7 @@ machine simd_lexer_numeric_boundaries(
     let token: |lex|::Token = |cur00|::cursor_next(input, @mutable cur);
     let eof: |lex|::Token = |cur00|::cursor_next(input, @mutable cur);
     require_true(!cur.err && token.kind == |lex|::TOK_FLOAT && token.start == 2 && token.len == 3 && eof.kind == |lex|::TOK_EOF);
-    let complete: |lex|::NumericSpan = |lex|::scan_number(input, 2);
+    let complete: |numbers|::NumericSpan = |numbers|::scan_number(input, 2);
     require_true(!complete.empty_exponent && complete.suffix_start == 6 && complete.end_offset == 9);
 }
 
