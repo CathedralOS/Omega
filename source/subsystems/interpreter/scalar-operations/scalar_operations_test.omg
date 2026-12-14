@@ -524,7 +524,40 @@ machine test_trapping_ops_advance_crash_sites_and_malformed_operands()
     let conv_trap: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_CONVERT, true, signed_8, u8_200, u8_0, site);
     assert_true(conv_trap.flow == |trap_ops|::TRAP_FLOW_CRASHED);
 
-    // Mismatched operand type is malformed, not a Trap crash.
     let mismatch: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_ADD, true, unsigned_8, u8_200, i8_10, site);
-    assert_true(mismatch.flow == |trap_ops|::TRAP_FLOW_MALFORMED);
+    expect_malformed(mismatch);
+    let remainder: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_REMAINDER, true, unsigned_8, u8_55, u8_4, site);
+    assert_true(remainder.flow == |trap_ops|::TRAP_FLOW_ADVANCE && remainder.result_cell.integer_value.unsigned_val == 3u64);
+    expect_malformed(|trap_ops|::execute_trapping_integer(255u8, true, unsigned_8, u8_55, u8_4, site));
+    expect_malformed(|trap_ops|::execute_trapping_integer(255u8, true, unsigned_8, u8_55, u8_0, site));
+    let oversized: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(256u64));
+    expect_malformed(|trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_ADD, true, unsigned_8, u8_0, oversized, site));
+    let address_type: |types|::IntegerType = |types|::int_type_supported_address();
+    let address: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(address_type, |types|::int_val_u(1u64));
+    let unbounded: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(|types|::int_type_unbounded(|carrier|::SIGN_UNSIGNED), |types|::int_val_u(1u64));
+    expect_malformed(|trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_SHIFT_LEFT, true, unsigned_8, u8_4, address, site));
+    expect_malformed(|trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_SHIFT_RIGHT, true, unsigned_8, u8_4, unbounded, site));
+    expect_malformed(|trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_CONVERT, true, address_type, address, u8_0, site));
+    let host: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(address_type, 28672u64);
+    let host_error: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_DIVIDE, true, unsigned_8, u8_4, host, site);
+    assert_true(host_error.flow == |trap_ops|::TRAP_FLOW_HOST_ADDRESS_MIXED && !host_error.crash_record.recorded);
+    let unary: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_CONVERT, true, unsigned_8, i8_10, host, site);
+    assert_true(unary.flow == |trap_ops|::TRAP_FLOW_ADVANCE && unary.result_cell.integer_value.unsigned_val == 10u64);
+    let count_trap: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(
+        |trap_ops|::TRAPPING_OP_SHIFT_RIGHT,
+        true,
+        unsigned_8,
+        u8_4,
+        i8_10,
+        site
+    );
+    assert_true(count_trap.flow == |trap_ops|::TRAP_FLOW_CRASHED && count_trap.crash_record.recorded);
+
+    machine expect_malformed(
+        result: |trap_ops|::TrappingOpOutcome
+    )
+        crashes? Trap
+    {
+        assert_true(result.flow == |trap_ops|::TRAP_FLOW_MALFORMED && !result.crash_record.recorded);
+    }
 }

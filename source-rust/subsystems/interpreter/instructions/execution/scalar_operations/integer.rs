@@ -145,20 +145,6 @@ impl TerminalExecution<'_> {
         }
     }
 
-    pub(crate) fn integer_operand_big(
-        &self,
-        operand: semantic_vocabulary::ValueId,
-    ) -> Result<(IntegerType, bignum::BigInt), TerminalInterpretError> {
-        match self.scalar_value(operand)? {
-            TerminalScalarValue::Integer { scalar_type, value } => {
-                Ok((scalar_type, IntegerType::big_from_compact(value)))
-            }
-            TerminalScalarValue::WideInteger { scalar_type, value } => Ok((scalar_type, *value)),
-            TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
-            _ => Err(malformed()),
-        }
-    }
-
     fn integer_ordering(
         &self,
         left: semantic_vocabulary::ValueId,
@@ -471,7 +457,7 @@ fn integer_arithmetic(
     TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
 }
 
-fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::BigInt> {
+pub(super) fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::BigInt> {
     match operand {
         TerminalScalarValue::Integer { value, .. } => {
             Cow::Owned(IntegerType::big_from_compact(*value))
@@ -620,7 +606,15 @@ fn cast_integer_value(
     operand: &TerminalScalarValue,
 ) -> Result<TerminalScalarValue, TerminalInterpretError> {
     let widen = matches!(operation.kind, OperationKind::IntegerWiden { .. });
-    let unrepresentable = || TerminalExecution::unrepresentable_result(operation);
+    try_integer_cast(widen, target_type, operand)?
+        .ok_or_else(|| TerminalExecution::unrepresentable_result(operation))
+}
+
+pub(super) fn try_integer_cast(
+    widen: bool,
+    target_type: IntegerType,
+    operand: &TerminalScalarValue,
+) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
     let promoted;
     let (source_type, wide) = match operand {
         // A compact unsigned input can require a wide signed result.
@@ -635,16 +629,15 @@ fn cast_integer_value(
             (*scalar_type, &promoted)
         }
         TerminalScalarValue::Integer { scalar_type, value } => {
-            let value = if widen {
+            let converted = if widen {
                 scalar_type.widen_value_to(target_type, *value)
             } else {
                 scalar_type.exact_cast_value_to(target_type, *value)
-            }
-            .ok_or_else(unrepresentable)?;
-            return Ok(TerminalScalarValue::Integer {
+            };
+            return Ok(converted.map(|value| TerminalScalarValue::Integer {
                 scalar_type: target_type,
                 value,
-            });
+            }));
         }
         TerminalScalarValue::WideInteger { scalar_type, value } => (*scalar_type, value.as_ref()),
         TerminalScalarValue::HostAddress { .. } => return Err(host_address_mixed()),
@@ -654,9 +647,12 @@ fn cast_integer_value(
         source_type.widen_big_to(target_type, wide)
     } else {
         source_type.exact_cast_big_to(target_type, wide)
-    }
-    .ok_or_else(unrepresentable)?;
-    TerminalScalarValue::from_integer_big(target_type, converted).ok_or_else(malformed)
+    };
+    converted
+        .map(|value| {
+            TerminalScalarValue::from_integer_big(target_type, value).ok_or_else(malformed)
+        })
+        .transpose()
 }
 
 fn integer_bit_op(

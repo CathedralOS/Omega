@@ -92,7 +92,28 @@ machine trapping_outcome_from_exact(
     }
 }
 
-// Mirrors `TerminalExecution::execute_trapping_integer` (`trapping.rs:24-195`).
+machine rejected_operation(
+    flow: u8
+) -> TrappingOpOutcome {
+    TrappingOpOutcome {
+        flow: flow,
+        result_cell: |int_ops|::empty_scalar_cell(),
+        crash_record: empty_crash_record()
+    }
+}
+
+machine valid_integer(
+    operand: |int_ops|::TerminalScalarCell
+) -> bool {
+    operand.cell_kind == |int_ops|::SCALAR_CELL_INTEGER && |types|::int_type_admits_val(operand.integer_type, operand.integer_value)
+}
+
+machine fixed_integer_type(
+    integer_type: |types|::IntegerType
+) -> bool {
+    |types|::int_type_is_computational(integer_type) && |types|::int_type_has_closed_bits(integer_type)
+}
+
 public machine execute_trapping_integer(
     trapping_operation: u8,
     result_is_integer: bool,
@@ -101,83 +122,33 @@ public machine execute_trapping_integer(
     right_operand: |int_ops|::TerminalScalarCell,
     site: OperationSiteContext
 ) -> TrappingOpOutcome {
+    let conversion: bool = trapping_operation == TRAPPING_OP_CONVERT;
+    let shift: bool = trapping_operation == TRAPPING_OP_SHIFT_LEFT || trapping_operation == TRAPPING_OP_SHIFT_RIGHT;
+    let left_type: |types|::IntegerType = left_operand.integer_type;
+    let right_type: |types|::IntegerType = right_operand.integer_type;
+    let left: |types|::IntegerVal = left_operand.integer_value;
+    let right: |types|::IntegerVal = right_operand.integer_value;
     match {
-        !result_is_integer -> TrappingOpOutcome {
-                flow: TRAP_FLOW_MALFORMED,
-                result_cell: |int_ops|::empty_scalar_cell(),
-                crash_record: empty_crash_record()
-            },
-        trapping_operation == TRAPPING_OP_CONVERT ->
-            match {
-                left_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS ->
-                    TrappingOpOutcome {
-                        flow: TRAP_FLOW_HOST_ADDRESS_MIXED,
-                        result_cell: |int_ops|::empty_scalar_cell(),
-                        crash_record: empty_crash_record()
-                    },
-                left_operand.cell_kind != |int_ops|::SCALAR_CELL_INTEGER ->
-                    TrappingOpOutcome {
-                        flow: TRAP_FLOW_MALFORMED,
-                        result_cell: |int_ops|::empty_scalar_cell(),
-                        crash_record: empty_crash_record()
-                    },
-                _ ->
-                    trapping_outcome_from_exact(
-                        result_type,
-                        |types|::int_type_exact_cast_val(left_operand.integer_type, result_type, left_operand.integer_value),
-                        site
-                    )
-            },
-        left_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS || right_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS ->
-            TrappingOpOutcome {
-                flow: TRAP_FLOW_HOST_ADDRESS_MIXED,
-                result_cell: |int_ops|::empty_scalar_cell(),
-                crash_record: empty_crash_record()
-            },
-        left_operand.cell_kind != |int_ops|::SCALAR_CELL_INTEGER || right_operand.cell_kind != |int_ops|::SCALAR_CELL_INTEGER ->
-            TrappingOpOutcome {
-                flow: TRAP_FLOW_MALFORMED,
-                result_cell: |int_ops|::empty_scalar_cell(),
-                crash_record: empty_crash_record()
-            },
-        trapping_operation == TRAPPING_OP_SHIFT_LEFT || trapping_operation == TRAPPING_OP_SHIFT_RIGHT ->
-            match !|types|::int_type_eq(left_operand.integer_type, result_type) {
-                true -> TrappingOpOutcome {
-                        flow: TRAP_FLOW_MALFORMED,
-                        result_cell: |int_ops|::empty_scalar_cell(),
-                        crash_record: empty_crash_record()
-                    },
-                false -> {
-                    let shifted: |types|::OptIntegerVal = match trapping_operation == TRAPPING_OP_SHIFT_LEFT {
-                        true ->
-                            |types|::int_type_exact_shift_left(result_type, left_operand.integer_value, right_operand.integer_type, right_operand.integer_value),
-                        false ->
-                            |types|::int_type_exact_shift_right(
-                                result_type,
-                                left_operand.integer_value,
-                                right_operand.integer_type,
-                                right_operand.integer_value
-                            )
-                    };
-                    trapping_outcome_from_exact(result_type, shifted, site)
-                }
-            },
-        !|types|::int_type_eq(left_operand.integer_type, result_type) || !|types|::int_type_eq(right_operand.integer_type, result_type) ->
-            TrappingOpOutcome {
-                flow: TRAP_FLOW_MALFORMED,
-                result_cell: |int_ops|::empty_scalar_cell(),
-                crash_record: empty_crash_record()
-            },
-        _ -> {
-            let computed: |types|::OptIntegerVal = match {
-                trapping_operation == TRAPPING_OP_ADD -> |types|::int_type_exact_add(result_type, left_operand.integer_value, right_operand.integer_value),
-                trapping_operation == TRAPPING_OP_SUBTRACT -> |types|::int_type_exact_sub(result_type, left_operand.integer_value, right_operand.integer_value),
-                trapping_operation == TRAPPING_OP_MULTIPLY -> |types|::int_type_exact_mul(result_type, left_operand.integer_value, right_operand.integer_value),
-                trapping_operation == TRAPPING_OP_DIVIDE ->
-                    |types|::int_type_exact_div_rem(result_type, left_operand.integer_value, right_operand.integer_value, false),
-                _ -> |types|::int_type_exact_div_rem(result_type, left_operand.integer_value, right_operand.integer_value, true)
-            };
-            trapping_outcome_from_exact(result_type, computed, site)
-        }
+        !result_is_integer -> rejected_operation(TRAP_FLOW_MALFORMED),
+        left_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS || (!conversion && right_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS) ->
+            rejected_operation(TRAP_FLOW_HOST_ADDRESS_MIXED),
+        !valid_integer(left_operand) || (!conversion && !valid_integer(right_operand)) -> rejected_operation(TRAP_FLOW_MALFORMED),
+        conversion && !|types|::int_type_can_exact_cast_to(left_type, result_type) -> rejected_operation(TRAP_FLOW_MALFORMED),
+        conversion -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_cast_val(left_type, result_type, left), site),
+        !|types|::int_type_eq(left_type, result_type) -> rejected_operation(TRAP_FLOW_MALFORMED),
+        shift && (!fixed_integer_type(result_type) || !fixed_integer_type(right_type)) -> rejected_operation(TRAP_FLOW_MALFORMED),
+        trapping_operation == TRAPPING_OP_SHIFT_LEFT ->
+            trapping_outcome_from_exact(result_type, |types|::int_type_exact_shift_left(result_type, left, right_type, right), site),
+        trapping_operation == TRAPPING_OP_SHIFT_RIGHT ->
+            trapping_outcome_from_exact(result_type, |types|::int_type_exact_shift_right(result_type, left, right_type, right), site),
+        !|types|::int_type_eq(right_type, result_type) -> rejected_operation(TRAP_FLOW_MALFORMED),
+        trapping_operation == TRAPPING_OP_ADD -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_add(result_type, left, right), site),
+        trapping_operation == TRAPPING_OP_SUBTRACT -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_sub(result_type, left, right), site),
+        trapping_operation == TRAPPING_OP_MULTIPLY -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_mul(result_type, left, right), site),
+        trapping_operation == TRAPPING_OP_DIVIDE ->
+            trapping_outcome_from_exact(result_type, |types|::int_type_exact_div_rem(result_type, left, right, false), site),
+        trapping_operation == TRAPPING_OP_REMAINDER ->
+            trapping_outcome_from_exact(result_type, |types|::int_type_exact_div_rem(result_type, left, right, true), site),
+        _ -> rejected_operation(TRAP_FLOW_MALFORMED)
     }
 }
