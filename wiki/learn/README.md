@@ -37,6 +37,16 @@ bun serve.ts
   It also stages a standalone copy with the required assets in `dist/`.
 - `assets/counter-lesson.js` supplies the interactive Counter in Chapter II
   at `#counter-demo`. Its embedded source is separate from the code figures.
+- `src/walkthroughs.ts` defines worked examples for the other 20 chapters.
+  Each step names a line in a code figure, a diagram node, the field values
+  and a caption. Chapter XIX follows the embedded Counter, so keep its
+  excerpt in sync with Chapter II. The build checks source line references
+  and field counts. Review the illustrated values against the examples
+  separately. The browser plays scripted steps and does not run Omega.
+- `assets/walkthroughs.js` and `assets/walkthroughs.css` animate visible
+  examples. Use the arrows to pause and step through both sides of a
+  decision. Reduced motion starts paused. On narrow screens only the lines
+  used in the steps appear in the animation. Full figures stay below.
 - `book.js` aligns the numbered notes, connects them to their source lines
   and highlights the current chapter in the navigation. The numbers also
   work as references with JavaScript disabled. The withdrawal example
