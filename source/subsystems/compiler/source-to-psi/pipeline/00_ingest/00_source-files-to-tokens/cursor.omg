@@ -16,6 +16,9 @@ use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as sscan;
+use {source_lexer_literals}/quoted_bytes.omg as quoted_literals;
+use {psi_tokens}/keywords.omg as token_keywords;
+use {psi_tokens}/punctuation.omg as token_punctuation;
 
 public data CompactLexResult [copy] {
     ok: bool;
@@ -1422,4 +1425,29 @@ public machine lex_compact_soa_packed(
                 }
         }
     }
+}
+
+// Quoted-byte literal decoding wired from `{source_lexer_literals}`.
+public machine decode_quoted_string_literal(
+    source: @[u8],
+    start: u64,
+    decoded: @mutable |quoted_literals|::DecodedQuotedBytes
+) -> |quoted_literals|::ScannedQuotedLiteral
+    requires start < source.length
+{
+    |quoted_literals|::scan_quoted_bytes(source, start, decoded)
+}
+
+// Keyword classification wired from `{psi_tokens}`.
+public machine classify_compact_keyword(
+    lexeme: @[u8]
+) -> |token_keywords|::KeywordMatch {
+    |token_keywords|::keyword_from_lexeme(lexeme)
+}
+
+// Punctuation prefix matching wired from `{psi_tokens}`.
+public machine classify_compact_punctuation(
+    source: @[u8]
+) -> |token_punctuation|::PunctuationMatch {
+    |token_punctuation|::punctuation_matching_prefix(source)
 }

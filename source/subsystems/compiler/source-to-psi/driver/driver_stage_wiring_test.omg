@@ -1,0 +1,80 @@
+// Consolidated stage wiring test for `compiler_source_to_psi_driver_stages`.
+
+use {compiler_driver_advisories}/advisories.omg as pkg_0;
+use {compiler_driver_authored_requests}/authored_requests.omg as pkg_1;
+use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as pkg_2;
+use {compiler_driver_compile_build}/compile_build.omg as pkg_3;
+use {compiler_driver_compile_product}/compile_product.omg as pkg_4;
+use {compiler_driver_core_store}/core_store.omg as pkg_5;
+use {compiler_driver_declaration_usage_and_native_exports}/declaration_usage.omg as pkg_6;
+use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg as pkg_7;
+use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as pkg_8;
+use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as pkg_9;
+use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as pkg_10;
+use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as pkg_11;
+use {compiler_driver_native_export_data}/layout_byte_encoder.omg as pkg_12;
+use {compiler_driver_opaque_representations_and_root_grants}/opaque_representations.omg as pkg_13;
+use {compiler_driver_parse_source_batch}/batch_paging.omg as pkg_14;
+use {compiler_driver_parsed_files}/parsed_files.omg as pkg_15;
+use {compiler_driver_policy_exclusions_and_retained_applications}/behavior_exclusions.omg as pkg_16;
+use {compiler_driver_product_declarations}/product_declarations.omg as pkg_17;
+use {compiler_driver_provider_choices}/provider_choices.omg as pkg_18;
+use {compiler_driver_provider_declarations}/provider_form_and_record.omg as pkg_19;
+use {compiler_driver_provider_requests_and_preparation}/provider_requests.omg as pkg_20;
+use {compiler_driver_provider_settlement}/provider_settlement.omg as pkg_21;
+use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg as pkg_22;
+use {compiler_driver_resolve_and_type}/resolve_and_type.omg as pkg_23;
+use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as pkg_24;
+use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg as pkg_25;
+use {compiler_driver_stage_source_and_native_bindings}/native_bindings.omg as pkg_26;
+
+public trait DriverStageWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage_packages_wired()
+    satisfies DriverStageWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::DECLARATION_ROLE_SKIP == |pkg_0|::DECLARATION_ROLE_SKIP);
+    require_ok(|pkg_1|::OPERATION_PROVIDER_SELECTION == |pkg_1|::OPERATION_PROVIDER_SELECTION);
+    require_ok(|pkg_2|::IMPORT_STATUS_OK == |pkg_2|::IMPORT_STATUS_OK);
+    require_ok(|pkg_3|::BUILD_SCOPE_BUILD == |pkg_3|::BUILD_SCOPE_BUILD);
+    require_ok(|pkg_4|::MAX_REVIEW_SUPPLIES == |pkg_4|::MAX_REVIEW_SUPPLIES);
+    require_ok(|pkg_5|::CORE_VOCABULARY_VERSION == |pkg_5|::CORE_VOCABULARY_VERSION);
+    require_ok(|pkg_6|::DECL_KIND_MACHINE == |pkg_6|::DECL_KIND_MACHINE);
+    require_ok(|pkg_7|::ROOTS_MODE_DIRECT == |pkg_7|::ROOTS_MODE_DIRECT);
+    require_ok(|pkg_8|::ENTRY_SLOT_NONE == |pkg_8|::ENTRY_SLOT_NONE);
+    require_ok(|pkg_9|::WITNESS_ACTION_ACCEPT == |pkg_9|::WITNESS_ACTION_ACCEPT);
+    require_ok(|pkg_10|::EMPTY_UNIT_BUCKET == |pkg_10|::EMPTY_UNIT_BUCKET);
+    require_ok(|pkg_11|::NATIVE_OK == |pkg_11|::NATIVE_OK);
+    require_ok(|pkg_12|::ENCODE_OK == |pkg_12|::ENCODE_OK);
+    require_ok(|pkg_13|::MULTIPLICITY_UNRESTRICTED == |pkg_13|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(|pkg_14|::LAYOUT_SHARED == |pkg_14|::LAYOUT_SHARED);
+    require_ok(|pkg_15|::SCOPE_BUILD == |pkg_15|::SCOPE_BUILD);
+    require_ok(|pkg_16|::VOCABULARY_CRASH_CAUSE == |pkg_16|::VOCABULARY_CRASH_CAUSE);
+    require_ok(|pkg_17|::OP_SERVICE_AUDIT == |pkg_17|::OP_SERVICE_AUDIT);
+    require_ok(|pkg_18|::CHOICE_OK == |pkg_18|::CHOICE_OK);
+    require_ok(|pkg_19|::SYMBOL_KIND_TRAIT == |pkg_19|::SYMBOL_KIND_TRAIT);
+    require_ok(|pkg_20|::OP_PROVIDER_SELECTION == |pkg_20|::OP_PROVIDER_SELECTION);
+    require_ok(|pkg_21|::SUBJECT_BOUNDARY_TRAIT == |pkg_21|::SUBJECT_BOUNDARY_TRAIT);
+    require_ok(|pkg_22|::TARGET_INTERPRETER == |pkg_22|::TARGET_INTERPRETER);
+    require_ok(|pkg_23|::PURPOSE_BUILD == |pkg_23|::PURPOSE_BUILD);
+    require_ok(|pkg_24|::RW_MAX_ITEMS == |pkg_24|::RW_MAX_ITEMS);
+    require_ok(|pkg_25|::DEFAULT_OK == |pkg_25|::DEFAULT_OK);
+    require_ok(|pkg_26|::NATIVE_ATTACH_OK == |pkg_26|::NATIVE_ATTACH_OK);
+}

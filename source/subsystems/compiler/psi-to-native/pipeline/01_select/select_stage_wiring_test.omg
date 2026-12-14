@@ -1,0 +1,202 @@
+// Consolidated stage wiring test for `compiler_psi_to_native_select`.
+
+use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as pkg_0;
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as pkg_1;
+use {auto_vectorize}/auto_vectorize.omg as pkg_2;
+use {boolean_branch_fusion}/boolean_branch_fusion.omg as pkg_3;
+use {boolean_value_and_conversion}/boolean_value_and_conversion.omg as pkg_4;
+use {backend_instruction_selection}/block_order_and_shared_params.omg as pkg_5;
+use {byte_concat_and_owner_inputs}/byte_concat_and_owner_inputs.omg as pkg_6;
+use {bytes_view_homes_and_extent}/bytes_view_homes_and_extent.omg as pkg_7;
+use {call_abi_input_site_and_owned}/call_abi.omg as pkg_8;
+use {call_marshaling_and_dispatch}/call_arguments.omg as pkg_9;
+use {control_flow_and_terminators}/branch_plan.omg as pkg_10;
+use {edge_transfer_addresses_and_refs}/edge_transfer_addresses_and_refs.omg as pkg_11;
+use {edge_transfer_construction}/edge_transfer_construction.omg as pkg_12;
+use {edge_transfer_descriptors}/edge_transfer_descriptors.omg as pkg_13;
+use {float_constant_hoist}/float_constant_hoist.omg as pkg_14;
+use {forward_fixed_views}/forward_fixed_views.omg as pkg_15;
+use {ieee_float_arithmetic}/ieee_float_arithmetic.omg as pkg_16;
+use {interrupt_installation_guards}/interrupt_installation_guards.omg as pkg_17;
+use {jump_contraction}/boolean_branch_fusion.omg as pkg_18;
+use {local_slot_forwarding}/dead_store_and_address_propagation.omg as pkg_19;
+use {memory_atomics_and_accessors}/memory_atomics_and_accessors.omg as pkg_20;
+use {packed_simd_and_crypto_lowering}/packed_integer_and_float.omg as pkg_21;
+use {place_aliasing}/local_vector_and_fragment_compatibility.omg as pkg_22;
+use {reference_and_record_inputs}/reference_input.omg as pkg_24;
+use {scoped_ranges}/scoped_ranges.omg as pkg_26;
+use {scoped_ranges_relations_and_queries}/scoped_ranges_relations_and_queries.omg as pkg_27;
+use {selection_constraints_and_inputs}/selection_constraints_and_inputs.omg as pkg_28;
+use {shared_parameters}/dissolve_and_slot_sharing.omg as pkg_29;
+use {shifted_alu_fusion}/shifted_alu_fusion.omg as pkg_30;
+use {slp_vectorize}/slp_vectorize.omg as pkg_31;
+use {static_interrupts_and_foreign_abi}/static_interrupts_and_foreign_abi.omg as pkg_32;
+use {storage_and_arrival_inputs}/storage_and_arrival_inputs.omg as pkg_34;
+use {structural_storage_and_activation}/structural_storage_and_activation.omg as pkg_38;
+use {structural_subslice_and_concat}/structural_subslice_and_concat.omg as pkg_39;
+use {structural_views_literals_and_writes}/structural_views_literals_and_writes.omg as pkg_40;
+use {structural_zero_fill_and_tags}/structural_zero_fill_and_tags.omg as pkg_41;
+use {transport_backings_and_params}/transport_backings_and_params.omg as pkg_42;
+use {view_descriptor_loads}/float_constant_hoist.omg as pkg_44;
+use {wide_integer_arithmetic_and_shifts}/wide_integer_arithmetic_and_shifts.omg as pkg_45;
+use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as pkg_46;
+use {selected_slp_vectorize}/slp_vectorize.omg as pkg_47;
+use {target_lowering_boundary_custody_and_writes}/boundary_custody_and_writes.omg as pkg_48;
+use {backend_target_lowering}/atomic_access.omg as pkg_49;
+use {target_lowering_control_flow_and_calls}/control_flow_and_calls.omg as pkg_50;
+use {backend_target_lowering_dense_id_tables}/dense_id_map.omg as pkg_51;
+use {target_lowering_floats_scalars_and_interrupts}/floats_scalars_and_interrupts.omg as pkg_52;
+use {backend_target_lowering_function_signature_and_abi}/scalar_and_structural_shapes.omg as pkg_53;
+use {target_lowering_observations_and_references}/observations_and_references.omg as pkg_54;
+use {target_lowering_origins_interrupts_and_borrows}/origins_interrupts_and_borrows.omg as pkg_55;
+use {backend_target_lowering_preparation}/invariant_block_params.omg as pkg_56;
+use {backend_target_lowering_structural_layout}/layout_types_and_alignment.omg as pkg_57;
+use {target_lowering_unit_stores_and_case}/unit_stores_and_case.omg as pkg_58;
+use {selected_address_cse}/large_offset_split.omg as pkg_59;
+use {selected_address_fold_and_state}/address_fold.omg as pkg_60;
+use {address_mode_fold}/address_mode_fold.omg as pkg_61;
+use {selected_aegraph_bridge}/algebra_values.omg as pkg_62;
+use {selected_aegraph_dp_extract}/bounded.omg as pkg_63;
+use {selected_aegraph_egraph}/enode.omg as pkg_64;
+use {selected_aegraph_rewrites}/capabilities.omg as pkg_65;
+use {block_promotion}/block_promotion.omg as pkg_66;
+use {block_state}/block_state.omg as pkg_67;
+use {call_inlining}/baseline_simd_and_provenance.omg as pkg_69;
+use {selected_ccmp}/ccmp_model.omg as pkg_70;
+use {cleanup_passes}/cleanup_passes.omg as pkg_71;
+use {cleanup}/cleanup.omg as pkg_72;
+use {selected_constant_condition_rewrites}/constant_boolean.omg as pkg_73;
+use {selected_copy_and_extension_rewrites}/copied_call_operand.omg as pkg_74;
+use {dead_compare_admission}/dead_compare_admission.omg as pkg_75;
+use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as pkg_76;
+use {external_coalescing}/copy_oct_and_rewrite.omg as pkg_77;
+use {flag_ccmp_addr_cse}/address_cse.omg as pkg_78;
+use {selected_flag_reuse}/flag_state.omg as pkg_79;
+use {if_convert}/arm_lowering_and_branch_extract.omg as pkg_80;
+use {licm_and_slot_analysis}/slot_analysis.omg as pkg_81;
+use {licm}/licm.omg as pkg_82;
+use {selected_literal_fold_rewrites}/pair_predicates.omg as pkg_83;
+use {load_forwarding_and_dead_compare}/dead_compare_admission.omg as pkg_84;
+use {packed_inst_promotion}/aarch64_bitops_pack.omg as pkg_85;
+use {selected_pair_memory}/pair_model.omg as pkg_87;
+use {pressure_order}/interactions.omg as pkg_88;
+use {scalar_float_promotion}/block_params_and_dead_pruning.omg as pkg_89;
+use {scalar_immediates}/bitwise_and_shift_folds.omg as pkg_90;
+use {slot_analysis}/slot_analysis.omg as pkg_91;
+use {strength_reduce_and_cleanup}/aarch64_bitops.omg as pkg_92;
+use {selected_strength_reduce}/conditional_select.omg as pkg_93;
+use {selected_structural_and_progress}/progress_measure.omg as pkg_94;
+use {vec256_promotion}/splat_and_block_params.omg as pkg_95;
+use {vector_promotion}/vector_promotion.omg as pkg_96;
+
+public trait SelectStageWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage_packages_wired()
+    satisfies SelectStageWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::ARR_SHAPE_OTHER == |pkg_0|::ARR_SHAPE_OTHER);
+    require_ok(|pkg_1|::SCALAR_BOOL == |pkg_1|::SCALAR_BOOL);
+    require_ok(|pkg_2|::DOMAIN_INT == |pkg_2|::DOMAIN_INT);
+    require_ok(|pkg_3|::NO_INDEX == |pkg_3|::NO_INDEX);
+    require_ok(|pkg_4|::SCALAR_BOOL == |pkg_4|::SCALAR_BOOL);
+    require_ok(|pkg_5|::LATTICE_TOP == |pkg_5|::LATTICE_TOP);
+    require_ok(|pkg_6|::ACCESS_OWNED == |pkg_6|::ACCESS_OWNED);
+    require_ok(|pkg_7|::INLINE_MAX_BYTES == |pkg_7|::INLINE_MAX_BYTES);
+    require_ok(|pkg_8|::CLASS_INTEGER == |pkg_8|::CLASS_INTEGER);
+    require_ok(|pkg_9|::PROVENANCE_OPERATION == |pkg_9|::PROVENANCE_OPERATION);
+    require_ok(|pkg_10|::INST_USE_NONE == |pkg_10|::INST_USE_NONE);
+    require_ok(|pkg_11|::TRANSPORT_UNUSED == |pkg_11|::TRANSPORT_UNUSED);
+    require_ok(|pkg_12|::NONE_BLOCK == |pkg_12|::NONE_BLOCK);
+    _ = |pkg_13|::empty_resolved_binding_entry();
+    require_ok(|pkg_14|::NO_BLOCK == |pkg_14|::NO_BLOCK);
+    require_ok(|pkg_15|::MAX_FORWARD_WINDOW == |pkg_15|::MAX_FORWARD_WINDOW);
+    require_ok(|pkg_16|::ARCH_AARCH64 == |pkg_16|::ARCH_AARCH64);
+    require_ok(|pkg_17|::PROTOCOL_OTHER == |pkg_17|::PROTOCOL_OTHER);
+    require_ok(|pkg_18|::INST_OTHER == |pkg_18|::INST_OTHER);
+    require_ok(|pkg_19|::NO_U64 == |pkg_19|::NO_U64);
+    require_ok(|pkg_20|::ACCESS_SHARED == |pkg_20|::ACCESS_SHARED);
+    require_ok(|pkg_21|::MAX_U32 == |pkg_21|::MAX_U32);
+    require_ok(|pkg_22|::FRAG_LOC_OTHER == |pkg_22|::FRAG_LOC_OTHER);
+    require_ok(|pkg_24|::SOURCE_ORIGIN_PARAMETER == |pkg_24|::SOURCE_ORIGIN_PARAMETER);
+    require_ok(|pkg_26|::NO_RPO_POSITION == |pkg_26|::NO_RPO_POSITION);
+    _ = |pkg_27|::value_order_less();
+    require_ok(|pkg_28|::HW_ENTRY_NONE == |pkg_28|::HW_ENTRY_NONE);
+    require_ok(|pkg_29|::SLOT_KIND_ADDRESS == |pkg_29|::SLOT_KIND_ADDRESS);
+    require_ok(|pkg_30|::INST_OTHER == |pkg_30|::INST_OTHER);
+    require_ok(|pkg_31|::SLP_OP_NONE == |pkg_31|::SLP_OP_NONE);
+    require_ok(|pkg_32|::INTERRUPT_WORD_BYTES == |pkg_32|::INTERRUPT_WORD_BYTES);
+    require_ok(|pkg_34|::ACCESS_OWNED == |pkg_34|::ACCESS_OWNED);
+    require_ok(|pkg_38|::PRESENT_INVALID == |pkg_38|::PRESENT_INVALID);
+    require_ok(|pkg_39|::CONCAT_PTR_FIELD_PAYLOAD == |pkg_39|::CONCAT_PTR_FIELD_PAYLOAD);
+    require_ok(|pkg_40|::ACCESS_OWNED == |pkg_40|::ACCESS_OWNED);
+    require_ok(|pkg_41|::INLINE_HOME_MAX_BYTES == |pkg_41|::INLINE_HOME_MAX_BYTES);
+    require_ok(|pkg_42|::SCALAR_OP_BOOLEAN_NOT == |pkg_42|::SCALAR_OP_BOOLEAN_NOT);
+    require_ok(|pkg_44|::NO_PREHEADER == |pkg_44|::NO_PREHEADER);
+    require_ok(|pkg_45|::WIDE_POLICY_EXACT == |pkg_45|::WIDE_POLICY_EXACT);
+    require_ok(|pkg_46|::LOC_KIND_REGISTER == |pkg_46|::LOC_KIND_REGISTER);
+    require_ok(|pkg_47|::LOAD == |pkg_47|::LOAD);
+    require_ok(|pkg_48|::U32_MAX == |pkg_48|::U32_MAX);
+    require_ok(|pkg_49|::ORD_RELAXED == |pkg_49|::ORD_RELAXED);
+    require_ok(|pkg_50|::MAX_BLOCKS == |pkg_50|::MAX_BLOCKS);
+    require_ok(|pkg_51|::TABLE_STATUS_SUCCESS == |pkg_51|::TABLE_STATUS_SUCCESS);
+    require_ok(|pkg_52|::MAX_ENTRIES == |pkg_52|::MAX_ENTRIES);
+    require_ok(|pkg_53|::SCALAR_KIND_BOOLEAN == |pkg_53|::SCALAR_KIND_BOOLEAN);
+    require_ok(|pkg_54|::MAX_TYPES == |pkg_54|::MAX_TYPES);
+    require_ok(|pkg_55|::MAX_OPS == |pkg_55|::MAX_OPS);
+    require_ok(|pkg_56|::LATTICE_TOP == |pkg_56|::LATTICE_TOP);
+    require_ok(|pkg_57|::LOWERING_STATUS_SUCCESS == |pkg_57|::LOWERING_STATUS_SUCCESS);
+    require_ok(|pkg_58|::MAX_PARAMS == |pkg_58|::MAX_PARAMS);
+    require_ok(|pkg_59|::ARCH_AARCH64 == |pkg_59|::ARCH_AARCH64);
+    require_ok(|pkg_60|::AF_OK == |pkg_60|::AF_OK);
+    require_ok(|pkg_61|::ARCH_AARCH64 == |pkg_61|::ARCH_AARCH64);
+    require_ok(|pkg_62|::ALG_MAX_SYMBOLS == |pkg_62|::ALG_MAX_SYMBOLS);
+    require_ok(|pkg_63|::BOUNDED_LIMIT == |pkg_63|::BOUNDED_LIMIT);
+    require_ok(|pkg_64|::REG_FILE_GPR == |pkg_64|::REG_FILE_GPR);
+    require_ok(|pkg_65|::ARCH_AARCH64 == |pkg_65|::ARCH_AARCH64);
+    require_ok(|pkg_66|::LATER_INST_OTHER == |pkg_66|::LATER_INST_OTHER);
+    require_ok(|pkg_67|::SYM_UNKNOWN == |pkg_67|::SYM_UNKNOWN);
+    require_ok(|pkg_69|::MAX_FUNCTIONS == |pkg_69|::MAX_FUNCTIONS);
+    require_ok(|pkg_70|::EMPTY_IDX == |pkg_70|::EMPTY_IDX);
+    require_ok(|pkg_71|::COND_EQUAL == |pkg_71|::COND_EQUAL);
+    require_ok(|pkg_72|::SYM_UNKNOWN == |pkg_72|::SYM_UNKNOWN);
+    require_ok(|pkg_73|::CB_OK == |pkg_73|::CB_OK);
+    require_ok(|pkg_74|::CALL_FOLD_OK == |pkg_74|::CALL_FOLD_OK);
+    require_ok(|pkg_75|::MAX_BLOCKS == |pkg_75|::MAX_BLOCKS);
+    require_ok(|pkg_76|::LATTICE_BOTTOM == |pkg_76|::LATTICE_BOTTOM);
+    require_ok(|pkg_77|::MAX_BLOCK_INSTS == |pkg_77|::MAX_BLOCK_INSTS);
+    require_ok(|pkg_78|::MAX_MAT_CSE_DISTANCE == |pkg_78|::MAX_MAT_CSE_DISTANCE);
+    require_ok(|pkg_79|::EMPTY_IDX == |pkg_79|::EMPTY_IDX);
+    require_ok(|pkg_80|::MAX_ARM_INSTS == |pkg_80|::MAX_ARM_INSTS);
+    _ = |pkg_81|::packed_bitset_new();
+    require_ok(|pkg_82|::MAX_HOISTED_PER_LOOP == |pkg_82|::MAX_HOISTED_PER_LOOP);
+    require_ok(|pkg_83|::KIND_OTHER == |pkg_83|::KIND_OTHER);
+    require_ok(|pkg_84|::MAX_AUDIT_BLOCKS == |pkg_84|::MAX_AUDIT_BLOCKS);
+    require_ok(|pkg_85|::BITOPS_KIND_OTHER == |pkg_85|::BITOPS_KIND_OTHER);
+    require_ok(|pkg_87|::MAX_PAIR_WINDOW == |pkg_87|::MAX_PAIR_WINDOW);
+    require_ok(|pkg_88|::MAX_INTERACTION_RULES == |pkg_88|::MAX_INTERACTION_RULES);
+    require_ok(|pkg_89|::MAX_FLOAT_PARAMS_PER_BLOCK == |pkg_89|::MAX_FLOAT_PARAMS_PER_BLOCK);
+    require_ok(|pkg_90|::BIT_OP_NONE == |pkg_90|::BIT_OP_NONE);
+    require_ok(|pkg_91|::MAX_TRACKED_SLOT_BYTES == |pkg_91|::MAX_TRACKED_SLOT_BYTES);
+    require_ok(|pkg_92|::PACKED_XOR == |pkg_92|::PACKED_XOR);
+    require_ok(|pkg_93|::ARM_PLAIN == |pkg_93|::ARM_PLAIN);
+    require_ok(|pkg_94|::ACCESS_USE == |pkg_94|::ACCESS_USE);
+    require_ok(|pkg_95|::MAX_WIDE_PARAMETERS_PER_BLOCK == |pkg_95|::MAX_WIDE_PARAMETERS_PER_BLOCK);
+    require_ok(|pkg_96|::ARCH_X86_64 == |pkg_96|::ARCH_X86_64);
+}

@@ -1,0 +1,378 @@
+use {omega}/build/dependency.omg;
+use select_stage_wiring_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_psi_to_native_select" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/aggregate_array_and_zeroed_inputs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/arithmetic_policies_and_shifts"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/auto_vectorize" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/boolean_branch_fusion" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/boolean_value_and_conversion"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/byte_concat_and_owner_inputs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/bytes_view_homes_and_extent"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/call_abi_input_site_and_owned"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/call_marshaling_and_dispatch"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/control_flow_and_terminators"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfer_addresses_and_refs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfer_construction" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfer_descriptors" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/float_constant_hoist" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/forward_fixed_views" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/ieee_float_arithmetic" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/interrupt_installation_guards"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/jump_contraction" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/local_slot_forwarding" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/memory_atomics_and_accessors"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/packed_simd_and_crypto_lowering"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/place_aliasing" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/primitive_local_and_case_edge_transfers"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/reference_and_record_inputs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/scalar_array_and_value_transport"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/selection_constraints_and_inputs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/shared_parameters" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/shifted_alu_fusion" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/slp_vectorize" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/static_interrupts_and_foreign_abi"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/storage_aliasing_and_leaf_copy"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/storage_and_arrival_inputs" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_records_arrays_and_runs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_references_and_descriptors"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_scalars_and_bitfields"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_storage_and_activation"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_subslice_and_concat"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_views_literals_and_writes"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/structural_zero_fill_and_tags"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/transport_backings_and_params"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/transport_forwarding_and_contraction"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/instruction-selection/view_descriptor_loads" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/wide_integer_arithmetic_and_shifts"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "01_abstract-operations-to-selected-instructions/instruction-selection/wide_integer_storage_and_abi"
+        })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/slp_vectorize" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/boundary_custody_and_writes" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/control_flow_and_calls" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/dense_id_tables" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/floats_scalars_and_interrupts" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/function_signature_and_abi" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/observations_and_references" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/origins_interrupts_and_borrows" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/preparation" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/structural_layout" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "01_abstract-operations-to-selected-instructions/target-lowering/unit_stores_and_case" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/address-cse" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/address-fold-and-state" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/address-mode-fold" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/aegraph-bridge" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/aegraph-dp-extract" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/aegraph-egraph" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/aegraph-rewrites" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/block-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/block-state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/call-inlining" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/ccmp" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/cleanup-passes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/cleanup" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/constant-condition-rewrites" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/copy-and-extension-rewrites" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/dead-compare-admission" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/encoded-scalar-specialization" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/external-coalescing" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/flag-ccmp-addr-cse" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/flag-reuse" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/if-convert" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/licm-and-slot-analysis" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/licm" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/literal-fold-rewrites" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/load-forwarding-and-dead-compare" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/packed-inst-promotion" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/pair-memory-and-cleanup" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/pair-memory" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/pressure-order" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/scalar-float-promotion" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/scalar-immediates" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/slot-analysis" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/strength-reduce-and-cleanup" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/strength-reduce" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/structural-and-progress" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/vec256-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "02_selected-instructions-to-selected-instructions/vector-promotion" }));
+    _ = builder.tests.group::<|select_stage_wiring_test|::SelectStageWiringTests::run>();
+}
