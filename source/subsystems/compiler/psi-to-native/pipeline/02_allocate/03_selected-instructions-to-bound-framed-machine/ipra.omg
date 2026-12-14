@@ -29,11 +29,7 @@ machine pack_unit_mask(
 machine low_u32(
     v: u64
 ) -> u32 {
-    let masked: u64 = v & 4294967295u64;
-    match masked <= 4294967295u64 {
-        true -> masked as u32,
-        _ -> 0u32
-    }
+    (v & 4294967295u64) as u32
 }
 
 // Compute the exact physical register clobber bitmasks of a finalized callee `plan`
@@ -54,8 +50,22 @@ public machine compute_callee_clobbers(
             },
         _ -> 0u32
     };
-    let ret_gpr: u32 = ret_gpr_mask(prog, ir, arch);
-    let ret_fp: u32 = ret_fp_mask(prog, ir, arch);
+    let ret_bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
+    let ret_erased: bool = |psi|::is_erased_type(prog, ir.ret_type) || ret_bty == |psi|::TY_UNIT;
+    let ret_is_fp: bool = |ra|::is_fp_or_vec_type(arch, ret_bty);
+    let ret_gpr: u32 = match {
+        ret_erased || ret_is_fp -> 0u32,
+        ret_bty == |psi|::TY_SLICE ->
+            match arch == |ra|::ARCH_A64 {
+                true -> 3u32,
+                _ -> 5u32
+            },
+        _ -> 1u32
+    };
+    let ret_fp: u32 = match ret_is_fp {
+        true -> 1u32,
+        _ -> 0u32
+    };
     mutable write_gpr: u32 = 0u32;
     mutable write_fp_lo: u32 = 0u32;
     mutable write_fp_hi: u32 = 0u32;
@@ -76,69 +86,46 @@ public machine compute_callee_clobbers(
         frame_scratch,
         callee_saved
     );
-    let final_gpr: u32 = low_u32(final_mask.lo);
-    let final_fp_lo: u32 = low_u32(final_mask.lo >> 32u64);
-    let final_fp_hi: u32 = low_u32(final_mask.hi);
     let d32: u32 = match ir.decl_id > 0 && ir.decl_id <= 4294967295u64 {
         true -> (ir.decl_id as u32),
         _ -> 0u32
     };
     |ra|::IpraEntry {
         decl_id: d32,
-        clobber_gpr: final_gpr,
-        clobber_fp_lo: final_fp_lo,
-        clobber_fp_hi: final_fp_hi,
+        clobber_gpr: low_u32(final_mask.lo),
+        clobber_fp_lo: low_u32(final_mask.lo >> 32u64),
+        clobber_fp_hi: low_u32(final_mask.hi),
         valid: match d32 != 0 {
             true -> 1,
             _ -> 0
         }
     }
 
-    machine ret_gpr_mask(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        arch: u8
-    ) -> u32 {
-        let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
-        let erased: bool = |psi|::is_erased_type(prog, ir.ret_type) || bty == |psi|::TY_UNIT;
-        let is_fp: bool = |ra|::is_fp_or_vec_type(arch, bty);
-        transition {
-            erased || is_fp -> 0u32,
-            bty == |psi|::TY_SLICE ->
-                match arch == |ra|::ARCH_A64 {
-                    true -> 3u32,
-                    _ -> 5u32
-                },
-            _ -> 1u32
-        }
-    }
-    machine ret_fp_mask(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        arch: u8
-    ) -> u32 {
-        let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
-        transition |ra|::is_fp_or_vec_type(arch, bty) {
-            true -> 1u32,
-            _ -> 0u32
-        }
-    }
-    machine scan_place_regs(
-        ir: @|psi|::TerminalMachine,
+    machine match_param_slot(
         plan: @|ra|::RegAllocPlan,
-        place_id: u64,
-        gpr: @mutable u32,
-        fp_lo: @mutable u32,
-        fp_hi: @mutable u32
-    )
-        requires place_id <= 128
-        terminates by 2 * (128 - place_id) + 1
+        pid8: u8,
+        r: u8,
+        is_fp: bool,
+        param_slot: u64
+    ) -> bool
+        requires param_slot <= 8
+        terminates by 8 - param_slot
     {
-        transition place_id <= ir.place_count && place_id < 128 {
-            true -> step_pr_c(ir, plan, place_id, gpr, fp_lo, fp_hi),
-            _ -> {}
+        transition param_slot < 8 {
+            true -> {
+                let hit: bool = match is_fp {
+                    true -> (plan.vec_param_places[param_slot] == pid8 && r == (param_slot as u8)),
+                    _ -> (plan.param_places[param_slot] == pid8 && r == |ra|::abi_arg_reg(plan.arch, param_slot))
+                };
+                transition hit {
+                    true -> true,
+                    _ -> match_param_slot(plan, pid8, r, is_fp, param_slot + 1)
+                }
+            },
+            _ -> false
         }
     }
+
     machine is_unwritten_coalesced_param_place(
         plan: @|ra|::RegAllocPlan,
         place_id: u64
@@ -148,46 +135,12 @@ public machine compute_callee_clobbers(
         let pf: u8 = plan.place_flags[place_id];
         let r: u8 = plan.place_reg[place_id];
         let ok_hdr: bool = r != |ra|::REG_NONE && (pf & |ra|::PF_PARAM) != 0 && (pf & |ra|::PF_WRITTEN) == 0;
-        let is_fp: bool = (pf & |ra|::PF_FLOAT) != 0;
         transition ok_hdr {
-            true -> match_param_slot(plan, place_id as u8, r, is_fp, 0),
+            true -> match_param_slot(plan, place_id as u8, r, (pf & |ra|::PF_FLOAT) != 0, 0),
             _ -> false
         }
     }
-    machine match_param_slot(
-        plan: @|ra|::RegAllocPlan,
-        pid8: u8,
-        r: u8,
-        is_fp: bool,
-        param_slot: u64
-    ) -> bool
-        requires param_slot <= 8
-        terminates by 2 * (8 - param_slot) + 1
-    {
-        transition param_slot < 8 {
-            true -> step_mps(plan, pid8, r, is_fp, param_slot),
-            _ -> false
-        }
-    }
-    machine step_mps(
-        plan: @|ra|::RegAllocPlan,
-        pid8: u8,
-        r: u8,
-        is_fp: bool,
-        param_slot: u64
-    ) -> bool
-        requires param_slot < 8
-        terminates by 2 * (8 - param_slot)
-    {
-        let hit: bool = match is_fp {
-            true -> (plan.vec_param_places[param_slot] == pid8 && r == (param_slot as u8)),
-            _ -> (plan.param_places[param_slot] == pid8 && r == |ra|::abi_arg_reg(plan.arch, param_slot))
-        };
-        transition hit {
-            true -> true,
-            _ -> match_param_slot(plan, pid8, r, is_fp, param_slot + 1)
-        }
-    }
+
     machine is_unwritten_coalesced_param_read(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
@@ -197,34 +150,19 @@ public machine compute_callee_clobbers(
     {
         let di: u64 = plan.val_def[value_id] as u64;
         transition di > 0 && di < 1024 {
-            true -> chk_ucpr(ir, plan, value_id, di),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[di];
+                let pid: u64 = ins.arg0;
+                transition ins.op == |psi|::OP_READ && pid > 0 && pid < 128 {
+                    true -> plan.val_reg[value_id] == plan.place_reg[pid] && is_unwritten_coalesced_param_place(plan, pid),
+                    _ -> false
+                }
+            },
             _ -> false
         }
     }
-    machine chk_ucpr(
-        ir: @|psi|::TerminalMachine,
-        plan: @|ra|::RegAllocPlan,
-        value_id: u64,
-        di: u64
-    ) -> bool
-        requires value_id < 1024, di < 1024
-    {
-        let ins: |psi|::Inst = ir.insts[di];
-        transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
-            true -> chk_ucpr_p(plan, value_id, ins.arg0),
-            _ -> false
-        }
-    }
-    machine chk_ucpr_p(
-        plan: @|ra|::RegAllocPlan,
-        value_id: u64,
-        place_id: u64
-    ) -> bool
-        requires value_id < 1024, place_id < 128
-    {
-        plan.val_reg[value_id] == plan.place_reg[place_id] && is_unwritten_coalesced_param_place(plan, place_id)
-    }
-    machine step_pr_c(
+
+    machine scan_place_regs(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         place_id: u64,
@@ -232,30 +170,32 @@ public machine compute_callee_clobbers(
         fp_lo: @mutable u32,
         fp_hi: @mutable u32
     )
-        requires place_id < 128
-        terminates by 2 * (128 - place_id)
+        requires place_id <= 128
+        terminates by 128 - place_id
     {
-        let r: u8 = plan.place_reg[place_id];
-        let b: u32 = |ra|::bit_u32(r);
-        let is_fp: bool = (plan.place_flags[place_id] & |ra|::PF_FLOAT) != 0;
-        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_place(plan, place_id);
-        match writes_reg {
-            true ->
-                match is_fp {
-                    true -> {
-                        $fp_lo = $fp_lo | b;
-                        $fp_hi = $fp_hi | b;
-                    },
-                    _ -> {
-                        $gpr = $gpr | b;
-                    }
-                },
+        transition place_id <= ir.place_count && place_id < 128 {
+            true -> {
+                let r: u8 = plan.place_reg[place_id];
+                let b: u32 = |ra|::bit_u32(r);
+                match r != |ra|::REG_NONE && !is_unwritten_coalesced_param_place(plan, place_id) {
+                    true ->
+                        match (plan.place_flags[place_id] & |ra|::PF_FLOAT) != 0 {
+                            true -> {
+                                $fp_lo = $fp_lo | b;
+                                $fp_hi = $fp_hi | b;
+                            },
+                            _ -> {
+                                $gpr = $gpr | b;
+                            }
+                        },
+                    _ -> {}
+                };
+                scan_place_regs(ir, plan, place_id + 1, gpr, fp_lo, fp_hi)
+            },
             _ -> {}
-        };
-        transition {
-            _ -> scan_place_regs(ir, plan, place_id + 1, gpr, fp_lo, fp_hi)
         }
     }
+
     machine scan_val_regs(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
@@ -265,43 +205,28 @@ public machine compute_callee_clobbers(
         fp_hi: @mutable u32
     )
         requires value_id <= 1024
-        terminates by 2 * (1024 - value_id) + 1
+        terminates by 1024 - value_id
     {
         transition value_id <= ir.val_count && value_id < 1024 {
-            true -> step_vr_c(ir, plan, value_id, gpr, fp_lo, fp_hi),
+            true -> {
+                let r: u8 = plan.val_reg[value_id];
+                let b: u32 = |ra|::bit_u32(r);
+                match r != |ra|::REG_NONE && !is_unwritten_coalesced_param_read(ir, plan, value_id) {
+                    true ->
+                        match (plan.val_flags[value_id] & |ra|::VF_FLOAT) != 0 {
+                            true -> {
+                                $fp_lo = $fp_lo | b;
+                                $fp_hi = $fp_hi | b;
+                            },
+                            _ -> {
+                                $gpr = $gpr | b;
+                            }
+                        },
+                    _ -> {}
+                };
+                scan_val_regs(ir, plan, value_id + 1, gpr, fp_lo, fp_hi)
+            },
             _ -> {}
-        }
-    }
-    machine step_vr_c(
-        ir: @|psi|::TerminalMachine,
-        plan: @|ra|::RegAllocPlan,
-        value_id: u64,
-        gpr: @mutable u32,
-        fp_lo: @mutable u32,
-        fp_hi: @mutable u32
-    )
-        requires value_id < 1024
-        terminates by 2 * (1024 - value_id)
-    {
-        let r: u8 = plan.val_reg[value_id];
-        let b: u32 = |ra|::bit_u32(r);
-        let is_fp: bool = (plan.val_flags[value_id] & |ra|::VF_FLOAT) != 0;
-        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_read(ir, plan, value_id);
-        match writes_reg {
-            true ->
-                match is_fp {
-                    true -> {
-                        $fp_lo = $fp_lo | b;
-                        $fp_hi = $fp_hi | b;
-                    },
-                    _ -> {
-                        $gpr = $gpr | b;
-                    }
-                },
-            _ -> {}
-        };
-        transition {
-            _ -> scan_val_regs(ir, plan, value_id + 1, gpr, fp_lo, fp_hi)
         }
     }
 }
@@ -330,9 +255,7 @@ public machine verify_ipra_plan(
 ) -> bool {
     transition plan.plan_ready == 0 || ir.place_count >= 128 || ir.val_count >= 1024 {
         true -> false,
-        _ -> {
-            check_places(ir, plan, 1) && check_vals(ir, plan, 1)
-        }
+        _ -> check_places(ir, plan, 1) && check_vals(ir, plan, 1)
     }
 
     machine check_places(
@@ -341,58 +264,36 @@ public machine verify_ipra_plan(
         place_id: u64
     ) -> bool
         requires place_id <= 128
-        terminates by 2 * (128 - place_id) + 1
+        terminates by 128 - place_id
     {
         transition place_id <= ir.place_count && place_id < 128 {
-            true -> step_p(ir, plan, place_id),
+            true -> {
+                let r: u8 = plan.place_reg[place_id];
+                let is_fp: bool = (plan.place_flags[place_id] & |ra|::PF_FLOAT) != 0;
+                let b: u32 = |ra|::bit_u32(r);
+                let call_clob: u32 = match is_fp {
+                    true ->
+                        match |ra|::is_scalar_float_type(ir.places[place_id].type_id) {
+                            true -> plan.all_calls_clobber_fp_lo,
+                            _ -> (plan.all_calls_clobber_fp_lo | plan.all_calls_clobber_fp_hi)
+                        },
+                    _ -> (plan.clobber_mask | plan.all_calls_clobber_gpr)
+                };
+                let legacy_fp_clob: bool = is_fp && (plan.clobber_mask & 2147483648u32) != 0;
+                let cs_ok: bool = match is_fp {
+                    true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
+                    _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
+                };
+                let ok: bool = r == |ra|::REG_NONE || (!legacy_fp_clob && (call_clob & b) == 0 && cs_ok);
+                transition ok {
+                    true -> check_places(ir, plan, place_id + 1),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
-    machine step_p(
-        ir: @|psi|::TerminalMachine,
-        plan: @|ra|::RegAllocPlan,
-        place_id: u64
-    ) -> bool
-        requires place_id < 128
-        terminates by 2 * (128 - place_id)
-    {
-        let r: u8 = plan.place_reg[place_id];
-        let pf: u8 = plan.place_flags[place_id];
-        let is_fp: bool = (pf & |ra|::PF_FLOAT) != 0;
-        let b: u32 = |ra|::bit_u32(r);
-        let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.places[place_id].type_id);
-        let call_clob: u32 = match is_fp {
-            true ->
-                match is_scalar_fp {
-                    true -> plan.all_calls_clobber_fp_lo,
-                    _ -> (plan.all_calls_clobber_fp_lo | plan.all_calls_clobber_fp_hi)
-                },
-            _ -> (plan.clobber_mask | plan.all_calls_clobber_gpr)
-        };
-        let legacy_fp_clob: bool = is_fp && (plan.clobber_mask & 2147483648u32) != 0;
-        let cs_ok: bool = match is_fp {
-            true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
-            _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
-        };
-        let ok: bool = r == |ra|::REG_NONE || (!legacy_fp_clob && (call_clob & b) == 0 && cs_ok);
-        transition ok {
-            true -> check_places(ir, plan, place_id + 1),
-            _ -> false
-        }
-    }
-    machine check_vals(
-        ir: @|psi|::TerminalMachine,
-        plan: @|ra|::RegAllocPlan,
-        value_id: u64
-    ) -> bool
-        requires value_id <= 1024
-        terminates by 2 * (1024 - value_id) + 1
-    {
-        transition value_id <= ir.val_count && value_id < 1024 {
-            true -> step_v(ir, plan, value_id),
-            _ -> true
-        }
-    }
+
     machine has_matching_cold_split(
         plan: @|ra|::RegAllocPlan,
         value_id: u64,
@@ -401,76 +302,72 @@ public machine verify_ipra_plan(
         split_index: u64
     ) -> bool
         requires split_index <= |ra|::MAX_COLD_SPLITS
-        terminates by 2 * (|ra|::MAX_COLD_SPLITS - split_index) + 1
+        terminates by |ra|::MAX_COLD_SPLITS - split_index
     {
         transition split_index < (plan.cold_split_count as u64) && split_index < |ra|::MAX_COLD_SPLITS {
-            true -> step_mcs(plan, value_id, r, cm, split_index),
+            true -> {
+                let hit: bool = (plan.cold_split_val[split_index] as u64) == value_id && plan.cold_split_reg[split_index] == r && plan.cold_split_call_mask[split_index] == cm;
+                transition hit {
+                    true -> true,
+                    _ -> has_matching_cold_split(plan, value_id, r, cm, split_index + 1)
+                }
+            },
             _ -> false
         }
     }
-    machine step_mcs(
-        plan: @|ra|::RegAllocPlan,
-        value_id: u64,
-        r: u8,
-        cm: u16,
-        split_index: u64
-    ) -> bool
-        requires split_index < |ra|::MAX_COLD_SPLITS
-        terminates by 2 * (|ra|::MAX_COLD_SPLITS - split_index)
-    {
-        let hit: bool = (plan.cold_split_val[split_index] as u64) == value_id && plan.cold_split_reg[split_index] == r && plan.cold_split_call_mask[split_index] == cm;
-        transition hit {
-            true -> true,
-            _ -> has_matching_cold_split(plan, value_id, r, cm, split_index + 1)
-        }
-    }
-    machine step_v(
+
+    machine check_vals(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         value_id: u64
     ) -> bool
-        requires value_id < 1024
-        terminates by 2 * (1024 - value_id)
+        requires value_id <= 1024
+        terminates by 1024 - value_id
     {
-        let r: u8 = plan.val_reg[value_id];
-        let is_fp: bool = (plan.val_flags[value_id] & |ra|::VF_FLOAT) != 0;
-        let is_cold_split: bool = (plan.val_flags[value_id] & |ra|::VF_COLD_SPLIT) != 0;
-        let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.vals[value_id].type_id);
-        let d: u16 = plan.val_def[value_id];
-        let u: u16 = plan.val_last_use[value_id];
-        let b: u32 = |ra|::bit_u32(r);
-        let call_clob: u32 = match is_fp {
-            true -> |ra|::clobbered_fp_across(plan, d, u, !is_scalar_fp),
-            _ -> (plan.clobber_mask | |ra|::clobbered_gpr_across(plan, d, u))
-        };
-        let legacy_fp_clob: bool = is_fp && (plan.clobber_mask & 2147483648u32) != 0;
-        let cs_ok: bool = match is_fp {
-            true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
-            _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
-        };
-        let cm: u16 = match is_cold_split {
-            true -> |ra|::cold_call_mask_if_only_cold(plan, d, u),
-            _ -> 0u16
-        };
-        let split_clob_ok: bool = match is_fp {
-            true -> ((plan.clobber_mask & 2147483648u32) == 0),
-            _ -> ((plan.clobber_mask & b) == 0)
-        };
-        let slot: u16 = plan.val_spill_slot[value_id];
-        let ok: bool = match is_cold_split {
-            true ->
-                (r != |ra|::REG_NONE && cm != 0 && slot > 0 && slot <= plan.spill_slot_count && split_clob_ok && cs_ok && has_matching_cold_split(
-                    plan,
-                    value_id,
-                    r,
-                    cm,
-                    0
-                )),
-            _ -> (r == |ra|::REG_NONE || (!legacy_fp_clob && (call_clob & b) == 0 && cs_ok))
-        };
-        transition ok {
-            true -> check_vals(ir, plan, value_id + 1),
-            _ -> false
+        transition value_id <= ir.val_count && value_id < 1024 {
+            true -> {
+                let r: u8 = plan.val_reg[value_id];
+                let is_fp: bool = (plan.val_flags[value_id] & |ra|::VF_FLOAT) != 0;
+                let is_cold_split: bool = (plan.val_flags[value_id] & |ra|::VF_COLD_SPLIT) != 0;
+                let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.vals[value_id].type_id);
+                let d: u16 = plan.val_def[value_id];
+                let u: u16 = plan.val_last_use[value_id];
+                let b: u32 = |ra|::bit_u32(r);
+                let call_clob: u32 = match is_fp {
+                    true -> |ra|::clobbered_fp_across(plan, d, u, !is_scalar_fp),
+                    _ -> (plan.clobber_mask | |ra|::clobbered_gpr_across(plan, d, u))
+                };
+                let legacy_fp_clob: bool = is_fp && (plan.clobber_mask & 2147483648u32) != 0;
+                let cs_ok: bool = match is_fp {
+                    true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
+                    _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
+                };
+                let cm: u16 = match is_cold_split {
+                    true -> |ra|::cold_call_mask_if_only_cold(plan, d, u),
+                    _ -> 0u16
+                };
+                let split_clob_ok: bool = match is_fp {
+                    true -> ((plan.clobber_mask & 2147483648u32) == 0),
+                    _ -> ((plan.clobber_mask & b) == 0)
+                };
+                let slot: u16 = plan.val_spill_slot[value_id];
+                let ok: bool = match is_cold_split {
+                    true ->
+                        (r != |ra|::REG_NONE && cm != 0 && slot > 0 && slot <= plan.spill_slot_count && split_clob_ok && cs_ok && has_matching_cold_split(
+                            plan,
+                            value_id,
+                            r,
+                            cm,
+                            0
+                        )),
+                    _ -> (r == |ra|::REG_NONE || (!legacy_fp_clob && (call_clob & b) == 0 && cs_ok))
+                };
+                transition ok {
+                    true -> check_vals(ir, plan, value_id + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }

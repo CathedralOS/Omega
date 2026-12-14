@@ -20,6 +20,7 @@ use wasm_emit_consolidation_test.omg as wasm_emit_consol_test;
 use pipeline/03_emit/04_bound-framed-machine-to-image/x64_isa_consolidation_test.omg as x64_isa_test;
 use pipeline/03_emit/04_bound-framed-machine-to-image/a64_isa_consolidation_test.omg as a64_isa_test;
 use abi_regmodel_consolidation_test.omg as abi_regmodel_test;
+use regalloc_frame_consolidation_test.omg as regalloc_frame_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -28,7 +29,9 @@ machine build(
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/selected-instructions/operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/encoding-admission" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/encoding-admission/jump_threading" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/frame-admission" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract" })
@@ -74,4 +77,5 @@ machine build(
     _ = builder.tests.group::<|x64_isa_test|::X64IsaConsolidationTests::run, |x64_isa_test|::with_x64_isa_consolidation_bufs>();
     _ = builder.tests.group::<|a64_isa_test|::A64IsaConsolidationTests::run, |a64_isa_test|::with_a64_isa_consolidation_bufs>();
     _ = builder.tests.group::<|abi_regmodel_test|::AbiRegModelConsolidationTests::run, |abi_regmodel_test|::with_abi_regmodel_bufs>();
+    _ = builder.tests.group::<|regalloc_frame_test|::RegAllocFrameConsolidationTests::run, |regalloc_frame_test|::with_regalloc_frame_bufs>();
 }

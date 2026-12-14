@@ -1,6 +1,7 @@
 // Thin Stage 1 OutputBuffer and byte-span adapters over `{encoding_and_layout}`
 // AArch64 `ldp`/`stp` + post-index folding and x86-64 local latency scheduling.
 
+use {backend_target}/target_profile.omg as btp;
 use {encoding_and_layout}/aarch64_ldpstp.omg as ldp;
 use {encoding_and_layout}/post_alloc_decode_and_liveness.omg as pdl;
 use {encoding_and_layout}/post_alloc_scheduler.omg as pas;
@@ -9,8 +10,6 @@ use representations/output_buffer.omg as obuf;
 public const MAX_SCHED_REGION: u64 = |pas|::MAX_SCHED_REGION;
 public const WORD_ELIDED: u32 = |ldp|::WORD_ELIDED;
 
-// Matches `{backend_target}/target_profile.omg::ARCH_X86_64` (internal tag 1).
-const ARCH_X86_64: u8 = 1u8;
 const MAX_BLK_CHUNK: u64 = 256u64;
 
 // Optimize a straight-line AArch64 instruction word slice in place via
@@ -41,50 +40,30 @@ public machine optimize_a64_block_in_buffer(
     let blk_end: u64 = out.len;
     let fix_end: u64 = out.fixup_count;
     transition blk_start <= blk_end && blk_end <= |obuf|::OUT_BUF_CAP && ((blk_end - blk_start) & 3u64) == 0u64 && fixup_start <= fix_end && fix_end <= |obuf|::OUT_MAX_FIXUPS {
-        true -> run_blk(out, blk_start, blk_end, fixup_start, fix_end),
+        true -> {
+            mutable ctx: BlkOptCtx;
+            ctx.any_changed = false;
+            walk_segments(out, @mutable ctx, blk_start, blk_start, blk_end, fixup_start, fix_end)
+        },
         _ -> false
-    }
-
-    machine run_blk(
-        out: @mutable |obuf|::OutputBuffer,
-        blk_start: u64,
-        blk_end: u64,
-        fixup_start: u64,
-        fix_end: u64
-    ) -> bool
-        requires blk_start <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, fixup_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
-        mutable ctx: BlkOptCtx;
-        ctx.any_changed = false;
-        walk_segments(out, @mutable ctx, blk_start, blk_start, blk_end, fixup_start, fix_end)
     }
 
     machine has_fixup_at(
         out: @|obuf|::OutputBuffer,
         fix_end: u64,
         pos: u64,
-        f: u64
+        fix_index: u64
     ) -> bool
-        requires f <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-        terminates by fix_end - f
+        requires fix_index <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates by fix_end - fix_index
     {
-        transition f < fix_end {
-            true -> check_fix(out, fix_end, pos, f),
+        transition fix_index < fix_end {
+            true ->
+                match (out.fixups[fix_index].patch_pos as u64) == pos {
+                    true -> true,
+                    _ -> has_fixup_at(out, fix_end, pos, fix_index + 1u64)
+                },
             _ -> false
-        }
-    }
-
-    machine check_fix(
-        out: @|obuf|::OutputBuffer,
-        fix_end: u64,
-        pos: u64,
-        f: u64
-    ) -> bool
-        requires f < fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
-        transition (out.fixups[f].patch_pos as u64) == pos {
-            true -> true,
-            _ -> has_fixup_at(out, fix_end, pos, f + 1u64)
         }
     }
 
@@ -93,142 +72,22 @@ public machine optimize_a64_block_in_buffer(
         fix_end: u64,
         old_pos: u64,
         new_pos: u64,
-        f: u64
+        fix_index: u64
     )
-        requires f <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP
-        terminates by fix_end - f
+        requires fix_index <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP
+        terminates by fix_end - fix_index
     {
-        transition f < fix_end {
+        transition fix_index < fix_end {
             true -> {
-                update_fix(out, f, old_pos, new_pos);
-                shift_fixups_at(out, fix_end, old_pos, new_pos, f + 1u64)
+                match (out.fixups[fix_index].patch_pos as u64) == old_pos {
+                    true -> {
+                        out.fixups[fix_index].patch_pos = new_pos as u32;
+                    },
+                    _ -> {}
+                };
+                shift_fixups_at(out, fix_end, old_pos, new_pos, fix_index + 1u64)
             },
             _ -> {}
-        }
-    }
-
-    machine update_fix(
-        out: @mutable |obuf|::OutputBuffer,
-        f: u64,
-        old_pos: u64,
-        new_pos: u64
-    )
-        requires f < |obuf|::OUT_MAX_FIXUPS, new_pos <= |obuf|::OUT_BUF_CAP
-    {
-        transition (out.fixups[f].patch_pos as u64) == old_pos {
-            true -> {
-                out.fixups[f].patch_pos = new_pos as u32;
-            },
-            _ -> {}
-        }
-    }
-
-    machine walk_segments(
-        out: @mutable |obuf|::OutputBuffer,
-        ctx: @mutable BlkOptCtx,
-        rpos: u64,
-        wpos: u64,
-        blk_end: u64,
-        fix_start: u64,
-        fix_end: u64
-    ) -> bool
-        requires wpos <= rpos, rpos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-        terminates by blk_end - rpos
-    {
-        transition rpos + 4u64 <= blk_end {
-            true -> step_seg(out, ctx, rpos, wpos, blk_end, fix_start, fix_end),
-            _ -> {
-                out.len = wpos;
-                ctx.any_changed
-            }
-        }
-    }
-
-    machine step_seg(
-        out: @mutable |obuf|::OutputBuffer,
-        ctx: @mutable BlkOptCtx,
-        rpos: u64,
-        wpos: u64,
-        blk_end: u64,
-        fix_start: u64,
-        fix_end: u64
-    ) -> bool
-        requires wpos <= rpos, rpos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, rpos + 4u64 <= blk_end, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
-        let w: u32 = |obuf|::read_u32_le(@out.bytes[..], rpos);
-        transition has_fixup_at(out, fix_end, rpos, fix_start) || w == |ldp|::WORD_ELIDED {
-            true -> {
-                |obuf|::write_u32_le(@mutable out.bytes[..], wpos, w);
-                shift_fixups_at(out, fix_end, rpos, wpos, fix_start);
-                walk_segments(out, ctx, rpos + 4u64, wpos + 4u64, blk_end, fix_start, fix_end)
-            },
-            _ -> run_seg(out, ctx, rpos, wpos, blk_end, fix_start, fix_end, w)
-        }
-    }
-
-    machine run_seg(
-        out: @mutable |obuf|::OutputBuffer,
-        ctx: @mutable BlkOptCtx,
-        rpos: u64,
-        wpos: u64,
-        blk_end: u64,
-        fix_start: u64,
-        fix_end: u64,
-        first_w: u32
-    ) -> bool
-        requires wpos <= rpos, rpos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, rpos + 4u64 <= blk_end, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
-        ctx.chunk_w[0u64] = first_w;
-        let count: u64 = load_seg(out, ctx, rpos + 4u64, 1u64, blk_end, fix_start, fix_end);
-        transition count >= 1u64 && count <= MAX_BLK_CHUNK && count * 4u64 <= blk_end - rpos {
-            true -> commit_seg(out, ctx, rpos, wpos, blk_end, fix_start, fix_end, count),
-            _ -> false
-        }
-    }
-
-    machine commit_seg(
-        out: @mutable |obuf|::OutputBuffer,
-        ctx: @mutable BlkOptCtx,
-        rpos: u64,
-        wpos: u64,
-        blk_end: u64,
-        fix_start: u64,
-        fix_end: u64,
-        count: u64
-    ) -> bool
-        requires wpos <= rpos, rpos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, count >= 1u64, count <= MAX_BLK_CHUNK, count * 4u64 <= blk_end - rpos, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
-        let c: bool = match count >= 2u64 {
-            true -> |ldp|::optimize_aarch64_region(@mutable ctx.chunk_w[0u64..count]),
-            _ -> false
-        };
-        let new_wpos: u64 = write_seg(out, ctx, wpos, 0u64, count);
-        let next_rpos: u64 = rpos + count * 4u64;
-        transition new_wpos <= next_rpos && next_rpos <= blk_end {
-            true -> finish_seg(out, ctx, rpos, next_rpos, new_wpos, blk_end, fix_start, fix_end, c),
-            _ -> false
-        }
-    }
-
-    machine finish_seg(
-        out: @mutable |obuf|::OutputBuffer,
-        ctx: @mutable BlkOptCtx,
-        rpos: u64,
-        next_rpos: u64,
-        new_wpos: u64,
-        blk_end: u64,
-        fix_start: u64,
-        fix_end: u64,
-        c: bool
-    ) -> bool
-        requires rpos <= blk_end, new_wpos <= next_rpos, next_rpos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
-    {
-        transition blk_end - next_rpos < blk_end - rpos {
-            true -> {
-                ctx.any_changed = ctx.any_changed || c;
-                walk_segments(out, ctx, next_rpos, new_wpos, blk_end, fix_start, fix_end)
-            },
-            _ -> false
         }
     }
 
@@ -245,29 +104,17 @@ public machine optimize_a64_block_in_buffer(
         terminates by MAX_BLK_CHUNK - count
     {
         transition pos + 4u64 <= blk_end && count < MAX_BLK_CHUNK {
-            true -> step_load(out, ctx, pos, count, blk_end, fix_start, fix_end),
+            true -> {
+                let word: u32 = |obuf|::read_u32_le(@out.bytes[..], pos);
+                transition has_fixup_at(out, fix_end, pos, fix_start) || word == |ldp|::WORD_ELIDED {
+                    true -> count,
+                    _ -> {
+                        ctx.chunk_w[count] = word;
+                        load_seg(out, ctx, pos + 4u64, count + 1u64, blk_end, fix_start, fix_end)
+                    }
+                }
+            },
             _ -> count
-        }
-    }
-
-    machine step_load(
-        out: @|obuf|::OutputBuffer,
-        ctx: @mutable BlkOptCtx,
-        pos: u64,
-        count: u64,
-        blk_end: u64,
-        fix_start: u64,
-        fix_end: u64
-    ) -> u64
-        requires pos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, pos + 4u64 <= blk_end, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS, count < MAX_BLK_CHUNK
-    {
-        let w: u32 = |obuf|::read_u32_le(@out.bytes[..], pos);
-        transition has_fixup_at(out, fix_end, pos, fix_start) || w == |ldp|::WORD_ELIDED {
-            true -> count,
-            _ -> {
-                ctx.chunk_w[count] = w;
-                load_seg(out, ctx, pos + 4u64, count + 1u64, blk_end, fix_start, fix_end)
-            }
         }
     }
 
@@ -275,34 +122,76 @@ public machine optimize_a64_block_in_buffer(
         out: @mutable |obuf|::OutputBuffer,
         ctx: @BlkOptCtx,
         wpos: u64,
-        k: u64,
+        word_index: u64,
         count: u64
     ) -> u64
-        requires k <= count, count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP
-        terminates by count - k
+        requires word_index <= count, count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP
+        terminates by count - word_index
     {
-        transition k < count && wpos + 4u64 <= |obuf|::OUT_BUF_CAP {
-            true -> step_write(out, ctx, wpos, k, count),
+        transition word_index < count && wpos + 4u64 <= |obuf|::OUT_BUF_CAP {
+            true -> {
+                let word: u32 = ctx.chunk_w[word_index];
+                transition word != |ldp|::WORD_ELIDED {
+                    true -> {
+                        |obuf|::write_u32_le(@mutable out.bytes[..], wpos, word);
+                        write_seg(out, ctx, wpos + 4u64, word_index + 1u64, count)
+                    },
+                    _ -> write_seg(out, ctx, wpos, word_index + 1u64, count)
+                }
+            },
             _ -> wpos
         }
     }
 
-    machine step_write(
+    machine walk_segments(
         out: @mutable |obuf|::OutputBuffer,
-        ctx: @BlkOptCtx,
+        ctx: @mutable BlkOptCtx,
+        rpos: u64,
         wpos: u64,
-        k: u64,
-        count: u64
-    ) -> u64
-        requires k < count, count <= MAX_BLK_CHUNK, wpos <= |obuf|::OUT_BUF_CAP, wpos + 4u64 <= |obuf|::OUT_BUF_CAP
+        blk_end: u64,
+        fix_start: u64,
+        fix_end: u64
+    ) -> bool
+        requires wpos <= rpos, rpos <= blk_end, blk_end <= |obuf|::OUT_BUF_CAP, fix_start <= fix_end, fix_end <= |obuf|::OUT_MAX_FIXUPS
+        terminates by blk_end - rpos
     {
-        let w: u32 = ctx.chunk_w[k];
-        transition w != |ldp|::WORD_ELIDED {
+        transition rpos + 4u64 <= blk_end {
             true -> {
-                |obuf|::write_u32_le(@mutable out.bytes[..], wpos, w);
-                write_seg(out, ctx, wpos + 4u64, k + 1u64, count)
+                let first_word: u32 = |obuf|::read_u32_le(@out.bytes[..], rpos);
+                transition has_fixup_at(out, fix_end, rpos, fix_start) || first_word == |ldp|::WORD_ELIDED {
+                    true -> {
+                        |obuf|::write_u32_le(@mutable out.bytes[..], wpos, first_word);
+                        shift_fixups_at(out, fix_end, rpos, wpos, fix_start);
+                        walk_segments(out, ctx, rpos + 4u64, wpos + 4u64, blk_end, fix_start, fix_end)
+                    },
+                    _ -> {
+                        ctx.chunk_w[0u64] = first_word;
+                        let count: u64 = load_seg(out, ctx, rpos + 4u64, 1u64, blk_end, fix_start, fix_end);
+                        transition count >= 1u64 && count <= MAX_BLK_CHUNK && count * 4u64 <= blk_end - rpos {
+                            true -> {
+                                let changed: bool = match count >= 2u64 {
+                                    true -> |ldp|::optimize_aarch64_region(@mutable ctx.chunk_w[0u64..count]),
+                                    _ -> false
+                                };
+                                let new_wpos: u64 = write_seg(out, ctx, wpos, 0u64, count);
+                                let next_rpos: u64 = rpos + count * 4u64;
+                                transition new_wpos <= next_rpos && next_rpos <= blk_end && blk_end - next_rpos < blk_end - rpos {
+                                    true -> {
+                                        ctx.any_changed = ctx.any_changed || changed;
+                                        walk_segments(out, ctx, next_rpos, new_wpos, blk_end, fix_start, fix_end)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
             },
-            _ -> write_seg(out, ctx, wpos, k + 1u64, count)
+            _ -> {
+                out.len = wpos;
+                ctx.any_changed
+            }
         }
     }
 }
@@ -338,16 +227,6 @@ machine to_sched_insn(
     }
 }
 
-machine decode_x64_span(
-    bytes: @[u8],
-    start: u64,
-    len: u64
-) -> |pdl|::DecodedX86Insn
-    requires start <= bytes.length, len <= bytes.length - start
-{
-    |pdl|::decode_x86_64_insn(@bytes[start..start + len])
-}
-
 // Schedule variable-length x86-64 instruction spans `[starts[k]..starts[k]+lens[k]]`
 // inside `bytes` using `{encoding_and_layout}` decoding and list scheduling.
 // Rewrites reordered contiguous sub-regions in place using scratch `tmp` (`tmp.length >= bytes.length`).
@@ -364,6 +243,109 @@ public machine optimize_x64_region_spans(
     mutable ws: |pas|::SchedulerWorkspace;
     sched_x64(bytes, starts, lens, count, tmp, @mutable decoded, @mutable ws, 0u64, false)
 
+    machine copy_bytes(
+        src: @[u8],
+        src_base: u64,
+        dst: @mutable [u8],
+        dst_base: u64,
+        byte_count: u64,
+        offset: u64
+    ) -> u64
+        requires offset <= byte_count
+        terminates by byte_count - offset
+    {
+        transition offset < byte_count && src_base <= src.length && offset < src.length - src_base && dst_base <= dst.length && offset < dst.length - dst_base {
+            true -> {
+                dst[dst_base + offset] = src[src_base + offset];
+                copy_bytes(src, src_base, dst, dst_base, byte_count, offset + 1u64)
+            },
+            _ ->
+                match dst_base <= dst.length && offset <= dst.length - dst_base {
+                    true -> dst_base + offset,
+                    _ -> dst_base
+                }
+        }
+    }
+
+    machine decode_x64_span(
+        bytes: @[u8],
+        start: u64,
+        span_len: u64
+    ) -> |pdl|::DecodedX86Insn
+        requires start <= bytes.length, span_len <= bytes.length - start
+    {
+        |pdl|::decode_x86_64_insn(@bytes[start..start + span_len])
+    }
+
+    machine collect_x64(
+        bytes: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        count: u64,
+        base: u64,
+        span_idx: u64,
+        decoded: @mutable [|pas|::DecodedInsn; 64]
+    ) -> u64
+        requires base <= count, count <= starts.length, count <= lens.length, span_idx <= MAX_SCHED_REGION
+        terminates by MAX_SCHED_REGION - span_idx
+    {
+        transition span_idx < count - base && span_idx < MAX_SCHED_REGION {
+            true -> {
+                let start: u64 = starts[base + span_idx];
+                let span_len: u64 = lens[base + span_idx];
+                transition start <= bytes.length && span_len <= bytes.length - start {
+                    true -> {
+                        let d: |pdl|::DecodedX86Insn = decode_x64_span(bytes, start, span_len);
+                        transition d.is_barrier {
+                            true -> span_idx,
+                            _ -> {
+                                decoded[span_idx] = to_sched_insn(d);
+                                collect_x64(bytes, starts, lens, count, base, span_idx + 1u64, decoded)
+                            }
+                        }
+                    },
+                    _ -> span_idx
+                }
+            },
+            _ -> span_idx
+        }
+    }
+
+    machine pack_reordered(
+        bytes: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        base: u64,
+        region_len: u64,
+        ws: @|pas|::SchedulerWorkspace,
+        tmp: @mutable [u8],
+        order_idx: u64,
+        dst_off: u64
+    ) -> u64
+        requires order_idx <= region_len, region_len <= MAX_SCHED_REGION, base <= starts.length, base <= lens.length, bytes.length <= tmp.length
+        terminates by region_len - order_idx
+    {
+        transition order_idx < region_len {
+            true -> {
+                let idx_rel: u64 = ws.order[order_idx] as u64;
+                transition idx_rel < region_len && idx_rel < starts.length - base && idx_rel < lens.length - base {
+                    true -> {
+                        let span_idx: u64 = base + idx_rel;
+                        transition span_idx < starts.length && span_idx < lens.length {
+                            true -> {
+                                let next_off: u64 = copy_bytes(bytes, starts[span_idx], tmp, dst_off, lens[span_idx], 0u64);
+                                pack_reordered(bytes, starts, lens, base, region_len, ws, tmp, order_idx + 1u64, next_off)
+                            },
+                            _ -> dst_off
+                        }
+                    },
+                    _ -> dst_off
+                }
+            },
+            _ -> dst_off
+        }
+    }
+
     machine sched_x64(
         bytes: @mutable [u8],
         starts: @[u64],
@@ -379,264 +361,40 @@ public machine optimize_x64_region_spans(
         terminates by count - sub_start
     {
         transition sub_start < count {
-            true -> step_x64(bytes, starts, lens, count, tmp, decoded, ws, sub_start, changed),
-            _ -> changed
-        }
-    }
-
-    machine step_x64(
-        bytes: @mutable [u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        tmp: @mutable [u8],
-        decoded: @mutable [|pas|::DecodedInsn; 64],
-        ws: @mutable |pas|::SchedulerWorkspace,
-        sub_start: u64,
-        changed: bool
-    ) -> bool
-        requires sub_start < count, count <= starts.length, count <= lens.length, bytes.length <= tmp.length
-    {
-        let n: u64 = collect_x64(bytes, starts, lens, count, sub_start, 0u64, decoded);
-        let did: bool = match n >= 3u64 && n <= MAX_SCHED_REGION && n <= count - sub_start {
-            true -> apply_x64(bytes, starts, lens, count, tmp, sub_start, n, decoded, ws),
-            _ -> false
-        };
-        let next_changed: bool = changed || did;
-        transition n == 0u64 {
-            true -> sched_x64(bytes, starts, lens, count, tmp, decoded, ws, sub_start + 1u64, next_changed),
-            _ -> advance_x64(bytes, starts, lens, count, tmp, decoded, ws, sub_start, n, next_changed)
-        }
-    }
-
-    machine advance_x64(
-        bytes: @mutable [u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        tmp: @mutable [u8],
-        decoded: @mutable [|pas|::DecodedInsn; 64],
-        ws: @mutable |pas|::SchedulerWorkspace,
-        sub_start: u64,
-        n: u64,
-        next_changed: bool
-    ) -> bool
-        requires sub_start < count, count <= starts.length, count <= lens.length, bytes.length <= tmp.length
-    {
-        transition n <= count - sub_start {
-            true -> finish_advance_x64(bytes, starts, lens, count, tmp, decoded, ws, sub_start, sub_start + n, next_changed),
-            _ -> next_changed
-        }
-    }
-
-    machine finish_advance_x64(
-        bytes: @mutable [u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        tmp: @mutable [u8],
-        decoded: @mutable [|pas|::DecodedInsn; 64],
-        ws: @mutable |pas|::SchedulerWorkspace,
-        sub_start: u64,
-        next_start: u64,
-        next_changed: bool
-    ) -> bool
-        requires sub_start < count, next_start <= count, count <= starts.length, count <= lens.length, bytes.length <= tmp.length
-    {
-        transition count - next_start < count - sub_start {
-            true -> sched_x64(bytes, starts, lens, count, tmp, decoded, ws, next_start, next_changed),
-            _ -> next_changed
-        }
-    }
-
-    machine collect_x64(
-        bytes: @[u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        base: u64,
-        k: u64,
-        decoded: @mutable [|pas|::DecodedInsn; 64]
-    ) -> u64
-        requires base <= count, count <= starts.length, count <= lens.length, k <= MAX_SCHED_REGION
-        terminates by MAX_SCHED_REGION - k
-    {
-        transition k < count - base && k < MAX_SCHED_REGION {
-            true -> step_collect_x64(bytes, starts, lens, count, base, k, decoded),
-            _ -> k
-        }
-    }
-
-    machine step_collect_x64(
-        bytes: @[u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        base: u64,
-        k: u64,
-        decoded: @mutable [|pas|::DecodedInsn; 64]
-    ) -> u64
-        requires base <= count, k < count - base, count <= starts.length, count <= lens.length, k < MAX_SCHED_REGION
-    {
-        let s: u64 = starts[base + k];
-        let l: u64 = lens[base + k];
-        transition s <= bytes.length && l <= bytes.length - s {
-            true -> push_x64(bytes, starts, lens, count, base, k, decoded, decode_x64_span(bytes, s, l)),
-            _ -> k
-        }
-    }
-
-    machine push_x64(
-        bytes: @[u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        base: u64,
-        k: u64,
-        decoded: @mutable [|pas|::DecodedInsn; 64],
-        d: |pdl|::DecodedX86Insn
-    ) -> u64
-        requires base <= count, k < count - base, count <= starts.length, count <= lens.length, k < MAX_SCHED_REGION
-    {
-        transition d.is_barrier {
-            true -> k,
-            _ -> {
-                decoded[k] = to_sched_insn(d);
-                collect_x64(bytes, starts, lens, count, base, k + 1u64, decoded)
-            }
-        }
-    }
-
-    machine apply_x64(
-        bytes: @mutable [u8],
-        starts: @[u64],
-        lens: @[u64],
-        count: u64,
-        tmp: @mutable [u8],
-        base: u64,
-        n: u64,
-        decoded: @[|pas|::DecodedInsn; 64],
-        ws: @mutable |pas|::SchedulerWorkspace
-    ) -> bool
-        requires base < count, n >= 3u64, n <= MAX_SCHED_REGION, n <= count - base, count <= starts.length, count <= lens.length, bytes.length <= tmp.length
-    {
-        let res: |pas|::ScheduleResult = |pas|::schedule_region(ARCH_X86_64, @decoded[0u64..n], ws);
-        transition res.ok && res.changed && base <= starts.length && base <= lens.length {
             true -> {
-                let reg_start: u64 = starts[base];
-                let written: u64 = pack_reordered(bytes, starts, lens, base, n, ws, tmp, 0u64, 0u64);
-                copy_back(bytes, tmp, reg_start, 0u64, written);
-                true
-            },
-            _ -> false
-        }
-    }
-
-    machine pack_reordered(
-        bytes: @[u8],
-        starts: @[u64],
-        lens: @[u64],
-        base: u64,
-        n: u64,
-        ws: @|pas|::SchedulerWorkspace,
-        tmp: @mutable [u8],
-        k: u64,
-        dst_off: u64
-    ) -> u64
-        requires k <= n, n <= MAX_SCHED_REGION, base <= starts.length, base <= lens.length, bytes.length <= tmp.length
-        terminates by n - k
-    {
-        transition k < n {
-            true -> step_pack(bytes, starts, lens, base, n, ws, tmp, k, dst_off),
-            _ -> dst_off
-        }
-    }
-
-    machine step_pack(
-        bytes: @[u8],
-        starts: @[u64],
-        lens: @[u64],
-        base: u64,
-        n: u64,
-        ws: @|pas|::SchedulerWorkspace,
-        tmp: @mutable [u8],
-        k: u64,
-        dst_off: u64
-    ) -> u64
-        requires k < n, n <= MAX_SCHED_REGION, base <= starts.length, base <= lens.length, bytes.length <= tmp.length
-    {
-        let idx_rel: u64 = ws.order[k] as u64;
-        transition idx_rel < n && idx_rel < starts.length - base && idx_rel < lens.length - base {
-            true -> copy_one(bytes, starts, lens, base, n, ws, tmp, k, dst_off, base + idx_rel),
-            _ -> dst_off
-        }
-    }
-
-    machine copy_one(
-        bytes: @[u8],
-        starts: @[u64],
-        lens: @[u64],
-        base: u64,
-        n: u64,
-        ws: @|pas|::SchedulerWorkspace,
-        tmp: @mutable [u8],
-        k: u64,
-        dst_off: u64,
-        idx: u64
-    ) -> u64
-        requires k < n, n <= MAX_SCHED_REGION, base <= starts.length, base <= lens.length, bytes.length <= tmp.length
-    {
-        transition idx < starts.length && idx < lens.length {
-            true -> {
-                let s: u64 = starts[idx];
-                let l: u64 = lens[idx];
-                let next_off: u64 = copy_span(bytes, s, l, tmp, dst_off, 0u64);
-                pack_reordered(bytes, starts, lens, base, n, ws, tmp, k + 1u64, next_off)
-            },
-            _ -> dst_off
-        }
-    }
-
-    machine copy_span(
-        src: @[u8],
-        s: u64,
-        l: u64,
-        dst: @mutable [u8],
-        d: u64,
-        i: u64
-    ) -> u64
-        requires i <= l
-        terminates by l - i
-    {
-        transition i < l && s <= src.length && i < src.length - s && d <= dst.length && i < dst.length - d {
-            true -> {
-                dst[d + i] = src[s + i];
-                copy_span(src, s, l, dst, d, i + 1u64)
-            },
-            _ ->
-                match d <= dst.length && i <= dst.length - d {
-                    true -> d + i,
-                    _ -> d
+                let region_len: u64 = collect_x64(bytes, starts, lens, count, sub_start, 0u64, decoded);
+                let did: bool = match region_len >= 3u64 && region_len <= MAX_SCHED_REGION && region_len <= count - sub_start {
+                    true -> {
+                        let res: |pas|::ScheduleResult = |pas|::schedule_region(|btp|::ARCH_X86_64, @decoded[0u64..region_len], ws);
+                        match res.ok && res.changed {
+                            true -> {
+                                let reg_start: u64 = starts[sub_start];
+                                let written: u64 = pack_reordered(bytes, starts, lens, sub_start, region_len, ws, tmp, 0u64, 0u64);
+                                _ = copy_bytes(tmp, 0u64, bytes, reg_start, written, 0u64);
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                };
+                let next_changed: bool = changed || did;
+                let step: u64 = match region_len == 0u64 {
+                    true -> 1u64,
+                    _ -> region_len
+                };
+                transition step > 0u64 && step <= count - sub_start {
+                    true -> {
+                        let next_start: u64 = sub_start + step;
+                        transition next_start <= count && count - next_start < count - sub_start {
+                            true -> sched_x64(bytes, starts, lens, count, tmp, decoded, ws, next_start, next_changed),
+                            _ -> next_changed
+                        }
+                    },
+                    _ -> next_changed
                 }
-        }
-    }
-
-    machine copy_back(
-        dst: @mutable [u8],
-        src: @[u8],
-        dst_base: u64,
-        i: u64,
-        len: u64
-    )
-        requires i <= len
-        terminates by len - i
-    {
-        transition i < len && dst_base <= dst.length && i < dst.length - dst_base && i < src.length {
-            true -> {
-                dst[dst_base + i] = src[i];
-                copy_back(dst, src, dst_base, i + 1u64, len)
             },
-            _ -> {}
+            _ -> changed
         }
     }
 }

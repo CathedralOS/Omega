@@ -1611,6 +1611,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "selected_instruction_operations",
             "selected_aegraph_dp_extract",
             "allocate_ipra",
+            "frame_admission",
+            "native_encoding_admission",
             "backend_target_layout",
             "native_intrinsics",
             "optimization_core",
@@ -1796,6 +1798,14 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/representations/register-homes",
         "register_homes",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission",
+        "native_encoding_admission",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/representations/machine-code/frame-admission",
+        "frame_admission",
     ),
     (
         "source/subsystems/compiler/psi-to-native/targets/target",

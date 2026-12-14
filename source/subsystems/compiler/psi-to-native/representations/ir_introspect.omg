@@ -444,24 +444,16 @@ public machine extract_operands(
     ) -> bool {
         let c: u64 = res.val_count as u64;
         transition v > 0 && c < 4 {
-            true -> wr_v(c, v, res),
+            true -> {
+                res.vals[c] = match v <= 65535 {
+                    true -> (v as u16),
+                    _ -> 65535u16
+                };
+                res.val_count = (c + 1) as u8;
+                true
+            },
             _ -> true
         }
-    }
-    machine wr_v(
-        c: u64,
-        v: u64,
-        res: @mutable InstOperands
-    ) -> bool
-        requires c < 4
-    {
-        let v16: u16 = match v <= 65535 {
-            true -> (v as u16),
-            _ -> 65535u16
-        };
-        res.vals[c] = v16;
-        res.val_count = (c + 1) as u8;
-        true
     }
 
     machine add_place(
@@ -472,38 +464,28 @@ public machine extract_operands(
     ) -> bool {
         let c: u64 = res.place_count as u64;
         transition p > 0 && c < 2 {
-            true -> wr_p(c, p, is_addr, is_write, res),
+            true -> {
+                let bit: u8 = match c == 0 {
+                    true -> 1u8,
+                    _ -> 2u8
+                };
+                res.places[c] = match p <= 255 {
+                    true -> (p as u8),
+                    _ -> 255u8
+                };
+                res.place_addr_mask = match is_addr {
+                    true -> (res.place_addr_mask | bit),
+                    _ -> res.place_addr_mask
+                };
+                res.place_write_mask = match is_write {
+                    true -> (res.place_write_mask | bit),
+                    _ -> res.place_write_mask
+                };
+                res.place_count = (c + 1) as u8;
+                true
+            },
             _ -> true
         }
-    }
-    machine wr_p(
-        c: u64,
-        p: u64,
-        is_addr: bool,
-        is_write: bool,
-        res: @mutable InstOperands
-    ) -> bool
-        requires c < 2
-    {
-        let p8: u8 = match p <= 255 {
-            true -> (p as u8),
-            _ -> 255u8
-        };
-        let bit: u8 = match c == 0 {
-            true -> 1u8,
-            _ -> 2u8
-        };
-        res.places[c] = p8;
-        res.place_addr_mask = match is_addr {
-            true -> (res.place_addr_mask | bit),
-            _ -> res.place_addr_mask
-        };
-        res.place_write_mask = match is_write {
-            true -> (res.place_write_mask | bit),
-            _ -> res.place_write_mask
-        };
-        res.place_count = (c + 1) as u8;
-        true
     }
 
     machine add_block(
@@ -512,24 +494,16 @@ public machine extract_operands(
     ) -> bool {
         let c: u64 = res.block_count as u64;
         transition b > 0 && c < 2 {
-            true -> wr_b(c, b, res),
+            true -> {
+                res.blocks[c] = match b <= 65535 {
+                    true -> (b as u16),
+                    _ -> 65535u16
+                };
+                res.block_count = (c + 1) as u8;
+                true
+            },
             _ -> true
         }
-    }
-    machine wr_b(
-        c: u64,
-        b: u64,
-        res: @mutable InstOperands
-    ) -> bool
-        requires c < 2
-    {
-        let b16: u16 = match b <= 65535 {
-            true -> (b as u16),
-            _ -> 65535u16
-        };
-        res.blocks[c] = b16;
-        res.block_count = (c + 1) as u8;
-        true
     }
 
     machine set_call_args(
