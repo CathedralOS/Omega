@@ -2,7 +2,7 @@ use crate::expressions::static_arguments::parse_static_argument_expression;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::ExpressionNode;
+use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{
     DomainConstraint, FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
@@ -307,6 +307,34 @@ fn finish_generic_arguments<'tokens, 'source>(
         }
     };
     finish_named_type(type_reference, input, position)
+}
+
+fn fixed_array_length(trees: &mut SyntaxTrees, expression: ExpressionHandle) -> FixedArrayLength {
+    match trees.expressions.expression(expression) {
+        ExpressionNode::Integer(value) => {
+            // Only decimal magnitudes that fit usize are literal lengths.
+            // Preserve other radices and oversized values for constant evaluation.
+            if let Some(length) = value
+                .decimal_value_i128()
+                .and_then(|n| usize::try_from(n).ok())
+            {
+                return FixedArrayLength::Literal(length);
+            }
+        }
+        ExpressionNode::Name {
+            members,
+            application: None,
+        } => {
+            let path = trees.expressions.identifier_path_members(*members);
+            return FixedArrayLength::ConstParameter(Identifier::from_path(trees, path));
+        }
+        _ => {}
+    }
+    FixedArrayLength::Expression(
+        trees
+            .type_references
+            .insert(TypeReferenceNode::ConstExpression(expression)),
+    )
 }
 
 /// Parses nested type references (`@T`, `[T]`, `[T; N]`, `Name<...>`, and
@@ -659,39 +687,7 @@ fn run_type_parser<'tokens, 'source>(
                                     syntax_trees,
                                     rest,
                                 )?;
-                            let length = match syntax_trees.expressions.expression(expression) {
-                                ExpressionNode::Integer(value) => {
-                                    match value.canonical_spelling().as_str().parse::<usize>() {
-                                        Ok(value) => FixedArrayLength::Literal(value),
-                                        Err(_) => {
-                                            let use_type = syntax_trees.type_references.insert(
-                                                TypeReferenceNode::ConstExpression(expression),
-                                            );
-                                            FixedArrayLength::Expression(use_type)
-                                        }
-                                    }
-                                }
-                                ExpressionNode::Name {
-                                    members: path,
-                                    application: path_application,
-                                } if path_application.is_none() => {
-                                    let members = syntax_trees
-                                        .expressions
-                                        .identifier_path_members(path.to_owned());
-                                    let name = if let [single] = members {
-                                        single.clone()
-                                    } else {
-                                        Identifier::from_path(syntax_trees, members)
-                                    };
-                                    FixedArrayLength::ConstParameter(name)
-                                }
-                                _ => {
-                                    let use_type = syntax_trees
-                                        .type_references
-                                        .insert(TypeReferenceNode::ConstExpression(expression));
-                                    FixedArrayLength::Expression(use_type)
-                                }
-                            };
+                            let length = fixed_array_length(syntax_trees, expression);
                             input = rest.take_punctuation(PunctuationKind::RightBracket, "]")?;
                             syntax_trees
                                 .type_references

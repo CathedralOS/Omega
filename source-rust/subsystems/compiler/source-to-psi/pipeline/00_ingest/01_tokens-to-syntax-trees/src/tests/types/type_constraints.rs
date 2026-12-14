@@ -42,6 +42,53 @@ fn unary_const_arguments_retain_their_typed_evaluation_obligation() {
 }
 
 #[test]
+fn fixed_array_lengths_keep_non_decimal_and_out_of_range_integers_as_expressions() {
+    use syntax_trees::types::FixedArrayLength;
+
+    let max = usize::MAX.to_string();
+    let overflow = (usize::MAX as u128 + 1).to_string();
+    for (text, expected) in [
+        ("0", Some(0)),
+        ("1_024u32", Some(1024)),
+        (max.as_str(), Some(usize::MAX)),
+        (overflow.as_str(), None),
+        ("0x10", None),
+        ("0o20", None),
+        ("0b10000", None),
+    ] {
+        let source = format!("data Buffer {{ bytes: [u8; {text}]; }}");
+        let parsed = crate::tests::parse_source(&source);
+        let syntax_trees::item::Item::Data(data) = parsed.root_items().next().unwrap() else {
+            panic!("data declaration");
+        };
+        let [DataMember::Field(field)] = parsed.items.data_members(data.members) else {
+            panic!("one field");
+        };
+        let types = &parsed.type_references;
+        let TypeReferenceNode::FixedArray { length, .. } =
+            types.type_reference(field.type_reference)
+        else {
+            panic!("fixed array");
+        };
+        match (length, expected) {
+            (FixedArrayLength::Literal(actual), Some(n)) => assert_eq!(*actual, n),
+            (FixedArrayLength::Expression(handle), None) => {
+                let TypeReferenceNode::ConstExpression(expression) = types.type_reference(*handle)
+                else {
+                    panic!("lost length expression for {text}");
+                };
+                let ExpressionNode::Integer(value) = parsed.expressions.expression(*expression)
+                else {
+                    panic!("lost integer literal for {text}");
+                };
+                assert_eq!(value.canonical_spelling().as_str(), text);
+            }
+            _ => panic!("wrong length form for {text}"),
+        }
+    }
+}
+
+#[test]
 fn fixed_array_equation_operands_retain_type_structure_through_grouping_and_copy() {
     for equation in [
         "Backing == [[Element; Count]; 2]",
