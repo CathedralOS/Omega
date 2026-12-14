@@ -88,6 +88,40 @@ impl ObligationEvidenceSeal {
     }
 }
 
+/// Domain separation tag for compact 32-byte Stage 06 non-sealed obligation evidence digests.
+pub const STAGE06_OBLIGATION_EVIDENCE_DIGEST_DOMAIN: &[u8] =
+    b"omega.stage06-obligation-evidence.v1\0";
+
+/// Computes a canonical, domain-separated 32-byte digest for a kernel-proved
+/// Stage 06 obligation `(machine, obligation, goal, proof_evidence)` before
+/// heavyweight proof trees are released.
+///
+/// The digest commits to canonical wire bytes without storing `ProofNode` ASTs
+/// and grants no execution or host trust authority (Firewall B).
+pub fn stage06_obligation_evidence_digest(
+    machine: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    proof_evidence: &ProofEvidenceEnvelope,
+) -> Result<[u8; 32], CodecError> {
+    let mut writer = Writer::default();
+    writer.id(machine);
+    writer.id(obligation);
+    encode_proposition(&mut writer, goal)?;
+    ProofEvidence::write(&mut writer, proof_evidence)?;
+    let encoded = writer.finish();
+    let mut digest =
+        crate::digest_encoder::DomainDigestEncoder::new(STAGE06_OBLIGATION_EVIDENCE_DIGEST_DOMAIN);
+    let length = u64::try_from(encoded.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    digest.raw(&length.to_le_bytes());
+    digest.raw(&encoded);
+    let finished = digest.finish();
+    if finished == [0u8; 32] {
+        return Err(CodecError::NonCanonicalEncoding);
+    }
+    Ok(finished)
+}
+
 /// Copy-on-write shared list of evidence seals. Cloning is an O(1) `Arc`
 /// bump, avoiding deep clones of proof trees across checked-program
 /// publication and folded-entry rebinding while preserving value semantics.
@@ -1834,5 +1868,59 @@ mod precheck_tests {
         tampered.seals[25].fingerprint[31] ^= 0x80;
         let tampered_result = budget.run(|| encode_operation_evidence(&tampered));
         assert!(tampered_result.is_err());
+    }
+
+    #[test]
+    fn stage06_obligation_evidence_digest_is_deterministic_non_zero_and_sensitive() {
+        use semantic_vocabulary::EvidenceIdentity;
+        use terminal_psi::{ProofNode, ProofRule};
+
+        let machine = MachineId::new(1).unwrap();
+        let obligation_one = ObligationId::new(1).unwrap();
+        let obligation_two = ObligationId::new(2).unwrap();
+        let proof_one = ProofEvidenceEnvelope {
+            identity: EvidenceIdentity::new(1).unwrap(),
+            proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+            proof: ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Assumption { index: 0 },
+            },
+        };
+        let digest_one = stage06_obligation_evidence_digest(
+            machine,
+            obligation_one,
+            &Proposition::Truth,
+            &proof_one,
+        )
+        .unwrap();
+        let digest_one_repeat = stage06_obligation_evidence_digest(
+            machine,
+            obligation_one,
+            &Proposition::Truth,
+            &proof_one,
+        )
+        .unwrap();
+        let digest_two = stage06_obligation_evidence_digest(
+            machine,
+            obligation_two,
+            &Proposition::Truth,
+            &proof_one,
+        )
+        .unwrap();
+        assert_ne!(digest_one, [0u8; 32]);
+        assert_eq!(digest_one, digest_one_repeat);
+        assert_ne!(digest_one, digest_two);
+
+        // Domain-separated from ObligationEvidenceSeal fingerprint.
+        let seal = ObligationEvidenceSeal::seal(
+            machine,
+            obligation_one,
+            Proposition::Truth,
+            Vec::new(),
+            Vec::new(),
+            proof_one,
+        )
+        .unwrap();
+        assert_ne!(digest_one, seal.fingerprint);
     }
 }

@@ -61,6 +61,7 @@ pub(crate) struct CompilationJudgmentOptions {
     pub(crate) seal_operations: bool,
     pub(crate) eager_branch_warnings: bool,
     pub(crate) release_obligations: bool,
+    pub(crate) fact_accounting: crate::FactAccountingMode,
 }
 
 impl CompilationJudgmentOptions {
@@ -70,6 +71,7 @@ impl CompilationJudgmentOptions {
         seal_operations: true,
         eager_branch_warnings: false,
         release_obligations: false,
+        fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
     pub(crate) const PRODUCTION_LAZY_ADVISORIES: Self = Self {
@@ -77,6 +79,7 @@ impl CompilationJudgmentOptions {
         seal_operations: true,
         eager_branch_warnings: false,
         release_obligations: false,
+        fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
     pub(crate) const PRODUCTION_EAGER_ADVISORIES: Self = Self {
@@ -84,6 +87,15 @@ impl CompilationJudgmentOptions {
         seal_operations: true,
         eager_branch_warnings: true,
         release_obligations: false,
+        fact_accounting: crate::FactAccountingMode::Disabled,
+    };
+
+    pub(crate) const PRODUCTION_FACT_ACCOUNTING: Self = Self {
+        retain_all: false,
+        seal_operations: true,
+        eager_branch_warnings: false,
+        release_obligations: false,
+        fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
     };
 
     pub(crate) const CHECK_ONLY: Self = Self {
@@ -91,6 +103,7 @@ impl CompilationJudgmentOptions {
         seal_operations: false,
         eager_branch_warnings: true,
         release_obligations: true,
+        fact_accounting: crate::FactAccountingMode::Disabled,
     };
 }
 
@@ -158,6 +171,7 @@ pub(crate) fn rejudge_optimized_closure(
     additional: &mut [Box<super::AcceptedClosure>],
     reuse: &PassOneReuse,
     policy: crate::ProofWorkPolicy,
+    fact_accounting: crate::FactAccountingMode,
 ) -> CompilationJudgment {
     let form_count = reuse.form_templates.len();
     if additional.len() < form_count {
@@ -249,6 +263,7 @@ pub(crate) fn rejudge_optimized_closure(
             retain_branch_warnings: false,
             eager_branch_warnings: false,
             release_obligations: false,
+            fact_accounting,
         };
         examine_with_retention(
             Ok(optimized),
@@ -397,6 +412,7 @@ fn judge_compilation_with_activity_and_policy(
                     retain_branch_warnings: true,
                     eager_branch_warnings: options.eager_branch_warnings,
                     release_obligations: options.release_obligations,
+                    fact_accounting: options.fact_accounting,
                 }
             };
             match examine_with_retention(

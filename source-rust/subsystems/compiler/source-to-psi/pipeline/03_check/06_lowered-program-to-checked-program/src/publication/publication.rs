@@ -84,6 +84,7 @@ pub fn judge_publication_check_only(
         mut discharge,
         seals,
         optimization: executed,
+        semantic_facts: _,
     } = *closure;
     let checked_instructions = elaboration
         .module
@@ -150,6 +151,26 @@ pub fn judge_publication_with_retry_info_eager_advisories<Input: CompilationForP
     )
 }
 
+/// Opt-in Stage 06 judgment with full semantic fact boundary accounting enabled.
+/// Opt-in Stage 06 judgment with semantic fact boundary accounting enabled.
+///
+/// Records accepted Stage 06 facts before proof trees are released so Stage 07
+/// can verify them against the published artifact. Default builds never run
+/// this path and pay zero accounting overhead.
+pub fn judge_publication_with_fact_accounting<Input: CompilationForPublication>(
+    input: Input,
+    selections: ::optimization::PsiOptimizationSelections,
+    policy: crate::ProofWorkPolicy,
+) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
+    judge_publication_inner(
+        input,
+        selections,
+        policy,
+        CompilationJudgmentOptions::PRODUCTION_FACT_ACCOUNTING,
+    )
+    .map_err(|rejection| rejection.diagnostics)
+}
+
 fn judge_publication_inner<Input: CompilationForPublication>(
     input: Input,
     selections: ::optimization::PsiOptimizationSelections,
@@ -212,7 +233,13 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("optimized");
         let rechecked = accept_compilation_judgment(
-            rejudge_optimized_closure(optimized, &mut additional, &reuse, policy),
+            rejudge_optimized_closure(
+                optimized,
+                &mut additional,
+                &reuse,
+                policy,
+                options.fact_accounting,
+            ),
             None,
         )
         .map_err(|rejection| {
@@ -245,17 +272,19 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         mut discharge,
         seals,
         optimization: executed,
+        semantic_facts,
     } = *closure;
     if original_advisories.is_some() {
         discharge = crate::Discharge::default();
     } else {
         discharge.release_accepted_proofs();
     }
-    let program = Arc::new(CheckedProgram::from_judgment(
+    let program = Arc::new(CheckedProgram::from_judgment_with_facts(
         CHECKER,
         elaboration,
         seals,
         executed,
+        semantic_facts.map(Arc::new),
     ));
     let additional: Vec<_> = additional
         .into_iter()
@@ -1069,6 +1098,186 @@ machine pause() suspends? {}
         assert_eq!(diagnostics[2].source_span.unwrap().span.start, 240);
         assert_eq!(diagnostics[25].source_span.unwrap().span.start, 10);
         assert_eq!(diagnostics[26].message, "different message");
+    }
+
+    fn lower_source_for_publication(text: &str) -> impl CompilationForPublication {
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb7; 32]).unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add_checked_instance(
+                "accepted/f5.omg".into(),
+                text,
+                "accepted".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let resolved = crate::resolution::test_support::resolve_complete(
+            crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(Arc::new(sources)),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+        )
+        .unwrap();
+        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
+        let entry = typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap_or_else(|| typed.machines().at(0))
+            .symbol;
+        let prepared = crate::prepare_fixture(typed);
+        crate::lowering::lower(crate::lowering::CompilationLowering {
+            owner: prepared,
+            compilation: crate::lowering::Compilation {
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                calling: None,
+                providers: None,
+                supplies: &[],
+            },
+            publication: terminal_codec::TerminalPublication::Portable,
+        })
+        .expect("fixture must lower")
+    }
+
+    #[test]
+    fn stage06_preserves_semantic_facts_across_sites_and_enforces_firewall_a() {
+        use ::optimization::{PsiOptimization, PsiOptimizationSelections};
+        use semantic_vocabulary::{FactFamily, SupportingEvidenceKind};
+
+        let program_source = "
+            data Pair [copy] requires first > 0u64 {
+                first: u64;
+                second: u64;
+            }
+            machine helper(value: u64) -> u64
+            requires value > 0u64 && value < 100u64
+            ensures result > 0u64 && result < 100u64
+            {
+                value
+            }
+            machine touch_second(pair: @mutable Pair) -> u64
+            ensures result > 0u64
+            {
+                pair.second = 7u64;
+                pair.first
+            }
+            machine entry(input: u64, pair: @mutable Pair) -> u64
+            requires input > 0u64 && input < 100u64
+            {
+                let checked: u64 = helper(input);
+                pair.first = checked;
+                let preserved: u64 = touch_second(pair);
+                match input == 0u64 {
+                    true -> 0u64,
+                    false -> preserved,
+                }
+            }
+        ";
+
+        // 1. Default `judge_publication`: collects NO semantic facts (zero default overhead).
+        let (default_pub, _) = judge_publication(
+            lower_source_for_publication(program_source),
+            PsiOptimizationSelections::default(),
+            Default::default(),
+        )
+        .expect("valid program must pass default judge_publication");
+        assert!(
+            default_pub.program().semantic_facts().is_none(),
+            "default judge_publication must not allocate CheckedSemanticFacts"
+        );
+
+        // 2. Opt-in `judge_publication_with_fact_accounting`: records facts with honest evidence kinds.
+        let (audited_pub, _) = judge_publication_with_fact_accounting(
+            lower_source_for_publication(program_source),
+            PsiOptimizationSelections::default(),
+            Default::default(),
+        )
+        .expect("valid program must pass judge_publication_with_fact_accounting");
+        let audited_facts = audited_pub
+            .program()
+            .semantic_facts()
+            .expect("opt-in accounting must populate CheckedSemanticFacts");
+        assert!(
+            !audited_facts.facts.is_empty(),
+            "opt-in accounting must record accepted Stage 06 facts"
+        );
+        assert!(
+            audited_facts.facts.iter().any(|fact| {
+                matches!(
+                    fact.evidence_kind,
+                    SupportingEvidenceKind::KernelProofDigest(digest) if digest != [0u8; 32]
+                )
+            }),
+            "unsealed kernel proofs must be labelled KernelProofDigest, never SealedObligation"
+        );
+        assert!(
+            audited_facts
+                .facts
+                .iter()
+                .filter(|fact| matches!(
+                    fact.evidence_kind,
+                    SupportingEvidenceKind::SealedObligation(_)
+                ))
+                .all(|fact| matches!(
+                    fact.transport,
+                    checked_program::CheckedFactTransport::Sealed
+                )),
+            "SealedObligation evidence must correspond strictly to sealed transport rows"
+        );
+
+        // 3. Firewall A: with non-empty PsiOptimizationSelections, Pass-1 facts are dropped and
+        // Pass-2 builds fresh facts from scratch with zero PsiOptimize references.
+        let opt_selections =
+            PsiOptimizationSelections::new([PsiOptimization::ControlFlowCleanup]).unwrap();
+        let (opt_pub, _) = judge_publication_with_fact_accounting(
+            lower_source_for_publication(program_source),
+            opt_selections,
+            Default::default(),
+        )
+        .expect("optimized publication with fact accounting must succeed");
+        let opt_facts = opt_pub
+            .program()
+            .semantic_facts()
+            .expect("Pass-2 recheck must build fresh CheckedSemanticFacts");
+        assert!(opt_facts.facts.iter().any(|fact| {
+            fact.fact_family == FactFamily::OperationSafetyObligation
+                || fact.fact_family == FactFamily::RelationalOrderEquality
+        }));
+
+        // 4. Zero-weakening negative twin: invalid program (unproved CallRequirement) MUST still reject.
+        let invalid_source = "
+            machine helper(value: u64) -> u64
+            requires value > 0u64
+            {
+                value
+            }
+            machine entry(input: u64) -> u64 {
+                helper(input)
+            }
+        ";
+        assert!(
+            judge_publication_with_fact_accounting(
+                lower_source_for_publication(invalid_source),
+                PsiOptimizationSelections::default(),
+                Default::default(),
+            )
+            .is_err(),
+            "invalid program must still be rejected by Stage 06 verdict"
+        );
     }
 }
 

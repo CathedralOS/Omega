@@ -62,6 +62,7 @@ pub(super) fn examine_witnesses(
                 retain_branch_warnings: true,
                 eager_branch_warnings,
                 release_obligations,
+                fact_accounting: crate::FactAccountingMode::Disabled,
             }
         };
         let examined = examine_with_retention(

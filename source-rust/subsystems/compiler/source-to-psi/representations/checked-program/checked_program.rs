@@ -2,18 +2,25 @@
 //! Stage 06 creates these records and Stage 07 publishes Psi from them.
 #![forbid(unsafe_code)]
 
+pub mod checked_facts;
 #[path = "issuer/issuer.rs"]
 pub mod issuer;
 
+pub use checked_facts::{
+    CheckedFact, CheckedFactTransport, CheckedSemanticFacts, MachineBoundaryAccounting,
+    UnresolvedCheckedFact, UnresolvedFactReason, WithheldGuaranteeFact,
+};
+
 use crate::issuer::CheckerIssuer;
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{FactTransportValidationError, MachineId};
 use std::sync::Arc;
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
-use terminal_codec::{EvidenceSealList, ObligationEvidenceSeal};
+use terminal_codec::{CanonicalTerminalArtifact, EvidenceSealList, ObligationEvidenceSeal};
 
 /// Root lowered program accepted by Stage 06, paired with one proof seal per
-/// checked operation and any rechecked optimization record.
+/// checked operation, optional opt-in semantic fact accounting rows, and any
+/// rechecked optimization record.
 ///
 /// Only Stage 06 can construct one; downstream stages have read-only access.
 #[derive(Debug)]
@@ -21,21 +28,35 @@ pub struct CheckedProgram {
     elaboration: Elaboration,
     seals: EvidenceSealList,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+    semantic_facts: Option<Arc<CheckedSemanticFacts>>,
 }
 
 impl CheckedProgram {
     /// Wraps a checker-accepted program. Only Stage 06 can supply `CheckerIssuer`,
     /// enforced by `mbx xtask check-boundary`.
     pub fn from_judgment(
+        issuer: CheckerIssuer,
+        elaboration: Elaboration,
+        seals: Vec<ObligationEvidenceSeal>,
+        optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+    ) -> Self {
+        Self::from_judgment_with_facts(issuer, elaboration, seals, optimization, None)
+    }
+
+    /// Wraps a checker-accepted program together with its opt-in Stage 06
+    /// semantic facts. Only Stage 06 can supply `CheckerIssuer`.
+    pub fn from_judgment_with_facts(
         _issuer: CheckerIssuer,
         elaboration: Elaboration,
         seals: Vec<ObligationEvidenceSeal>,
         optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+        semantic_facts: Option<Arc<CheckedSemanticFacts>>,
     ) -> Self {
         Self {
             elaboration,
             seals: EvidenceSealList::new(seals),
             optimization,
+            semantic_facts,
         }
     }
 
@@ -51,16 +72,41 @@ impl CheckedProgram {
         self.optimization.as_ref()
     }
 
+    pub fn semantic_facts(&self) -> Option<&Arc<CheckedSemanticFacts>> {
+        self.semantic_facts.as_ref()
+    }
+
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
         prepare(
             &self.elaboration,
             self.seals.clone(),
             self.optimization.as_ref(),
+            self.semantic_facts.as_ref(),
         )
     }
 
     pub fn publish(&self) -> Result<RoutePublication, PublicationError> {
         self.prepare_publication()?.publish()
+    }
+
+    /// Opt-in Stage 06 -> Stage 07 boundary accounting against an actually
+    /// published `CanonicalTerminalArtifact`.
+    pub fn account_publication_boundary(
+        &self,
+        published: &CanonicalTerminalArtifact,
+    ) -> Result<Vec<MachineBoundaryAccounting>, Vec<FactTransportValidationError>> {
+        let Some(existing) = &self.semantic_facts else {
+            return CheckedSemanticFacts::default().account_publication_boundary(published);
+        };
+        let mut module = self.elaboration.module.clone();
+        let withheld = withhold_unpublishable_guarantees(&mut module, true);
+        if withheld.is_empty() {
+            return existing.account_publication_boundary(published);
+        }
+        let mut combined = existing.as_ref().clone();
+        combined.withheld_guarantees.extend(withheld);
+        combined.sort_by_machine();
+        combined.account_publication_boundary(published)
     }
 }
 
@@ -76,6 +122,7 @@ pub fn prepare_accepted_publication(
         elaboration,
         EvidenceSealList::new(seals.to_vec()),
         optimization,
+        None,
     )
 }
 
@@ -111,6 +158,10 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
         (self.source, self.program, self.further_forms)
     }
 
+    pub fn program(&self) -> &Arc<CheckedProgram> {
+        &self.program
+    }
+
     pub fn checked_instruction_count(&self) -> u64 {
         let mut total = self.program.elaboration.lowered_instruction_count();
         for form in &self.further_forms {
@@ -128,12 +179,13 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
     }
 }
 
-/// Published Terminal Psi artifact paired with its in-memory proof seals for
-/// downstream checking.
+/// Published Terminal Psi artifact paired with its in-memory proof seals and
+/// preserved Stage 06 semantic facts for downstream checking.
 #[derive(Debug)]
 pub struct RoutePublication<Artifact = terminal_codec::CanonicalTerminalArtifact> {
     pub artifact: Artifact,
     pub seals: terminal_codec::EvidenceSeals,
+    pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
 }
 
 /// Why an accepted closure could not be published.
@@ -153,12 +205,13 @@ pub enum PublicationError {
     Seals(terminal_codec::CodecError),
 }
 
-/// Closed Terminal Psi module and proof seals ready for publication, with no
-/// retained typed trees or checker tables.
+/// Closed Terminal Psi module, proof seals, and preserved Stage 06 semantic
+/// facts ready for publication, with no retained typed trees or checker tables.
 pub struct CheckedPublicationModule {
     module: terminal_codec::ClosedTerminalModule,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
     seals: terminal_codec::EvidenceSeals,
+    semantic_facts: Option<Arc<CheckedSemanticFacts>>,
     lowered_instructions: u64,
 }
 
@@ -171,11 +224,16 @@ impl CheckedPublicationModule {
         self.lowered_instructions
     }
 
+    pub fn semantic_facts(&self) -> Option<&Arc<CheckedSemanticFacts>> {
+        self.semantic_facts.as_ref()
+    }
+
     pub fn publish(self) -> Result<RoutePublication, PublicationError> {
         let Self {
             module,
             seals,
             optimization,
+            semantic_facts,
             ..
         } = self;
         let identity = module.identity();
@@ -191,7 +249,11 @@ impl CheckedPublicationModule {
         let artifact =
             terminal_codec::CanonicalTerminalArtifact::from_closed_parts(module, record, None)
                 .map_err(PublicationError::Artifact)?;
-        Ok(RoutePublication { artifact, seals })
+        Ok(RoutePublication {
+            artifact,
+            seals,
+            semantic_facts,
+        })
     }
 
     pub fn publish_invocation(
@@ -201,6 +263,7 @@ impl CheckedPublicationModule {
             module,
             seals,
             optimization,
+            semantic_facts,
             ..
         } = self;
         if optimization.is_some() {
@@ -210,7 +273,11 @@ impl CheckedPublicationModule {
         }
         let artifact = terminal_codec::InvocationTerminalCode::from_closed_module(module)
             .map_err(PublicationError::Seals)?;
-        Ok(RoutePublication { artifact, seals })
+        Ok(RoutePublication {
+            artifact,
+            seals,
+            semantic_facts,
+        })
     }
 }
 
@@ -218,11 +285,22 @@ fn prepare(
     elaboration: &Elaboration,
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
+    semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     validate(elaboration)?;
     let lowered_instructions = elaboration.lowered_instruction_count();
     let mut module = elaboration.module.clone();
-    withhold_unpublishable_guarantees(&mut module);
+    let withheld = withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
+    let semantic_facts = match (semantic_facts, withheld.is_empty()) {
+        (None, _) => None,
+        (Some(existing), true) => Some(Arc::clone(existing)),
+        (Some(existing), false) => {
+            let mut combined = existing.as_ref().clone();
+            combined.withheld_guarantees.extend(withheld);
+            combined.sort_by_machine();
+            Some(Arc::new(combined))
+        }
+    };
     let module =
         terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
     let seals = terminal_codec::EvidenceSeals {
@@ -233,6 +311,7 @@ fn prepare(
         module,
         seals,
         optimization: optimization.cloned(),
+        semantic_facts,
         lowered_instructions,
     })
 }
@@ -242,9 +321,14 @@ fn prepare(
 /// program, and its callers here used it. A Psi module never publishes a
 /// built value (`ClauseOperand::Construction`), so the published header keeps
 /// the rest of the contract without it: dropping a guarantee only publishes
-/// less. An entry requirement is never dropped, because a consumer must still
-/// establish it.
-fn withhold_unpublishable_guarantees(module: &mut terminal_psi::TerminalModule) {
+/// less. When opt-in accounting is active (`record_withheld`), each withheld
+/// machine guarantee is recorded as a [`WithheldGuaranteeFact`] so Stage 06->07
+/// accounting never loses it silently. An entry requirement is never dropped,
+/// because a consumer must still establish it.
+fn withhold_unpublishable_guarantees(
+    module: &mut terminal_psi::TerminalModule,
+    record_withheld: bool,
+) -> Vec<WithheldGuaranteeFact> {
     fn publishable(proposition: &semantic_vocabulary::Proposition) -> bool {
         use semantic_vocabulary::Proposition;
         match proposition {
@@ -259,16 +343,26 @@ fn withhold_unpublishable_guarantees(module: &mut terminal_psi::TerminalModule) 
             _ => true,
         }
     }
-    let contracts = module
-        .machines
-        .iter_mut()
-        .map(|machine| &mut machine.contract)
-        .chain(module.execution.declaration_contracts.iter_mut());
-    for contract in contracts {
+    let mut withheld = Vec::new();
+    for machine in &mut module.machines {
+        let machine_id = machine.id;
+        machine.contract.ensures.retain(|clause| {
+            let keep = publishable(&clause.proposition);
+            if !keep && record_withheld {
+                withheld.push(WithheldGuaranteeFact {
+                    machine: machine_id,
+                    obligation: clause.obligation,
+                });
+            }
+            keep
+        });
+    }
+    for contract in &mut module.execution.declaration_contracts {
         contract
             .ensures
             .retain(|clause| publishable(&clause.proposition));
     }
+    withheld
 }
 
 fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
@@ -408,12 +502,144 @@ mod tests {
         contract.ensures.push(impl_unpublishable_premise);
         module.execution.declaration_contracts.push(contract);
 
-        withhold_unpublishable_guarantees(&mut module);
+        let withheld = withhold_unpublishable_guarantees(&mut module, true);
 
         let retained = &module.execution.declaration_contracts[0];
         assert_eq!(retained.requires.len(), 1);
         assert_eq!(retained.ensures.len(), 2);
         assert_eq!(retained.ensures[0], portable);
         assert_eq!(retained.ensures[1], impl_publishable);
+        assert!(withheld.is_empty());
+    }
+
+    #[test]
+    fn account_publication_boundary_passes_when_intact_and_fails_closed_when_seal_or_guarantee_missing()
+     {
+        use semantic_vocabulary::{
+            BlockId, BoundaryDisposition, DischargeReason, EdgeId, FactFamily, FactSubjectIdentity,
+            FactValidityScope, SupportingEvidenceKind,
+        };
+        use terminal_psi::{
+            Block, MachineContract, RegisterTargetApplicability, TerminalMachine, Terminator,
+        };
+
+        let machine_id = MachineId::new(1).unwrap();
+        let block_id = BlockId::new(1).unwrap();
+        let machine = TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block_id,
+            blocks: vec![Block::plain(
+                block_id,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        };
+        let mut module = terminal_psi::TerminalModule::for_entry(machine_id);
+        module.machines.push(machine);
+
+        let digest = [0x3c; 32];
+        let obligation_id = ObligationId::new(1).unwrap();
+        let withheld_obligation = ObligationId::new(2).unwrap();
+        let mut facts = CheckedSemanticFacts::default();
+        facts.facts.push(CheckedFact {
+            machine: machine_id,
+            obligation: Some(obligation_id),
+            fact_family: FactFamily::ArithmeticRange,
+            subject: FactSubjectIdentity::TerminatorSite(block_id.get()),
+            validity_scope: FactValidityScope::BlockDominated(block_id.get()),
+            evidence_kind: SupportingEvidenceKind::KernelProofDigest(digest),
+            transport: CheckedFactTransport::ClosedAtCheck(BoundaryDisposition::Discharged {
+                reason: DischargeReason::CheckedConsumerSatisfied,
+                witness_site: obligation_id.get(),
+            }),
+        });
+        facts.facts.push(CheckedFact {
+            machine: machine_id,
+            obligation: Some(withheld_obligation),
+            fact_family: FactFamily::RelationalOrderEquality,
+            subject: FactSubjectIdentity::TerminatorSite(block_id.get()),
+            validity_scope: FactValidityScope::MachineEntry,
+            evidence_kind: SupportingEvidenceKind::CheckedObligationVerdict(
+                withheld_obligation.get(),
+            ),
+            transport: CheckedFactTransport::PublishedGuarantee,
+        });
+        facts.withheld_guarantees.push(WithheldGuaranteeFact {
+            machine: machine_id,
+            obligation: withheld_obligation,
+        });
+        facts.sort_by_machine();
+
+        let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+        let identity = closed.identity();
+        let record = terminal_codec::PsiOptimizationExecutionRecord::new(
+            optimization::PsiOptimizationSelections::default(),
+            identity,
+            identity,
+        )
+        .unwrap();
+        let base_artifact =
+            CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
+
+        // Positive twin: closed-at-check + explicitly withheld guarantee pass cleanly.
+        let accounting = facts
+            .account_publication_boundary(&base_artifact)
+            .expect("intact accounting with withheld guarantee must pass");
+        assert_eq!(accounting.len(), 1);
+        assert!(accounting[0].1.is_accounting_clean());
+        assert_eq!(accounting[0].1.discharged, 2);
+
+        // Negative twin 1: missing PSIOEVD seal fails closed with UnexplainedFactLoss.
+        let mut missing_seal_facts = facts.clone();
+        missing_seal_facts.facts.push(CheckedFact {
+            machine: machine_id,
+            obligation: Some(ObligationId::new(9).unwrap()),
+            fact_family: FactFamily::OperationSafetyObligation,
+            subject: FactSubjectIdentity::OperationSite {
+                block_id: block_id.get(),
+                operation_id: 9,
+            },
+            validity_scope: FactValidityScope::PostOperation(9),
+            evidence_kind: SupportingEvidenceKind::SealedObligation([0x77; 32]),
+            transport: CheckedFactTransport::Sealed,
+        });
+        missing_seal_facts.sort_by_machine();
+        let missing_seal_errors = missing_seal_facts
+            .account_publication_boundary(&base_artifact)
+            .expect_err("missing PSIOEVD seal must fail closed");
+        assert!(missing_seal_errors.iter().any(|error| matches!(
+            error,
+            FactTransportValidationError::UnexplainedFactLoss {
+                fact_family: FactFamily::OperationSafetyObligation,
+                ..
+            }
+        )));
+
+        // Negative twin 2: unpublished guarantee not listed as withheld fails closed.
+        let mut missing_guarantee_facts = facts;
+        missing_guarantee_facts.withheld_guarantees.clear();
+        let missing_guarantee_errors = missing_guarantee_facts
+            .account_publication_boundary(&base_artifact)
+            .expect_err("silently dropped guarantee must fail closed");
+        assert!(missing_guarantee_errors.iter().any(|error| matches!(
+            error,
+            FactTransportValidationError::UnexplainedFactLoss {
+                fact_family: FactFamily::RelationalOrderEquality,
+                ..
+            }
+        )));
     }
 }

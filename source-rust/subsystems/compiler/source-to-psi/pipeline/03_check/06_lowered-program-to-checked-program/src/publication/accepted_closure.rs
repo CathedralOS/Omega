@@ -10,6 +10,7 @@ pub struct AcceptedClosure {
     pub(crate) discharge: Discharge,
     pub(crate) seals: Vec<ObligationEvidenceSeal>,
     pub(crate) optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+    pub(crate) semantic_facts: Option<checked_program::CheckedSemanticFacts>,
 }
 
 impl AcceptedClosure {
@@ -30,5 +31,10 @@ impl AcceptedClosure {
     #[cfg(any(test, feature = "test-support"))]
     pub fn seals(&self) -> &[ObligationEvidenceSeal] {
         &self.seals
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn semantic_facts(&self) -> Option<&checked_program::CheckedSemanticFacts> {
+        self.semantic_facts.as_ref()
     }
 }

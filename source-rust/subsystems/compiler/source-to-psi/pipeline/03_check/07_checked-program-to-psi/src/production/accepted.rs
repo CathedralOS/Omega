@@ -292,7 +292,7 @@ impl PreparedTerminalPublication {
         let lowered_instructions = timings
             .is_enabled()
             .then(|| self.module.lowered_instruction_count());
-        let (program, evidence) = timings.record_result_counted(
+        let (program, evidence, semantic_facts) = timings.record_result_counted(
             artifacts::compile_timings::source::PUBLISH,
             || {
                 let published = match self.kind {
@@ -303,6 +303,7 @@ impl PreparedTerminalPublication {
                                     publication.artifact,
                                 ),
                                 publication.seals,
+                                publication.semantic_facts,
                             )
                         })
                     }
@@ -314,6 +315,7 @@ impl PreparedTerminalPublication {
                                     publication.artifact,
                                 ),
                                 publication.seals,
+                                publication.semantic_facts,
                             )
                         })
                     }
@@ -332,7 +334,7 @@ impl PreparedTerminalPublication {
             |result| {
                 let input = lowered_instructions.unwrap_or(0);
                 match result {
-                    Ok((program, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                    Ok((program, _, _)) => artifacts::compile_timings::BoundaryCounts::new(
                         input,
                         "lowered_instructions",
                         program.semantic_byte_count() as u64,
@@ -375,6 +377,7 @@ impl PreparedTerminalPublication {
         Ok(crate::ProducedTerminalProgram {
             program,
             evidence: Some(Arc::new(evidence)),
+            semantic_facts,
             build_bindings,
             build_requests,
             build_filesystem,
