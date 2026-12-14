@@ -1,0 +1,168 @@
+// statements/sequence.rs and statements/parse.rs. Stop at the body delimiter
+// and leave nested machine declarations to the declaration parser.
+use statements.omg as dispatch;
+use {stage01_contracts}/effects_and_clauses.omg as effects;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case Expected(code: u8);
+    case UnknownCause(name: |tokens|::TokenSpan);
+    case ExpectedExpression;
+    case BareArrow;
+    case RetiredTrap;
+    case RetiredRelax;
+    case RetiredSpawn;
+    case RetiredIf;
+}
+
+public data Result [copy] {
+    case Parsed(handles: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
+    case Refused(issue: Issue, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse_statements(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |flow|::StatementTable
+) -> Result
+    crashes? Trap
+{
+    let first: u32 = table.count;
+    let target: u32 = table.target_count;
+    let parsed: Result = sequence(source, stream, cursor, generation, table, first, first);
+    match parsed {
+        Result::Parsed { .. } -> {},
+        _ -> {
+            table.count = first;
+            table.target_count = target;
+        }
+    };
+    parsed
+}
+
+machine sequence(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |flow|::StatementTable,
+    first: u32,
+    index: u32
+) -> Result
+    requires first <= index
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            let handles: |spans|::PageHandleSpan = match index > first && first < 4294967295u32 {
+                true -> |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                        count: index - first
+                    },
+                false -> |spans|::PageHandleSpan { .. }
+            };
+            Result::Parsed { handles: handles, rest: cursor }
+        },
+        cursor.pos == cursor.end -> Result::Refused { issue: Issue::ExpectedExpression, site: cursor },
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> Result::Refused { issue: Issue::BareArrow, site: cursor },
+        cursor.pos >= cursor.end || cursor.end > stream.kinds.length -> Result::Incomplete,
+        _ -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let word: @[u8] = |text|::spelling(source, span);
+            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[cursor.pos + 1..cursor.end]);
+            transition kind {
+                |dispatch|::STATEMENT_WORD_RETIRED_TRAP -> Result::Refused { issue: Issue::RetiredTrap, site: cursor },
+                |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> Result::Refused { issue: Issue::RetiredRelax, site: cursor },
+                |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> Result::Refused { issue: Issue::RetiredSpawn, site: cursor },
+                |dispatch|::STATEMENT_WORD_RETIRED_IF -> Result::Refused { issue: Issue::RetiredIf, site: cursor },
+                |dispatch|::STATEMENT_WORD_CRASH -> {
+                    transition parse_crash(source, stream, cursor, generation) {
+                        CrashStep::Invalid { issue, site } -> Result::Refused { issue: issue, site: site },
+                        CrashStep::Parsed { cause, rest } -> {
+                            transition index < 4294967295u32 && append_crash(table, generation, cursor.source_id, span, cause) {
+                                true -> sequence(source, stream, rest, generation, table, first, index + 1u32),
+                                false -> Result::Incomplete
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Incomplete
+            }
+        }
+    }
+}
+
+data CrashStep [copy] {
+    case Parsed(cause: u32, rest: |input|::ParserCursor);
+    case Invalid(issue: Issue, site: |input|::ParserCursor);
+}
+
+machine parse_crash(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> CrashStep {
+    let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition |input|::take_identifier(stream, name, generation) {
+        |input|::IdentifierResult::Refused { .. } -> CrashStep::Invalid {
+                issue: Issue::Expected { code: |tokens|::KIND_IDENTIFIER },
+                site: name
+            },
+        |input|::IdentifierResult::Taken { rest,.. } -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+            let cause: u32 = |effects|::classify_crash_cause(|text|::spelling(source, span));
+            transition {
+                cause == |effects|::CRASH_CAUSE_UNKNOWN -> CrashStep::Invalid { issue: Issue::UnknownCause { name: span }, site: rest },
+                |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
+                    CrashStep::Invalid {
+                        issue: Issue::Expected { code: |input|::PUNCT_SEMICOLON },
+                        site: rest
+                    },
+                _ -> CrashStep::Parsed { cause: cause, rest: |input|::cursor_advance(stream, rest) }
+            }
+        }
+    }
+}
+
+machine append_crash(
+    table: @mutable |flow|::StatementTable,
+    generation: u32,
+    source_id: u32,
+    span: |tokens|::TokenSpan,
+    cause: u32
+) -> bool {
+    let index: u32 = table.count;
+    let target: u32 = table.target_count;
+    transition (index as u64) < table.statements.length && (target as u64) < table.targets.length && index < 4294967295u32 && target < 4294967295u32 {
+        false -> false,
+        true -> {
+            let value: |flow|::TableTransition = |flow|::TableTransition {
+                target: |spans|::PageHandle { arena_index: target + 1u32, generation: generation },
+                guard: |flow|::TransitionGuardNode::Always,
+                exit: |flow|::TransitionExit::Crash { cause: cause },
+                ends_dispatch: true,
+                source_span: |spans|::SyntaxSourceSpan {
+                    source_id: source_id as u64,
+                    span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                },
+                ..
+            };
+            table.targets[target as u64] = |flow|::TransitionTargetNode::Terminal;
+            table.statements[index as u64] = |flow|::StatementNode::Transition { value: value };
+            table.target_count = target + 1u32;
+            table.count = index + 1u32;
+            true
+        }
+    }
+}
