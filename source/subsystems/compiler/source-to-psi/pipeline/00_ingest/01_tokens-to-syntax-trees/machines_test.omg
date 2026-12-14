@@ -663,8 +663,9 @@ public machine test_expression_paths_keep_joined_text_and_members()
         |values|::ExpressionNode::Name { name, members } -> {
             check(members.start.arena_index == 1 && members.start.generation == 1 && members.count == 2);
             check(name.source_span.span.start == 14 && name.source_span.span.end == 41);
-            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == 8 && name.owned_len == 15);
-            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[8..23], "|lib|::T::value"));
+            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == 0 && name.owned_len == 15);
+            check(file.roots.tables.expressions.path_text.owned_len == 15);
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..15], "|lib|::T::value"));
         },
         _ -> {
             crash Trap;

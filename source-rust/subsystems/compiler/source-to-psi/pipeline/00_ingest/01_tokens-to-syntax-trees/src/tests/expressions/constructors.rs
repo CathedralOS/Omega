@@ -1,17 +1,23 @@
 use crate::frontend_fixture::Lexer;
 use crate::token_input::cursor::Input;
+use std::sync::Arc;
 use syntax_trees::expression::ExpressionNode;
 
 #[test]
 fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
     for name in [
         "Value",
+        "settings::Value",
+        "|dep|::Value",
+        "|dep|::settings::Value",
+        "| dep | :: settings :: Value",
         "settings :: Value",
         "dep :: settings :: Value :: Some",
     ] {
-        let source = format!("{name} {{ second: observe_second(), first: observe_first() }}");
+        let source: Arc<str> =
+            format!("{name} {{ second: observe_second(), first: observe_first() }}").into();
         let source_id = source_text::SourceId::default();
-        let tokens = Lexer::new(&source).tokenize().expect("tokens");
+        let tokens = crate::frontend_fixture::lex_retained(source.clone()).expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);
 
         let input = Input::new(source_id, &tokens, &mut trees);
@@ -29,6 +35,15 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
         );
         let span = literal.constructor_name.source_span().span;
         assert_eq!(&source[span.start..span.end], name);
+        if !name.contains(' ') {
+            assert!(
+                std::ptr::eq(
+                    literal.constructor_name.as_str(&trees),
+                    &source[span.start..span.end]
+                ),
+                "{name}"
+            );
+        }
         let fields = trees.expressions.struct_fields(literal.fields);
         assert_eq!(fields.len(), 2);
         for (field, expected) in fields.iter().zip(["second", "first"]) {
