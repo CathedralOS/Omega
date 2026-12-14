@@ -1,5 +1,6 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
+use float_spelling.omg;
 use relocation.omg as rel;
 
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -7,6 +8,7 @@ use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 // The digit span excludes the radix prefix and suffix. Large values
 // retain their magnitude in the source without a second text allocation.
 public data ExpressionNode [copy] {
+    case Float(spelling: |float_spelling|::FloatSpelling);
     case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
     // Half-open range in this parsed file's decoded bytes. The source span
     // separately includes the quotes and any escape sequences.

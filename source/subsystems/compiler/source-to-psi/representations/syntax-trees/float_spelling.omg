@@ -3,6 +3,7 @@
 // `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/float_spelling.rs`.
 
 use owner.omg as own;
+use relocation.omg as spans;
 
 public const FLOAT_SPELLING_MAX_BYTES: u64 = 32u64;
 public const FLOAT_TEXT_SLAB_BYTES: u64 = 256u64;
@@ -102,6 +103,25 @@ public machine float_spelling_materialized(
     }
 }
 
+// Source spellings borrow the retained file, including all separators
+// and any format suffix. No materialization limit applies to this view.
+public machine source_range(
+    sp: @FloatSpelling,
+    owner: @|own|::SyntaxTextOwner,
+    slab_len: u64
+) -> |spans|::SyntaxSpan
+    ensures result.start <= result.end, result.end <= slab_len
+{
+    let found: |own|::OwnerLookupResult = |own|::owner_lookup(owner, sp.source_handle);
+    let base: u64 = found.entry.text_offset as u64;
+    let start: u64 = sp.span_start as u64;
+    let end: u64 = sp.span_end as u64;
+    transition sp.kind == FLOAT_KIND_SOURCE_BACKED && found.found && start < end && end <= (found.entry.text_len as u64) && base <= slab_len && end <= slab_len - base {
+        true -> |spans|::SyntaxSpan { start: base + start, end: base + end },
+        false -> |spans|::SyntaxSpan { start: 0, end: 0 }
+    }
+}
+
 public machine float_spelling_resolve_bytes(
     sp: @FloatSpelling,
     owner: @|own|::SyntaxTextOwner,
@@ -117,50 +137,32 @@ public machine float_spelling_resolve_bytes(
             ResolvedFloatBytes { valid: true, len: n, bytes: sp.owned_bytes }
         },
         _ -> {
-            let found: |own|::OwnerLookupResult = |own|::owner_lookup(owner, sp.source_handle);
-            transition !found.found {
-                true -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
-                _ -> {
-                    let s_start: u64 = sp.span_start as u64;
-                    let s_end: u64 = sp.span_end as u64;
-                    let base: u64 = found.entry.text_offset as u64;
-                    let slen: u64 = found.entry.text_len as u64;
-                    transition s_start <= s_end && s_end <= slen && base <= FLOAT_TEXT_SLAB_BYTES && s_end <= FLOAT_TEXT_SLAB_BYTES - base {
-                        false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
-                        _ -> {
-                            let off: u64 = base + s_start;
-                            let n: u64 = s_end - s_start;
-                            transition off <= FLOAT_TEXT_SLAB_BYTES && n <= FLOAT_TEXT_SLAB_BYTES - off && n <= FLOAT_SPELLING_MAX_BYTES {
-                                false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
-                                _ -> {
-                                    copy_slice(slab, off, n, @mutable out, 0u64);
-                                    ResolvedFloatBytes { valid: true, len: n, bytes: out }
-                                }
-                            }
-                        }
-                    }
+            let span: |spans|::SyntaxSpan = source_range(sp, owner, FLOAT_TEXT_SLAB_BYTES);
+            let text: @[u8] = @slab[span.start..span.end];
+            transition text.length > 0 && text.length <= FLOAT_SPELLING_MAX_BYTES {
+                false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
+                true -> {
+                    copy_slice(text, @mutable out, 0u64);
+                    ResolvedFloatBytes { valid: true, len: text.length, bytes: out }
                 }
             }
         }
     }
 
     machine copy_slice(
-        slab: @[u8; 256],
-        offset: u64,
-        len: u64,
+        text: @[u8],
         dst: @mutable [u8; 32],
         byte_index: u64
     )
-        requires byte_index <= len && offset <= FLOAT_TEXT_SLAB_BYTES && len <= FLOAT_TEXT_SLAB_BYTES - offset && len <= FLOAT_SPELLING_MAX_BYTES
-        terminates by len - byte_index
+        requires byte_index <= text.length && text.length <= FLOAT_SPELLING_MAX_BYTES
+        terminates by text.length - byte_index
     {
-        transition byte_index < len {
+        transition byte_index < text.length {
             true -> {
-                dst[byte_index] = slab[offset + byte_index];
-                copy_slice(slab, offset, len, dst, byte_index + 1u64)
+                dst[byte_index] = text[byte_index];
+                copy_slice(text, dst, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -280,8 +282,7 @@ public machine float_spelling_negated(
                 dst[byte_index] = src[src_off + byte_index];
                 copy_shifted(src, src_off, len, dst, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -299,8 +300,7 @@ public machine float_spelling_negated(
                 dst[byte_index] = src[byte_index];
                 copy_tail(src, len, dst, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -318,8 +318,7 @@ public machine float_spelling_negated(
                 dst[byte_index + 1u64] = src[byte_index];
                 prepend_copy(src, len, dst, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -7,6 +7,7 @@ use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/owner.omg;
 use {syntax_trees_text}/relocation.omg as spans;
 
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
@@ -26,6 +27,7 @@ public const REFUSAL_INVALID_SYNTAX: u8 = 2u8;
 public const REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED: u8 = 3u8;
 
 public data ParserCursor [copy] {
+    source_owner: |owner|::RetainedSourceHandle;
     source_id: u32;
     depth: u16;
     constant_position: bool;
@@ -99,6 +101,7 @@ public machine cursor_new(
 ) -> ParserCursor {
     let end: u64 = token_limit(stream, stream.token_len);
     ParserCursor {
+        source_owner: |owner|::RetainedSourceHandle { .. },
         source_id: source_id,
         pos: skip_trivia_within(stream, 0u64, end),
         end: end,
@@ -114,7 +117,9 @@ public machine cursor_slice_before(
     crashes? Trap
 {
     transition cursor.source_id == rest.source_id && cursor.pos <= rest.pos && rest.pos <= cursor.end {
-        true -> ParserCursor {
+        true ->
+            ParserCursor {
+                source_owner: cursor.source_owner,
                 source_id: cursor.source_id,
                 pos: cursor.pos,
                 end: rest.pos,
@@ -137,6 +142,7 @@ public machine cursor_advance(
         _ -> end
     };
     ParserCursor {
+        source_owner: cursor.source_owner,
         source_id: cursor.source_id,
         pos: next_pos,
         end: end,
@@ -158,6 +164,7 @@ public machine cursor_deepen(
         true ->
             DeepenResult::Deepened {
                 cursor: ParserCursor {
+                    source_owner: cursor.source_owner,
                     source_id: cursor.source_id,
                     pos: cursor.pos,
                     end: cursor.end,
