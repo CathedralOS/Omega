@@ -201,9 +201,9 @@ configuration can narrow engines or require specific target/engine pairs;
 omitting it keeps this default rather than disabling tests. Exact API spelling
 is not a new language construct.
 
-`omega build <root.omg>` and `omega <build.omg>` build the declared product without planning, lowering, checking, emitting, or running registered test roots. A machine reachable from an ordinary product root still follows the ordinary product rules.
+`omega build <root.omg>` builds the declared product without planning, lowering, checking, emitting, or running registered test roots. A machine reachable from an ordinary product root still follows the ordinary product rules.
 
-`omega build --tests <root.omg>` also builds and runs the selected, enabled test groups. `--compare-tests` implies `--tests` and requires native/Psi agreement. `omega run` interprets the product entry. With `omega run --tests`, it checks and interprets the selected, enabled groups in Psi, stopping if a group requires native execution or has no runnable Psi test for an enabled entry.
+`omega build --tests <root.omg>` also builds and runs the selected, enabled test groups. `--compare-tests` implies `--tests` and requires native/Psi agreement. `omega run` interprets the product entry. `omega run --tests` checks the product and interprets the selected, enabled groups in Psi. A source package can run these tests without binding an application entry. The command stops if a group requires native execution or has no runnable Psi test for an enabled entry.
 
 ### Selecting registered groups
 

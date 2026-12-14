@@ -44,9 +44,9 @@ pub(super) struct ProjectInput<'a> {
     pub test_selection: Option<&'a compiler::TestSelection>,
 }
 
-pub(super) struct CompiledRun {
-    pub product: RunProduct,
-    pub tests: Option<project_build::RegisteredTestPlan>,
+pub(super) enum CompiledRun {
+    Program(RunProduct),
+    Tests(Box<project_build::RegisteredTestPlan>),
 }
 
 pub(super) fn compile(
@@ -60,7 +60,7 @@ pub(super) fn compile(
         build_snapshot,
         test_selection,
     } = input;
-    let (product, target, tests) = if let Some(artifact) = artifact {
+    if let Some(artifact) = artifact {
         if build_snapshot.is_some() {
             return Err(vec![
                 Diagnostic::error("a saved Psi program cannot accept source build inputs")
@@ -83,44 +83,71 @@ pub(super) fn compile(
                     .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
             ],
         })?;
-        (product, profile, None)
-    } else {
-        if root_path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
-        {
-            return Err(vec![
-                Diagnostic::error("execution of a saved Psi program requires producer trust")
-                    .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
-            ]);
-        }
-        let profile = target::TargetProfile::from_omega_target_name(target_name.as_deref())
-            .map_err(|error| vec![error])?;
-        let planned = package_manager::project::open_product(
-            &root_path,
+        return Ok(CompiledRun::Program(RunProduct {
+            product,
+            target: profile,
+        }));
+    }
+    if root_path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+    {
+        return Err(vec![
+            Diagnostic::error("execution of a saved Psi program requires producer trust")
+                .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
+        ]);
+    }
+    let profile = target::TargetProfile::from_omega_target_name(target_name.as_deref())
+        .map_err(|error| vec![error])?;
+    let planned = package_manager::project::open_product(
+        &root_path,
+        profile,
+        false,
+        &build_directory,
+        build_snapshot,
+    )?;
+    let stage = planned.product_stage(&[profile])?;
+    let mut declaration_usage = project_build::DeclarationUsageAdvisories::default();
+    planned.collect_declaration_usage(&mut declaration_usage);
+    let compiled = if let Some(selection) = test_selection {
+        let mut tests = stage.plan_registered_tests(
             profile,
-            false,
-            &build_directory,
-            build_snapshot,
+            &[],
+            project_build::TestExecution::Interpret,
+            selection,
         )?;
-        let stage = planned.product_stage(&[profile])?;
-        let plan = test_selection
-            .map(|selection| {
-                stage.plan_registered_tests(
-                    profile,
-                    &[],
-                    project_build::TestExecution::Interpret,
-                    selection,
-                )
+        // The registered roots supply the executable entries. Check the
+        // enclosing product just as build does for a source package.
+        let mut advisories = stage
+            .check_targets_with_retained_typing(
+                &[profile],
+                tests.take_typing_checkpoint(),
+                Some(&mut declaration_usage),
+                &mut Default::default(),
+            )
+            .and_then(|checked| {
+                let mut rows = checked.shared_advisories();
+                rows.extend(checked.for_target(profile)?);
+                Ok(rows)
             })
-            .transpose()?;
+            .map_err(|mut rows| {
+                planned.attribute_diagnostics(&mut rows);
+                rows
+            })?;
+        if !advisories.is_empty() {
+            planned.attribute_diagnostics(&mut advisories);
+            let mut text = String::new();
+            diagnostics::write_diagnostics(&mut text, &advisories)
+                .expect("writing to a String succeeds");
+            eprintln!("{text}");
+        }
+        CompiledRun::Tests(Box::new(tests))
+    } else {
         let program = stage.program(profile, Vec::new())?;
         let request = compiler::CompileRequest::Runtime {
             program,
             entry_memory: &[],
         };
-        let mut declaration_usage = project_build::DeclarationUsageAdvisories::default();
-        planned.collect_declaration_usage(&mut declaration_usage);
         let product = match compiler::compile(
             request,
             compiler::CompileOptions {
@@ -143,14 +170,14 @@ pub(super) fn compile(
                 ]);
             }
         };
-        let mut file_imports = project_build::FileImportAdvisories::default();
-        planned.collect_file_imports(&mut file_imports);
-        crate::commands::report_unused_imports(&file_imports);
-        crate::commands::report_unused_declarations(&declaration_usage);
-        (product, profile, plan)
+        CompiledRun::Program(RunProduct {
+            product,
+            target: profile,
+        })
     };
-    Ok(CompiledRun {
-        product: RunProduct { product, target },
-        tests,
-    })
+    let mut file_imports = project_build::FileImportAdvisories::default();
+    planned.collect_file_imports(&mut file_imports);
+    crate::commands::report_unused_imports(&file_imports);
+    crate::commands::report_unused_declarations(&declaration_usage);
+    Ok(compiled)
 }

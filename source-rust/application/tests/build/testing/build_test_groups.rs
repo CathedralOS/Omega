@@ -658,6 +658,42 @@ fn registered_output_ceiling_stops_only_the_exhausted_invocation() {
 }
 
 #[test]
+fn a_package_runs_selected_psi_tests_without_an_application_entry() {
+    let package = format!(
+        "use main.omg as app;\nmachine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: \"library\" }}; {GROUP} }}"
+    );
+    for (expected_sum, should_pass) in [("5u32", true), ("6u32", false)] {
+        let program = TESTS.replace("EXPECTED", expected_sum);
+        let scratch = project::stage(
+            "package-psi-tests",
+            &[("main.omg", &program), ("build.omg", &package)],
+        );
+        let (success, report) = project::status(&project::omega(
+            scratch.path(),
+            &[
+                "run",
+                "--tests",
+                "--group",
+                "Tests::arithmetic",
+                "--target",
+                "linux_x86_64",
+                "build.omg",
+            ],
+        ));
+        assert_eq!(success, should_pass, "{report}");
+        assert!(report.contains("test `addition_is_correct`"), "{report}");
+        if should_pass {
+            assert_eq!(
+                report.matches("passed on Psi interpreter").count(),
+                2,
+                "{report}"
+            );
+        }
+        assert!(!report.contains("native scheduled"), "{report}");
+    }
+}
+
+#[test]
 fn a_package_build_runs_registered_tests_without_an_application_entry() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
