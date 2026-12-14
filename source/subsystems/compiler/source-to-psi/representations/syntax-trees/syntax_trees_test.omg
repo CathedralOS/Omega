@@ -146,6 +146,26 @@ public machine test_relocation_and_identifier_paths(
     require_true(moved.source_span.source_id == 9u64 && moved.source_span.span.start == 0 && moved.source_span.span.end == 22);
 }
 
+public machine test_trailing_span_stays_within_the_authored_identifier(
+    buffers: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    |id|::ident_text_arena_init(@mutable buffers.arena);
+    let authored: |rel|::SyntaxSourceSpan = source_member(14, 18).source_span;
+    let spelling: @[u8] = "Completed";
+    let replacement: |id|::Identifier = |id|::ident_new_owned(@mutable buffers.arena, spelling, authored);
+    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, spelling.length), authored));
+    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, 4), authored));
+    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, 2), source_member(16, 18).source_span));
+    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, 0), source_member(18, 18).source_span));
+
+    let insertion: |rel|::SyntaxSourceSpan = source_member(14, 14).source_span;
+    let inserted: |id|::Identifier = |id|::ident_new_owned(@mutable buffers.arena, "Done", insertion);
+    require_true(|rel|::same_source_span(|id|::ident_trailing_span(inserted, 4), insertion));
+}
+
 public machine test_only_exact_paths_reuse_source(
     bufs: @mutable SyntaxTreesTestBufs
 )
