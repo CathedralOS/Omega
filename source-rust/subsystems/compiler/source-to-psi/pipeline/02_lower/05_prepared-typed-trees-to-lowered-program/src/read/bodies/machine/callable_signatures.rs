@@ -234,7 +234,11 @@ impl<'t> Program<'t> {
             crate::read::regions::Elision::Inputs(requirement.symbol),
         );
         let owner = std::mem::replace(&mut self.lifetime_owner, requirement.symbol);
+        let outer_widths = std::mem::take(&mut self.open_widths);
+        let outer_extents = std::mem::take(&mut self.open_extents);
         let read = self.read_callable_signature(id, requirement, arguments, declared);
+        self.open_widths = outer_widths;
+        self.open_extents = outer_extents;
         self.lifetime_owner = owner;
         self.elision = elision;
         if let Some(count) = self
@@ -294,7 +298,7 @@ impl<'t> Program<'t> {
         }
     }
 
-    pub(super) fn read_callable_signature(
+    fn read_callable_signature(
         &mut self,
         id: MachineId,
         requirement: &StateSignature,
@@ -362,7 +366,16 @@ impl<'t> Program<'t> {
                 requirement.name.as_str(),
             ));
         }
-        let (rigid, mut bound, mut inputs) = match arguments {
+        let formals = span(
+            |span| self.typed.state_parameters.span(span),
+            requirement.parameters,
+            id,
+            "parameter span",
+        )?;
+        // Keep the written types until the input slots for computed lengths
+        // are known. The binder types themselves can use those lengths.
+        let mut sources = Vec::new();
+        let (mut enclosing, mut bound, mut inputs) = match arguments {
             RequirementValues::Bound(values)
             | RequirementValues::BoundWithEnclosing {
                 arguments: values, ..
@@ -383,7 +396,9 @@ impl<'t> Program<'t> {
                 let inputs = if enclosing.is_empty() {
                     Vec::new()
                 } else {
-                    self.requirement_const_inputs(id, requirement)?
+                    let values = self.requirement_value_sources(id, requirement)?;
+                    self.const_inputs(id, formals, requirement.return_type, &values, 0)?
+                        .1
                 };
                 (
                     enclosing,
@@ -396,13 +411,14 @@ impl<'t> Program<'t> {
                 )
             }
             RequirementValues::Rigid => {
-                // A later binder can itself contain an array sized by an
-                // earlier input. Give it the same IDs as the contract below.
-                let inputs = self.requirement_const_inputs(id, requirement)?;
-                let outer = std::mem::replace(&mut self.const_scope, inputs);
-                let binders = self.rigid_requirement_binders(id, requirement);
-                let inputs = std::mem::replace(&mut self.const_scope, outer);
-                (binders?, Vec::new(), inputs)
+                sources = self.requirement_value_sources(id, requirement)?;
+                let inputs = if sources.is_empty() {
+                    Vec::new()
+                } else {
+                    self.const_inputs(id, formals, requirement.return_type, &sources, 0)?
+                        .1
+                };
+                (Vec::new(), Vec::new(), inputs)
             }
         };
         if requirement.is_default
@@ -449,12 +465,6 @@ impl<'t> Program<'t> {
             }
             _ => requirement.symbol,
         };
-        let first_enclosing = if matches!(arguments, RequirementValues::Rigid) {
-            rigid.len()
-        } else {
-            0
-        };
-        let mut rigid = rigid;
         if let Some(view_owner) = self.signature_view_owner
             && !self.const_scope.is_empty()
         {
@@ -478,22 +488,26 @@ impl<'t> Program<'t> {
                         self.record_parameter(receiver).is_none()
                             || self.binder_application_names(view_owner, receiver, binding.symbol)
                     });
+                let mut present = sources
+                    .iter()
+                    .map(|&(symbol, _)| symbol)
+                    .chain(enclosing.iter().map(|binder| binder.symbol));
                 if named_by_binder
-                    && !rigid.iter().any(|b| b.symbol == binding.symbol)
-                    && !(parent == view_owner
-                        && rigid.iter().any(|b| {
-                            b.symbol.is_valid()
-                                && self.typed.symbols.name(b.symbol)
+                    && !present.any(|symbol| {
+                        symbol == binding.symbol
+                            || (parent == view_owner
+                                && symbol.is_valid()
+                                && self.typed.symbols.name(symbol)
                                     == self.typed.symbols.name(binding.symbol)
                                 && self
                                     .typed
                                     .symbols
-                                    .authored_origin(self.typed.symbols.get(b.symbol).parent)
-                                    == self.typed.symbols.authored_origin(requirement.symbol)
-                        }))
+                                    .authored_origin(self.typed.symbols.get(symbol).parent)
+                                    == self.typed.symbols.authored_origin(requirement.symbol))
+                    })
                     && !bound.iter().any(|(symbol, _)| *symbol == binding.symbol)
                 {
-                    rigid.push(ValueBinder {
+                    enclosing.push(ValueBinder {
                         symbol: binding.symbol,
                         name: self.typed.symbols.name(binding.symbol).to_owned(),
                         value_type: ValueType::plain(binding.scalar_type),
@@ -501,23 +515,18 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        let enclosing_inputs = if first_enclosing == rigid.len() {
-            Box::default()
-        } else {
-            rigid[first_enclosing..]
-                .iter()
-                .map(|binder| binder.symbol)
-                .collect()
-        };
+        let enclosing_inputs = enclosing.iter().map(|binder| binder.symbol).collect();
         // An enclosing `const` binder read as this form's input (a callback
         // binder `CountedCallback<Count>` in `apply<const Count: u64, ..>`)
         // sizes the form's formals (`value: @[u8; Count]`), so it needs the
         // input identity the contract allocates for it after the form's own.
-        if inputs.is_empty() && !rigid.is_empty() {
+        if inputs.is_empty() && !enclosing.is_empty() {
             let binders =
-                rigid
+                sources
                     .iter()
-                    .map(|binder| {
+                    .copied()
+                    .map(Some)
+                    .chain(enclosing.iter().map(|binder| {
                         let parameter = binder
                             .symbol
                             .is_valid()
@@ -534,15 +543,9 @@ impl<'t> Program<'t> {
                             ) => Some((binder.symbol, *type_reference)),
                             _ => None,
                         }
-                    })
+                    }))
                     .collect::<Option<Vec<_>>>();
             if let Some(binders) = binders {
-                let formals = span(
-                    |span| self.typed.state_parameters.span(span),
-                    requirement.parameters,
-                    id,
-                    "parameter span",
-                )?;
                 inputs = self
                     .const_inputs(id, formals, requirement.return_type, &binders, 0)?
                     .1;
@@ -589,17 +592,11 @@ impl<'t> Program<'t> {
         // input per width/length after its binders, at the positions the
         // implementation's check form reserves (`signature`), so the witness
         // forwards it.
-        let outer_open_widths = std::mem::take(&mut self.open_widths);
-        let outer_extents = std::mem::take(&mut self.open_extents);
         let mut width_definitions = Vec::new();
+        let mut widths = Vec::new();
+        let mut extent_count = 0;
         let mut extent_definitions = Vec::new();
         if matches!(arguments, RequirementValues::Rigid) {
-            let formals = span(
-                |span| self.typed.state_parameters.span(span),
-                requirement.parameters,
-                id,
-                "parameter span",
-            )?;
             let open_widths = self.open_width_identities_in(
                 formals
                     .iter()
@@ -610,15 +607,16 @@ impl<'t> Program<'t> {
                 formals
                     .iter()
                     .map(|formal| formal.type_reference)
-                    .chain([requirement.return_type]),
+                    .chain([requirement.return_type])
+                    .chain(sources.iter().map(|&(_, reference)| reference)),
             );
             if !open_widths.is_empty() || !open.is_empty() {
                 let (prepared, _) = self.const_inputs(
                     id,
                     formals,
                     requirement.return_type,
-                    &[],
-                    rigid.len() + open_widths.len() + open.len(),
+                    &sources,
+                    enclosing.len() + open_widths.len() + open.len(),
                 )?;
                 if !open_widths.is_empty() {
                     width_definitions = self.bind_open_widths(
@@ -627,12 +625,12 @@ impl<'t> Program<'t> {
                         open_widths,
                         &prepared,
                         open.len(),
-                        &mut rigid,
+                        &mut widths,
                         Some(&inputs),
                     )?;
                 }
                 if !open.is_empty() {
-                    let extent_count = open.len();
+                    extent_count = open.len();
                     extent_definitions = self.bind_open_extents(
                         id,
                         requirement.symbol,
@@ -640,11 +638,29 @@ impl<'t> Program<'t> {
                         &prepared,
                         Some(&inputs),
                     )?;
-                    rigid.extend((0..extent_count).map(open_extent_binder));
                 }
             }
         }
         let outer = std::mem::replace(&mut self.const_scope, inputs);
+        let mut rigid = if sources.is_empty() {
+            enclosing
+        } else {
+            let mut binders =
+                Vec::with_capacity(sources.len() + enclosing.len() + widths.len() + extent_count);
+            for (symbol, reference) in sources {
+                match self.static_value_binder(id, symbol, reference) {
+                    Ok(binder) => binders.push(binder),
+                    Err(error) => {
+                        self.const_scope = outer;
+                        return Err(error);
+                    }
+                }
+            }
+            binders.extend(enclosing);
+            binders
+        };
+        rigid.extend(widths);
+        rigid.extend((0..extent_count).map(open_extent_binder));
         let outer_source = if rigid.is_empty() {
             None
         } else {
@@ -674,8 +690,6 @@ impl<'t> Program<'t> {
             self.source_scope = outer_source;
         }
         self.const_scope = outer;
-        self.open_widths = outer_open_widths;
-        self.open_extents = outer_extents;
         let (mut signature, mut names) = read?;
         names.requires.extend(
             std::iter::repeat_with(crate::ClauseText::default)

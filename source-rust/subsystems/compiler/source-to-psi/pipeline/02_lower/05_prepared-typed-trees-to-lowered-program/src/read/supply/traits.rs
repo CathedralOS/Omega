@@ -281,6 +281,13 @@ impl<'program> Program<'program> {
                     {
                         return true;
                     }
+                    // An open expression needs an input and its defining
+                    // equation. Closed lengths already have a value or recipe.
+                    if matches!(length, FixedArrayLength::Expression(_))
+                        && typed.declared_array_extent(reference).is_none()
+                    {
+                        return true;
+                    }
                     pending.push(*element_type);
                 }
                 TypeReferenceNode::Slice { element_type } => pending.push(*element_type),

@@ -1176,6 +1176,35 @@ fn selected_requirement_reach_keeps_its_receiver_arguments() {
 }
 
 #[test]
+fn requirement_lengths_can_compute_with_trait_and_method_inputs() {
+    let package = PackageKeyIdentity::from_digest([0x74; 32]).unwrap();
+    let source = "public boundary trait T {
+        machine f<const N: u64, const A: [u8; N + 1]>() reaches none;
+    }
+    public trait Grid<const Width: u64> {
+        machine set<const Height: u64, const Rows: [[u8; Width + 1]; Height + 2]>(
+            row: @[u8; Width + 1]
+        );
+        machine get(row: @[u8; Width + 1]);
+    }
+    public machine published() {}";
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    for parameter in ["N", "Width", "Height"] {
+        let signed = source.replace(&format!("{parameter}: u64"), &format!("{parameter}: i32"));
+        let (files, root) = captured(package, &signed);
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("array length needs an unsigned integer")),
+            "{parameter}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn computed_array_lengths_are_available_to_const_binders() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
     let source = "machine f<const N: u64, const A: [u8; N + 1]>() {}

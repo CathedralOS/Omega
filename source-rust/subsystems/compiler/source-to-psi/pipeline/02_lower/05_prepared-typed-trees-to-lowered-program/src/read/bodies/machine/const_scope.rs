@@ -112,46 +112,6 @@ impl<'t> Program<'t> {
         })
     }
 
-    /// Allocates scalar input slots for a bodyless requirement's `const`
-    /// parameters after its normal parameters, in `contract` binder order
-    /// (generics.md, "An extent index specifies logical shape").
-    pub(super) fn requirement_const_inputs(
-        &mut self,
-        id: MachineId,
-        requirement: &StateSignature,
-    ) -> Checked<Vec<crate::read::ConstBinding>> {
-        use crate::source_state::data::TypeParameterKind;
-
-        let typed = self.typed;
-        let formals = span(
-            |span| typed.state_parameters.span(span),
-            requirement.parameters,
-            id,
-            "parameter span",
-        )?;
-        let binders = self
-            .requirement_parameters(id, requirement)?
-            .iter()
-            .filter_map(|parameter| match parameter.kind {
-                TypeParameterKind::Const { type_reference }
-                | TypeParameterKind::Value { type_reference }
-                    if typed
-                        .static_record_schema(type_reference, requirement.symbol)
-                        .is_none() =>
-                {
-                    Some((parameter.symbol, type_reference))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        if binders.is_empty() {
-            return Ok(Vec::new());
-        }
-        Ok(self
-            .const_inputs(id, formals, requirement.return_type, &binders, 0)?
-            .1)
-    }
-
     /// Precomputes input value IDs for a signature's parameters, `const`
     /// binders, and result, returning the `const` bindings sorted by symbol.
     /// Emits no storage or regions; `contract` must match this allocation.
