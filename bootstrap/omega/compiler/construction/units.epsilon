@@ -1046,7 +1046,7 @@ machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[
         let retained: i32 = self.retain_array_shape(source, slot, array);
         self.field_types[slot] = omega_fixed_array_type(retained, index != array);
     }
-    machine ordinary() { self.field_types[slot] = self.scalar_type(source, index); }
+    machine ordinary() { self.field_types[slot] = self.stored_field_type(source, index); }
 }
 
 // Named data types are resolved by their declaring package and imports during

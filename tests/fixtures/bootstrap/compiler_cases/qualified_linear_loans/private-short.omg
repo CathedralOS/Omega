@@ -1,0 +1,8 @@
+public data Region [linear] { base: address; length: u64; }
+domain Region::Bounded requires embed(self.base) + embed(self.length) <= address::Bound;
+
+public data Storage [linear] { pages: Region in Bounded; count: u64; }
+
+machine accept(storage: @Storage) -> u8 { 42 }
+machine forward(storage: @Storage) -> u8 { accept(storage) }
+machine main() -> u8 { 42 }

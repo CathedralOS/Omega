@@ -455,13 +455,8 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
     machine path(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax) {
         transition row.carrier_end {
             0 -> family(ref, self.resolve_declaration(source, row.name.start, row.name.end, OmegaDeclarationKind::Domain))
-            _ -> scoped(ref, row, self.resolve_declaration(source, row.name.start, row.carrier_end, OmegaDeclarationKind::Data))
-        }
-    }
-    machine scoped(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax, owner: i32) {
-        transition (owner >= 0) && (owner == self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data)) {
-            true -> attached(ref, self.attached_domain(source, owner, row.member_start, row.name.end))
-            _ -> return 0
+            _ -> attached(ref, self.attached_type_domain(source,
+                self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data), row))
         }
     }
     machine attached(ref: OmegaTypeReferenceSyntax, selected: i32) {
@@ -522,6 +517,89 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, selected) == 1) {
             true -> return base + 100000 + selected
             _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::attached_type_domain(@mutable self, source: @[u8], owner: i32, term: OmegaTypeDomainSyntax) -> i32 {
+    transition (owner >= 0) && (term.carrier_end > 0) &&
+        (self.resolve_declaration(source, term.name.start, term.carrier_end, OmegaDeclarationKind::Data) == owner) {
+        true -> return self.attached_domain(source, owner, term.member_start, term.name.end)
+        _ -> return -1
+    }
+}
+
+// A qualified linear field may affect the span of an existing shared
+// loan. Retain its domain in the type identity, even though the child
+// has no owned layout. Only an exact checked predicate can complete it.
+machine OmegaScalarCompiler::qualified_loan_domain(@mutable self, source: @[u8], row: OmegaTypeReferenceSyntax) -> i32 {
+    transition self.simple_type_domain(row) >= 0 {
+        true -> base(self.parser.type_references[row.payload0], self.parser.type_domains[row.payload1])
+        _ -> return -1
+    }
+    machine base(ref: OmegaTypeReferenceSyntax, term: OmegaTypeDomainSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> record(term, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
+            _ -> return -1
+        }
+    }
+    machine record(term: OmegaTypeDomainSyntax, owner: i32) {
+        transition owner >= 0 {
+            true -> multiplicity(term, owner)
+            _ -> return -1
+        }
+    }
+    machine multiplicity(term: OmegaTypeDomainSyntax, owner: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Linear -> lookup(term, owner)
+            _ -> return -1
+        }
+    }
+    machine lookup(term: OmegaTypeDomainSyntax, owner: i32) {
+        transition term.carrier_end {
+            0 -> return self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain)
+            _ -> return self.attached_type_domain(source, owner, term)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], index: i32) -> i32 {
+    let plain: i32 = self.scalar_type(source, index);
+    transition plain == 0 {
+        true -> field(self.parser.type_references[index])
+        _ -> return plain
+    }
+    machine field(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> qualification(row, self.qualified_loan_domain(source, row))
+            _ -> return 0
+        }
+    }
+    machine qualification(row: OmegaTypeReferenceSyntax, selected: i32) {
+        transition (selected >= 0) && (self.demand.domains[selected] == 1) {
+            true -> base(selected, self.parser.type_references[row.payload0])
+            _ -> return 0
+        }
+    }
+    machine base(selected: i32, ref: OmegaTypeReferenceSyntax) {
+        let owner: i32 = self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data);
+        transition (owner >= 0) && (self.demand.types[owner] == 1) && (self.parser.data_items[owner].static_parameter_count == 0) {
+            true -> return self.intern_record_application(owner, 0, selected)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::verified_application(@mutable self, item: OmegaRecordApplication) -> i32 {
+    transition item.first {
+        0 -> qualified(self.extent_domains[item.second])
+        _ -> return 1
+    }
+    machine qualified(domain: OmegaExtentDomain) {
+        transition domain {
+            OmegaExtentDomain::Range{owner, base, length} -> return (owner == item.declaration) &&
+                (self.borrow_only_extent(100000 + owner) > 0)
+            _ -> return 0
         }
     }
 }
