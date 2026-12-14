@@ -1699,3 +1699,76 @@ machine g16_generic_params_turbofish_and_levels(
 {
     require_true(test_generic_params_turbofish_and_levels(ks));
 }
+
+machine build_max_9_params(
+    la: @mutable |lvl|::LevelArena,
+    acc: u16,
+    i: u32
+) -> u16
+    requires i <= 9
+    terminates by 9 - i
+{
+    transition i < 9 {
+        true -> {
+            let p: u16 = |lvl|::level_param(la, i);
+            let m: u16 = |lvl|::level_max(la, acc, p);
+            build_max_9_params(la, m, i + 1)
+        },
+        _ -> acc
+    }
+}
+
+public machine g17_soundness_regressions(
+    ks: @mutable |evidence|::MathKernelState
+)
+    satisfies MathKernelTests::run
+    crashes? Trap
+{
+    |evidence|::math_kernel_reset(ks);
+
+    // 1. Term handles >= 2048 must NOT be skipped by contains_any_inductive or collect_term_decl_refs.
+    _ = |tm|::term_two(@mutable ks.ta);
+    ks.ta.count = 2050u32;
+    let hi_const: u32 = |tm|::term_const0(@mutable ks.ta, 7u32);
+    require_true(hi_const >= 2048u32);
+    require_true(|ind|::contains_any_inductive(@ks.ta, hi_const, 7u32, 1u32));
+    require_true(!|ind|::contains_any_inductive(@ks.ta, hi_const, 8u32, 1u32));
+    require_true((|sig|::collect_term_decl_refs(@ks.ta, hi_const) & (1u64 << 7u64)) != 0u64);
+    // OOB term handle fails closed in both walkers.
+    require_true(|ind|::contains_any_inductive(@ks.ta, |tm|::MAX_TERMS, 7u32, 1u32));
+    require_true(|sig|::collect_term_decl_refs(@ks.ta, |tm|::MAX_TERMS) == 18446744073709551615u64);
+
+    // 2. NormalLevel overflow (> 8 distinct params) and invalid handles fail closed in level_leq and levels_equal.
+    let p0: u16 = |lvl|::level_param(@mutable ks.la, 0);
+    let max9: u16 = build_max_9_params(@mutable ks.la, p0, 1);
+    let c0: u16 = |lvl|::level_const(@mutable ks.la, 0);
+    let nl9: |lvl|::NormalLevel = |lvl|::level_normalize(@ks.la, max9);
+    require_true(nl9.overflow);
+    require_true(!|lvl|::level_leq(@ks.la, max9, c0));
+    require_true(!|lvl|::level_leq(@ks.la, c0, max9));
+    require_true(!|lvl|::levels_equal(@ks.la, 500u16, 500u16));
+    require_true(!|lvl|::level_leq(@ks.la, 500u16, 500u16));
+
+    // 3. Oversized (> 64) declaration slices fail closed with ERR_ARENA_OVERFLOW instead of returning ERR_OK.
+    mutable b: |lvl|::Budget = |lvl|::budget_default();
+    mutable decls65: [|tm|::Declaration; 65];
+    let sig_ovf: |sig|::SigCheckRes = |sig|::check_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @decls65[..],
+        @mutable b
+    );
+    require_true(sig_ovf.err == |lvl|::ERR_ARENA_OVERFLOW);
+
+    mutable desc65: [|evidence|::MathDeclDesc; 65];
+    mutable aliases: [|dexpr|::MathImport; 1];
+    mutable params: [|dexpr|::MathParameter; 1];
+    let src_empty: @[u8] = "";
+    let slice_ovf: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_empty, @desc65[..], @aliases[0..0], @params[0..0], @mutable b);
+    require_true(slice_ovf.err == |lvl|::ERR_ARENA_OVERFLOW);
+}

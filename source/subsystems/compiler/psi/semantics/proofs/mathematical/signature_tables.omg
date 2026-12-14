@@ -146,8 +146,7 @@ machine st_ctor_shift_right(
             sig.ctors[cur] = sig.ctors[cur - 1u64];
             st_ctor_shift_right(sig, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -365,8 +364,7 @@ machine st_rec_shift_right(
             sig.recs[cur] = sig.recs[cur - 1u64];
             st_rec_shift_right(sig, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -548,12 +546,10 @@ machine st_prefix_ctors_in_place(
                 true -> {
                     sig.ctors_len = st_ctor_lower_bound(sig, 0u64, clen, effective);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -570,12 +566,10 @@ machine st_prefix_recs_in_place(
                 true -> {
                     sig.recs_len = st_rec_lower_bound(sig, 0u64, rlen, effective);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -610,26 +604,43 @@ machine st_clear_flags(
             scratch.visited_decls[flag_index] = false;
             st_clear_flags(scratch, flag_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
-machine st_push_term(
+machine st_push_unseen_term(
     scratch: @mutable ClosureScratch,
-    term: u32
-)
+    term: u32,
+    prefix_terms: u32,
+    t_len: u64
+) -> bool
+    requires t_len <= ST_MAX_TERMS
     reaches none
 {
-    let top: u64 = scratch.term_top;
-    match top < ST_MAX_TERMS {
-        true -> {
-            scratch.term_stack[top] = term;
-            scratch.term_top = top + 1u64;
-        },
-        _ -> {
-        }
-    };
+    let t_idx: u64 = term as u64;
+    match term < prefix_terms {
+        true -> true,
+        _ ->
+            match t_idx < t_len {
+                false -> false,
+                true ->
+                    match scratch.seen_terms[t_idx] {
+                        true -> true,
+                        _ -> {
+                            let top: u64 = scratch.term_top;
+                            match top < ST_MAX_TERMS {
+                                true -> {
+                                    scratch.seen_terms[t_idx] = true;
+                                    scratch.term_stack[top] = term;
+                                    scratch.term_top = top + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+            }
+    }
 }
 
 machine st_push_decl(
@@ -644,8 +655,7 @@ machine st_push_decl(
             scratch.decl_stack[top] = decl;
             scratch.decl_top = top + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -664,16 +674,14 @@ machine st_drain_terms(
 {
     let top: u64 = scratch.term_top;
     transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let next_top: u64 = top - 1u64;
             scratch.term_top = next_top;
             let term: u32 = scratch.term_stack[next_top];
             let t_idx: u64 = term as u64;
-            transition term >= prefix_terms && t_idx < t_len && !scratch.seen_terms[t_idx] {
+            transition term >= prefix_terms && t_idx < t_len {
                 true -> {
-                    scratch.seen_terms[t_idx] = true;
                     let row: SimpleTermRow = graph.terms[t_idx];
                     match row.kind == ST_TERM_CONST {
                         true -> {
@@ -683,24 +691,21 @@ machine st_drain_terms(
                                     scratch.visited_decls[d_idx] = true;
                                     st_push_decl(scratch, row.declaration);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
                         _ -> {
                             match row.has_a {
                                 true -> {
-                                    st_push_term(scratch, row.child_a);
+                                    _ = st_push_unseen_term(scratch, row.child_a, prefix_terms, t_len);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             match row.has_b {
                                 true -> {
-                                    st_push_term(scratch, row.child_b);
+                                    _ = st_push_unseen_term(scratch, row.child_b, prefix_terms, t_len);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         }
                     };
@@ -727,8 +732,7 @@ machine st_drain_decls(
 {
     let top: u64 = scratch.decl_top;
     transition top == 0u64 || top > ST_MAX_DECLS || steps_left == 0u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let next_top: u64 = top - 1u64;
             scratch.decl_top = next_top;
@@ -745,20 +749,17 @@ machine st_drain_decls(
                                     scratch.assumptions[alen] = decl;
                                     scratch.assumptions_len = alen + 1u64;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
-                    st_push_term(scratch, row.ty_term);
+                    _ = st_push_unseen_term(scratch, row.ty_term, prefix_terms, t_len);
                     match row.has_body {
                         true -> {
-                            st_push_term(scratch, row.body_term);
+                            _ = st_push_unseen_term(scratch, row.body_term, prefix_terms, t_len);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
                     st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
@@ -787,7 +788,7 @@ public machine st_assumption_closure_beyond_prefix(
     let d_len: u64 = graph.decls_len;
     transition t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS {
         true -> {
-            st_push_term(scratch, root_term);
+            _ = st_push_unseen_term(scratch, root_term, prefix_terms, t_len);
             st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
             st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 64u64);
             scratch.assumptions_len
@@ -809,44 +810,45 @@ machine st_contains_inductive_loop(
     terminates by steps_left
 {
     let top: u64 = scratch.term_top;
-    transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
+    transition top == 0u64 {
         true -> false,
         _ -> {
-            let next_top: u64 = top - 1u64;
-            scratch.term_top = next_top;
-            let term: u32 = scratch.term_stack[next_top];
-            let t_idx: u64 = term as u64;
-            transition t_idx < t_len && !scratch.seen_terms[t_idx] {
-                true -> {
-                    scratch.seen_terms[t_idx] = true;
-                    let row: SimpleTermRow = graph.terms[t_idx];
-                    match row.kind == ST_TERM_CONST {
+            transition top > ST_MAX_TERMS || steps_left == 0u64 {
+                true -> true,
+                _ -> {
+                    let next_top: u64 = top - 1u64;
+                    scratch.term_top = next_top;
+                    let term: u32 = scratch.term_stack[next_top];
+                    let t_idx: u64 = term as u64;
+                    transition t_idx < t_len {
+                        false -> true,
                         true -> {
-                            transition row.declaration >= base && row.declaration < end {
-                                true -> true,
-                                _ -> st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
+                            let row: SimpleTermRow = graph.terms[t_idx];
+                            match row.kind == ST_TERM_CONST {
+                                true -> {
+                                    transition row.declaration >= base && row.declaration < end {
+                                        true -> true,
+                                        _ -> st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
+                                    }
+                                },
+                                _ -> {
+                                    let ok_a: bool = match row.has_a {
+                                        true -> st_push_unseen_term(scratch, row.child_a, 0u32, t_len),
+                                        _ -> true
+                                    };
+                                    let ok_b: bool = match ok_a && row.has_b {
+                                        true -> st_push_unseen_term(scratch, row.child_b, 0u32, t_len),
+                                        _ -> ok_a
+                                    };
+                                    transition ok_b {
+                                        true -> st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64),
+                                        _ -> true
+                                    }
+                                }
                             }
-                        },
-                        _ -> {
-                            match row.has_a {
-                                true -> {
-                                    st_push_term(scratch, row.child_a);
-                                },
-                                _ -> {
-                                }
-                            };
-                            match row.has_b {
-                                true -> {
-                                    st_push_term(scratch, row.child_b);
-                                },
-                                _ -> {
-                                }
-                            };
-                            st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
                         }
                     }
-                },
-                _ -> st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
+                }
             }
         }
     }
@@ -871,9 +873,11 @@ public machine st_contains_any_inductive(
     };
     transition t_len <= ST_MAX_TERMS {
         true -> {
-            st_push_term(scratch, root_term);
-            st_contains_inductive_loop(graph, scratch, base, end, t_len, 128u64)
+            transition st_push_unseen_term(scratch, root_term, 0u32, t_len) {
+                true -> st_contains_inductive_loop(graph, scratch, base, end, t_len, 128u64),
+                _ -> true
+            }
         },
-        _ -> false
+        _ -> true
     }
 }

@@ -27,7 +27,10 @@ public machine check_signature(
     budget: @mutable |lvl|::Budget
 ) -> SigCheckRes {
     |tm|::sig_arena_reset(sa);
-    check_from(la, ta, sa, rs, ws, ts, inf, decls, 0, 64, budget)
+    transition decls.length <= 64u64 {
+        true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, 0, 64, budget),
+        _ -> SigCheckRes { failed_decl: 64, err: |lvl|::ERR_ARENA_OVERFLOW }
+    }
 }
 
 // Prefix-check `added` after an already-checked `sa` without re-checking `sa`'s prefix.
@@ -162,24 +165,29 @@ machine check_from(
     requires pos <= 64
     terminates by rem
 {
-    transition (pos as u64) < decls.length && pos < 64 && rem > 0 {
+    transition (pos as u64) < decls.length {
+        false -> SigCheckRes { failed_decl: 0, err: |lvl|::ERR_OK },
         true -> {
-            let sr: |ind|::IndCheckRes = step_decl(la, ta, sa, rs, ws, ts, inf, decls, pos, budget);
-            let sre: u8 = sr.err;
-            let src: u32 = sr.consumed;
-            transition sre == |lvl|::ERR_OK && src > 0 && src <= 64 && pos + src <= 64 {
-                true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, pos + src, rem - 1, budget),
-                _ ->
-                    SigCheckRes {
-                        failed_decl: sr.failed_decl,
-                        err: match sr.err == |lvl|::ERR_OK {
-                            true -> |lvl|::ERR_ARENA_OVERFLOW,
-                            _ -> sr.err
-                        }
+            transition pos < 64 && rem > 0 {
+                true -> {
+                    let sr: |ind|::IndCheckRes = step_decl(la, ta, sa, rs, ws, ts, inf, decls, pos, budget);
+                    let sre: u8 = sr.err;
+                    let src: u32 = sr.consumed;
+                    transition sre == |lvl|::ERR_OK && src > 0 && src <= 64 && pos + src <= 64 {
+                        true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, pos + src, rem - 1, budget),
+                        _ ->
+                            SigCheckRes {
+                                failed_decl: sr.failed_decl,
+                                err: match sr.err == |lvl|::ERR_OK {
+                                    true -> |lvl|::ERR_ARENA_OVERFLOW,
+                                    _ -> sr.err
+                                }
+                            }
                     }
+                },
+                _ -> SigCheckRes { failed_decl: pos, err: |lvl|::ERR_ARENA_OVERFLOW }
             }
-        },
-        _ -> SigCheckRes { failed_decl: 0, err: |lvl|::ERR_OK }
+        }
     }
     machine step_decl(
         la: @mutable |lvl|::LevelArena,
@@ -332,14 +340,14 @@ public machine collect_term_decl_refs(
     root: u32
 ) -> u64 {
     mutable st: [u32; 256];
-    mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
+    mutable seen: [u64; 256]; // bitset for 16384 terms (256 * 64 = 16384)
     st[0] = root;
     walk(ta, @mutable st, @mutable seen, 1, 0, |tm|::MAX_TERMS)
 
     machine walk(
         ta: @|tm|::TermArena,
         st: @mutable [u32; 256],
-        seen: @mutable [u8; 256],
+        seen: @mutable [u64; 256],
         sp: u32,
         mask: u64,
         rem_unseen: u32
@@ -352,31 +360,46 @@ public machine collect_term_decl_refs(
             true -> {
                 let nsp: u32 = sp - 1;
                 let h: u32 = st[nsp];
-                transition h > 0 && h < |tm|::MAX_TERMS {
-                    false -> walk(ta, st, seen, nsp, mask, rem_unseen),
-                    true -> {
-                        let byte_i: u32 = h >> 3;
-                        let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
-                        transition byte_i < 256 && (seen[byte_i] & bit_m) == 0 && rem_unseen > 0 {
-                            false -> walk(ta, st, seen, nsp, mask, rem_unseen),
+                transition h == 0 {
+                    true -> walk(ta, st, seen, nsp, mask, rem_unseen),
+                    false -> {
+                        transition h < |tm|::MAX_TERMS {
+                            false -> 18446744073709551615u64,
                             true -> {
-                                seen[byte_i] = seen[byte_i] | bit_m;
-                                let t: u8 = ta.tag[h];
-                                transition t == |tm|::T_CONST {
+                                let word_i: u32 = h >> 6;
+                                let bit_m: u64 = 1u64 << ((h & 63) as u64);
+                                transition word_i < 256 {
+                                    false -> 18446744073709551615u64,
                                     true -> {
-                                        let d: u32 = ta.c0[h];
-                                        let next_mask: u64 = match d < 64 {
-                                            true -> mask | ((1 as u64) << (d as u64)),
-                                            false -> mask
-                                        };
-                                        walk(ta, st, seen, nsp, next_mask, rem_unseen - 1)
-                                    },
-                                    false -> {
-                                        let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
-                                        let next_rem: u32 = rem_unseen - 1;
-                                        transition 257 * next_rem + nsp2 < 257 * rem_unseen + sp {
-                                            true -> walk(ta, st, seen, nsp2, mask, next_rem),
-                                            false -> mask
+                                        transition (seen[word_i] & bit_m) == 0u64 {
+                                            false -> walk(ta, st, seen, nsp, mask, rem_unseen),
+                                            true -> {
+                                                transition rem_unseen > 0 {
+                                                    false -> 18446744073709551615u64,
+                                                    true -> {
+                                                        seen[word_i] = seen[word_i] | bit_m;
+                                                        let t: u8 = ta.tag[h];
+                                                        transition t == |tm|::T_CONST {
+                                                            true -> {
+                                                                let d: u32 = ta.c0[h];
+                                                                let next_mask: u64 = match d < 64 {
+                                                                    true -> mask | ((1 as u64) << (d as u64)),
+                                                                    false -> mask
+                                                                };
+                                                                walk(ta, st, seen, nsp, next_mask, rem_unseen - 1)
+                                                            },
+                                                            false -> {
+                                                                let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
+                                                                let next_rem: u32 = rem_unseen - 1;
+                                                                transition nsp2 <= 256 && 257 * next_rem + nsp2 < 257 * rem_unseen + sp {
+                                                                    true -> walk(ta, st, seen, nsp2, mask, next_rem),
+                                                                    false -> 18446744073709551615u64
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -396,12 +419,17 @@ public machine collect_term_decl_refs(
         n: u32
     ) -> u32
         requires sp <= 256, i <= 4
-        ensures result <= 256
+        ensures result <= 257
         terminates by 4 - i
     {
-        transition i < n && i < 4 && sp < 256 {
-            true -> p_one(ta, st, sp, h, i, n),
-            _ -> sp
+        transition i < n && i < 4 {
+            false -> sp,
+            true -> {
+                transition sp < 256 {
+                    true -> p_one(ta, st, sp, h, i, n),
+                    _ -> 257
+                }
+            }
         }
     }
     machine p_one(
@@ -413,7 +441,7 @@ public machine collect_term_decl_refs(
         n: u32
     ) -> u32
         requires sp < 256, i < 4
-        ensures result <= 256
+        ensures result <= 257
     {
         st[sp] = |tm|::term_get_child(ta, h, i);
         push_ch(ta, st, sp + 1, h, i + 1, n)

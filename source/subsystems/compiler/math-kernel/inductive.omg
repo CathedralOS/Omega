@@ -65,14 +65,14 @@ public machine contains_any_inductive(
         _ -> 4294967295
     };
     mutable st: [u32; 128];
-    mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
+    mutable seen: [u64; 256]; // bitset for 16384 terms (256 * 64 = 16384)
     st[0] = root;
     walk(ta, @mutable st, @mutable seen, 1, base, end, |tm|::MAX_TERMS)
 
     machine walk(
         ta: @|tm|::TermArena,
         st: @mutable [u32; 128],
-        seen: @mutable [u8; 256],
+        seen: @mutable [u64; 256],
         sp: u32,
         base: u32,
         end: u32,
@@ -87,29 +87,39 @@ public machine contains_any_inductive(
                 let nsp: u32 = sp - 1;
                 let h: u32 = st[nsp];
                 transition h < |tm|::MAX_TERMS {
-                    false -> walk(ta, st, seen, nsp, base, end, rem_unseen),
+                    false -> true,
                     true -> {
-                        let byte_i: u32 = h >> 3;
-                        let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
-                        transition byte_i < 256 && (seen[byte_i] & bit_m) == 0 && rem_unseen > 0 {
-                            false -> walk(ta, st, seen, nsp, base, end, rem_unseen),
+                        let word_i: u32 = h >> 6;
+                        let bit_m: u64 = 1u64 << ((h & 63) as u64);
+                        transition word_i < 256 {
+                            false -> true,
                             true -> {
-                                seen[byte_i] = seen[byte_i] | bit_m;
-                                let t: u8 = ta.tag[h];
-                                transition t == |tm|::T_CONST {
+                                transition (seen[word_i] & bit_m) == 0u64 {
+                                    false -> walk(ta, st, seen, nsp, base, end, rem_unseen),
                                     true -> {
-                                        let d: u32 = ta.c0[h];
-                                        transition d >= base && d < end {
-                                            true -> true,
-                                            false -> walk(ta, st, seen, nsp, base, end, rem_unseen - 1)
-                                        }
-                                    },
-                                    false -> {
-                                        let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
-                                        let next_rem: u32 = rem_unseen - 1;
-                                        transition 129 * next_rem + nsp2 < 129 * rem_unseen + sp {
-                                            true -> walk(ta, st, seen, nsp2, base, end, next_rem),
-                                            false -> false
+                                        transition rem_unseen > 0 {
+                                            false -> true,
+                                            true -> {
+                                                seen[word_i] = seen[word_i] | bit_m;
+                                                let t: u8 = ta.tag[h];
+                                                transition t == |tm|::T_CONST {
+                                                    true -> {
+                                                        let d: u32 = ta.c0[h];
+                                                        transition d >= base && d < end {
+                                                            true -> true,
+                                                            false -> walk(ta, st, seen, nsp, base, end, rem_unseen - 1)
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
+                                                        let next_rem: u32 = rem_unseen - 1;
+                                                        transition nsp2 <= 128 && 129 * next_rem + nsp2 < 129 * rem_unseen + sp {
+                                                            true -> walk(ta, st, seen, nsp2, base, end, next_rem),
+                                                            false -> true
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -129,12 +139,17 @@ public machine contains_any_inductive(
         n: u32
     ) -> u32
         requires sp <= 128, i <= 4
-        ensures result <= 128
+        ensures result <= 129
         terminates by 4 - i
     {
-        transition i < n && i < 4 && sp < 128 {
-            true -> p_one(ta, st, sp, h, i, n),
-            _ -> sp
+        transition i < n && i < 4 {
+            false -> sp,
+            true -> {
+                transition sp < 128 {
+                    true -> p_one(ta, st, sp, h, i, n),
+                    _ -> 129
+                }
+            }
         }
     }
     machine p_one(
@@ -146,7 +161,7 @@ public machine contains_any_inductive(
         n: u32
     ) -> u32
         requires sp < 128, i < 4
-        ensures result <= 128
+        ensures result <= 129
     {
         st[sp] = |tm|::term_get_child(ta, h, i);
         push_ch(ta, st, sp + 1, h, i + 1, n)
@@ -225,9 +240,14 @@ machine levels_match_identity(
         requires n <= 8, i <= 8
         terminates by 8 - i
     {
-        transition i < n && i < 8 && start < |tm|::MAX_CONST_LEVELS {
-            true -> chk_one(la, ta, start, i, n),
-            _ -> true
+        transition i < n {
+            false -> true,
+            true -> {
+                transition i < 8 && start < |tm|::MAX_CONST_LEVELS {
+                    true -> chk_one(la, ta, start, i, n),
+                    _ -> false
+                }
+            }
         }
     }
     machine chk_one(

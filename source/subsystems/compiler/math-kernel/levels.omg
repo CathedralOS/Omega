@@ -104,6 +104,7 @@ public data NormalLevel [copy] {
     param_ids: [u32; 8];
     param_offs: [u64; 8];
     param_len: u8;
+    overflow: bool;
 }
 
 public machine level_arena_reset(
@@ -692,8 +693,13 @@ machine norm_upsert(
     ) {
         transition n < 8 {
             true -> do_append(nl, pid, off, n),
-            _ -> done()
+            _ -> set_ovf(nl)
         }
+    }
+    machine set_ovf(
+        nl: @mutable NormalLevel
+    ) {
+        nl.overflow = true;
     }
     machine do_append(
         nl: @mutable NormalLevel,
@@ -729,8 +735,13 @@ public machine level_normalize(
     ) {
         transition r < (la.count as u32) && r < 512 {
             true -> fast_norm(la, nl, root, r),
-            _ -> fill_done()
+            _ -> fill_ovf(nl)
         }
+    }
+    machine fill_ovf(
+        nl: @mutable NormalLevel
+    ) {
+        nl.overflow = true;
     }
     machine fast_norm(
         la: @LevelArena,
@@ -784,8 +795,6 @@ public machine level_normalize(
         s_off[0] = 0;
         walk(la, nl, @mutable s_lvl, @mutable s_off, 1, 0);
     }
-    machine fill_done() {
-    }
 
     machine walk(
         la: @LevelArena,
@@ -798,9 +807,14 @@ public machine level_normalize(
         requires steps <= DEFAULT_CONVERSION_STEPS
         terminates by DEFAULT_CONVERSION_STEPS - steps
     {
-        transition steps < DEFAULT_CONVERSION_STEPS && sp > 0 && sp <= 64 {
-            true -> pop(la, nl, s_lvl, s_off, sp - 1, steps + 1),
-            _ -> finalize(nl)
+        transition sp == 0 {
+            true -> finalize(nl),
+            _ -> {
+                transition steps < DEFAULT_CONVERSION_STEPS && sp <= 64 {
+                    true -> pop(la, nl, s_lvl, s_off, sp - 1, steps + 1),
+                    _ -> fill_ovf(nl)
+                }
+            }
         }
     }
     machine pop(
@@ -817,7 +831,7 @@ public machine level_normalize(
         let off: u64 = s_off[nsp as u64];
         transition h < (la.count as u32) && h < 512 {
             true -> step(la, nl, s_lvl, s_off, nsp, h, off, steps),
-            _ -> walk(la, nl, s_lvl, s_off, nsp, steps)
+            _ -> fill_ovf(nl)
         }
     }
     machine step(
@@ -850,13 +864,15 @@ public machine level_normalize(
     )
         requires steps <= DEFAULT_CONVERSION_STEPS
     {
-        let sum: u64 = match v <= 18446744073709551615 - off {
-            true -> v + off,
-            _ -> 18446744073709551615
-        };
-        transition sum > nl.constant {
-            true -> upd_c(la, nl, s_lvl, s_off, nsp, sum, steps),
-            _ -> walk(la, nl, s_lvl, s_off, nsp, steps)
+        transition v <= 18446744073709551615 - off {
+            false -> fill_ovf(nl),
+            true -> {
+                let sum: u64 = v + off;
+                transition sum > nl.constant {
+                    true -> upd_c(la, nl, s_lvl, s_off, nsp, sum, steps),
+                    _ -> walk(la, nl, s_lvl, s_off, nsp, steps)
+                }
+            }
         }
     }
     machine upd_c(
@@ -952,8 +968,13 @@ public machine level_normalize(
     )
         requires nsp < 64, h < 512, steps <= DEFAULT_CONVERSION_STEPS
     {
-        transition t == LVL_SUCC && off < 18446744073709551615 {
-            true -> push_s(la, nl, s_lvl, s_off, nsp, la.left[h as u64], off + 1, steps),
+        transition t == LVL_SUCC {
+            true -> {
+                transition off < 18446744073709551615 {
+                    true -> push_s(la, nl, s_lvl, s_off, nsp, la.left[h as u64], off + 1, steps),
+                    _ -> fill_ovf(nl)
+                }
+            },
             _ -> check_max(la, nl, s_lvl, s_off, nsp, h, off, t, steps)
         }
     }
@@ -988,7 +1009,7 @@ public machine level_normalize(
     {
         transition t == LVL_MAX && nsp < 63 {
             true -> push_m(la, nl, s_lvl, s_off, nsp, la.left[h as u64], la.right[h as u64], off, steps),
-            _ -> walk(la, nl, s_lvl, s_off, nsp, steps)
+            _ -> fill_ovf(nl)
         }
     }
     machine push_m(
@@ -1126,9 +1147,17 @@ public machine levels_equal(
     left: u16,
     right: u16
 ) -> bool {
-    transition left == right {
-        true -> true,
-        _ -> both_leq(la, left, right)
+    let li: u32 = left as u32;
+    let ri: u32 = right as u32;
+    let lim: u32 = la.count as u32;
+    transition li < lim && li < 512 && ri < lim && ri < 512 {
+        false -> false,
+        true -> {
+            transition left == right {
+                true -> true,
+                _ -> both_leq(la, left, right)
+            }
+        }
     }
     machine both_leq(
         la: @LevelArena,
@@ -1147,9 +1176,17 @@ public machine level_leq(
     left: u16,
     right: u16
 ) -> bool {
-    transition left == right {
-        true -> true,
-        _ -> leq_norm(la, left, right)
+    let li: u32 = left as u32;
+    let ri: u32 = right as u32;
+    let lim: u32 = la.count as u32;
+    transition li < lim && li < 512 && ri < lim && ri < 512 {
+        false -> false,
+        true -> {
+            transition left == right {
+                true -> true,
+                _ -> leq_norm(la, left, right)
+            }
+        }
     }
     machine leq_norm(
         la: @LevelArena,
@@ -1158,11 +1195,16 @@ public machine level_leq(
     ) -> bool {
         let nl: NormalLevel = level_normalize(la, left);
         let nr: NormalLevel = level_normalize(la, right);
-        let fl: u64 = norm_floor(@nl);
-        let fr: u64 = norm_floor(@nr);
-        transition fl <= fr {
-            true -> check_all(@nl, @nr, 0, nl.param_len as u32),
-            _ -> false
+        transition nl.overflow || nr.overflow {
+            true -> false,
+            _ -> {
+                let fl: u64 = norm_floor(@nl);
+                let fr: u64 = norm_floor(@nr);
+                transition fl <= fr {
+                    true -> check_all(@nl, @nr, 0, nl.param_len as u32),
+                    _ -> false
+                }
+            }
         }
     }
     machine check_all(

@@ -31,8 +31,7 @@ machine assert_check(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -260,4 +259,13 @@ public machine test_assumption_closure_beyond_prefix_and_inductive_search(
     // contains_any_inductive: term 3 contains Const(1) and Const(2).
     assert_check(|st|::st_contains_any_inductive(@bufs.graph, 3u32, 2u32, 2u32, @mutable bufs.scratch));
     assert_check(!|st|::st_contains_any_inductive(@bufs.graph, 3u32, 4u32, 2u32, @mutable bufs.scratch));
+
+    // Negative twins: OOB root, OOB child, and oversized terms_len fail closed (return true).
+    assert_check(|st|::st_contains_any_inductive(@bufs.graph, 99u32, 4u32, 2u32, @mutable bufs.scratch));
+    bufs.graph.terms[3u64].child_b = 99u32;
+    assert_check(|st|::st_contains_any_inductive(@bufs.graph, 3u32, 4u32, 2u32, @mutable bufs.scratch));
+    bufs.graph.terms[3u64].child_b = 2u32;
+    bufs.graph.terms_len = 65u64;
+    assert_check(|st|::st_contains_any_inductive(@bufs.graph, 3u32, 4u32, 2u32, @mutable bufs.scratch));
+    bufs.graph.terms_len = 5u64;
 }
