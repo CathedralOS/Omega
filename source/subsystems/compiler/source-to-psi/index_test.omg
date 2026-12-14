@@ -432,10 +432,13 @@ machine test_index_m3_track_b_and_hooks(
 ) -> bool
     terminates?
 {
-    // 1. Nested machine `< Wrapping::lt<T>(...)` allowed while inline `machine<T>(...)` remains refused (err=89).
-    let pos_wrap: [u8; 125] = "machine outer(a: u64, b: u64) -> bool { inner(a, b) machine inner(x: u64, y: u64) -> bool { x < |wrapping|::lt<u64>(x, y) } }";
-    let neg_inline: [u8; 43] = "machine bad() -> machine<T>(T) -> T { bad }";
-    let ok_wrap: bool = |index|::scan_file(@pos_wrap[..], ts, prog) && prog.ok && !|index|::scan_file(@neg_inline[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE;
+    // A qualified generic call may follow a comparison in a nested body.
+    // Without the explicit argument separator the second '<' starts a chain.
+    let pos_wrap: @[u8] = "machine outer(a: u64, b: u64) -> bool { inner(a, b) machine inner(x: u64, y: u64) -> bool { x < |wrapping|::lt::<u64>(x, y) } }";
+    let chain: @[u8] = "machine outer(a: u64, b: u64) -> bool { inner(a, b) machine inner(x: u64, y: u64) -> bool { x < |wrapping|::lt<u64>(x, y) } }";
+    let neg_inline: @[u8] = "machine bad() -> machine<T>(T) -> T { bad }";
+    let ok_wrap: bool = |index|::scan_file(pos_wrap, ts, prog) && prog.ok && !|index|::scan_file(chain, ts, prog) && prog.err_parse == |tables|::PARSE_CHAINED_COMPARISON
+        && prog.err_pos == 110 && !|index|::scan_file(neg_inline, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE;
 
     // 2. `reaches <= Bound` permitted on bodyless boundary op and refused on `none` or ordinary machine.
     let pos_bound: [u8; 83] = "boundary trait Net {} boundary trait Clock { machine now() -> u64 reaches <= Net; }";
