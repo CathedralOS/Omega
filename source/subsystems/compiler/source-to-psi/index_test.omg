@@ -310,7 +310,7 @@ machine test_index_track_a_policies_and_qual_traits(
 ) -> bool
     terminates?
 {
-    let pos_ls: [u8; 87] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy>)->u64{0}";
+    let pos_ls: [u8; 92] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy<Reg>>)->u64{0}";
     let ok_ls: bool = |index|::scan_file(@pos_ls[..], ts, prog) && prog.ok && prog.layout_plans.plan_count >= 1;
 
     let pos_tf: [u8; 170] = "trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Bad{}data Good{}Good satisfies TryFrom<u8,Bad>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
@@ -2252,6 +2252,26 @@ machine index_nested_machine_scopes_and_layout(
     terminates?
 {
     require_true(test_index_nested_machine_scopes_and_layout(ts, prog));
+}
+
+machine index_fixed_layout_fields(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let missing: @[u8] = "data Rec{v:u64;}machine f(x:LayoutStorage<Rec,CAbiPolicy>){}";
+    let wrong: @[u8] = "data Cell{n:u64;}data Rec{v:u64;}machine f(x:LayoutStorage<Rec,CAbiPolicy<Cell>>){}";
+    let nested: @[u8] = "data Cell{n:u64;}data Rec{v:[Cell;2];}machine f(x:CLayout<Rec>){}";
+    let hidden: @[u8] = "data Cell{case None;case Ref(x:@u64);}data Rec{v:Cell;}machine f(x:PackedLayout<Rec>){}";
+    let valid: @[u8] = "data Rec{v:[u32;2];}machine f(x:CLayout<Rec>){}";
+    require_true(!|index|::scan_file(missing, ts, prog) && prog.layout_plans.plan_count == 0);
+    require_true(!|index|::scan_file(wrong, ts, prog) && prog.layout_plans.plan_count == 0);
+    require_true(!|index|::scan_file(nested, ts, prog) && prog.err_kind == |arena|::CHK_LAYOUT_PLAN_INVALID && prog.layout_plans.entry_count == 0);
+    require_true(!|index|::scan_file(hidden, ts, prog) && prog.err_kind == |arena|::CHK_LAYOUT_PLAN_INVALID && prog.layout_plans.entry_count == 0);
+    require_true(|index|::scan_file(valid, ts, prog) && prog.layout_plans.plan_count == 1);
 }
 
 machine index_track_a_policies_and_qual_traits(

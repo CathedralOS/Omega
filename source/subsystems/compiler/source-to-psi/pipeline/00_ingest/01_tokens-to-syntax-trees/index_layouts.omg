@@ -4600,7 +4600,12 @@ public machine resolve_proof_decls(
                     true -> classify_machine(src, prog, did, d),
                     _ -> {}
                 };
-                walk(src, prog, did + 1)
+                // A signature probe may defer an unresolved type, but a
+                // reported type error must survive the end of indexing.
+                transition prog.err_kind == 0 {
+                    true -> walk(src, prog, did + 1),
+                    _ -> false
+                }
             },
             _ -> true
         }

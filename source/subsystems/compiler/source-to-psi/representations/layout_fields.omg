@@ -1,0 +1,341 @@
+// Project the type closure of the stored fields while their declaration
+// IDs still identify this file. The reflection engine owns layout semantics,
+// including which kinds admit fixed storage and how nested cases are packed.
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as tables;
+use {compiler_psi}/psi.omg;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
+
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as fixed;
+
+data Schema {
+    types: [|reflection|::ReflectedTypeRow; 128];
+    fields: [|reflection|::NestedFieldRef; |tables|::MAX_MEMBERS];
+    cases: [|reflection|::NestedCaseRef; |tables|::MAX_VARIANTS];
+    // Binding is one based. Reflection uses zero-based row indices.
+    binding: [u16; |tables|::MAX_TYPES];
+    pending: [u16; 128];
+    count: u64;
+}
+
+machine bind_type(
+    prog: @|pops|::ProgramArena,
+    schema: @mutable Schema,
+    ty: u16
+) -> u64 {
+    resolve(prog, schema, ty as u64, |tables|::MAX_TYPES)
+    machine resolve(
+        prog: @|pops|::ProgramArena,
+        schema: @mutable Schema,
+        tid: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || tid == 0 || tid >= |tables|::MAX_TYPES || tid > prog.type_count -> 0,
+            tid < |tables|::MAX_TYPES && remaining > 0 -> {
+                let t: |tables|::TypeEntry = prog.types[tid];
+                let count: u64 = schema.count;
+                transition {
+                    t.kind == |tables|::TYK_QUAL -> resolve(prog, schema, t.elem_ty as u64, remaining - 1),
+                    schema.binding[tid] > 0 -> schema.binding[tid] as u64,
+                    count < 128 -> {
+                        schema.pending[count] = tid as u16;
+                        schema.count = count + 1;
+                        schema.binding[tid] = (count + 1) as u16;
+                        count + 1
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+machine bind_fields(
+    prog: @|pops|::ProgramArena,
+    schema: @mutable Schema,
+    first: u64,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 -> true,
+        left > 0 && first > 0 && first <= prog.member_count && first < |tables|::MAX_MEMBERS -> {
+            let erased: bool = (prog.member_flags[first] & |tables|::MEMBER_ERASED) != 0;
+            let row: u64 = match erased {
+                true -> 1,
+                _ -> bind_type(prog, schema, prog.members[first].type_id)
+            };
+            transition row > 0 {
+                true -> {
+                    schema.fields[first] = |reflection|::NestedFieldRef { is_erased: erased, type_index: row - 1 };
+                    bind_fields(prog, schema, first + 1, left - 1)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bind_cases(
+    prog: @|pops|::ProgramArena,
+    schema: @mutable Schema,
+    first: u64,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 -> true,
+        left > 0 && first > 0 && first <= prog.variant_count && first < |tables|::MAX_VARIANTS -> {
+            let row: |tables|::Variant = prog.variants[first];
+            schema.cases[first] = |reflection|::NestedCaseRef { fields_start: row.first_field, fields_len: row.field_count };
+            transition bind_fields(prog, schema, row.first_field, row.field_count) {
+                true -> bind_cases(prog, schema, first + 1, left - 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine has_quotient(
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    slot: u64
+) -> bool
+    requires slot <= 16
+    terminates by 16 - slot
+{
+    transition {
+        slot < 16 && slot <= prog.quotients.count && prog.quotients.decl_id[slot] as u64 == did -> true,
+        slot < 16 && slot <= prog.quotients.count -> has_quotient(prog, did, slot + 1),
+        _ -> false
+    }
+}
+
+machine concrete_referee(
+    prog: @|pops|::ProgramArena,
+    ty: u64
+) -> bool {
+    let did: u64 = match ty > 0 && ty < |tables|::MAX_TYPES && ty <= prog.type_count && (prog.types[ty].kind == |tables|::TYK_RECORD || prog.types[ty].kind == |tables|::TYK_SUM) {
+        true -> prog.types[ty].decl_id,
+        _ -> 0
+    };
+    did > 0 && did <= prog.decl_count && did < |tables|::MAX_DECLS && prog.decls[did].kind == |tables|::DECL_DATA && prog.decls[did].gparam_count == 0
+        && !has_quotient(prog, did, 1)
+}
+
+machine scalar_kind(
+    ty: u16,
+    width: u64
+) -> u8 {
+    match {
+        ty == |psi|::TY_UNIT -> |reflection|::TYPE_KIND_UNIT,
+        ty == |psi|::TY_BOOL -> |reflection|::TYPE_KIND_PRIMITIVE_BOOL,
+        ty == |psi|::TY_F32 -> |reflection|::TYPE_KIND_PRIMITIVE_F32,
+        ty == |psi|::TY_F64 -> |reflection|::TYPE_KIND_PRIMITIVE_F64,
+        ty == |psi|::TY_ADDRESS -> |reflection|::TYPE_KIND_PRIMITIVE_ADDR,
+        ty == |psi|::TY_INT || ty == |psi|::TY_NAT -> |reflection|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT,
+        width > 0 && width <= 128 -> |reflection|::TYPE_KIND_PRIMITIVE_INT,
+        _ -> |reflection|::TYPE_KIND_OTHER
+    }
+}
+
+machine describe(
+    prog: @|pops|::ProgramArena,
+    schema: @mutable Schema,
+    index: u64,
+    tid: u64
+) -> bool
+    requires index < 128, tid < |tables|::MAX_TYPES
+{
+    let t: |tables|::TypeEntry = prog.types[tid];
+    let did: u64 = t.decl_id;
+    mutable row: |reflection|::ReflectedTypeRow;
+    row.kind = |reflection|::TYPE_KIND_OTHER;
+    let ready: bool = match {
+        t.kind == |tables|::TYK_PRIM -> {
+            row.kind = scalar_kind(tid as u16, t.bit_width);
+            row.int_bits = match t.bit_width <= 128 {
+                true -> t.bit_width as u16,
+                _ -> 0
+            };
+            true
+        },
+        t.kind == |tables|::TYK_BORROW -> {
+            row.kind = |reflection|::TYPE_KIND_DATA_REF;
+            row.referee_checked_shape_data = concrete_referee(prog, t.elem_ty as u64);
+            true
+        },
+        t.kind == |tables|::TYK_LAYOUT_STORAGE && did > 0 && did <= prog.layout_plans.plan_count as u64 -> {
+            row.kind = |reflection|::TYPE_KIND_PLAN_LAID;
+            row.planned_size = t.byte_size;
+            row.planned_alignment = t.align;
+            t.align > 0
+        },
+        t.kind == |tables|::TYK_ARRAY -> {
+            let child: u64 = bind_type(prog, schema, t.elem_ty);
+            row.kind = |reflection|::TYPE_KIND_FIXED_ARRAY;
+            row.has_array_len = true;
+            row.array_len = t.array_len;
+            row.array_elem_type = match child > 0 {
+                true -> child - 1,
+                _ -> 0
+            };
+            child > 0
+        },
+        (t.kind == |tables|::TYK_RECORD || t.kind == |tables|::TYK_SUM) && did > 0 && did < |tables|::MAX_DECLS && did <= prog.decl_count -> {
+            let d: |tables|::Decl = prog.decls[did];
+            row.kind = |reflection|::TYPE_KIND_DATA_DEF;
+            row.data_has_quotient = has_quotient(prog, did, 1);
+            match t.kind == |tables|::TYK_SUM {
+                true -> {
+                    row.cases_start = d.first_member;
+                    row.cases_len = d.member_count;
+                    bind_cases(prog, schema, d.first_member, d.member_count)
+                },
+                _ -> {
+                    row.common_fields_start = d.first_member;
+                    row.common_fields_len = d.member_count;
+                    bind_fields(prog, schema, d.first_member, d.member_count)
+                }
+            }
+        },
+        _ -> true
+    };
+    schema.types[index] = row;
+    ready
+}
+
+machine close_schema(
+    prog: @|pops|::ProgramArena,
+    schema: @mutable Schema,
+    index: u64
+) -> bool
+    requires index <= 128
+    terminates by 128 - index
+{
+    transition {
+        index == schema.count -> true,
+        index < 128 -> {
+            let tid: u64 = schema.pending[index] as u64;
+            transition tid > 0 && tid < |tables|::MAX_TYPES && describe(prog, schema, index, tid) {
+                true -> close_schema(prog, schema, index + 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Arrays inherit the source of their element layout. A nested record or
+// reference has default layout even when its own members are all scalars.
+machine layout_source(
+    schema: @Schema,
+    index: u64,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition index < 128 && index < schema.count && remaining > 0 {
+        true -> {
+            let row: |reflection|::ReflectedTypeRow = schema.types[index];
+            transition {
+                row.kind == |reflection|::TYPE_KIND_FIXED_ARRAY -> layout_source(schema, row.array_elem_type, remaining - 1),
+                row.kind == |reflection|::TYPE_KIND_PLAN_LAID -> |fixed|::LAYOUT_SOURCE_EXPLICIT,
+                row.kind <= |reflection|::TYPE_KIND_PRIMITIVE_ADDR -> |fixed|::LAYOUT_SOURCE_SCALAR,
+                _ -> |fixed|::LAYOUT_SOURCE_DEFAULT
+            }
+        },
+        _ -> |fixed|::LAYOUT_SOURCE_DEFAULT
+    }
+}
+
+// Resolve all field extents before publishing any placement. A bad nested
+// field must not consume entries in the next plan's range.
+public machine resolve_fields(
+    prog: @|pops|::ProgramArena,
+    first: u64,
+    count: u64,
+    output: @mutable [|fixed|::InputSchemaField; 64]
+) -> bool {
+    mutable schema: Schema;
+    let address: |tables|::TypeEntry = prog.types[|psi|::TY_ADDRESS as u64];
+    let tag: |tables|::TypeEntry = prog.types[|psi|::TY_U32 as u64];
+    let target: |reflection|::LayoutTargetFacts = |reflection|::LayoutTargetFacts {
+        pointer_size: address.byte_size,
+        pointer_alignment: address.align,
+        case_tag_size: tag.byte_size,
+        case_tag_alignment: tag.align
+    };
+    count <= 64 && bind_fields(prog, @mutable schema, first, count) && close_schema(prog, @mutable schema, 0) && resolve(
+        prog,
+        @schema,
+        target,
+        first,
+        count,
+        0,
+        output
+    )
+
+    machine resolve(
+        prog: @|pops|::ProgramArena,
+        schema: @Schema,
+        target: |reflection|::LayoutTargetFacts,
+        first: u64,
+        count: u64,
+        index: u64,
+        output: @mutable [|fixed|::InputSchemaField; 64]
+    ) -> bool
+        requires index <= 64
+        terminates by 64 - index
+    {
+        let n: u64 = schema.count;
+        transition {
+            index == count -> true,
+            index < 64 && first < |tables|::MAX_MEMBERS && n <= 128 -> {
+                let field: |reflection|::NestedFieldRef = schema.fields[first];
+                transition field.is_erased {
+                    true -> resolve(prog, schema, target, first + 1, count, index + 1, output),
+                    _ -> {
+                        let result: |reflection|::FieldGeometryOutcome = |reflection|::resolve_field_geometry(
+                            @schema.types[0..n],
+                            @schema.fields[..],
+                            @schema.cases[..],
+                            field.type_index,
+                            target
+                        );
+                        transition result.error == |reflection|::REFL_OK && result.geometry.byte_alignment > 0 && field.type_index < 128 {
+                            true -> {
+                                let source: u8 = layout_source(schema, field.type_index, n);
+                                let kind: u8 = match {
+                                    schema.types[field.type_index].kind == |reflection|::TYPE_KIND_FIXED_ARRAY -> |fixed|::FIELD_KIND_REPEATED,
+                                    source == |fixed|::LAYOUT_SOURCE_SCALAR -> |fixed|::FIELD_KIND_SCALAR,
+                                    _ -> |fixed|::FIELD_KIND_NESTED
+                                };
+                                output[index] = |fixed|::InputSchemaField {
+                                    key: index,
+                                    byte_size: result.geometry.byte_size,
+                                    byte_alignment: result.geometry.byte_alignment,
+                                    has_identity: prog.layout_plans.member_has_stable_id[first] != 0,
+                                    identity: prog.layout_plans.member_stable_id[first],
+                                    kind: kind,
+                                    layout_source: source
+                                };
+                                resolve(prog, schema, target, first + 1, count, index + 1, output)
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}

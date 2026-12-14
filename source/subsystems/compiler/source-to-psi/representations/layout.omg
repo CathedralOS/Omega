@@ -10,6 +10,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/layout_fields.omg;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as fixed;
 
 public data NameArgsSpan [copy] {
     name_s: u64;
@@ -911,13 +913,52 @@ public machine build_and_intern_layout_storage(
     {
         let d: |ptab|::Decl = prog.decls[td];
         let fe: u64 = (prog.layout_plans.entry_count as u64) + 1;
+        mutable fields: [|fixed|::InputSchemaField; 64];
         transition d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= 64 && d.first_member + d.member_count <= |arena|::MAX_MEMBERS && fe < 256 {
-            true -> walk_f(prog, td, pkind, d.first_member, d.member_count, fe, 0, 0, 1, err_pos),
+            true -> {
+                transition |layout_fields|::resolve_fields(prog, d.first_member, d.member_count, @mutable fields) && (pkind != 1 || c_fields(
+                        @fields,
+                        d.member_count,
+                        0,
+                        false
+                    )) {
+                    true -> walk_f(prog, @fields, td, pkind, d.first_member, d.member_count, fe, 0, 0, 1, err_pos),
+                    _ -> {
+                        _ = |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos);
+                        0
+                    }
+                }
+            },
             _ -> 0
+        }
+    }
+    // The library C ABI policy accepts unnumbered scalars and explicit
+    // layouts, and requires at least one represented field.
+    machine c_fields(
+        fields: @[|fixed|::InputSchemaField; 64],
+        count: u64,
+        index: u64,
+        represented: bool
+    ) -> bool
+        requires index <= 64
+        terminates by 64 - index
+    {
+        transition {
+            index == count -> represented,
+            index < 64 -> {
+                let f: |fixed|::InputSchemaField = fields[index];
+                transition {
+                    f.byte_alignment == 0 -> c_fields(fields, count, index + 1, represented),
+                    f.has_identity || f.layout_source == |fixed|::LAYOUT_SOURCE_DEFAULT -> false,
+                    _ -> c_fields(fields, count, index + 1, true)
+                }
+            },
+            _ -> false
         }
     }
     machine walk_f(
         prog: @mutable |pops|::ProgramArena,
+        fields: @[|fixed|::InputSchemaField; 64],
         td: u64,
         pkind: u16,
         fm: u64,
@@ -935,14 +976,10 @@ public machine build_and_intern_layout_storage(
             true -> {
                 let m_slot: u64 = fm + k;
                 let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
-                let fty: u64 = prog.members[m_slot].type_id as u64;
-                let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES {
-                    true -> prog.types[fty].byte_size,
-                    _ -> 0
-                };
-                let fal: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].align > 0 {
-                    true -> prog.types[fty].align,
-                    _ -> 1
+                let fsz: u64 = fields[k].byte_size;
+                let fal: u64 = match is_er {
+                    true -> 1,
+                    _ -> fields[k].byte_alignment
                 };
                 let off: u64 = match pkind == 2 {
                     true -> cur_off,
@@ -962,7 +999,7 @@ public machine build_and_intern_layout_storage(
                     _ -> cur_off
                 };
                 transition ok_e {
-                    true -> walk_f(prog, td, pkind, fm, mc, fe, k + 1, n_off, next_al, err_pos),
+                    true -> walk_f(prog, fields, td, pkind, fm, mc, fe, k + 1, n_off, next_al, err_pos),
                     _ -> 0
                 }
             },
@@ -1439,17 +1476,18 @@ public machine resolve_layout_storage_type_phash(
         let pqn: NameArgsSpan = strip_qual_span(src, p_sp.name_s, p_sp.name_l);
         let k_cp: [u8; 10] = "CAbiPolicy";
         let k_pp: [u8; 12] = "PackedPolicy";
-        let p_arg_ok: bool = p_sp.args_l == 0 || (td > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td);
-        let builtin_pk: u16 = match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) {
-            true -> 1,
-            _ ->
-                match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..]) {
-                    true -> 2,
-                    _ -> 0
-                }
+        let builtin_pk: u16 = match {
+            span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) -> 1,
+            span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..]) -> 2,
+            _ -> 0
         };
         transition {
-            td > 0 && builtin_pk > 0 -> build_and_intern_layout_storage(prog, td, builtin_pk, err_pos),
+            td > 0 && builtin_pk > 0 && p_sp.args_l > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td ->
+                build_and_intern_layout_storage(prog, td, builtin_pk, err_pos),
+            td > 0 && builtin_pk > 0 -> {
+                _ = |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos);
+                0
+            },
             td > 0 && a1.name_l > 0 -> resolve_custom_policy(src, prog, td, p_sp.name_s, p_sp.name_l, p_sp.args_s, p_sp.args_l, err_pos, phash_ov),
             _ -> 0
         }

@@ -1574,6 +1574,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_source",
             "compiler_foundation",
             "compiler_math_kernel",
+            "compiler_compile_time_fixed_layouts_reflection",
+            "compiler_compile_time_fixed_layouts_schema",
             "compiler_psi",
             "sync_model",
             "stage06_proof_arithmetic",
@@ -1743,6 +1745,14 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi/representations/retained-product-selections",
         "retained_product_selections",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts_reflection",
+        "compiler_compile_time_fixed_layouts_reflection",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts_schema",
+        "compiler_compile_time_fixed_layouts_schema",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
@@ -3516,7 +3526,14 @@ mod tests {
         )
         .unwrap();
         let source_to_psi = dir.join("source/subsystems/compiler/source-to-psi");
-        fs::create_dir_all(&source_to_psi).unwrap();
+        let representations = source_to_psi.join("representations");
+        fs::create_dir_all(&representations).unwrap();
+        fs::write(
+            representations.join("layout_fields.omg"),
+            "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\n\
+             use {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n",
+        )
+        .unwrap();
         fs::write(
             source_to_psi.join("clean_sync.omg"),
             "use {sync_model}/sync_model.omg as sm;\n",

@@ -2381,10 +2381,16 @@ machine test_check_m13_layout_plans_and_queries(
 ) -> u64
     terminates?
 {
-    let t1_p: [u8; 229] = "data Pair{a#1:u8;b#2:u32;retired#3;}machine q()->u64{let s1:u64=size_of::<CLayout<Pair>>();let a1:u64=align_of::<CLayout<Pair>>();let s2:u64=size_of::<PackedLayout<Pair>>();let a2:u64=align_of::<PackedLayout<Pair>>();s1+a1+s2+a2}";
-    let ok1p: bool = |index|::scan_file(@t1_p[..], ts, prog) && lower_plain(@t1_p[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && prog.layout_plans.plan_count >= 2 && prog.layout_plans.plan_size_fixed[1] == 8 && prog.layout_plans.plan_align[1] == 4 && prog.layout_plans.plan_size_fixed[2] == 5
-        && prog.layout_plans.plan_align[2] == 1;
+    // C layout requires declaration order. A numbered schema has stable
+    // identity order instead and is refused by the library C ABI policy.
+    let numbered: @[u8] = "data Pair{#1 a:u8;#2 b:u32;retired #3;}machine q(x:CLayout<Pair>){}";
+    let refused: bool = !|index|::scan_file(numbered, ts, prog) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID && prog.layout_plans.entry_count == 0;
+    let packed: @[u8] = "data Pair{#1 a:u8;#2 b:u32;retired #3;}machine q()->u64{size_of::<PackedLayout<Pair>>()}";
+    let packed_ok: bool = |index|::scan_file(packed, ts, prog) && lower_plain(packed, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && prog.layout_plans.plan_count == 1 && prog.layout_plans.plan_size_fixed[1] == 5 && prog.layout_plans.plan_align[1] == 1;
+    let t1_p: @[u8] = "data Pair{a:u8;b:u32;}machine q()->u64{let s1:u64=size_of::<CLayout<Pair>>();let a1:u64=align_of::<CLayout<Pair>>();let s2:u64=size_of::<PackedLayout<Pair>>();let a2:u64=align_of::<PackedLayout<Pair>>();s1+a1+s2+a2}";
+    let ok1p: bool = |index|::scan_file(t1_p, ts, prog) && lower_plain(t1_p, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && prog.layout_plans.plan_count >= 2
+        && prog.layout_plans.plan_size_fixed[1] == 8 && prog.layout_plans.plan_align[1] == 4 && prog.layout_plans.plan_size_fixed[2] == 5 && prog.layout_plans.plan_align[2] == 1;
 
     // Negative (a): overlapping LayoutPlan entries -> CHK_LAYOUT_PLAN_INVALID
     let fe_ov: u16 = match prog.layout_plans.entry_count < 255 {
@@ -2406,7 +2412,7 @@ machine test_check_m13_layout_plans_and_queries(
     let ok1nb: bool = e3 > 0 && p_miss > 0 && !|index|::validate_layout_plan(prog, p_miss as u64, 0) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     // Negative (c): mixed numbered and unnumbered fields -> CHK_LAYOUT_PLAN_INVALID
-    let t1_nc: [u8; 25] = "data BadId{a#1:u8;b:u32;}";
+    let t1_nc: [u8; 26] = "data BadId{#1 a:u8;b:u32;}";
     let ok1nc: bool = !|index|::scan_file(@t1_nc[..], ts, prog) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     transition {
@@ -2414,6 +2420,8 @@ machine test_check_m13_layout_plans_and_queries(
         !ok1na -> 202,
         !ok1nb -> 203,
         !ok1nc -> 204,
+        !refused -> 205,
+        !packed_ok -> 206,
         _ -> 0
     }
 }
@@ -2575,15 +2583,15 @@ machine test_check_track_a_layouts_access_recasts_floats(
     let ok_wo_p: bool = |index|::scan_file(@wo_p[..], ts, prog) && lower_plain(@wo_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
 
     // 3. `|float|::to_bits` + `|proof|::Identity` exact bit contract in `ensures`.
-    let fb_p: [u8; 100] = "machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
+    let fb_p: [u8; 207] = "use {omega}/language/core/proof/foundation.omg as proof;use {omega}/language/core/float/float.omg as float;machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
     let ok_fb_p: bool = |index|::scan_file(@fb_p[..], ts, prog) && lower_plain(@fb_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
 
-    let fb_n: [u8; 86] = "machine bad_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),0u32){x}";
+    let fb_n: [u8; 193] = "use {omega}/language/core/proof/foundation.omg as proof;use {omega}/language/core/float/float.omg as float;machine bad_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),0u32){x}";
     let ok_fb_n: bool = |index|::scan_file(@fb_n[..], ts, prog) && lower_plain(@fb_n[..], prog, mono, 1, ts, ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_POSTCOND;
 
-    // 4. `LayoutStorage<Reg, CAbiPolicy>` field access check.
-    let ls_p: [u8; 72] = "data Reg{a:u8;b:u8;}machine ok(r:LayoutStorage<Reg,CAbiPolicy>)->u8{r.a}";
+    // 4. `LayoutStorage<Reg, CAbiPolicy<Reg>>` field access check.
+    let ls_p: [u8; 77] = "data Reg{a:u8;b:u8;}machine ok(r:LayoutStorage<Reg,CAbiPolicy<Reg>>)->u8{r.a}";
     let ok_ls_p: bool = |index|::scan_file(@ls_p[..], ts, prog) && lower_plain(@ls_p[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs);
 
     transition {
@@ -9336,35 +9344,33 @@ machine check_layout_storage_initial_zero(
     crashes? Trap
     terminates?
 {
-    // Verify the checker at the store, even when no field is subsequently read.
-    let scalar: @[u8] = "data Rec [copy] { a: u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    // Packed fields can include concrete data references. The C ABI policy
+    // refuses default layouts before initialization can be checked.
+    // Lowering must reject an active reference even if it is never read.
+    let scalar: @[u8] = "data Rec [copy] { a: u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(scalar, ts, prog));
     require_true(lower_plain(scalar, prog, mono, 2, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let direct: @[u8] = "data Rec [copy] { a: @u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let direct: @[u8] = "data P [copy] { n: u64; } data Rec [copy] { a: @P; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(direct, ts, prog));
-    require_true(lower_plain(direct, prog, mono, 2, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let nested: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(!lower_plain(direct, prog, mono, 3, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
+    let nested: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { x: @P; } data Rec [copy] { a: Cell; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(nested, ts, prog));
-    require_true(lower_plain(nested, prog, mono, 3, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let scalar_array: @[u8] = "data Rec [copy] { a: [u64; 3]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(!lower_plain(nested, prog, mono, 4, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
+    let scalar_array: @[u8] = "data Rec [copy] { a: [u64; 3]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(scalar_array, ts, prog));
     require_true(lower_plain(scalar_array, prog, mono, 2, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let nested_array: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let nested_array: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { x: @P; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(nested_array, ts, prog));
-    require_true(lower_plain(nested_array, prog, mono, 3, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let inactive: @[u8] = "data Cell [copy] { case None; case Ref(x: @u64); } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(!lower_plain(nested_array, prog, mono, 4, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
+    let inactive: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { case None; case Ref(x: @P); } data Rec [copy] { a: Cell; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(inactive, ts, prog));
-    require_true(lower_plain(inactive, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(lower_plain(inactive, prog, mono, 4, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let selected: @[u8] = "data Cell [copy] { case Ref(x: @u64); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let selected: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { case Ref(x: @P); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(selected, ts, prog));
-    require_true(lower_plain(selected, prog, mono, 3, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+    require_true(!lower_plain(selected, prog, mono, 4, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
 }
 
 machine check_colliding_array_reborrows(
