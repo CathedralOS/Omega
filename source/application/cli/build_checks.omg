@@ -438,7 +438,7 @@ data BuildMutScan {
 // typed as an immutable borrow) where a `@mutable` borrow is required.
 public machine check_build_source_borrow_mutability(
     bsrc: @[u8],
-    ts: @|lex|::TokenStream,
+    ts: @mutable |lex|::TokenStream,
     out_pos: @mutable u64
 ) -> bool
     terminates?
@@ -451,10 +451,36 @@ public machine check_build_source_borrow_mutability(
     st.var_count = 0;
     st.cur_mut_mask = 0;
     st.err_pos = 0;
-    collect_machines(ts, 1, @mutable st);
-    let ok: bool = check_calls(bsrc, ts, 1, @mutable st);
+    let ok: bool = scan(bsrc, ts, @mutable st, 0, true);
     $out_pos = st.err_pos;
     ok
+
+    // Finish collecting signatures before checking calls, including
+    // forward calls whose callee lives in a later window.
+    machine scan(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        st: @mutable BuildMutScan,
+        start: u64,
+        collect: bool
+    ) -> bool
+        requires start <= src.length
+        terminates?
+    {
+        let end: u64 = |sa_bld|::policy_window(src, start, ts);
+        match ts.ok && collect {
+            true -> collect_machines(ts, 1, st),
+            _ -> {}
+        };
+        transition {
+            !ts.ok || (!collect && !check_calls(src, ts, 1, st)) -> false,
+            start < end && end < src.length -> scan(src, ts, st, end, collect),
+            end != src.length -> false,
+            collect && start == 0 -> check_calls(src, ts, 1, st),
+            collect -> scan(src, ts, st, 0, false),
+            _ -> true
+        }
+    }
 
     machine at_type_is_mut(
         ts: @|lex|::TokenStream,
@@ -1217,7 +1243,7 @@ public machine pol_resolve_all_nat(
     )
         terminates?
     {
-        transition k < cfg.nat_bind_count && k < 32 {
+        transition k < cfg.nat_bind_count && k < |sa_cor|::MAX_BUILD_NATIVE_BINDINGS {
             true -> step_a(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k),
             _ -> {}
         }
@@ -1235,14 +1261,15 @@ public machine pol_resolve_all_nat(
         elf: @mutable |elf64|::ElfImportBindings,
         k: u64
     )
-        requires k < 32
+        requires k < |sa_cor|::MAX_BUILD_NATIVE_BINDINGS
         terminates?
     {
-        let tgt: u8 = cfg.nat_target[k];
-        let active: bool = |sa_cor|::is_m_reachable(cfg, cfg.nat_owner_m[k]);
+        let binding: |sa_cor|::NativeBinding = cfg.native_bindings[k];
+        let tgt: u8 = binding.target;
+        let active: bool = |sa_cor|::is_m_reachable(cfg, binding.owner);
         let tgt_ok: bool = tgt == 0 || prov.active_target == 0 || tgt == prov.active_target;
-        match active && tgt_ok && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
-            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k, tgt),
+        match active && tgt_ok && binding.slot.name_len > 0 && binding.operation_len > 0 {
+            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, @binding),
             _ -> {}
         };
         transition {
@@ -1260,28 +1287,28 @@ public machine pol_resolve_all_nat(
         ffi_syms: @mutable [u8; 32],
         ffi_cnt: @mutable u64,
         elf: @mutable |elf64|::ElfImportBindings,
-        k: u64,
-        tgt: u8
+        binding: @|sa_cor|::NativeBinding
     )
-        requires k < 32
         terminates?
     {
-        let as0: u64 = cfg.nat_slot_alias_start[k];
-        let al0: u64 = cfg.nat_slot_alias_len[k];
+        let tgt: u8 = binding.target;
+        let as0: u64 = binding.slot.alias_start;
+        let al0: u64 = binding.slot.alias_len;
         let uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, as0, al0);
-        let slot_did: u64 = find_bnd_decl(bsrc, cfg, k, uidx, psrc, prog, 1);
+        let slot: |sa_bld|::SlotLookup = |sa_bld|::lookup_slot(bsrc, cfg, @binding.slot, uidx, psrc, prog, false);
+        let slot_did: u64 = slot.unique;
         let req_did: u64 = match slot_did > 0 {
-            true -> find_req_op(bsrc, cfg, k, psrc, prog, slot_did, 1),
+            true -> find_req_op(bsrc, binding, psrc, prog, slot_did, 1),
             _ -> 0
         };
         match slot_did > 0 && req_did > 0 && req_did < |arena|::MAX_DECLS {
             true -> {
                 apply_nat_bind(prog, prov, slot_did, req_did, tgt);
                 match tgt == |sa_cor|::TGT_LINUX_X86_64 {
-                    true -> record_elf_import(bsrc, cfg.nat_elf[k], req_did, elf),
+                    true -> record_elf_import(bsrc, binding.elf, req_did, elf),
                     _ -> {}
                 };
-                let sym: u8 = cfg.nat_sym_kind[k];
+                let sym: u8 = binding.symbol;
                 let supports_host_call: bool = match sym {
                     |sa_cor|::NAT_SYM_LLDIV -> has_division_parameters(psrc, prog, req_did),
                     |sa_cor|::NAT_SYM_MEMSET -> has_borrowed_fill_parameters(psrc, prog, req_did),
@@ -1508,100 +1535,40 @@ public machine pol_resolve_all_nat(
         }
     }
 
-    machine find_bnd_decl(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        k: u64,
-        uidx: u64,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        requires k < 32
-        terminates?
-    {
-        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> chk_bd(bsrc, cfg, k, uidx, psrc, prog, did),
-            _ -> 0
-        }
-        machine bd_matches(
-            bsrc: @[u8],
-            cfg: @|sa_cor|::BuildConfig,
-            k: u64,
-            uidx: u64,
-            psrc: @[u8],
-            prog: @|pops|::ProgramArena,
-            did: u64
-        ) -> bool
-            requires k < 32, did < |arena|::MAX_DECLS
-            terminates?
-        {
-            let d: |ptab|::Decl = prog.decls[did];
-            match d.kind == |arena|::DECL_BOUNDARY {
-                true ->
-                    match |sa_cor|::spans_eq2(bsrc, cfg.nat_slot_name_start[k], cfg.nat_slot_name_len[k], psrc, d.name_start, d.name_len) {
-                        true -> |sa_bld|::pol_decl_in_ref_scope(bsrc, cfg, cfg.nat_slot_alias_len[k], uidx, psrc, prog, d.file_id),
-                        _ -> false
-                    },
-                _ -> false
-            }
-        }
-        machine chk_bd(
-            bsrc: @[u8],
-            cfg: @|sa_cor|::BuildConfig,
-            k: u64,
-            uidx: u64,
-            psrc: @[u8],
-            prog: @|pops|::ProgramArena,
-            did: u64
-        ) -> u64
-            requires k < 32, did < |arena|::MAX_DECLS
-            terminates?
-        {
-            transition bd_matches(bsrc, cfg, k, uidx, psrc, prog, did) {
-                true -> did,
-                _ -> find_bnd_decl(bsrc, cfg, k, uidx, psrc, prog, did + 1)
-            }
-        }
-    }
-
     machine find_req_op(
         bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        k: u64,
+        binding: @|sa_cor|::NativeBinding,
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
         slot_did: u64,
         did: u64
     ) -> u64
-        requires k < 32
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> chk_ro(bsrc, cfg, k, psrc, prog, slot_did, did),
+            true -> chk_ro(bsrc, binding, psrc, prog, slot_did, did),
             _ -> 0
         }
         machine chk_ro(
             bsrc: @[u8],
-            cfg: @|sa_cor|::BuildConfig,
-            k: u64,
+            binding: @|sa_cor|::NativeBinding,
             psrc: @[u8],
             prog: @|pops|::ProgramArena,
             slot_did: u64,
             did: u64
         ) -> u64
-            requires k < 32, did < |arena|::MAX_DECLS
+            requires did < |arena|::MAX_DECLS
             terminates?
         {
             let d: |ptab|::Decl = prog.decls[did];
             let pre: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == slot_did;
             let m: bool = match pre {
-                true -> |sa_cor|::spans_eq2(bsrc, cfg.nat_op_name_start[k], cfg.nat_op_name_len[k], psrc, d.name_start, d.name_len),
+                true -> |sa_cor|::spans_eq2(bsrc, binding.operation_start, binding.operation_len, psrc, d.name_start, d.name_len),
                 _ -> false
             };
             transition m {
                 true -> did,
-                _ -> find_req_op(bsrc, cfg, k, psrc, prog, slot_did, did + 1)
+                _ -> find_req_op(bsrc, binding, psrc, prog, slot_did, did + 1)
             }
         }
     }
@@ -2024,9 +1991,9 @@ public machine pol_check_provider_cycles_cfg(
     ) -> bool
         terminates?
     {
-        transition k < cfg.sel_prov_count && k < 64 {
+        transition k < cfg.selection_count && k < |sa_cor|::MAX_BUILD_SEL_PROV {
             true ->
-                match |sa_cor|::is_m_reachable(cfg, cfg.sel_owner_m[k]) && cfg.sel_target[k] == tgt {
+                match |sa_cor|::is_m_reachable(cfg, cfg.selections[k].owner) && cfg.selections[k].target == tgt {
                     true -> true,
                     _ -> has_sel_for_tgt(cfg, tgt, k + 1)
                 },
@@ -2125,25 +2092,24 @@ public machine pol_check_provider_cycles_cfg(
     )
         terminates?
     {
-        transition k < cfg.sel_prov_count && k < 64 {
+        transition k < cfg.selection_count && k < |sa_cor|::MAX_BUILD_SEL_PROV {
             true -> {
-                let raw_t: u8 = cfg.sel_target[k];
+                let selection: |sa_cor|::ProviderSelection = cfg.selections[k];
+                let raw_t: u8 = selection.target;
                 let bt: u8 = match raw_t > 250 {
                     true -> 0u8,
                     _ -> raw_t
                 };
-                match |sa_cor|::is_m_reachable(cfg, cfg.sel_owner_m[k]) && (bt == 0 || bt == tgt) {
+                match |sa_cor|::is_m_reachable(cfg, selection.owner) && (bt == 0 || bt == tgt) {
                     true -> {
-                        let s_al: u64 = cfg.sel_slot_alias_len[k];
-                        let s_u: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_slot_alias_start[k], s_al);
-                        let i_al: u64 = cfg.sel_impl_alias_len[k];
-                        let i_u: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_impl_alias_start[k], i_al);
-                        let s_did: u64 = match s_al == 0 || s_u < |arena|::MAX_IMPORTS {
-                            true -> |sa_bld|::pol_find_slot_decl(bsrc, cfg, s_al, s_u, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1),
-                            _ -> 0
-                        };
+                        let s_al: u64 = selection.slot.alias_len;
+                        let s_u: u64 = |build_imports|::find(bsrc, @cfg.imports, selection.slot.alias_start, s_al);
+                        let i_al: u64 = selection.provider.alias_len;
+                        let i_u: u64 = |build_imports|::find(bsrc, @cfg.imports, selection.provider.alias_start, i_al);
+                        let slot: |sa_bld|::SlotLookup = |sa_bld|::lookup_slot(bsrc, cfg, @selection.slot, s_u, psrc, prog, true);
+                        let s_did: u64 = slot.unique;
                         let i_did: u64 = match s_did > 0 && (i_al == 0 || i_u < |arena|::MAX_IMPORTS) {
-                            true -> find_sat_for_slot(bsrc, cfg, i_al, i_u, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], s_did, psrc, prog, 1),
+                            true -> find_sat_for_slot(bsrc, cfg, i_al, i_u, selection.provider.name_start, selection.provider.name_len, s_did, psrc, prog, 1),
                             _ -> 0
                         };
                         match s_did > 0 && i_did > 0 && !|sa_cor|::pol_has_prov_binding(dst_p, s_did, bt) {

@@ -785,20 +785,21 @@ machine g5_build_parsing(
     mutable cfg: |sa_cor|::BuildConfig;
     mutable providers: |ptab|::ProviderTable;
     let parsed: bool = |cli|::parse_build_file_policies(b1, ts, @mutable cfg, @mutable providers);
-    let selected: bool = parsed && cfg.ok && providers.ok && cfg.sel_prov_count == 1 && cfg.sel_target[0] == |cli|::TGT_LINUX_X86_64 && |sa_cor|::is_m_reachable(
+    let selection: |sa_cor|::ProviderSelection = cfg.selections[0];
+    let selected: bool = parsed && cfg.ok && providers.ok && cfg.selection_count == 1 && selection.target == |cli|::TGT_LINUX_X86_64 && |sa_cor|::is_m_reachable(
         @cfg,
-        cfg.sel_owner_m[0]
+        selection.owner
     );
-    let slot: bool = |sa_cor|::span_eq(b1, cfg.sel_slot_alias_start[0], cfg.sel_slot_alias_len[0], "api") && |sa_cor|::span_eq(
+    let slot: bool = |sa_cor|::span_eq(b1, selection.slot.alias_start, selection.slot.alias_len, "api") && |sa_cor|::span_eq(
         b1,
-        cfg.sel_slot_name_start[0],
-        cfg.sel_slot_name_len[0],
+        selection.slot.name_start,
+        selection.slot.name_len,
         "Slot"
     );
-    let implementation: bool = |sa_cor|::span_eq(b1, cfg.sel_impl_alias_start[0], cfg.sel_impl_alias_len[0], "api") && |sa_cor|::span_eq(
+    let implementation: bool = |sa_cor|::span_eq(b1, selection.provider.alias_start, selection.provider.alias_len, "api") && |sa_cor|::span_eq(
         b1,
-        cfg.sel_impl_name_start[0],
-        cfg.sel_impl_name_len[0],
+        selection.provider.name_start,
+        selection.provider.name_len,
         "Prov"
     );
     let ok_b1: bool = discovered && selected && slot && implementation;

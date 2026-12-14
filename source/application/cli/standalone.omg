@@ -170,17 +170,16 @@ machine pol_bind_one_sel(
     sidx: @|pops|::StreamDeclIndex,
     prov: @mutable |ptab|::ProviderTable,
     out_pos: @mutable u64,
-    k: u64
+    selection: @|sa_cor|::ProviderSelection
 ) -> bool
-    requires k < 64
     terminates?
 {
-    let om: u8 = cfg.sel_owner_m[k];
+    let om: u8 = selection.owner;
     let active: bool = |sa_cor|::is_m_reachable(cfg, om);
-    let skip_nt_tgt: bool = cfg.interp_entry_len > 0 && cfg.sel_target[k] != 250 && cfg.sel_target[k] != |sa_cor|::TGT_NONE;
+    let skip_nt_tgt: bool = cfg.interp_entry_len > 0 && selection.target != 250 && selection.target != |sa_cor|::TGT_NONE;
     transition !active || skip_nt_tgt {
         true -> true,
-        _ -> bind_active(bsrc, cfg, psrc, prog, sidx, prov, out_pos, k)
+        _ -> bind_active(bsrc, cfg, psrc, prog, sidx, prov, out_pos, selection)
     }
     machine bind_active(
         bsrc: @[u8],
@@ -190,27 +189,21 @@ machine pol_bind_one_sel(
         sidx: @|pops|::StreamDeclIndex,
         prov: @mutable |ptab|::ProviderTable,
         out_pos: @mutable u64,
-        k: u64
+        selection: @|sa_cor|::ProviderSelection
     ) -> bool
-        requires k < 64
         terminates?
     {
-        let s_al: u64 = cfg.sel_slot_alias_len[k];
-        let s_uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_slot_alias_start[k], s_al);
-        let i_al: u64 = cfg.sel_impl_alias_len[k];
-        let i_uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, cfg.sel_impl_alias_start[k], i_al);
+        let s_al: u64 = selection.slot.alias_len;
+        let s_uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, selection.slot.alias_start, s_al);
+        let i_al: u64 = selection.provider.alias_len;
+        let i_uidx: u64 = |build_imports|::find(bsrc, @cfg.imports, selection.provider.alias_start, i_al);
         let s_alias_ok: bool = s_al == 0 || s_uidx < |arena|::MAX_IMPORTS;
         let i_alias_ok: bool = i_al == 0 || i_uidx < |arena|::MAX_IMPORTS;
-        let slot_cnt: u64 = match s_alias_ok {
-            true -> |sa_bld|::pol_count_slot_matches(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1, 0),
-            _ -> 0
-        };
-        let slot_did: u64 = match slot_cnt == 1 {
-            true -> |sa_bld|::pol_find_slot_decl(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1),
-            _ -> 0
-        };
+        let slot: |sa_bld|::SlotLookup = |sa_bld|::lookup_slot(bsrc, cfg, @selection.slot, s_uidx, psrc, prog, true);
+        let slot_cnt: u64 = slot.count;
+        let slot_did: u64 = slot.unique;
         let indexed_slot: u64 = match s_alias_ok && sidx.active != 0 {
-            true -> |sa_bld|::provider_declaration(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], sidx, false),
+            true -> |sa_bld|::provider_declaration(bsrc, cfg, s_al, s_uidx, selection.slot.name_start, selection.slot.name_len, sidx, false),
             _ -> 0
         };
         let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && slot_cnt == 0 && indexed_slot == 0 && |sa_cor|::pol_is_sys_use_path(
@@ -227,35 +220,36 @@ machine pol_bind_one_sel(
         let sat_cnt_prog: u64 = match slot_valid && i_alias_ok {
             true ->
                 match slot_did > 0 {
-                    true -> pol_count_sat_matches(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], slot_did, psrc, prog, 1, 0),
-                    _ -> pol_count_sat_any_matches(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], psrc, prog, 1, 0)
+                    true ->
+                        pol_count_sat_matches(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, slot_did, psrc, prog, 1, 0),
+                    _ -> pol_count_sat_any_matches(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, psrc, prog, 1, 0)
                 },
             _ -> 0
         };
         let impl_did: u64 = match slot_did > 0 && sat_cnt_prog == 1 {
-            true -> pol_find_sat_decl(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], slot_did, psrc, prog, 1),
+            true -> pol_find_sat_decl(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, slot_did, psrc, prog, 1),
             _ -> 0
         };
         let indexed_sat: u64 = match slot_valid && i_alias_ok && sidx.active != 0 {
-            true -> |sa_bld|::provider_declaration(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], sidx, true),
+            true -> |sa_bld|::provider_declaration(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, sidx, true),
             _ -> 0
         };
         let impl_valid: bool = i_alias_ok && (sat_cnt_prog == 1 || (sat_cnt_prog == 0 && (indexed_sat > 0 && indexed_sat < |arena|::MAX_STREAM_DECLS)));
-        let interp_skip: bool = cfg.sel_target[k] == 250 && cfg.interp_entry_len > 0 && slot_cnt == 0 && indexed_slot == 0 && s_alias_ok && i_alias_ok;
+        let interp_skip: bool = selection.target == 250 && cfg.interp_entry_len > 0 && slot_cnt == 0 && indexed_slot == 0 && s_alias_ok && i_alias_ok;
         let ok: bool = (slot_valid && impl_valid) || interp_skip;
         match !ok {
             true -> {
                 $out_pos = match !slot_valid {
-                    true -> cfg.sel_slot_name_start[k],
-                    _ -> cfg.sel_impl_name_start[k]
+                    true -> selection.slot.name_start,
+                    _ -> selection.provider.name_start
                 };
             },
             _ -> {
-                let tgt: u8 = cfg.sel_target[k];
-                let sns: u64 = cfg.sel_slot_name_start[k];
-                let snl: u64 = cfg.sel_slot_name_len[k];
-                let ins: u64 = cfg.sel_impl_name_start[k];
-                let inl: u64 = cfg.sel_impl_name_len[k];
+                let tgt: u8 = selection.target;
+                let sns: u64 = selection.slot.name_start;
+                let snl: u64 = selection.slot.name_len;
+                let ins: u64 = selection.provider.name_start;
+                let inl: u64 = selection.provider.name_len;
                 let tm_bit: u8 = match {
                     |sa_cor|::span_eq(bsrc, sns, snl, "TaskRuntime") && |sa_cor|::span_eq(bsrc, ins, inl, "FixedTaskRuntime") -> 1,
                     |sa_cor|::span_eq(bsrc, sns, snl, "TaskRuntime") && |sa_cor|::span_eq(bsrc, ins, inl, "SplitTaskRuntime") -> 2,
@@ -341,149 +335,13 @@ machine pol_resolve_all_sel(
 ) -> bool
     terminates?
 {
-    transition k < cfg.sel_prov_count && k < 64 {
+    transition k < cfg.selection_count && k < |sa_cor|::MAX_BUILD_SEL_PROV {
         true ->
-            match pol_bind_one_sel(bsrc, cfg, psrc, prog, sidx, prov, out_pos, k) {
+            match pol_bind_one_sel(bsrc, cfg, psrc, prog, sidx, prov, out_pos, @cfg.selections[k]) {
                 true -> pol_resolve_all_sel(bsrc, cfg, psrc, prog, sidx, prov, out_pos, k + 1),
                 _ -> false
             },
         _ -> true
-    }
-}
-
-machine pol_count_bnd_matches(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
-    use_idx: u64,
-    ns: u64,
-    nl: u64,
-    psrc: @[u8],
-    prog: @|pops|::ProgramArena,
-    did: u64,
-    cnt: u64
-) -> u64
-    terminates?
-{
-    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> step_cb(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did, cnt),
-        _ -> cnt
-    }
-    machine step_cb(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        ns: u64,
-        nl: u64,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        did: u64,
-        cnt: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let m: bool = d.kind == |arena|::DECL_BOUNDARY && |sa_bld|::pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id) && |sa_cor|::spans_eq2(
-            bsrc,
-            ns,
-            nl,
-            psrc,
-            d.name_start,
-            d.name_len
-        );
-        let nc: u64 = match m && cnt < |arena|::MAX_DECLS {
-            true -> cnt + 1,
-            _ -> cnt
-        };
-        pol_count_bnd_matches(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1, nc)
-    }
-}
-
-machine pol_first_bnd_match(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
-    use_idx: u64,
-    ns: u64,
-    nl: u64,
-    psrc: @[u8],
-    prog: @|pops|::ProgramArena,
-    did: u64
-) -> u64
-    terminates?
-{
-    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> step_fb(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did),
-        _ -> 0
-    }
-    machine step_fb(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        ns: u64,
-        nl: u64,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_BOUNDARY && |sa_bld|::pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id) && |sa_cor|::spans_eq2(
-                bsrc,
-                ns,
-                nl,
-                psrc,
-                d.name_start,
-                d.name_len
-            ) {
-            true -> did,
-            _ -> pol_first_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1)
-        }
-    }
-}
-
-machine pol_has_non_bnd_match(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
-    use_idx: u64,
-    ns: u64,
-    nl: u64,
-    psrc: @[u8],
-    prog: @|pops|::ProgramArena,
-    did: u64
-) -> bool
-    terminates?
-{
-    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> step_nb(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did),
-        _ -> false
-    }
-    machine step_nb(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        ns: u64,
-        nl: u64,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        transition d.kind != |arena|::DECL_BOUNDARY && d.parent_decl == 0 && |sa_bld|::pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id)
-                && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len) {
-            true -> true,
-            _ -> pol_has_non_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1)
-        }
     }
 }
 
@@ -533,20 +391,16 @@ machine pol_resolve_one_excl(
         requires k < 16
         terminates?
     {
-        let shadowed: bool = pol_has_non_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, 1) || (sidx.active != 0 && |sa_bld|::pol_has_sidx_non_bnd_match(
-            bsrc,
-            cfg,
-            al0,
-            use_idx,
-            ns,
-            nl,
-            sidx
-        ));
-        let hit_cnt: u64 = pol_count_bnd_matches(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, 1, 0);
-        let bdid: u64 = match hit_cnt == 1 {
-            true -> pol_first_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, 1),
-            _ -> 0
+        let name: |sa_cor|::SelectionName = |sa_cor|::SelectionName {
+            alias_start: cfg.excl_svc_alias_start[k],
+            alias_len: al0,
+            name_start: ns,
+            name_len: nl
         };
+        let slot: |sa_bld|::SlotLookup = |sa_bld|::lookup_slot(bsrc, cfg, @name, use_idx, psrc, prog, false);
+        let shadowed: bool = slot.shadowed || (sidx.active != 0 && |sa_bld|::pol_has_sidx_non_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, sidx));
+        let hit_cnt: u64 = slot.count;
+        let bdid: u64 = slot.unique;
         let bbit: u8 = match bdid > 0 && bdid < |arena|::MAX_DECLS {
             true -> |sa_cor|::pol_read_bnd_bit(prog, bdid),
             _ -> 0
