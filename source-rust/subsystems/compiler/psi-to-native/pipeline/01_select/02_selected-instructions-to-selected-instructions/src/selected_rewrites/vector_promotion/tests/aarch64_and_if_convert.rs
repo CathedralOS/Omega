@@ -5173,7 +5173,14 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
 #[test]
 fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_refusing_mutated_slot()
 {
+    use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
     use selected_instructions::{SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole};
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use std::sync::Arc;
+    use target_vocabulary::{
+        LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
+    };
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
 
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
@@ -5233,8 +5240,15 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         parameter_index: 0,
         abi_stack_byte_offset: 0,
     };
+    let context_place = PlaceId::new(1).unwrap();
+    let context_type = StructuralTypeId::new(1).unwrap();
+    let pointer_shape = ValueShape {
+        class: ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8,
+    };
 
-    let build_loop = |mutate_incoming: bool| {
+    let build_loop = |mutate_incoming: bool, external_unrostered_store: bool| {
         let base_st = VirtualRegisterId(0);
         let inc_ptr = VirtualRegisterId(1);
         let hdr_ptr = VirtualRegisterId(2);
@@ -5253,15 +5267,23 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
             definition_site: None,
             entry_fixed_view: None,
         };
+        let base_origin = if external_unrostered_store {
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            }
+        } else {
+            VirtualRegisterOrigin::StructuralParameter {
+                place: context_place,
+                parameter_index: 1,
+            }
+        };
         let vregs = vec![
             VirtualRegister {
                 id: base_st,
                 class: gpr_class,
                 scalar_type: u64_ty,
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
+                origin: base_origin,
                 definition_site: None,
                 entry_fixed_view: None,
             },
@@ -5359,6 +5381,39 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
             SelectedInstructionId(12),
             keys.return_unit,
         );
+        if !external_unrostered_store {
+            Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: Default::default(),
+                parameters: vec![LegalizedCallUnitParameter {
+                    semantic: StructuralParameterDeclaration {
+                        place: context_place,
+                        position: 1,
+                        structural_type: context_type,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        access: StructuralAccess::MutableBorrow,
+                        qualifications: vec![],
+                        projected_qualifications: vec![],
+                        additional_input_qualifications: vec![],
+                    },
+                    target: TargetStructuralParameter {
+                        place: context_place,
+                        structural_type: context_type,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        access: StructuralAccess::MutableBorrow,
+                        projected_qualifications: vec![],
+                        shape: pointer_shape,
+                        placement: ValuePlacement {
+                            shape: pointer_shape,
+                            locations: vec![],
+                        },
+                    },
+                }],
+                structural_places: vec![],
+                entry_claims: vec![],
+                published_service_ceiling: vec![],
+            });
+        }
         func.blocks = SelectedBlocks::from(vec![
             SelectedBlock {
                 id: SelectedBlockId(0),
@@ -5418,9 +5473,10 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
     let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
         std::collections::HashSet::new();
 
-    // Positive: immutable Incoming header loads hoist to preheader, and duplicate
+    // Positive: immutable Incoming header loads hoist to preheader across stores to
+    // an unrelated MutableBorrow structural parameter, and duplicate
     // `AddressOffset { byte_offset: 0x20 }` CSEs into a single hoisted instruction.
-    let mut immut = build_loop(false);
+    let mut immut = build_loop(false, false);
     assert!(super::licm::hoist_loop_invariants(
         &mut immut,
         &env,
@@ -5459,8 +5515,8 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         "no AddressOffset should remain in loop body"
     );
 
-    // Negative twin: mutated Incoming slot must NOT hoist its Load64s.
-    let mut mutated = build_loop(true);
+    // Negative twin 1: mutated Incoming slot must NOT hoist its Load64s.
+    let mut mutated = build_loop(true, false);
     super::licm::hoist_loop_invariants(
         &mut mutated,
         &env,
@@ -5485,6 +5541,50 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
     assert_eq!(
         mutated_loop_loads, 2,
         "mutated Incoming slot loads must remain in loop body"
+    );
+
+    // Negative twin 2: unrostered stores through an External pointer set
+    // `has_unknown_ptr_write` and must NOT hoist Incoming Load64s (while pure
+    // AddressOffset CSE still hoists).
+    let mut external_write = build_loop(false, true);
+    assert!(super::licm::hoist_loop_invariants(
+        &mut external_write,
+        &env,
+        vec_class,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
+    ));
+    let external_preheader_loads = external_write.blocks[0]
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.kind, SelectedInstructionKind::Load64 { .. }))
+        .count();
+    assert_eq!(
+        external_preheader_loads, 0,
+        "unrostered External pointer store must block hoisting Incoming Load64s"
+    );
+    let external_loop_loads = external_write.blocks[1]
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.kind, SelectedInstructionKind::Load64 { .. }))
+        .count();
+    assert_eq!(
+        external_loop_loads, 2,
+        "Incoming Load64s must remain in loop body across unrostered External pointer stores"
+    );
+    let external_preheader_address_offsets = external_write.blocks[0]
+        .instructions
+        .iter()
+        .filter(|instruction| {
+            matches!(
+                instruction.kind,
+                SelectedInstructionKind::AddressOffset { byte_offset: 0x20 }
+            )
+        })
+        .count();
+    assert_eq!(
+        external_preheader_address_offsets, 1,
+        "pure AddressOffset(base, 0x20) must still hoist and CSE across unrostered stores"
     );
 }
 
