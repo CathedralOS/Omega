@@ -58,7 +58,7 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
     };
     Ok((
         UseItem {
-            qualifiers: Vec::new(),
+            qualifiers: HandleSpan::empty(),
             root,
             components,
             alias,
@@ -155,7 +155,7 @@ pub(crate) fn import_packed_contracts(
         root: Some(Identifier::new(PACKED_INTEGER_CONTRACTS_ROOT, site)),
         components,
         alias: Identifier::new(PACKED_INTEGER_CONTRACTS_ALIAS, site),
-        qualifiers: Vec::new(),
+        qualifiers: HandleSpan::empty(),
         span: site,
     });
     let handle = trees.push_root_item(item);
@@ -228,27 +228,23 @@ pub(crate) fn mark_product_operand_imports(
     if roots.import_range.is_empty() {
         return;
     }
-    let mut occurrences = qualifiers.occurrences(trees, roots);
+    let occurrences = qualifiers.take_occurrences(trees, roots);
     if occurrences.is_empty() {
         return;
     }
     for handle in &roots.items[roots.import_range.clone()] {
-        if occurrences.is_empty() {
-            break;
-        }
         let Item::Use(UseItem { alias, .. }) = trees.root_item(*handle) else {
             continue;
         };
-        let Ok(alias_index) =
-            occurrences.binary_search_by_key(&alias.as_str(trees), |&(name, _)| name)
-        else {
-            continue;
-        };
-        let uses = occurrences.remove(alias_index).1;
-        let mut item = trees.root_item(*handle).clone();
-        if let Item::Use(UseItem { qualifiers, .. }) = &mut item {
-            *qualifiers = uses;
+        let name = alias.as_str(trees);
+        let first = occurrences.partition_point(|(alias, _)| *alias < name);
+        let rest = &occurrences[first..];
+        let count = rest.partition_point(|(alias, _)| *alias == name);
+        if count != 0 {
+            let span = trees
+                .items
+                .insert_file_qualifiers(rest[..count].iter().map(|&(_, usage)| usage));
+            trees.items.set_import_qualifiers(*handle, span);
         }
-        trees.items.replace_item(*handle, item);
     }
 }

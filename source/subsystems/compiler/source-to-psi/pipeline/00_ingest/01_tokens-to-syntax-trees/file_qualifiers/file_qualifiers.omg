@@ -1,4 +1,5 @@
 // Stage 01 file qualifier occurrences, sorted by opening bar offset.
+use {syntax_trees_text}/import_qualifiers.omg as imports;
 use {syntax_trees_text}/relocation.omg as rel;
 
 public data QualifierUse [copy] {
@@ -7,12 +8,6 @@ public data QualifierUse [copy] {
     case RootOperand(schema: |rel|::PageHandle);
     case Description(api: |rel|::SyntaxSpan);
     case Service;
-}
-
-public data FileQualifierRole [copy] {
-    case Code;
-    case Product;
-    case Description;
 }
 
 public data Occurrence [copy] {
@@ -272,20 +267,34 @@ public machine resolve_file_qualifier_role(
     api_matches_reflect_import: bool,
     has_local_build_record: bool,
     schema_matches_local_trait: bool
-) -> FileQualifierRole {
+) -> |imports|::FileQualifierRole {
     match role {
-        QualifierUse::Product -> FileQualifierRole::Product,
-        QualifierUse::Host -> FileQualifierRole::Code,
-        QualifierUse::Service -> FileQualifierRole::Description,
+        QualifierUse::Product -> |imports|::FileQualifierRole::Product,
+        QualifierUse::Host -> |imports|::FileQualifierRole::Code,
+        QualifierUse::Service -> |imports|::FileQualifierRole::Description,
         QualifierUse::Description { .. } ->
             match api_matches_reflect_import {
-                true -> FileQualifierRole::Description,
-                false -> FileQualifierRole::Code
+                true -> |imports|::FileQualifierRole::Description,
+                false -> |imports|::FileQualifierRole::Code
             },
         QualifierUse::RootOperand { schema } ->
             match has_local_build_record || (schema.arena_index != 0 && schema_matches_local_trait) {
-                true -> FileQualifierRole::Code,
-                false -> FileQualifierRole::Product
+                true -> |imports|::FileQualifierRole::Code,
+                false -> |imports|::FileQualifierRole::Product
             }
+    }
+}
+
+public machine file_qualifier(
+    occurrence: Occurrence,
+    api_matches_reflect_import: bool,
+    has_local_build_record: bool,
+    schema_matches_local_trait: bool
+) -> |imports|::FileQualifier {
+    |imports|::FileQualifier {
+        declaration: occurrence.declaration,
+        in_machine_body: occurrence.in_machine_body,
+        offset: occurrence.offset,
+        role: resolve_file_qualifier_role(occurrence.role, api_matches_reflect_import, has_local_build_record, schema_matches_local_trait)
     }
 }

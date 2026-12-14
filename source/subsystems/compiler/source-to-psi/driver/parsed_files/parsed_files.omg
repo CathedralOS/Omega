@@ -7,23 +7,16 @@ parsed-file verification, and canonical file-order ranking from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
+use {syntax_trees_text}/import_qualifiers.omg as imports;
+
 public const SCOPE_BUILD: u8 = 0u8;
 public const SCOPE_PRODUCT: u8 = 1u8;
-
-public const QUALIFIER_ROLE_CODE: u8 = 0u8;
-public const QUALIFIER_ROLE_PRODUCT: u8 = 1u8;
-public const QUALIFIER_ROLE_DESCRIPTION: u8 = 2u8;
 
 public const TAKE_SELECTED_OK: u8 = 0u8;
 public const TAKE_SELECTED_MISMATCH_OR_DUPLICATE: u8 = 1u8;
 public const TAKE_SELECTED_MISSING_SOURCE: u8 = 2u8;
 
 public const MAX_PARSED_FILES: u64 = 16u64;
-
-public data FileQualifierSummary [copy] {
-    role: u8;
-    in_machine_body: bool;
-}
 
 public data ParsedFileOccurrence [copy] {
     source_id: u64;
@@ -52,14 +45,14 @@ data CanonicalOrderBuffer [copy] {
 
 // Mirrors `SourceImport::requires_build_binding`.
 public machine import_requires_build_binding(
-    qualifiers: @[FileQualifierSummary]
+    qualifiers: @[|imports|::FileQualifier]
 ) -> bool
     reaches none
 {
     has_code_role(qualifiers, 0u64)
 
     machine has_code_role(
-        qualifiers: @[FileQualifierSummary],
+        qualifiers: @[|imports|::FileQualifier],
         qualifier_index: u64
     ) -> bool
         reaches none
@@ -69,7 +62,7 @@ public machine import_requires_build_binding(
         match qualifier_index == qualifiers.length {
             true -> false,
             false ->
-                match qualifiers[qualifier_index].role == QUALIFIER_ROLE_CODE {
+                match qualifiers[qualifier_index].role in |imports|::FileQualifierRole::Code {
                     true -> true,
                     false -> has_code_role(qualifiers, qualifier_index + 1u64)
                 }
@@ -80,7 +73,7 @@ public machine import_requires_build_binding(
 // Mirrors `SourceImport::used_in`.
 public machine import_used_in_scope(
     has_target_root: bool,
-    qualifiers: @[FileQualifierSummary],
+    qualifiers: @[|imports|::FileQualifier],
     scope: u8
 ) -> bool
     reaches none
@@ -92,7 +85,7 @@ public machine import_used_in_scope(
 
     machine used_in_build(
         has_target_root: bool,
-        qualifiers: @[FileQualifierSummary],
+        qualifiers: @[|imports|::FileQualifier],
         qualifier_index: u64
     ) -> bool
         reaches none
@@ -102,8 +95,8 @@ public machine import_used_in_scope(
         match qualifier_index == qualifiers.length {
             true -> false,
             false -> {
-                let role: u8 = qualifiers[qualifier_index].role;
-                let counts: bool = role == QUALIFIER_ROLE_CODE || (role == QUALIFIER_ROLE_DESCRIPTION && has_target_root);
+                let role: |imports|::FileQualifierRole = qualifiers[qualifier_index].role;
+                let counts: bool = role in |imports|::FileQualifierRole::Code || (role in |imports|::FileQualifierRole::Description && has_target_root);
                 match counts {
                     true -> true,
                     false -> used_in_build(has_target_root, qualifiers, qualifier_index + 1u64)
@@ -116,7 +109,7 @@ public machine import_used_in_scope(
 // Mirrors `SourceImport::used_in_declaration_query`.
 public machine import_used_in_declaration_query(
     has_target_root: bool,
-    qualifiers: @[FileQualifierSummary],
+    qualifiers: @[|imports|::FileQualifier],
     scope: u8
 ) -> bool
     reaches none
@@ -127,7 +120,7 @@ public machine import_used_in_declaration_query(
     }
 
     machine any_outside_machine_body(
-        qualifiers: @[FileQualifierSummary],
+        qualifiers: @[|imports|::FileQualifier],
         qualifier_index: u64
     ) -> bool
         reaches none

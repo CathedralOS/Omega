@@ -106,7 +106,7 @@ pub struct UseItem {
     pub root: Option<Identifier>,
     pub components: HandleSpan<Identifier>,
     pub alias: Identifier,
-    pub qualifiers: Vec<FileQualifier>,
+    pub qualifiers: HandleSpan<FileQualifier>,
     pub span: source_text::SourceSpan,
 }
 
@@ -114,7 +114,9 @@ pub struct UseItem {
 /// A designated Product operand names a declaration outside the running Build.
 #[derive(
     Debug,
+    Default,
     Clone,
+    Copy,
     PartialEq,
     Eq,
     syntax_trees_derive::PlainSyntaxEquivalent,
@@ -132,6 +134,7 @@ pub struct FileQualifier {
 
 #[derive(
     Debug,
+    Default,
     Clone,
     Copy,
     PartialEq,
@@ -141,6 +144,7 @@ pub struct FileQualifier {
     record_storage::Record,
 )]
 pub enum FileQualifierRole {
+    #[default]
     Code,
     Product,
     /// Ordinary Build reflection when the declaration is supplied to the Build.
@@ -185,6 +189,7 @@ paged_roster! {
 
 paged_roster! {
     struct DeclarationStorage => pub(crate) DeclarationStorageAppendCheckpoint {
+        arena file_qualifiers: FileQualifier,
         arena identifier_path_members: Identifier,
         arena conformance_members: ConformanceMember,
         arena satisfies_clauses: SatisfiesClause,
@@ -329,6 +334,21 @@ impl ItemTable {
         self.declaration_storage
             .type_parameters
             .span_mut_or_empty(span)
+    }
+
+    pub fn file_qualifiers(&self, span: HandleSpan<FileQualifier>) -> &[FileQualifier] {
+        self.declaration_storage.file_qualifiers.span_or_empty(span)
+    }
+
+    pub fn set_import_qualifiers(
+        &mut self,
+        handle: ItemHandle,
+        qualifiers: HandleSpan<FileQualifier>,
+    ) {
+        let Item::Use(import) = self.items.get_mut(handle) else {
+            panic!("expected an import");
+        };
+        import.qualifiers = qualifiers;
     }
 
     pub fn identifier_path_members(&self, span: HandleSpan<Identifier>) -> &[Identifier] {
@@ -590,6 +610,15 @@ impl ItemTable {
 
     pub fn append_item(&mut self, item: Item) -> ItemHandle {
         self.items.append(item)
+    }
+
+    pub fn insert_file_qualifiers(
+        &mut self,
+        qualifiers: impl IntoIterator<Item = FileQualifier>,
+    ) -> HandleSpan<FileQualifier> {
+        self.declaration_storage
+            .file_qualifiers
+            .insert_many(qualifiers)
     }
 
     pub fn insert_identifier_path_members(

@@ -167,12 +167,16 @@ impl FileImportAdvisories {
             if !stage.files.source_is_selected(span.source_id) || file.dependency_scope != scope {
                 continue;
             }
-            let seen = qualifiers.iter().any(|usage| {
-                declaration_used(source_text::SourceSpan::new(
-                    span.source_id,
-                    usage.declaration,
-                ))
-            });
+            let seen = syntax
+                .items
+                .file_qualifiers(*qualifiers)
+                .iter()
+                .any(|usage| {
+                    declaration_used(source_text::SourceSpan::new(
+                        span.source_id,
+                        usage.declaration,
+                    ))
+                });
             upsert_import_ref(
                 &mut self.0,
                 &file.path,
@@ -218,12 +222,16 @@ impl FileImportAdvisories {
                     else {
                         continue;
                     };
-                    let seen = qualifiers.iter().any(|usage| {
-                        declaration_used(source_text::SourceSpan::new(
-                            deferred.id,
-                            usage.declaration,
-                        ))
-                    });
+                    let seen = unit_syntax
+                        .items
+                        .file_qualifiers(*qualifiers)
+                        .iter()
+                        .any(|usage| {
+                            declaration_used(source_text::SourceSpan::new(
+                                deferred.id,
+                                usage.declaration,
+                            ))
+                        });
                     upsert_import_ref(
                         &mut self.0,
                         &file.path,

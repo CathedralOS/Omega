@@ -9,7 +9,7 @@ use syntax_trees::{SyntaxTrees, item::Item};
 
 use std::sync::OnceLock;
 
-const SOURCE_SYNTAX_FORMAT: &[u8] = b"OmegaSourceSyntax4";
+const SOURCE_SYNTAX_FORMAT: &[u8] = b"OmegaSourceSyntax5";
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct RetainedParseSummary {
@@ -558,7 +558,8 @@ pub struct SourceImport {
     pub ordinal: usize,
     pub span: source_text::Span,
     pub target: SourceImportTarget,
-    pub qualifiers: Vec<syntax_trees::item::FileQualifier>,
+    // A summary can be read before the syntax page is materialized.
+    pub qualifiers: Box<[syntax_trees::item::FileQualifier]>,
 }
 
 impl SourceImport {
@@ -678,7 +679,7 @@ fn project_imports(
                     path: format_import_path(syntax, import.components),
                     alias: import.alias.as_str(syntax).to_owned(),
                 },
-                qualifiers: import.qualifiers.clone(),
+                qualifiers: syntax.items.file_qualifiers(import.qualifiers).into(),
             }),
             _ => None,
         })

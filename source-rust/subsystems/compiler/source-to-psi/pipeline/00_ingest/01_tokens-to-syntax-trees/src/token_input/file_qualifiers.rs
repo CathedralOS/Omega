@@ -396,12 +396,12 @@ impl<'source> FileQualifiers<'source> {
         }
     }
 
-    pub(crate) fn occurrences(
+    pub(crate) fn take_occurrences(
         &self,
         trees: &SyntaxTrees,
         roots: &ParsedRootItems,
-    ) -> Vec<(&'source str, Vec<syntax_trees::item::FileQualifier>)> {
-        let uses = self.uses.borrow();
+    ) -> Vec<(&'source str, syntax_trees::item::FileQualifier)> {
+        let uses = self.uses.take();
         if uses.is_empty() {
             return Vec::new();
         }
@@ -462,156 +462,49 @@ impl<'source> FileQualifiers<'source> {
             }
             traits.dedup();
         }
-        let mut alias_groups = FlatAliasQualifiers::new();
-        for usage in uses.iter() {
-            use syntax_trees::item::FileQualifierRole;
-            let role = match usage.role {
-                QualifierUse::Product => FileQualifierRole::Product,
-                QualifierUse::Host => FileQualifierRole::Code,
-                QualifierUse::Description(api) if description_apis.binary_search(&api).is_ok() => {
-                    FileQualifierRole::Description
-                }
-                QualifierUse::Description(_) => FileQualifierRole::Code,
-                QualifierUse::Service => FileQualifierRole::Description,
-                QualifierUse::RootOperand(schema) => {
-                    if !named_record
-                        && !schema_name(trees, schema)
-                            .is_some_and(|name| traits.binary_search(&name).is_ok())
+        let mut rows: Vec<_> = uses
+            .into_iter()
+            .map(|usage| {
+                use syntax_trees::item::FileQualifierRole;
+                let role = match usage.role {
+                    QualifierUse::Product => FileQualifierRole::Product,
+                    QualifierUse::Host => FileQualifierRole::Code,
+                    QualifierUse::Description(api)
+                        if description_apis.binary_search(&api).is_ok() =>
                     {
-                        FileQualifierRole::Product
-                    } else {
-                        FileQualifierRole::Code
+                        FileQualifierRole::Description
                     }
-                }
-            };
-            assert!(
-                !usage.declaration.is_empty(),
-                "a parsed file qualifier belongs to a declaration"
-            );
-            let qualifier = syntax_trees::item::FileQualifier {
-                declaration: usage.declaration,
-                in_machine_body: usage.in_machine_body,
-                offset: usage.offset,
-                role,
-            };
-            alias_groups.push(usage.alias, qualifier);
-        }
-        alias_groups.into_sorted_vec()
-    }
-}
-
-const FLAT_ALIAS_HASH_THRESHOLD: usize = 16;
-
-struct FlatAliasQualifiers<'source> {
-    entries: Vec<(&'source str, Vec<syntax_trees::item::FileQualifier>)>,
-    buckets: Vec<usize>,
-    last_slot: usize,
-}
-
-impl<'source> FlatAliasQualifiers<'source> {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            buckets: Vec::new(),
-            last_slot: usize::MAX,
-        }
-    }
-
-    fn hash_alias(alias: &str) -> usize {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for &byte in alias.as_bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        (hash ^ (hash >> 32)) as usize
-    }
-
-    fn rebuild_buckets(&mut self, min_entries: usize) {
-        let bucket_count = (min_entries.saturating_mul(2)).max(32).next_power_of_two();
-        self.buckets.clear();
-        self.buckets.resize(bucket_count, usize::MAX);
-        let mask = bucket_count - 1;
-        for (entry_index, &(alias, _)) in self.entries.iter().enumerate() {
-            let mut bucket_index = Self::hash_alias(alias) & mask;
-            while self.buckets[bucket_index] != usize::MAX {
-                bucket_index = (bucket_index + 1) & mask;
-            }
-            self.buckets[bucket_index] = entry_index;
-        }
-    }
-
-    fn push(&mut self, alias: &'source str, qualifier: syntax_trees::item::FileQualifier) {
-        if self.last_slot < self.entries.len() && self.entries[self.last_slot].0 == alias {
-            self.entries[self.last_slot].1.push(qualifier);
-            return;
-        }
-        if self.buckets.is_empty() {
-            match self.entries.last() {
-                None => {
-                    self.entries.push((alias, vec![qualifier]));
-                    self.last_slot = 0;
-                    return;
-                }
-                Some(&(last_alias, _)) if alias > last_alias => {
-                    let new_slot = self.entries.len();
-                    self.entries.push((alias, vec![qualifier]));
-                    self.last_slot = new_slot;
-                    return;
-                }
-                Some(&(last_alias, _)) if alias == last_alias => {
-                    let last_index = self.entries.len() - 1;
-                    self.entries[last_index].1.push(qualifier);
-                    self.last_slot = last_index;
-                    return;
-                }
-                Some(_) => {}
-            }
-            if self.entries.len() < FLAT_ALIAS_HASH_THRESHOLD {
-                match self
-                    .entries
-                    .binary_search_by_key(&alias, |&(existing, _)| existing)
-                {
-                    Ok(slot) => {
-                        self.entries[slot].1.push(qualifier);
-                        self.last_slot = slot;
+                    QualifierUse::Description(_) => FileQualifierRole::Code,
+                    QualifierUse::Service => FileQualifierRole::Description,
+                    QualifierUse::RootOperand(schema) => {
+                        if !named_record
+                            && !schema_name(trees, schema)
+                                .is_some_and(|name| traits.binary_search(&name).is_ok())
+                        {
+                            FileQualifierRole::Product
+                        } else {
+                            FileQualifierRole::Code
+                        }
                     }
-                    Err(slot) => {
-                        self.entries.insert(slot, (alias, vec![qualifier]));
-                        self.last_slot = slot;
-                    }
-                }
-                return;
-            }
-            self.rebuild_buckets(self.entries.len() + 1);
-        } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
-            self.rebuild_buckets(self.entries.len() + 1);
+                };
+                assert!(
+                    !usage.declaration.is_empty(),
+                    "a parsed file qualifier belongs to a declaration"
+                );
+                let qualifier = syntax_trees::item::FileQualifier {
+                    declaration: usage.declaration,
+                    in_machine_body: usage.in_machine_body,
+                    offset: usage.offset,
+                    role,
+                };
+                (usage.alias, qualifier)
+            })
+            .collect();
+        // Occurrences are already in source order. Keep that order within each alias.
+        if !rows.is_sorted_by_key(|&(alias, _)| alias) {
+            rows.sort_unstable_by_key(|(alias, usage)| (*alias, usage.offset));
         }
-
-        let mask = self.buckets.len() - 1;
-        let mut bucket_index = Self::hash_alias(alias) & mask;
-        loop {
-            let entry_index = self.buckets[bucket_index];
-            if entry_index == usize::MAX {
-                let new_index = self.entries.len();
-                self.entries.push((alias, vec![qualifier]));
-                self.buckets[bucket_index] = new_index;
-                self.last_slot = new_index;
-                return;
-            }
-            if self.entries[entry_index].0 == alias {
-                self.entries[entry_index].1.push(qualifier);
-                self.last_slot = entry_index;
-                return;
-            }
-            bucket_index = (bucket_index + 1) & mask;
-        }
-    }
-
-    fn into_sorted_vec(mut self) -> Vec<(&'source str, Vec<syntax_trees::item::FileQualifier>)> {
-        if !self.entries.is_sorted_by_key(|&(alias, _)| alias) {
-            self.entries.sort_unstable_by_key(|&(alias, _)| alias);
-        }
-        self.entries
+        rows
     }
 }
 

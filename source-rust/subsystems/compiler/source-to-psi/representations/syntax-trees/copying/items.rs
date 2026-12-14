@@ -551,7 +551,13 @@ impl SyntaxCopy<'_> {
                 root: import.root.clone(),
                 components: self.copy_item_identifier_span(other, import.components),
                 alias: import.alias.clone(),
-                qualifiers: import.qualifiers.clone(),
+                qualifiers: self.items.insert_file_qualifiers(
+                    other
+                        .items
+                        .file_qualifiers(import.qualifiers)
+                        .iter()
+                        .copied(),
+                ),
                 span: import.span,
             }),
             Item::Machine(machine) => Item::Machine(self.copy_machine(other, machine)),

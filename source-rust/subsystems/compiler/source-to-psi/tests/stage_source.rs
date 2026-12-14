@@ -1659,13 +1659,14 @@ fn source_syntax_stores_only_the_complete_parse_and_files() {
     )
     .unwrap();
     assert_eq!(
-        bytes.strip_prefix(b"OmegaSourceSyntax4".as_slice()),
+        bytes.strip_prefix(b"OmegaSourceSyntax5".as_slice()),
         Some(body.as_slice())
     );
     for tag in [
         b"OmegaSourceSyntax1",
         b"OmegaSourceSyntax2",
         b"OmegaSourceSyntax3",
+        b"OmegaSourceSyntax4",
     ] {
         let mut former = tag.to_vec();
         former.extend_from_slice(&body);
