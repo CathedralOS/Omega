@@ -197,6 +197,39 @@ machine test_boolean_float_and_host_address_comparisons()
     assert_true(|bf|::eval_host_address_ordering(plain, plain) == |bf|::ORD_NONE);
 }
 
+machine test_integer_comparisons_across_carriers()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let signed: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_SIGNED, 32u16).value;
+    let unsigned: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 64u16).value;
+    let negative: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed, |types|::int_val_s(-1i64));
+    let ten: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed, |types|::int_val_s(10i64));
+    let unsigned_ten: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned, |types|::int_val_u(10u64));
+    let maximum: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned, |types|::int_val_u(0xffff_ffff_ffff_ffffu64));
+    check(negative, maximum, false, true);
+    check(maximum, negative, false, false);
+    check(ten, unsigned_ten, true, false);
+    assert_true(|int_ops|::execute_integer_equal(false, ten, unsigned_ten).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_order_compare(false, true, ten, unsigned_ten).status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    machine check(
+        left: |int_ops|::TerminalScalarCell,
+        right: |int_ops|::TerminalScalarCell,
+        equal: bool,
+        less: bool
+    )
+        crashes? Trap
+    {
+        let equality: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_equal(true, left, right);
+        let strict: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_order_compare(true, false, left, right);
+        let inclusive: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_order_compare(true, true, left, right);
+        assert_true(equality.status == |int_ops|::SCALAR_FLOW_ADVANCE && equality.result_cell.boolean_value == equal);
+        assert_true(strict.status == |int_ops|::SCALAR_FLOW_ADVANCE && strict.result_cell.boolean_value == less);
+        assert_true(inclusive.status == |int_ops|::SCALAR_FLOW_ADVANCE && inclusive.result_cell.boolean_value == (less || equal));
+    }
+}
+
 machine test_integer_bit_operation_widths()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
@@ -259,6 +292,9 @@ machine test_integer_ops_host_addresses_obligations_and_bit_ops()
     assert_true(lt_host.status == |int_ops|::SCALAR_FLOW_ADVANCE && lt_host.result_cell.boolean_value);
     let mixed_cmp: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_equal(true, host_7001, interp_7001);
     assert_true(mixed_cmp.status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    assert_true(|int_ops|::execute_integer_order_compare(true, true, host_7001, interp_7001).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    let inclusive_host: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_order_compare(true, true, host_7000, host_7000);
+    assert_true(inclusive_host.status == |int_ops|::SCALAR_FLOW_ADVANCE && inclusive_host.result_cell.boolean_value);
     assert_true(|int_ops|::execute_integer_bit_op(|int_ops|::BIT_OP_SWAP_BYTES, unsigned_64, host_7000).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
 
     // Bit operations on u32 and u64: trailing_zeros, leading_zeros, swap_bytes.

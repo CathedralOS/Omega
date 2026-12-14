@@ -443,6 +443,13 @@ impl<'artifact> TerminalExecution<'artifact> {
         &self,
         value: ValueId,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        self.scalar_value_ref(value).cloned()
+    }
+
+    pub(crate) fn scalar_value_ref(
+        &self,
+        value: ValueId,
+    ) -> Result<&TerminalScalarValue, TerminalInterpretError> {
         let scalar = self
             .values
             .get(&value)
@@ -468,7 +475,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         {
             return Err(malformed());
         }
-        Ok(scalar.clone())
+        Ok(scalar)
     }
 
     pub(crate) fn unsigned_integer_value(
