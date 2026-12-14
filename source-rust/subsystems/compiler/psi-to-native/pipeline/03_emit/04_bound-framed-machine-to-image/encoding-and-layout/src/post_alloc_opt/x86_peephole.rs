@@ -13,7 +13,7 @@
 //!    memory ops, including 2-byte -> 3-byte VEX promotion) when `%tmp` is dead.
 //! 5. Fold `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...` when
 //!    `%vec_tmp` is dead and vector widths match.
-//! 6. Fold `mov mem, %tmp; cmp/add/sub/and/or/xor` -> `op mem, %dst` when
+//! 6. Fold `mov mem, %tmp; cmp/add/sub/and/or/xor/imul` -> `op mem, %dst` when
 //!    widths match and `%tmp` is dead.
 
 use super::aarch64_decode::{MemAccess, REG_FLAGS};
@@ -367,7 +367,7 @@ pub(super) fn optimize_x86_64_region(
         i += 1;
     }
 
-    // Pass 4 (Rule C): `mov mem, %tmp; cmp/add/sub/and/or/xor` -> `op mem, %dst`.
+    // Pass 4 (Rule C): `mov mem, %tmp; cmp/add/sub/and/or/xor/imul` -> `op mem, %dst`.
     let mut i = 0;
     while i < len {
         if region[i].bytes.is_empty() {
@@ -1911,8 +1911,8 @@ fn match_mov_mem_to_gpr(bytes: &[u8]) -> Option<GprMemLoad> {
     })
 }
 
-/// Rule C: Fold `mov mem, %tmp; cmp/add/sub/and/or/xor %tmp, %dst` into
-/// `cmp/add/sub/and/or/xor mem, %dst` when widths match and `%tmp` is dead afterward.
+/// Rule C: Fold `mov mem, %tmp; cmp/add/sub/and/or/xor/imul %tmp, %dst` into
+/// `cmp/add/sub/and/or/xor/imul mem, %dst` when widths match and `%tmp` is dead afterward.
 fn try_fold_mov_into_alu_or_cmp(
     region: &[FunctionFragmentInstructionSpan],
     j: usize,
@@ -1932,7 +1932,19 @@ fn try_fold_mov_into_alu_or_cmp(
     }
     let op = *bytes.get(idx)?;
     idx += 1;
-    if idx + 1 != bytes.len() {
+    // IMUL has a two-byte register opcode or a trailing signed immediate.
+    // All three forms can use the same register/memory source operand.
+    let immediate_len = match op {
+        0x0f if *bytes.get(idx)? == 0xaf => {
+            idx += 1;
+            0
+        }
+        0x0f => return None,
+        0x6b => 1,
+        0x69 => 4,
+        _ => 0,
+    };
+    if idx + 1 + immediate_len != bytes.len() {
         return None;
     }
     let modrm = bytes[idx];
@@ -1965,7 +1977,7 @@ fn try_fold_mov_into_alu_or_cmp(
     // Determine (lhs/dst, rhs/src) in `lhs OP rhs`.
     let (lhs, rhs) = match op {
         0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 => (rm, reg),
-        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b => (reg, rm),
+        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b | 0x0f | 0x69 | 0x6b => (reg, rm),
         _ => return None,
     };
 
@@ -1985,6 +1997,10 @@ fn try_fold_mov_into_alu_or_cmp(
                 return None;
             }
         }
+        // Two-operand IMUL reads its destination. Immediate IMUL overwrites it,
+        // so the load can also feed its own register in that case.
+        0x0f if rhs == load.dst && lhs != load.dst => (op, lhs),
+        0x69 | 0x6b if rhs == load.dst => (op, lhs),
         // `add`/`or`/`and`/`sub`/`xor`: writes `lhs = lhs OP rhs`.
         // Only fold when `rhs == load.dst && lhs != load.dst` so `lhs` remains the destination.
         0x01 | 0x03 if rhs == load.dst && lhs != load.dst => (0x03, lhs),
@@ -1995,7 +2011,8 @@ fn try_fold_mov_into_alu_or_cmp(
         _ => return None,
     };
 
-    if !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
+    let replaces_load = immediate_len != 0 && new_reg == load.dst;
+    if !replaces_load && !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
         return None;
     }
 
@@ -2008,7 +2025,11 @@ fn try_fold_mov_into_alu_or_cmp(
         out.push(new_rex);
     }
     out.push(new_op);
+    if new_op == 0x0f {
+        out.push(0xaf);
+    }
     load.addr.emit(new_reg & 7, &mut out);
+    out.extend_from_slice(&bytes[idx + 1..]);
     Some(out)
 }
 
