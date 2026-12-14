@@ -540,6 +540,14 @@ where
         root: StructuralTypeId,
         path: &[StructuralPathSegment],
     ) -> Option<ReferenceStorageRegion> {
+        self.region_from_steps(root, path)
+    }
+
+    pub(crate) fn region_from_steps<'path>(
+        &mut self,
+        root: StructuralTypeId,
+        path: impl IntoIterator<Item = &'path StructuralPathSegment>,
+    ) -> Option<ReferenceStorageRegion> {
         storage_region(
             self.types.clone(),
             root,
@@ -1608,10 +1616,10 @@ pub fn reference_storage_region<'types>(
     .region(root, path)
 }
 
-fn storage_region<'types>(
+fn storage_region<'types, 'path>(
     types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
-    path: &[StructuralPathSegment],
+    path: impl IntoIterator<Item = &'path StructuralPathSegment>,
     records: &impl RecordStorageResolver,
     carriers: Option<TargetCarrierLayout>,
     extents: &mut impl FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
@@ -1708,10 +1716,10 @@ struct StoragePathProjection<'recipe> {
     window: Option<ReferenceArrayWindow>,
 }
 
-fn storage_path<'types, 'storage>(
+fn storage_path<'types, 'storage, 'path>(
     types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
-    path: &[StructuralPathSegment],
+    path: impl IntoIterator<Item = &'path StructuralPathSegment>,
     records: &'storage impl RecordStorageResolver,
     carriers: Option<TargetCarrierLayout>,
     extents: &mut impl FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
@@ -1726,7 +1734,7 @@ where
     let mut selected_scalar = None;
     let mut fragments = None;
     let mut window: Option<ReferenceArrayWindow> = None;
-    let mut segments = path.iter();
+    let mut segments = path.into_iter();
     while let Some(segment) = segments.next() {
         if let StructuralPathSegment::RepresentationView {
             structural_type,
