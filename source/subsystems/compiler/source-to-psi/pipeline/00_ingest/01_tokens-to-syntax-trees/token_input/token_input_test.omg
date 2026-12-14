@@ -157,6 +157,38 @@ public machine test_unmatched_closers_leave_other_delimiter_depths_unchanged(
     require_true(semicolon.found && semicolon.offset == 5u64);
 }
 
+public machine test_leading_group_ignores_nested_and_following_commas(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // Delimiter-only fixture: ((,)[,]{,}),(,)
+    |cm|::stream_init(@mutable bufs.stream, 15u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 1u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 2u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 4u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 5u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 6u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 7u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 8u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 9u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 10u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 11u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 12u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 13u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 14u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, input));
+    let inner: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
+    require_true(|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, inner));
+    let outside: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_COMMA);
+    require_true(outside.found && outside.offset == 11u64);
+}
+
 public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     bufs: @mutable TokenInputTestBufs
 )
@@ -198,6 +230,14 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     // cursor_new skips leading whitespace to token 1 ('f').
     let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
     require_true(input.pos == 1u64);
+    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, input));
+    let group: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
+    require_true(|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, group));
+    mutable bounded: |ti|::ParserCursor = group;
+    bounded.end = 4u64;
+    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
+    bounded.end = group.pos;
+    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
 
     // The semicolon at token 13 is 12 raw tokens from the first identifier.
     let semicolon: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_SEMICOLON);

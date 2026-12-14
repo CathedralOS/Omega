@@ -26,6 +26,7 @@ public machine test_dispatch_row_routing()
     crashes? Trap
 {
     assert_true(|pr|::classify_dispatch_row_path(0u64, false, false, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, false, true, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
     assert_true(|pr|::classify_dispatch_row_path(0u64, true, false, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
     assert_true(|pr|::classify_dispatch_row_path(0u64, true, true, false) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
     assert_true(|pr|::classify_dispatch_row_path(1u64, false, false, true) == |pr|::ROW_PATH_DECOMPOSITION);

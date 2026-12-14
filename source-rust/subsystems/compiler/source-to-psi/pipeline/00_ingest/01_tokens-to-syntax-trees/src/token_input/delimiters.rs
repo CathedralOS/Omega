@@ -17,16 +17,37 @@ pub(crate) fn find_top_level_punctuation(
     input: Input<'_, '_>,
     delimiter: PunctuationKind,
 ) -> Option<usize> {
+    scan_top_level(input.compact_kinds(), delimiter, ScanScope::Input)
+}
+
+/// Only the first group can be a tuple. A comma in a later call such as
+/// `ready(a, b)` belongs to the expression being parsed.
+pub(crate) fn leading_paren_group_has_top_level_comma(kinds: &[u8]) -> bool {
+    let [LEFT_PAREN, body @ ..] = kinds else {
+        return false;
+    };
+    scan_top_level(body, PunctuationKind::Comma, ScanScope::LeadingGroup).is_some()
+}
+
+enum ScanScope {
+    Input,
+    LeadingGroup,
+}
+
+fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) -> Option<usize> {
     let target = CompactTokenKind::encode_punctuation(delimiter);
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
-    for (offset, &code) in input.compact_kinds().iter().enumerate() {
+    for (offset, &code) in kinds.iter().enumerate() {
         if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
             return Some(offset);
         }
         match code {
             LEFT_PAREN => paren_depth += 1,
+            RIGHT_PAREN if paren_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
+                return None;
+            }
             RIGHT_PAREN => paren_depth = paren_depth.saturating_sub(1),
             LEFT_BRACKET => bracket_depth += 1,
             RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
@@ -71,6 +92,49 @@ mod tests {
         assert_eq!(
             find_top_level_punctuation(input.slice_before(input), semicolon),
             None
+        );
+    }
+
+    #[test]
+    fn only_a_comma_inside_the_leading_group_splits_components() {
+        for (source, expected) in [
+            ("", false),
+            ("ready(a, b)", false),
+            ("(a), (b, c)", false),
+            ("(ready(a, b) && [c, d] && {e, f})", false),
+            (" (ready(a, b), c)", true),
+            ("(a,)", true),
+            ("(a,", true),
+        ] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            let source_id = SourceId(7);
+            let mut syntax = SyntaxTrees::new(source_id);
+            let input = Input::new(source_id, &tokens, &mut syntax);
+            assert_eq!(
+                input.leading_paren_group_has_top_level_comma(),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn leading_group_stops_at_the_cursor_limit() {
+        let tokens = Lexer::new(" f(a,b)").tokenize().unwrap();
+        let source = SourceId(7);
+        let mut syntax = SyntaxTrees::new(source);
+        let input = Input::new(source, &tokens, &mut syntax).restarted_after_first();
+        let comma = input.restarted_from(2);
+        assert!(input.leading_paren_group_has_top_level_comma());
+        assert!(
+            !input
+                .slice_before(comma)
+                .leading_paren_group_has_top_level_comma()
+        );
+        assert!(
+            !input
+                .slice_before(input)
+                .leading_paren_group_has_top_level_comma()
         );
     }
 
