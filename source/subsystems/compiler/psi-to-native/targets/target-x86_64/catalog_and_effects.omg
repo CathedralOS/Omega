@@ -104,6 +104,15 @@ public const PACKED_SHAPE_DEINTERLEAVE3_MEM_TO_REGS: u8 = 18u8;
 public const PACKED_SHAPE_DEINTERLEAVE4_MEM_TO_REGS: u8 = 19u8;
 public const PACKED_SHAPE_INTERLEAVE3_REGS_TO_MEM: u8 = 20u8;
 public const PACKED_SHAPE_INTERLEAVE4_REGS_TO_MEM: u8 = 21u8;
+public const PACKED_SHAPE_VEC256_ZERO: u8 = 22u8;
+public const PACKED_SHAPE_LOAD_VECTOR512: u8 = 23u8;
+public const PACKED_SHAPE_STORE_VECTOR512: u8 = 24u8;
+public const PACKED_SHAPE_COPY_VECTOR512: u8 = 25u8;
+public const PACKED_SHAPE_BINARY_VECTOR512: u8 = 26u8;
+public const PACKED_SHAPE_ACCUMULATE_VECTOR512: u8 = 27u8;
+public const PACKED_SHAPE_VEC256_DOT_TIED_ACCUMULATOR: u8 = 28u8;
+public const PACKED_SHAPE_VEC256_DOT: u8 = 29u8;
+public const PACKED_SHAPE_VEC128_PAIR_TO_VEC256: u8 = 30u8;
 
 // --- Core operand-shape & implicit/clobber template tags (`constraint_catalog.rs`) ---
 
@@ -342,6 +351,24 @@ machine alloc_op(
     }
 }
 
+machine tied_alloc_op(
+    operand: u16,
+    access: u8,
+    class_id: u16,
+    tied_to: u16
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: true,
+        tied_to: tied_to,
+        early_clobber: false
+    }
+}
+
 machine fixed_op(
     operand: u16,
     access: u8,
@@ -521,7 +548,7 @@ machine write_packed_clobbers(
 public machine packed_reg_shape_operand_count(
     shape: u8
 ) -> u64
-    ensures result >= 1u64 && result <= 5u64
+    ensures result >= 1u64 && result <= 6u64
 {
     match shape {
         0u8 -> 1u64,
@@ -546,6 +573,15 @@ public machine packed_reg_shape_operand_count(
         19u8 -> 5u64,
         20u8 -> 4u64,
         21u8 -> 5u64,
+        22u8 -> 1u64,
+        23u8 -> 2u64,
+        24u8 -> 2u64,
+        25u8 -> 2u64,
+        26u8 -> 3u64,
+        27u8 -> 4u64,
+        28u8 -> 4u64,
+        29u8 -> 6u64,
+        30u8 -> 3u64,
         _ -> 1u64
     }
 }
@@ -653,7 +689,7 @@ public machine append_packed_reg_row(
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && shape <= PACKED_SHAPE_INTERLEAVE4_REGS_TO_MEM && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
+    transition cur.ok && shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
             && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
         _ -> fail
@@ -670,7 +706,7 @@ public machine append_packed_reg_row(
         shape: u8,
         clob_set: u8
     ) -> |ck|::CallRowPoolCursor
-        requires shape <= PACKED_SHAPE_INTERLEAVE4_REGS_TO_MEM
+        requires shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256
             && clob_set <= PACKED_CLOB_YMM0123
             && row_i < rows.length
             && row_i <= 65535u64
@@ -679,7 +715,7 @@ public machine append_packed_reg_row(
     {
         let n_ops: u64 = packed_reg_shape_operand_count(shape);
         let op_e: u64 = op_s + n_ops;
-        transition op_s + 5u64 <= op_pool.length && u_s + 16u64 <= unit_pool.length {
+        transition op_s + 6u64 <= op_pool.length && u_s + 16u64 <= unit_pool.length {
             true -> {
                 write_shape_ops(op_pool, op_s, shape);
                 let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
@@ -707,13 +743,14 @@ public machine append_packed_reg_row(
         b: u64,
         shape: u8
     )
-        requires b <= 1000000000u64 && b + 5u64 <= op_pool.length
+        requires b <= 1000000000u64 && b + 6u64 <= op_pool.length
     {
         let u: u8 = |cc|::OP_ACCESS_USE;
         let d: u8 = |cc|::OP_ACCESS_DEF;
         let g: u16 = |pm|::CLASS_GPR64;
         let v128: u16 = |pm|::CLASS_VECTOR128;
         let v256: u16 = |pm|::CLASS_VECTOR256;
+        let v512: u16 = |pm|::CLASS_VECTOR512;
         match shape {
             0u8 -> {
                 op_pool[b] = alloc_op(0u16, d, v128, false);
@@ -820,6 +857,51 @@ public machine append_packed_reg_row(
                 op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
                 op_pool[b + 3u64] = alloc_op(3u16, u, v128, false);
                 op_pool[b + 4u64] = alloc_op(4u16, u, v128, false);
+            },
+            22u8 -> {
+                op_pool[b] = alloc_op(0u16, d, v256, false);
+            },
+            23u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v512, false);
+            },
+            24u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v512, false);
+            },
+            25u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v512, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v512, false);
+            },
+            26u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v512, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v512, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v512, false);
+            },
+            27u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v512, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v512, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v512, false);
+                op_pool[b + 3u64] = tied_alloc_op(3u16, d, v512, 2u16);
+            },
+            28u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v256, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v256, false);
+                op_pool[b + 3u64] = tied_alloc_op(3u16, d, v256, 2u16);
+            },
+            29u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v256, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v256, false);
+                op_pool[b + 3u64] = alloc_op(3u16, d, v256, true);
+                op_pool[b + 4u64] = alloc_op(4u16, d, v256, true);
+                op_pool[b + 5u64] = alloc_op(5u16, d, v256, true);
+            },
+            30u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v256, false);
             },
             _ -> {
                 op_pool[b] = alloc_op(0u16, d, v128, false);

@@ -35,13 +35,13 @@ public data TargetX86Bufs {
     enc: |dde|::DomainDigestEncoder;
     digest_scratch: [u8; 16384];
     flags_scratch: [bool; 128];
-    units: [|rv|::RegisterUnit; 100];
-    views: [|rv|::RegisterView; 105];
-    classes: [|rv|::RegisterClass; 10];
+    units: [|rv|::RegisterUnit; 116];
+    views: [|rv|::RegisterView; 121];
+    classes: [|rv|::RegisterClass; 11];
     conventions: [|rm|::PreservationConvention; 2];
     reservations: [|rm|::RegisterReservationOverlay; 6];
-    name_pool: [u8; 3072];
-    unit_pool: [u16; 1024];
+    name_pool: [u8; 4096];
+    unit_pool: [u16; 1536];
     view_pool: [u16; 256];
     pres_groups: [|ps|::PreservationStorageGroup; 18];
     pres_names: [u8; 256];
@@ -510,8 +510,11 @@ machine test_physical_model_and_preservation_storage(
         @mutable bufs.unit_pool[..],
         @mutable bufs.view_pool[..]
     );
-    assert_true(lay.ok && lay.unit_count == 100u64 && lay.view_count == 105u64 && lay.class_count == 10u64);
-    assert_true(lay.name_pool_len <= 3072u64 && lay.unit_pool_len <= 1024u64 && lay.view_pool_len <= 256u64);
+    assert_true(lay.ok && lay.unit_count == 116u64 && lay.view_count == 121u64 && lay.class_count == 11u64);
+    assert_true(lay.name_pool_len <= 4096u64 && lay.unit_pool_len <= 1536u64 && lay.view_pool_len <= 256u64);
+    assert_true(bufs.views[105u64].class_id == |pm|::CLASS_VECTOR512 && bufs.views[105u64].bits == 512u16);
+    assert_true(bufs.views[120u64].class_id == |pm|::CLASS_VECTOR512 && bufs.views[120u64].bits == 512u16);
+    assert_true(bufs.classes[10u64].id == |pm|::CLASS_VECTOR512 && bufs.classes[10u64].views.start <= bufs.classes[10u64].views.end && bufs.classes[10u64].views.end - bufs.classes[10u64].views.start == 16u64);
 
     let val: |rm|::PhysicalModelValidationResult = |pm|::validate_x86_64_physical_register_model(
         @mutable bufs.enc,
@@ -962,7 +965,7 @@ machine test_catalog_and_machine_effects(
         @mutable bufs.unit_pool[..],
         @mutable bufs.view_pool[..]
     );
-    assert_true(p_lay.ok && p_lay.unit_count == 100u64 && p_lay.view_count == 105u64);
+    assert_true(p_lay.ok && p_lay.unit_count == 116u64 && p_lay.view_count == 121u64);
 
     mutable req_keys: [|cc|::RegisterConstraintKey; 20];
     let cat_cur: |ck|::CallRowPoolCursor = |ce|::build_x86_64_core_catalog_sample(
@@ -988,7 +991,7 @@ machine test_catalog_and_machine_effects(
         @d0,
         |tp|::ARCH_X86_64,
         |tp|::ARCH_X86_64,
-        100u64,
+        116u64,
         @bufs.views[..],
         @bufs.classes[..],
         @bufs.view_pool[..],
@@ -1042,6 +1045,42 @@ machine test_catalog_and_machine_effects(
     assert_true(range_len_eq(bufs.call_rows[22u64].operands, 3u64));
     assert_true(range_len_eq(bufs.call_rows[22u64].clobbers, 8u64));
     assert_true(|ce|::packed_clobber_unit_count(|ce|::PACKED_CLOB_YMM0123) == 8u64);
+
+    // AVX-512 tied accumulator and 6-operand Vec256Dot packed shapes.
+    let pk4: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        |ce|::PACKED_SHAPE_ACCUMULATE_VECTOR512,
+        |ce|::PACKED_CLOB_NONE
+    );
+    assert_true(pk4.ok && pk4.row_len == 24u64 && range_len_eq(bufs.call_rows[23u64].operands, 4u64));
+    let acc_op_base: u64 = bufs.call_rows[23u64].operands.start;
+    assert_true(acc_op_base <= bufs.call_ops.length - 4u64 && bufs.call_ops[acc_op_base + 3u64].class_id == |pm|::CLASS_VECTOR512 && bufs.call_ops[acc_op_base + 3u64].has_tied_to
+        && bufs.call_ops[acc_op_base + 3u64].tied_to == 2u16);
+
+    let pk5: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk4,
+        |ck|::key_insn(904u32),
+        |ce|::PACKED_SHAPE_VEC256_DOT,
+        |ce|::PACKED_CLOB_NONE
+    );
+    assert_true(pk5.ok && pk5.row_len == 25u64 && range_len_eq(bufs.call_rows[24u64].operands, 6u64));
+    let pk6: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk5,
+        |ck|::key_insn(905u32),
+        |ce|::PACKED_SHAPE_VEC128_PAIR_TO_VEC256,
+        |ce|::PACKED_CLOB_NONE
+    );
+    assert_true(pk6.ok && pk6.row_len == 26u64 && range_len_eq(bufs.call_rows[25u64].operands, 3u64));
 
     // Negative twins: unknown packed clobber/shape tags and unknown core instruction tags fail closed.
     assert_true(!|ce|::append_packed_lane_row(
