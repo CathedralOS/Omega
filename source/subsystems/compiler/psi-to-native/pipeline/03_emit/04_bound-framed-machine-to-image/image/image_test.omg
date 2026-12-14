@@ -469,10 +469,38 @@ public machine test_imports_thunks_digest_and_builder(
         }
     ];
     let norms: [|sdb|::NormalizedImportEntry; 1] = [|sdb|::NormalizedImportEntry { symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 }, locator_id: 999u64 }];
-    let imp_count: u64 = |sdb|::copy_object_imports_dense(@obj_syms[..], @norms[..], @mutable bufs.norm_slots[..], @mutable bufs.out_imports[..]);
-    require_ok(imp_count == 2u64);
+    let imp_res: |sdb|::CopyCountResult = |sdb|::copy_object_imports_dense(
+        @obj_syms[..],
+        @norms[..],
+        @mutable bufs.norm_slots[..],
+        @mutable bufs.out_imports[..]
+    );
+    require_ok(imp_res.ok && imp_res.count == 2u64);
     require_ok(bufs.out_imports[0u64].has_plan && bufs.out_imports[0u64].locator_id == 999u64);
     require_ok(!bufs.out_imports[1u64].has_plan);
+
+    // Positive twin: slot collision (same slot, different generation) falls back to linear scan and resolves locator.
+    let colliding_norms: [|sdb|::NormalizedImportEntry; 2] = [
+        |sdb|::NormalizedImportEntry {
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 99u32 },
+            locator_id: 111u64
+        },
+        |sdb|::NormalizedImportEntry {
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 },
+            locator_id: 999u64
+        }
+    ];
+    let col_res: |sdb|::CopyCountResult = |sdb|::copy_object_imports_dense(
+        @obj_syms[..],
+        @colliding_norms[..],
+        @mutable bufs.norm_slots[..],
+        @mutable bufs.out_imports[..]
+    );
+    require_ok(col_res.ok && col_res.count == 2u64 && bufs.out_imports[0u64].has_plan && bufs.out_imports[0u64].locator_id == 999u64);
+
+    // Negative twins: undersized out_imports or norm_slots fail closed instead of silently truncating.
+    require_ok(!|sdb|::copy_object_imports_dense(@obj_syms[..], @norms[..], @mutable bufs.norm_slots[..], @mutable bufs.out_imports[0u64..1u64]).ok);
+    require_ok(!|sdb|::copy_object_imports_dense(@obj_syms[..], @norms[..], @mutable bufs.norm_slots[0u64..1u64], @mutable bufs.out_imports[..]).ok);
 
     let raw_rels: [|sdb|::ObjectRelocInput; 2] = [
         |sdb|::ObjectRelocInput {
@@ -492,8 +520,9 @@ public machine test_imports_thunks_digest_and_builder(
             kind: 1u8
         }
     ];
-    let rel_count: u64 = |sdb|::copy_object_relocations_validated(@isyms[..], @raw_rels[..], @mutable bufs.out_relocs[..]);
-    require_ok(rel_count == 2u64 && bufs.out_relocs[0u64].symbol_handle.valid && !bufs.out_relocs[1u64].symbol_handle.valid);
+    let rel_res: |sdb|::CopyCountResult = |sdb|::copy_object_relocations_validated(@isyms[..], @raw_rels[..], @mutable bufs.out_relocs[..]);
+    require_ok(rel_res.ok && rel_res.count == 2u64 && bufs.out_relocs[0u64].symbol_handle.valid && !bufs.out_relocs[1u64].symbol_handle.valid);
+    require_ok(!|sdb|::copy_object_relocations_validated(@isyms[..], @raw_rels[..], @mutable bufs.out_relocs[0u64..1u64]).ok);
 }
 
 public machine test_final_image_exports_layout_and_state_digests(

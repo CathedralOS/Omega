@@ -25,3 +25,153 @@ public machine test_stage_validator_names()
         crash Trap;
     }
 }
+
+public machine test_obj_verify_pe64_and_macho64_bounds()
+    satisfies ValidatorNameTests::run
+    crashes? Trap
+{
+    // Minimal synthetic PE64 image (1024 bytes): headers=512, 1 .text section at rptr=512, rsize=64, vaddr=4096, vsize=32, entry_rva=4096.
+    mutable pe: [u8; 1024];
+    pe[0] = 77u8; // 'M'
+    pe[1] = 90u8; // 'Z'
+    pe[60] = 128u8; // e_lfanew = 128
+    pe[128] = 80u8; // 'P'
+    pe[129] = 69u8; // 'E'
+    // Machine = 0x8664 (34404)
+    pe[132] = 0x64u8;
+    pe[133] = 0x86u8;
+    // NumberOfSections = 1
+    pe[134] = 1u8;
+    // SizeOfOptionalHeader = 240
+    pe[148] = 240u8;
+    // OptionalHeader at 152: Magic = 0x20b (523)
+    pe[152] = 0x0bu8;
+    pe[153] = 0x02u8;
+    // AddressOfEntryPoint = 4096 (0x1000) at 152+16 = 168
+    pe[169] = 0x10u8;
+    // SizeOfImage = 8192 (0x2000) at 152+56 = 208
+    pe[209] = 0x20u8;
+    // SizeOfHeaders = 512 (0x200) at 152+60 = 212
+    pe[213] = 0x02u8;
+    // Subsystem = 3 (console) at 152+68 = 220
+    pe[220] = 3u8;
+    // Section header 0 at 152+240 = 392:
+    // VirtualSize = 32 at 392+8 = 400
+    pe[400] = 32u8;
+    // VirtualAddress = 4096 at 392+12 = 404
+    pe[405] = 0x10u8;
+    // SizeOfRawData = 64 at 392+16 = 408
+    pe[408] = 64u8;
+    // PointerToRawData = 512 at 392+20 = 412
+    pe[413] = 0x02u8;
+    // Characteristics = IMAGE_SCN_MEM_EXECUTE (0x20000000) at 392+36 = 428
+    pe[431] = 0x20u8;
+    // Non-zero code bytes at entry (512): `ret` (0xc3)
+    pe[512] = 0xc3u8;
+
+    let pe_ok: |validators|::ObjVerifyResult = |validators|::verify_pe64_image(@pe[..], 1024u64);
+    assert_ok(pe_ok.ok);
+
+    // Negative twin 1: entry_rva beyond VirtualSize (32) though < SizeOfRawData (64) must fail.
+    pe[168] = 40u8;
+    pe[552] = 0xc3u8;
+    assert_ok(!|validators|::verify_pe64_image(@pe[..], 1024u64).ok);
+    pe[168] = 0u8;
+
+    // Negative twin 2: VirtualAddress below SizeOfHeaders (256 < 512) must fail.
+    pe[404] = 0u8;
+    pe[405] = 1u8; // vaddr = 256
+    pe[168] = 0u8;
+    pe[169] = 1u8; // entry = 256
+    assert_ok(!|validators|::verify_pe64_image(@pe[..], 1024u64).ok);
+    pe[405] = 0x10u8;
+    pe[169] = 0x10u8;
+
+    // Negative twin 3: VirtualSize == 0 falls back to SizeOfRawData for eff_vlen <= sz_img - vaddr.
+    pe[400] = 0u8;
+    pe[209] = 0x10u8; // sz_img = 4096, vaddr = 4096, rsize = 64 -> overflow!
+    assert_ok(!|validators|::verify_pe64_image(@pe[..], 1024u64).ok);
+
+    // Minimal synthetic Mach-O64 dylib (512 bytes) to verify fsz <= vmsize, SuperBlob index, and pos == cmd_end.
+    mutable mo: [u8; 512];
+    // MH_MAGIC_64 = 0xfeedfacf
+    mo[0] = 0xcfu8;
+    mo[1] = 0xfau8;
+    mo[2] = 0xedu8;
+    mo[3] = 0xfeu8;
+    // cputype = CPU_TYPE_ARM64 (0x0100000c)
+    mo[4] = 0x0cu8;
+    mo[7] = 0x01u8;
+    // filetype = MH_DYLIB (6)
+    mo[12] = 6u8;
+    // ncmds = 3: LC_SEGMENT_64 (72) + LC_ID_DYLIB (24) + LC_CODE_SIGNATURE (16) = 112
+    mo[16] = 3u8;
+    mo[20] = 112u8;
+    // Cmd 0 at 32: LC_SEGMENT_64 (25), size 72
+    mo[32] = 25u8;
+    mo[36] = 72u8;
+    // vmaddr = 0x1000 at 32+24=56, vmsize = 0x1000 at 32+32=64, foff = 256 at 32+40=72, fsz = 64 at 32+48=80, initprot = 5 (RX) at 32+60=92
+    mo[57] = 0x10u8;
+    mo[65] = 0x10u8;
+    mo[73] = 0x01u8;
+    mo[80] = 64u8;
+    mo[92] = 5u8;
+    // Cmd 1 at 104: LC_ID_DYLIB (13), size 24
+    mo[104] = 13u8;
+    mo[108] = 24u8;
+    // Cmd 2 at 128: LC_CODE_SIGNATURE (29), size 16, dataoff = 320, datasize = 128
+    mo[128] = 29u8;
+    mo[132] = 16u8;
+    mo[136] = 64u8; // 320 = 0x140
+    mo[137] = 1u8;
+    mo[140] = 128u8;
+    // SuperBlob at 320: magic 0xfade0cc0, len 128, count 1, type 0, cd_off 24
+    mo[320] = 0xfau8;
+    mo[321] = 0xdeu8;
+    mo[322] = 0x0cu8;
+    mo[323] = 0xc0u8;
+    mo[327] = 128u8;
+    mo[331] = 1u8;
+    mo[339] = 24u8;
+    // CodeDirectory at 344: magic 0xfade0c02, nCodeSlots = 1 at +28 (372), pageSize = 14 at +39 (383)
+    mo[344] = 0xfau8;
+    mo[345] = 0xdeu8;
+    mo[346] = 0x0cu8;
+    mo[347] = 0x02u8;
+    mo[375] = 1u8;
+    mo[383] = 14u8;
+
+    assert_ok(|validators|::verify_macho64_image(@mo[..], 512u64).ok);
+
+    // Negative twin 4: trailing unconsumed bytes in sizeofcmds (120 != 112) must fail.
+    mo[20] = 120u8;
+    assert_ok(!|validators|::verify_macho64_image(@mo[..], 512u64).ok);
+    mo[20] = 112u8;
+
+    // Negative twin 5: segment filesize > vmsize (64 > 32) must fail.
+    mo[64] = 32u8;
+    mo[65] = 0u8;
+    assert_ok(!|validators|::verify_macho64_image(@mo[..], 512u64).ok);
+    mo[64] = 0u8;
+    mo[65] = 0x10u8;
+
+    // Negative twin 6: SuperBlob count == 0 or index[0].type != 0 must fail.
+    mo[331] = 0u8;
+    assert_ok(!|validators|::verify_macho64_image(@mo[..], 512u64).ok);
+    mo[331] = 1u8;
+    mo[335] = 2u8;
+    assert_ok(!|validators|::verify_macho64_image(@mo[..], 512u64).ok);
+
+    machine assert_ok(
+        cond: bool
+    )
+        crashes? Trap
+    {
+        match cond {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}

@@ -402,123 +402,135 @@ public machine emit_macho_executable_image(
     };
     let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match p.code_signature_size > out.length || p.code_signature_offset > out.length - p.code_signature_size || p.code_signature_size > sig_scratch.length
-            || p.command_count > 4294967295u64 || p.sizeofcmds > 4294967295u64 || p.text_offset > 2147483648u64 || p.data_offset > 2147483648u64
-            || p.text_file_size > 2147483648u64 || p.rebase_offset > 4294967295u64 || p.bind_offset > 4294967295u64 || p.symtab_offset > 4294967295u64
-            || p.strtab_offset > 4294967295u64 || p.code_signature_offset > 4294967295u64 || p.code_signature_size > 4294967295u64 || nsyms > 4294967295u64
-            || entry_symbol_offset >= text_bytes.length || out.length < 1024u64 {
-        true -> MachoEmitResult {
-                status: EMIT_ERR_BUFFER_TOO_SMALL,
-                bytes_written: 0u64,
-                plan: p
-            },
-        false -> {
-            let file_size: u64 = p.code_signature_offset + p.code_signature_size;
-            zero_range(out, 0u64, file_size);
-            let h0: u64 = |mlc|::write_macho_executable_header(out, 0u64, p.command_count as u32, p.sizeofcmds as u32, isa);
-            let h1: u64 = |mlc|::write_macho_pagezero_segment(out, h0);
-            let h2: u64 = |mlc|::write_macho_executable_text_segment(out, h1, p.text_offset, text_bytes.length, p.text_file_size, page_size);
-            let h3: u64 = match p.has_data_segment {
-                true ->
-                    |mlc|::write_macho_executable_data_segment(
-                        out,
-                        h2,
-                        p.data_offset,
-                        data_bytes.length,
-                        p.bss_address,
-                        bss_size,
-                        p.data_vm_size,
-                        bss_alignment
-                    ),
-                false -> h2
-            };
-            let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3);
-            let h5: u64 = |mlc|::write_macho_uuid_command(out, h4);
-            let h6: u64 = |mlc|::write_macho_executable_build_version_command(out, h5);
-            let h7: u64 = |mlc|::write_macho_main_command(out, h6, p.text_offset + entry_symbol_offset);
-            let h8: u64 = write_dylibs(out, h7, dylib_pool, dylibs, 0u64);
-            match out.length >= 256u64 && h8 <= out.length - 256u64 {
-                false -> MachoEmitResult {
+    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64 {
+        true -> MachoEmitResult { status: EMIT_ERR_INVALID_INPUT, bytes_written: 0u64, plan: p },
+        false ->
+            match p.code_signature_size > out.length || p.code_signature_offset > out.length - p.code_signature_size || p.code_signature_size > sig_scratch.length
+                    || p.command_count > 4294967295u64 || p.sizeofcmds > 4294967295u64 || p.text_offset > 2147483648u64 || p.data_offset > 2147483648u64
+                    || p.text_file_size > 2147483648u64 || p.rebase_offset > 4294967295u64 || p.bind_offset > 4294967295u64 || p.symtab_offset > 4294967295u64
+                    || p.strtab_offset > 4294967295u64 || p.code_signature_offset > 4294967295u64 || p.code_signature_size > 4294967295u64 || entry_symbol_offset >= text_bytes.length
+                    || out.length < 1024u64 {
+                true -> MachoEmitResult {
                         status: EMIT_ERR_BUFFER_TOO_SMALL,
                         bytes_written: 0u64,
                         plan: p
                     },
-                true -> {
-                    let h9: u64 = match p.has_dyld_info {
+                false -> {
+                    let file_size: u64 = p.code_signature_offset + p.code_signature_size;
+                    zero_range(out, 0u64, file_size);
+                    let h0: u64 = |mlc|::write_macho_executable_header(out, 0u64, p.command_count as u32, p.sizeofcmds as u32, isa);
+                    let h1: u64 = |mlc|::write_macho_pagezero_segment(out, h0);
+                    let h2: u64 = |mlc|::write_macho_executable_text_segment(out, h1, p.text_offset, text_bytes.length, p.text_file_size, page_size);
+                    let h3: u64 = match p.has_data_segment {
                         true ->
-                            |mlc|::write_macho_dyld_info_command(
+                            |mlc|::write_macho_executable_data_segment(
                                 out,
-                                h8,
-                                p.rebase_offset as u32,
-                                rebase_bytes.length as u32,
-                                p.bind_offset as u32,
-                                bind_bytes.length as u32
+                                h2,
+                                p.data_offset,
+                                data_bytes.length,
+                                p.bss_address,
+                                bss_size,
+                                p.data_vm_size,
+                                bss_alignment
                             ),
-                        false -> h8
+                        false -> h2
                     };
-                    let h10: u64 = |mlc|::write_macho_linkedit_segment(out, h9, p.linkedit_vmaddr, p.linkedit_offset, p.linkedit_filesize, p.linkedit_vmsize);
-                    let h11: u64 = |mlc|::write_macho_symtab_command(
-                        out,
-                        h10,
-                        p.symtab_offset as u32,
-                        nsyms as u32,
-                        p.strtab_offset as u32,
-                        strtab_bytes.length as u32
-                    );
-                    let h12: u64 = |mlc|::write_macho_dysymtab_command(out, h11, nsyms as u32);
-                    let h13: u64 = |mlc|::write_macho_code_signature_command(out, h12, p.code_signature_offset as u32, p.code_signature_size as u32);
-                    match h13 > p.text_offset || text_bytes.length > out.length || p.text_offset > out.length - text_bytes.length || data_bytes.length > out.length
-                            || p.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length || p.rebase_offset > out.length - rebase_bytes.length
-                            || bind_bytes.length > out.length || p.bind_offset > out.length - bind_bytes.length || symtab_bytes.length > out.length
-                            || p.symtab_offset > out.length - symtab_bytes.length || strtab_bytes.length > out.length || p.strtab_offset > out.length - strtab_bytes.length {
-                        true -> MachoEmitResult {
+                    let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3);
+                    let h5: u64 = |mlc|::write_macho_uuid_command(out, h4);
+                    let h6: u64 = |mlc|::write_macho_executable_build_version_command(out, h5);
+                    let h7: u64 = |mlc|::write_macho_main_command(out, h6, p.text_offset + entry_symbol_offset);
+                    let h8: u64 = write_dylibs(out, h7, dylib_pool, dylibs, 0u64);
+                    match out.length >= 256u64 && h8 <= out.length - 256u64 {
+                        false -> MachoEmitResult {
                                 status: EMIT_ERR_BUFFER_TOO_SMALL,
                                 bytes_written: 0u64,
                                 plan: p
                             },
-                        false -> {
-                            _ = copy_slice_at(text_bytes, out, p.text_offset);
-                            match p.has_data_segment && data_bytes.length > 0u64 {
-                                true -> {
-                                    _ = copy_slice_at(data_bytes, out, p.data_offset);
-                                },
-                                false -> {}
+                        true -> {
+                            let h9: u64 = match p.has_dyld_info {
+                                true ->
+                                    |mlc|::write_macho_dyld_info_command(
+                                        out,
+                                        h8,
+                                        p.rebase_offset as u32,
+                                        rebase_bytes.length as u32,
+                                        p.bind_offset as u32,
+                                        bind_bytes.length as u32
+                                    ),
+                                false -> h8
                             };
-                            _ = copy_slice_at(rebase_bytes, out, p.rebase_offset);
-                            _ = copy_slice_at(bind_bytes, out, p.bind_offset);
-                            match nsyms > 0u64 {
-                                true -> {
-                                    _ = copy_slice_at(symtab_bytes, out, p.symtab_offset);
-                                    _ = copy_slice_at(strtab_bytes, out, p.strtab_offset);
-                                },
-                                false -> {}
-                            };
-                            match p.code_signature_offset <= 268435456u64 {
-                                false -> MachoEmitResult {
-                                        status: EMIT_ERR_SIGNATURE_FAILED,
+                            let h10: u64 = |mlc|::write_macho_linkedit_segment(
+                                out,
+                                h9,
+                                p.linkedit_vmaddr,
+                                p.linkedit_offset,
+                                p.linkedit_filesize,
+                                p.linkedit_vmsize
+                            );
+                            let h11: u64 = |mlc|::write_macho_symtab_command(
+                                out,
+                                h10,
+                                p.symtab_offset as u32,
+                                nsyms as u32,
+                                p.strtab_offset as u32,
+                                strtab_bytes.length as u32
+                            );
+                            let h12: u64 = |mlc|::write_macho_dysymtab_command(out, h11, nsyms as u32);
+                            let h13: u64 = |mlc|::write_macho_code_signature_command(out, h12, p.code_signature_offset as u32, p.code_signature_size as u32);
+                            match h13 > p.text_offset || text_bytes.length > out.length || p.text_offset > out.length - text_bytes.length || data_bytes.length > out.length
+                                    || p.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length || p.rebase_offset > out.length - rebase_bytes.length
+                                    || bind_bytes.length > out.length || p.bind_offset > out.length - bind_bytes.length || symtab_bytes.length > out.length
+                                    || p.symtab_offset > out.length - symtab_bytes.length || strtab_bytes.length > out.length || p.strtab_offset > out.length - strtab_bytes.length {
+                                true -> MachoEmitResult {
+                                        status: EMIT_ERR_BUFFER_TOO_SMALL,
                                         bytes_written: 0u64,
                                         plan: p
                                     },
-                                true -> {
-                                    let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
-                                        sha_state,
-                                        @out[0..p.code_signature_offset],
-                                        p.text_file_size,
-                                        code_sig_identifier,
-                                        isa,
-                                        true,
-                                        sig_scratch
-                                    );
-                                    match sig_written == p.code_signature_size && sig_written <= sig_scratch.length {
+                                false -> {
+                                    _ = copy_slice_at(text_bytes, out, p.text_offset);
+                                    match p.has_data_segment && data_bytes.length > 0u64 {
                                         true -> {
-                                            _ = copy_slice_at(@sig_scratch[0..sig_written], out, p.code_signature_offset);
-                                            MachoEmitResult { status: EMIT_OK, bytes_written: file_size, plan: p }
+                                            _ = copy_slice_at(data_bytes, out, p.data_offset);
                                         },
+                                        false -> {}
+                                    };
+                                    _ = copy_slice_at(rebase_bytes, out, p.rebase_offset);
+                                    _ = copy_slice_at(bind_bytes, out, p.bind_offset);
+                                    match nsyms > 0u64 {
+                                        true -> {
+                                            _ = copy_slice_at(symtab_bytes, out, p.symtab_offset);
+                                            _ = copy_slice_at(strtab_bytes, out, p.strtab_offset);
+                                        },
+                                        false -> {}
+                                    };
+                                    match p.code_signature_offset <= 268435456u64 {
                                         false -> MachoEmitResult {
                                                 status: EMIT_ERR_SIGNATURE_FAILED,
                                                 bytes_written: 0u64,
                                                 plan: p
+                                            },
+                                        true -> {
+                                            let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
+                                                sha_state,
+                                                @out[0..p.code_signature_offset],
+                                                p.text_file_size,
+                                                code_sig_identifier,
+                                                isa,
+                                                true,
+                                                sig_scratch
+                                            );
+                                            match sig_written == p.code_signature_size && sig_written <= sig_scratch.length {
+                                                true -> {
+                                                    _ = copy_slice_at(@sig_scratch[0..sig_written], out, p.code_signature_offset);
+                                                    MachoEmitResult { status: EMIT_OK, bytes_written: file_size, plan: p }
+                                                },
+                                                false -> MachoEmitResult {
+                                                        status: EMIT_ERR_SIGNATURE_FAILED,
+                                                        bytes_written: 0u64,
+                                                        plan: p
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -526,7 +538,6 @@ public machine emit_macho_executable_image(
                     }
                 }
             }
-        }
     }
 
     machine sum_dylib_cmd_sizes(
