@@ -3432,6 +3432,43 @@ machine build_policy_window_retains_borrow_checks(
     |fix|::require_true(|sa_cor|::span_eq(src, bad, 4, "view"));
 }
 
+machine build_syscall_locators(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    let src: @[u8] = "machine build(b: @mutable BuildPlan) { Build::bind_native::<|api|::Service::read>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 }); Build::bind_native::<|api|::Service::pause>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7, },); Build::bind_native::<|api|::Service::clock>(b, linux_arm64, |native|::ForeignBinding::Syscall { number: 101u64 }); Build::bind_native::<|api|::Service::other>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0x7f }); Build::bind_native::<|api|::Service::expr>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 + 2 }); Build::bind_native::<|api|::Service::unknown>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: selected }); Build::bind_native::<|api|::Service::overflow>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 18446744073709551616 }); Build::bind_native::<|api|::Service::partial>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1, extra: 0 }); Build::bind_native::<|api|::Service::extra>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 }, extra); Build::bind_native::<|api|::Service::signed>(b, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1i64 }); }";
+    |fix|::require_true(|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable prov) && cfg.nat_bind_count == 10);
+    |fix|::require_true(is_number(cfg.native_bindings[0].locator, 0) && is_number(cfg.native_bindings[1].locator, 7) && is_number(
+        cfg.native_bindings[2].locator,
+        101
+    ) && is_number(cfg.native_bindings[3].locator, 127));
+    |fix|::require_true(unresolved(cfg.native_bindings[4].locator) && unresolved(cfg.native_bindings[5].locator) && unresolved(cfg.native_bindings[6].locator)
+        && unresolved(cfg.native_bindings[7].locator) && unresolved(cfg.native_bindings[8].locator) && unresolved(cfg.native_bindings[9].locator));
+
+    machine is_number(
+        locator: |sa_cor|::NativeLocator,
+        expected: u64
+    ) -> bool {
+        match locator {
+            |sa_cor|::NativeLocator::Syscall { number } -> number == expected,
+            _ -> false
+        }
+    }
+    machine unresolved(
+        locator: |sa_cor|::NativeLocator
+    ) -> bool {
+        match locator {
+            |sa_cor|::NativeLocator::Unresolved -> true,
+            _ -> false
+        }
+    }
+}
+
 machine build_native_after_inactive_rows(
     ts: @mutable |lex|::TokenStream
 )

@@ -126,13 +126,24 @@ public machine resolve(
         match slot_did > 0 && req_did > 0 && req_did < |arena|::MAX_DECLS {
             true -> {
                 bind_requirement(prog, prov, slot_did, req_did, tgt);
-                match tgt == |sa_cor|::TGT_LINUX_X86_64 {
-                    true -> {
-                        _ = record_elf_import(bsrc, binding.elf, req_did, @mutable bindings.elf_imports);
+                let sym: u8 = match binding.locator {
+                    |sa_cor|::NativeLocator::Import { symbol, elf } -> {
+                        match tgt == |sa_cor|::TGT_LINUX_X86_64 {
+                            true -> {
+                                _ = record_elf_import(bsrc, elf, req_did, @mutable bindings.elf_imports);
+                            },
+                            _ -> {}
+                        };
+                        symbol
                     },
-                    _ -> {}
+                    |sa_cor|::NativeLocator::FunctionField -> |sa_cor|::NAT_BIND_FUNCTION_FIELD,
+                    |sa_cor|::NativeLocator::Syscall { number } ->
+                        match (tgt == |sa_cor|::TGT_LINUX_X86_64 && number == 1) || (tgt == |sa_cor|::TGT_LINUX_ARM64 && number == 64) {
+                            true -> |sa_cor|::NAT_BIND_WRITE_SYSCALL,
+                            _ -> |sa_cor|::NAT_SYM_NONE
+                        },
+                    _ -> |sa_cor|::NAT_SYM_NONE
                 };
-                let sym: u8 = binding.symbol;
                 let supports_host_call: bool = match sym {
                     |sa_cor|::NAT_SYM_LLDIV -> has_division_parameters(psrc, prog, req_did),
                     |sa_cor|::NAT_SYM_MEMSET -> has_borrowed_fill_parameters(psrc, prog, req_did),
@@ -318,7 +329,10 @@ machine record_stream_import(
     let slot: u64 = |sa_bld|::provider_declaration(src, cfg, alias, uid, binding.slot.name_start, binding.slot.name_len, index, false);
     let start: u64 = binding.operation_start;
     let len: u64 = binding.operation_len;
-    let locator: |sa_cor|::ElfLiteralImport = binding.elf;
+    let locator: |sa_cor|::ElfLiteralImport = match binding.locator {
+        |sa_cor|::NativeLocator::Import { symbol, elf } -> elf,
+        _ -> |sa_cor|::ElfLiteralImport { .. }
+    };
     transition {
         binding.target != |sa_cor|::TGT_LINUX_X86_64 || !locator.complete -> true,
         locator.duplicate_field || (alias > 0 && uid >= |arena|::MAX_IMPORTS) || start > src.length || len > src.length - start -> false,

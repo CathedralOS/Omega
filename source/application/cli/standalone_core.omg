@@ -79,14 +79,22 @@ public data RepresentationSelection [copy] {
     owner: u8;
 }
 
+// Keep the authored locator distinct from the adapters installed by the
+// current host. In particular, syscall zero is a binding, not an absence.
+public data NativeLocator [copy] {
+    case Unresolved;
+    case Syscall(number: u64);
+    case FunctionField;
+    case Import(symbol: u8, elf: ElfLiteralImport);
+}
+
 public data NativeBinding [copy] {
     slot: SelectionName;
     operation_start: u64;
     operation_len: u64;
     target: u8;
     owner: u8;
-    symbol: u8;
-    elf: ElfLiteralImport;
+    locator: NativeLocator;
 }
 
 public data BuildConfig {

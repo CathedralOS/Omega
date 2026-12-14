@@ -703,14 +703,9 @@ machine parse_build_call_with_scan(
     {
         let ttok: |lex|::Token = ts.tokens[ti];
         let tgt: u8 = |sa_cor|::parse_target_name(src, ttok.start, ttok.len);
-        mutable elf: |sa_cor|::ElfLiteralImport;
-        let formal: u64 = match ti + 2 <= ts.count && ts.tokens[ti + 1].kind == |lex|::TOK_COMMA && ts.tokens[ti + 2].kind == |lex|::TOK_IDENT {
-            true -> binding_parameter(src, ts, ts.tokens[ti + 2], ti),
-            _ -> 0
-        };
-        let sym: u8 = match formal > 0 && formal < |lex|::TOK_LAST {
-            true -> |sa_cor|::NAT_BIND_FUNCTION_FIELD,
-            _ -> scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, false, @mutable elf)
+        let locator: |sa_cor|::NativeLocator = match ti + 2 <= ts.count && ts.tokens[ti + 1].kind == |lex|::TOK_COMMA {
+            true -> native_locator(src, ts, tgt, ti + 2),
+            _ -> |sa_cor|::NativeLocator::Unresolved
         };
         let row: u64 = cfg.nat_bind_count;
         transition {
@@ -723,14 +718,82 @@ machine parse_build_call_with_scan(
                     operation_len: op_l,
                     target: tgt,
                     owner: st.cur_m,
-                    symbol: sym,
-                    elf: elf
+                    locator: locator
                 };
                 cfg.nat_bind_count = row + 1;
                 ti + 1
             }
         }
     }
+    machine native_locator(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        tgt: u8,
+        start: u64
+    ) -> |sa_cor|::NativeLocator
+        requires start >= 2, start < 4096
+        terminates?
+    {
+        let constructor: |sa_cor|::TypeRefRes = |sa_cor|::parse_type_ref(ts, start);
+        let k: u64 = constructor.next_tok;
+        let syscall: bool = constructor.ok && !constructor.has_type_args && |sa_cor|::span_eq(
+            src,
+            constructor.name_start,
+            constructor.name_len,
+            "ForeignBinding"
+        ) && k < 4095 && k + 1 <= ts.count && ts.tokens[k].kind == |lex|::TOK_COLON2 && |sa_cor|::span_eq(
+            src,
+            ts.tokens[k + 1].start,
+            ts.tokens[k + 1].len,
+            "Syscall"
+        );
+        transition {
+            syscall -> syscall_locator(src, ts, k),
+            ts.tokens[start].kind == |lex|::TOK_IDENT && binding_parameter(src, ts, ts.tokens[start], start - 2) > 0 -> |sa_cor|::NativeLocator::FunctionField,
+            _ -> {
+                mutable elf: |sa_cor|::ElfLiteralImport;
+                let symbol: u8 = scan_nat_sym(src, ts, tgt, start, 0, |sa_cor|::NAT_SYM_NONE, 0, @mutable elf);
+                transition symbol != |sa_cor|::NAT_SYM_NONE || elf.complete {
+                    true -> |sa_cor|::NativeLocator::Import { symbol: symbol, elf: elf },
+                    _ -> |sa_cor|::NativeLocator::Unresolved
+                }
+            }
+        }
+    }
+
+    // Require the entire literal. A leading integer inside an expression
+    // cannot stand in for the evaluated Build argument.
+    machine syscall_locator(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        k: u64
+    ) -> |sa_cor|::NativeLocator
+        terminates?
+    {
+        transition k < 4089 && k + 6 <= ts.count && ts.tokens[k + 2].kind == |lex|::TOK_LBRACE && ts.tokens[k + 3].kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(
+                src,
+                ts.tokens[k + 3].start,
+                ts.tokens[k + 3].len,
+                "number"
+            ) && ts.tokens[k + 4].kind == |lex|::TOK_COLON && ts.tokens[k + 5].kind == |lex|::TOK_INT {
+            true -> {
+                let token: |lex|::Token = ts.tokens[k + 5];
+                let number: |lex|::ParsedInt = |lex|::parse_int_span(src, token.start, token.len);
+                let close: u64 = match ts.tokens[k + 6].kind == |lex|::TOK_COMMA {
+                    true -> k + 7,
+                    _ -> k + 6
+                };
+                transition number.ok && (number.suf_kind == |lex|::INT_SUF_NONE || number.suf_kind == |lex|::INT_SUF_U64) && close < 4095 && close + 1 <= ts.count
+                        && ts.tokens[close].kind == |lex|::TOK_RBRACE && (ts.tokens[close + 1].kind == |lex|::TOK_RPAREN || (ts.tokens[close + 1].kind == |lex|::TOK_COMMA
+                        && close < 4094 && close + 2 <= ts.count && ts.tokens[close + 2].kind == |lex|::TOK_RPAREN)) {
+                    true -> |sa_cor|::NativeLocator::Syscall { number: number.val },
+                    _ -> |sa_cor|::NativeLocator::Unresolved
+                }
+            },
+            _ -> |sa_cor|::NativeLocator::Unresolved
+        }
+    }
+
     // Resolve the named binding in the current Build body, stopping at
     // the nearest declaration. A field locator is not an imported symbol.
     machine binding_parameter(
@@ -796,13 +859,12 @@ machine parse_build_call_with_scan(
         depth: u64,
         selected: u8,
         locator_parts: u8,
-        seen_syscall: bool,
         elf: @mutable |sa_cor|::ElfLiteralImport
     ) -> u8
         terminates?
     {
         transition k < 4093 && k + 2 <= ts.count {
-            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts, seen_syscall, elf),
+            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts, elf),
             _ ->
                 match selected != |sa_cor|::NAT_SYM_LLDIV && selected != |sa_cor|::NAT_SYM_MEMSET {
                     true -> selected,
@@ -817,7 +879,6 @@ machine parse_build_call_with_scan(
             depth: u64,
             selected: u8,
             locator_parts: u8,
-            seen_syscall: bool,
             elf: @mutable |sa_cor|::ElfLiteralImport
         ) -> u8
             requires k < 4093
@@ -834,30 +895,8 @@ machine parse_build_call_with_scan(
                 token.len,
                 "export"
             ));
-            let is_syscall_tag: bool = depth == 0 && k >= 2 && ts.tokens[k - 1].kind == |lex|::TOK_COLON2 && |sa_cor|::span_eq(
-                src,
-                ts.tokens[k - 2].start,
-                ts.tokens[k - 2].len,
-                "ForeignBinding"
-            ) && |sa_cor|::span_eq(src, token.start, token.len, "Syscall");
-            // A literal prefix of a computed number is not a syscall binding.
-            let next_syscall: bool = is_syscall_tag || (seen_syscall && depth == 0 && token.kind == |lex|::TOK_LBRACE);
-            let closes_number: bool = k + 3 <= ts.count && (ts.tokens[k + 3].kind == |lex|::TOK_RBRACE || (k < 4092 && k + 4 <= ts.count && ts.tokens[k + 3].kind == |lex|::TOK_COMMA
-                && ts.tokens[k + 4].kind == |lex|::TOK_RBRACE));
-            let is_write_syscall: bool = seen_syscall && closes_number && depth == 1 && token.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(
-                src,
-                token.start,
-                token.len,
-                "number"
-            ) && ts.tokens[k + 1].kind == |lex|::TOK_COLON && value.kind == |lex|::TOK_INT && ((tgt == |sa_cor|::TGT_LINUX_X86_64 && |sa_cor|::span_eq(
-                src,
-                value.start,
-                value.len,
-                "1"
-            )) || (tgt == |sa_cor|::TGT_LINUX_ARM64 && |sa_cor|::span_eq(src, value.start, value.len, "64")));
-            let symbol: u8 = match {
-                is_symbol -> classify_nat_sym(src, value.start, value.len),
-                is_write_syscall -> |sa_cor|::NAT_BIND_WRITE_SYSCALL,
+            let symbol: u8 = match is_symbol {
+                true -> classify_nat_sym(src, value.start, value.len),
                 _ -> selected
             };
             // The lldiv adapter accepts the same concrete C locator as the Rust host.
@@ -924,7 +963,7 @@ machine parse_build_call_with_scan(
                         _ -> |sa_cor|::NAT_SYM_NONE
                     }
                 },
-                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator | declared_import_types, next_syscall, elf)
+                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator | declared_import_types, elf)
             }
         }
         machine classify_nat_sym(
