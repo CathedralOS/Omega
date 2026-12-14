@@ -117,6 +117,19 @@ public machine test_universe_levels_and_parameter_arity()
     mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     require_true(|ula|::universe_parameter_arity(@terms[..], @children[..], @closed_roots[..], @mutable seen[..], @mutable stack[..]) == 0u32);
     require_true(|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]) == 3u32);
+
+    // Checked arity fails closed on undersized stack, undersized seen bitset, OOB root, or OOB child span.
+    let ok_res: |ula|::ArityResult = |ula|::universe_parameter_arity_checked(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]);
+    require_true(ok_res.ok && ok_res.arity == 3u32);
+    mutable empty_stack: [u32; 0] = [];
+    mutable empty_seen: [u64; 0] = [];
+    require_true(!|ula|::universe_parameter_arity_checked(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable empty_stack[..]).ok);
+    require_true(!|ula|::universe_parameter_arity_checked(@terms[..], @children[..], @poly_roots[..], @mutable empty_seen[..], @mutable stack[..]).ok);
+    let oob_roots: [u32; 1] = [99u32];
+    require_true(!|ula|::universe_parameter_arity_checked(@terms[..], @children[..], @oob_roots[..], @mutable seen[..], @mutable stack[..]).ok);
+    let oob_child_terms: [|ula|::TermArityNode; 1] = [|ula|::TermArityNode { has_level_params: true, own_arity: 1u32, first_child: 1u64, child_count: 5u64 }];
+    let zero_root: [u32; 1] = [0u32];
+    require_true(!|ula|::universe_parameter_arity_checked(@oob_child_terms[..], @children[..], @zero_root[..], @mutable seen[..], @mutable stack[..]).ok);
 }
 
 public machine test_quotient_family_laws_and_effective()
