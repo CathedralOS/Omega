@@ -219,12 +219,30 @@ machine record_choice(
     }
 }
 
-machine pol_bind_one_sel(
+// Optional borrowed `StreamDeclIndex` so non-streaming policy resolution never
+// stack-allocates a ~12 MiB dummy `StreamDeclIndex`.
+data StreamIndexOpt<'a> [copy] {
+    case Absent;
+    case Present(index: @'a |pops|::StreamDeclIndex);
+}
+
+machine sidx_opt_active<'a>(
+    sidx: StreamIndexOpt<'a>
+) -> bool
+    terminates?
+{
+    match sidx {
+        StreamIndexOpt::Present { index } -> index.active != 0,
+        _ -> false
+    }
+}
+
+machine pol_bind_one_sel<'a>(
     bsrc: @[u8],
     cfg: @|sa_cor|::BuildConfig,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
+    sidx: StreamIndexOpt<'a>,
     prov: @mutable |ptab|::ProviderTable,
     out_pos: @mutable u64,
     checked: @mutable SelectionCoverage,
@@ -244,7 +262,7 @@ machine pol_bind_one_sel(
         cfg: @|sa_cor|::BuildConfig,
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
+        sidx: StreamIndexOpt<'a>,
         prov: @mutable |ptab|::ProviderTable,
         out_pos: @mutable u64,
         checked: @mutable SelectionCoverage,
@@ -261,19 +279,28 @@ machine pol_bind_one_sel(
         let slot: |sa_bld|::SlotLookup = |sa_bld|::lookup_slot(bsrc, cfg, @selection.slot, s_uidx, psrc, prog, true);
         let slot_cnt: u64 = slot.count;
         let slot_did: u64 = slot.unique;
-        let indexed_slot: u64 = match s_alias_ok && sidx.active != 0 {
-            true -> |sa_bld|::provider_declaration(bsrc, cfg, s_al, s_uidx, selection.slot.name_start, selection.slot.name_len, sidx, false),
+        let indexed_slot: u64 = match sidx {
+            StreamIndexOpt::Present { index } ->
+                match s_alias_ok && index.active != 0 {
+                    true -> |sa_bld|::provider_declaration(bsrc, cfg, s_al, s_uidx, selection.slot.name_start, selection.slot.name_len, index, false),
+                    _ -> 0
+                },
             _ -> 0
+        };
+        let sidx_matches_use: bool = match sidx {
+            StreamIndexOpt::Present { index } ->
+                s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && index.active != 0 && |sa_bld|::pol_any_sidx_file_matches_use(
+                    bsrc,
+                    cfg.imports.entries[s_uidx],
+                    index,
+                    1
+                ),
+            _ -> false
         };
         let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && slot_cnt == 0 && indexed_slot == 0 && |sa_cor|::pol_is_sys_use_path(
             bsrc,
             cfg.imports.entries[s_uidx]
-        ) && !|sa_bld|::pol_any_prog_file_matches_use(bsrc, cfg.imports.entries[s_uidx], psrc, prog, 1) && (sidx.active == 0 || !|sa_bld|::pol_any_sidx_file_matches_use(
-            bsrc,
-            cfg.imports.entries[s_uidx],
-            sidx,
-            1
-        ));
+        ) && !|sa_bld|::pol_any_prog_file_matches_use(bsrc, cfg.imports.entries[s_uidx], psrc, prog, 1) && !sidx_matches_use;
         let slot_valid: bool = s_alias_ok && (slot_cnt == 1 || (slot_cnt == 0 && ((indexed_slot > 0 && indexed_slot < |arena|::MAX_STREAM_DECLS)
             || skipped_sys_slot)));
         let sat_cnt_prog: u64 = match slot_valid && i_alias_ok {
@@ -289,8 +316,12 @@ machine pol_bind_one_sel(
             true -> pol_find_sat_decl(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, slot_did, psrc, prog, 1),
             _ -> 0
         };
-        let indexed_sat: u64 = match slot_valid && i_alias_ok && sidx.active != 0 {
-            true -> |sa_bld|::provider_declaration(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, sidx, true),
+        let indexed_sat: u64 = match sidx {
+            StreamIndexOpt::Present { index } ->
+                match slot_valid && i_alias_ok && index.active != 0 {
+                    true -> |sa_bld|::provider_declaration(bsrc, cfg, i_al, i_uidx, selection.provider.name_start, selection.provider.name_len, index, true),
+                    _ -> 0
+                },
             _ -> 0
         };
         let impl_valid: bool = i_alias_ok && (sat_cnt_prog == 1 || (sat_cnt_prog == 0 && (indexed_sat > 0 && indexed_sat < |arena|::MAX_STREAM_DECLS)));
@@ -384,12 +415,12 @@ machine pol_bind_one_sel(
     }
 }
 
-machine pol_resolve_all_sel(
+machine pol_resolve_all_sel<'a>(
     bsrc: @[u8],
     cfg: @|sa_cor|::BuildConfig,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
+    sidx: StreamIndexOpt<'a>,
     prov: @mutable |ptab|::ProviderTable,
     out_pos: @mutable u64,
     checked: @mutable SelectionCoverage,
@@ -407,12 +438,12 @@ machine pol_resolve_all_sel(
     }
 }
 
-machine pol_resolve_one_excl(
+machine pol_resolve_one_excl<'a>(
     bsrc: @[u8],
     cfg: @|sa_cor|::BuildConfig,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
+    sidx: StreamIndexOpt<'a>,
     out_svc_mask: @mutable u64,
     out_std_mask: @mutable u64,
     out_targets: @mutable |sa_cor|::ExclTargetList,
@@ -439,7 +470,7 @@ machine pol_resolve_one_excl(
         cfg: @|sa_cor|::BuildConfig,
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
+        sidx: StreamIndexOpt<'a>,
         out_svc_mask: @mutable u64,
         out_std_mask: @mutable u64,
         out_targets: @mutable |sa_cor|::ExclTargetList,
@@ -460,19 +491,32 @@ machine pol_resolve_one_excl(
             name_len: nl
         };
         let slot: |sa_bld|::SlotLookup = |sa_bld|::lookup_slot(bsrc, cfg, @name, use_idx, psrc, prog, false);
-        let shadowed: bool = slot.shadowed || (sidx.active != 0 && |sa_bld|::pol_has_sidx_non_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, sidx));
+        let sidx_active: bool = sidx_opt_active(sidx);
+        let sidx_shadowed: bool = match sidx {
+            StreamIndexOpt::Present { index } -> index.active != 0 && |sa_bld|::pol_has_sidx_non_bnd_match(bsrc, cfg, al0, use_idx, ns, nl, index),
+            _ -> false
+        };
+        let shadowed: bool = slot.shadowed || sidx_shadowed;
         let hit_cnt: u64 = slot.count;
         let bdid: u64 = slot.unique;
         let bbit: u8 = match bdid > 0 && bdid < |arena|::MAX_DECLS {
             true -> |sa_cor|::pol_read_bnd_bit(prog, bdid),
             _ -> 0
         };
-        let sidx_slot: u64 = match sidx.active != 0 && !shadowed {
-            true -> |sa_bld|::pol_find_unique_sidx_bnd(bsrc, cfg, al0, use_idx, ns, nl, sidx),
+        let sidx_slot: u64 = match sidx {
+            StreamIndexOpt::Present { index } ->
+                match index.active != 0 && !shadowed {
+                    true -> |sa_bld|::pol_find_unique_sidx_bnd(bsrc, cfg, al0, use_idx, ns, nl, index),
+                    _ -> 0
+                },
             _ -> 0
         };
-        let sidx_cnt: u64 = match sidx.active != 0 && !shadowed {
-            true -> |sa_bld|::pol_count_sidx_bnd_matches(bsrc, cfg, al0, use_idx, ns, nl, sidx),
+        let sidx_cnt: u64 = match sidx {
+            StreamIndexOpt::Present { index } ->
+                match index.active != 0 && !shadowed {
+                    true -> |sa_bld|::pol_count_sidx_bnd_matches(bsrc, cfg, al0, use_idx, ns, nl, index),
+                    _ -> 0
+                },
             _ -> 0
         };
         let in_prog: bool = hit_cnt > 0 || sidx_cnt > 0;
@@ -484,7 +528,7 @@ machine pol_resolve_one_excl(
         let valid: bool = !shadowed && prog_param_ok && hit_cnt <= 1 && match std_m != 0 {
             true -> true,
             _ ->
-                match sidx.active != 0 {
+                match sidx_active {
                     true -> (hit_cnt == 1 && (bbit > 0 && bbit <= 63 || sidx_cnt == 1)) || (hit_cnt == 0 && sidx_cnt == 1),
                     _ -> (hit_cnt == 1 && bbit > 0 && bbit <= 63)
                 }
@@ -502,7 +546,7 @@ machine pol_resolve_one_excl(
         cfg: @|sa_cor|::BuildConfig,
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
+        sidx: StreamIndexOpt<'a>,
         out_svc_mask: @mutable u64,
         out_std_mask: @mutable u64,
         out_targets: @mutable |sa_cor|::ExclTargetList,
@@ -546,7 +590,7 @@ machine pol_resolve_one_excl(
         bsrc: @[u8],
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
+        sidx: StreamIndexOpt<'a>,
         tl: @mutable |sa_cor|::ExclTargetList,
         bdid: u64,
         sidx_slot: u64,
@@ -559,13 +603,23 @@ machine pol_resolve_one_excl(
             true -> |arena|::fnv1a_span(bsrc, ns, nl),
             _ -> 0
         };
-        transition {
-            sidx_slot > 0 && sidx_slot < |arena|::MAX_STREAM_DECLS -> {
-                let e: |ptab|::StreamDeclSummary = sidx.entries[sidx_slot];
-                |sa_cor|::pol_push_excl_target(tl, e.pkg_id, e.file_path_hash, nh, ns);
+        transition sidx {
+            StreamIndexOpt::Present { index } -> {
+                transition {
+                    sidx_slot > 0 && sidx_slot < |arena|::MAX_STREAM_DECLS -> {
+                        let e: |ptab|::StreamDeclSummary = index.entries[sidx_slot];
+                        |sa_cor|::pol_push_excl_target(tl, e.pkg_id, e.file_path_hash, nh, ns);
+                    },
+                    bdid > 0 && bdid < |arena|::MAX_DECLS -> from_prog_d(psrc, prog, tl, bdid, nh, ns),
+                    _ -> {}
+                }
             },
-            bdid > 0 && bdid < |arena|::MAX_DECLS -> from_prog_d(psrc, prog, tl, bdid, nh, ns),
-            _ -> {}
+            _ -> {
+                transition bdid > 0 && bdid < |arena|::MAX_DECLS {
+                    true -> from_prog_d(psrc, prog, tl, bdid, nh, ns),
+                    _ -> {}
+                }
+            }
         }
     }
     machine from_prog_d(
@@ -598,12 +652,12 @@ machine pol_resolve_one_excl(
     }
 }
 
-machine pol_resolve_all_excl(
+machine pol_resolve_all_excl<'a>(
     bsrc: @[u8],
     cfg: @|sa_cor|::BuildConfig,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
+    sidx: StreamIndexOpt<'a>,
     out_svc_mask: @mutable u64,
     out_std_mask: @mutable u64,
     out_targets: @mutable |sa_cor|::ExclTargetList,
@@ -624,16 +678,12 @@ machine pol_resolve_all_excl(
     }
 }
 
-// Resolve `select_provider` and `exclude_service` operands from a parsed `BuildConfig` against `prog`
-// (and `sidx` when streaming). Validates ALL authored `exclude_service` and `select_provider` operands,
-// populating `out_excl_svc_mask` (project traits), `out_excl_std_mask` (canonical stdlib traits), and
-// `out_excl_targets` (for per-batch streaming resolution).
-public machine resolve_build_policies_with_prog_ex(
+machine resolve_build_policies_with_prog_opt<'a>(
     build_src: @[u8],
     cfg: @|sa_cor|::BuildConfig,
     prog_src: @[u8],
     prog: @|pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
+    sidx: StreamIndexOpt<'a>,
     active_target: u8,
     prov: @mutable |ptab|::ProviderTable,
     out_excl_svc_mask: @mutable u64,
@@ -661,6 +711,40 @@ public machine resolve_build_policies_with_prog_ex(
     }
 }
 
+// Resolve `select_provider` and `exclude_service` operands from a parsed `BuildConfig` against `prog`
+// (and `sidx` when streaming). Validates ALL authored `exclude_service` and `select_provider` operands,
+// populating `out_excl_svc_mask` (project traits), `out_excl_std_mask` (canonical stdlib traits), and
+// `out_excl_targets` (for per-batch streaming resolution).
+public machine resolve_build_policies_with_prog_ex(
+    build_src: @[u8],
+    cfg: @|sa_cor|::BuildConfig,
+    prog_src: @[u8],
+    prog: @|pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    active_target: u8,
+    prov: @mutable |ptab|::ProviderTable,
+    out_excl_svc_mask: @mutable u64,
+    out_excl_std_mask: @mutable u64,
+    out_excl_targets: @mutable |sa_cor|::ExclTargetList,
+    out_err_pos: @mutable u64
+) -> u8
+    terminates?
+{
+    resolve_build_policies_with_prog_opt(
+        build_src,
+        cfg,
+        prog_src,
+        prog,
+        StreamIndexOpt::Present { index: sidx },
+        active_target,
+        prov,
+        out_excl_svc_mask,
+        out_excl_std_mask,
+        out_excl_targets,
+        out_err_pos
+    )
+}
+
 public machine resolve_build_policies_with_prog(
     build_src: @[u8],
     cfg: @|sa_cor|::BuildConfig,
@@ -673,17 +757,15 @@ public machine resolve_build_policies_with_prog(
 ) -> u8
     terminates?
 {
-    mutable dummy_sidx: |pops|::StreamDeclIndex;
-    |arena|::reset_stream_decl_index(@mutable dummy_sidx);
     mutable std_m: u64 = 0;
     mutable et: |sa_cor|::ExclTargetList;
     |sa_cor|::reset_excl_target_list(@mutable et);
-    let rc: u8 = resolve_build_policies_with_prog_ex(
+    let rc: u8 = resolve_build_policies_with_prog_opt(
         build_src,
         cfg,
         prog_src,
         prog,
-        @dummy_sidx,
+        StreamIndexOpt::Absent,
         active_target,
         prov,
         out_excl_svc_mask,

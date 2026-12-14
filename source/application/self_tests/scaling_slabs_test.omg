@@ -48,6 +48,8 @@ use cli/project_loader.omg as loader;
 use cli/project_loader_stream.omg as paths;
 use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/live_runner_helpers.omg as lr_hlp;
+use cli/live_runner_stream.omg as lr_stm;
 use app_test_fixtures.omg as fix;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
@@ -2148,4 +2150,52 @@ machine m20_g8_deterministic_blake3_fixed_point()
     terminates?
 {
     |fix|::require_true(g8_deterministic_blake3_fixed_point());
+}
+
+machine m20_g9_zero_stack_policy_and_workspace_scratch(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let b_pos: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::select_provider::<AuditLog, NullAuditLog>(builder, windows_x86_64); Build::exclude_service::<AuditLog>(builder); }";
+    let b_neg: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::exclude_service::<MissingService>(builder); }";
+    let p_src: @[u8] = "public boundary trait AuditLog { machine emit() reaches AuditLog; } public NullAuditLog satisfies AuditLog { machine emit() reaches none {} } machine main() -> u64 { 0 }";
+    mutable cfg_pos: |sa_cor|::BuildConfig;
+    mutable prov_pos: |ptab|::ProviderTable;
+    mutable excl_pos: u64 = 0;
+    mutable pos_err: u64 = 0;
+    let pos_ok: bool = |cli|::parse_build_file(b_pos, ts, @mutable cfg_pos, @mutable prov_pos) && |index|::scan_file(p_src, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_pos,
+        @cfg_pos,
+        p_src,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        @mutable prov_pos,
+        @mutable excl_pos,
+        @mutable pos_err
+    ) == 0 && excl_pos != 0 && prov_pos.count > 0;
+
+    mutable cfg_neg: |sa_cor|::BuildConfig;
+    mutable prov_neg: |ptab|::ProviderTable;
+    mutable excl_neg: u64 = 0;
+    mutable neg_err: u64 = 0;
+    let neg_ok: bool = |cli|::parse_build_file(b_neg, ts, @mutable cfg_neg, @mutable prov_neg) && |index|::scan_file(p_src, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_neg,
+        @cfg_neg,
+        p_src,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        @mutable prov_neg,
+        @mutable excl_neg,
+        @mutable neg_err
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+
+    let scratch_bytes: u64 = size_of::<|lr_hlp|::CompilerScratch>();
+    let workspace_bytes: u64 = size_of::<|lr_stm|::ProjectWorkspace>();
+    let layout_ok: bool = scratch_bytes > size_of::<|psi|::TerminalMachine>() + 589824 && workspace_bytes > scratch_bytes;
+
+    |fix|::require_true(pos_ok && neg_ok && layout_ok);
 }

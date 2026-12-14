@@ -1524,7 +1524,8 @@ public machine os_handle_check_loaded(
     entry_name_l: u64,
     pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     reaches |process_authority|::StandardError
@@ -1553,7 +1554,7 @@ public machine os_handle_check_loaded(
             let declaration: |ptab|::Decl = prog.decls[checked_entry];
             report_entry_params_err(path, src, declaration.name_start, declaration.name_len, hosted_params, declaration.name_start)
         },
-        _ -> run_pass3_leaf(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog)
+        _ -> run_pass3_leaf(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog, scratch)
     }
     machine report_entry_params_err(
         path: @[u8],
@@ -1588,23 +1589,22 @@ public machine os_handle_check_loaded(
         entry_name_l: u64,
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
         let src: @[u8] = @pool.buf[0..pool.len];
-        mutable ir: |psi|::TerminalMachine;
-        mutable cs: |cst|::CheckState;
-        mutable ef: |sa_cor|::ExclFacts;
-        ir.ok = true;
-        ir.err_kind = 0;
-        ir.err_pos = 0;
-        cs.ok = true;
-        cs.err_kind = 0;
-        cs.err_pos = 0;
-        cs.floor_only_mode = match pol.floor_only {
+        |cli|::reset_excl_facts(@mutable scratch.excl_facts);
+        scratch.ir.ok = true;
+        scratch.ir.err_kind = 0;
+        scratch.ir.err_pos = 0;
+        scratch.cs.ok = true;
+        scratch.cs.err_kind = 0;
+        scratch.cs.err_pos = 0;
+        scratch.cs.floor_only_mode = match pol.floor_only {
             true -> 1u8,
             _ -> 0u8
         };
@@ -1616,19 +1616,19 @@ public machine os_handle_check_loaded(
             ts,
             prog,
             @pol.prov,
-            @mutable ef,
-            @mutable ir,
-            @mutable cs
+            @mutable scratch.excl_facts,
+            @mutable scratch.ir,
+            @mutable scratch.cs
         );
         let excl_rc: u8 = match ok0 {
-            true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
+            true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @scratch.excl_facts, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
         };
         match excl_rc != 0 {
             true -> {
-                cs.ok = false;
-                cs.err_kind = excl_rc;
-                cs.err_pos = pol.err_pos;
+                scratch.cs.ok = false;
+                scratch.cs.err_kind = excl_rc;
+                scratch.cs.err_pos = pol.err_pos;
             },
             _ -> {}
         };
@@ -1636,9 +1636,18 @@ public machine os_handle_check_loaded(
         match ok {
             true -> 0,
             _ -> {
-                let status: i32 = |lr_hlp|::report_project_failure("--check", path, "check", |lr_hlp|::project_failure(prog, @ir, @cs), pool, prog, @ir, @cs);
+                let status: i32 = |lr_hlp|::report_project_failure(
+                    "--check",
+                    path,
+                    "check",
+                    |lr_hlp|::project_failure(prog, @scratch.ir, @scratch.cs),
+                    pool,
+                    prog,
+                    @scratch.ir,
+                    @scratch.cs
+                );
                 match pol.dump_psi {
-                    true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
+                    true -> |lr_hlp|::report_err_psi_dump(@scratch.ir, @scratch.cs),
                     _ -> {}
                 };
                 status
@@ -2019,7 +2028,8 @@ public machine os_publish_loaded_psi(
     max_out: u64,
     pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
@@ -2035,17 +2045,15 @@ public machine os_publish_loaded_psi(
         _ -> |cli|::PsiDestination::Artifact
     };
     let src: @[u8] = @pool.buf[0..pool.len];
-    mutable ir: |psi|::TerminalMachine;
-    mutable cs: |cst|::CheckState;
-    mutable ef: |sa_cor|::ExclFacts;
     mutable pm: |pw_cod|::PsiModule;
     mutable publication: |cli|::PsiPublication;
-    ir.ok = true;
-    ir.err_kind = 0;
-    ir.err_pos = 0;
-    cs.ok = true;
-    cs.err_kind = 0;
-    cs.err_pos = 0;
+    |cli|::reset_excl_facts(@mutable scratch.excl_facts);
+    scratch.ir.ok = true;
+    scratch.ir.err_kind = 0;
+    scratch.ir.err_pos = 0;
+    scratch.cs.ok = true;
+    scratch.cs.err_kind = 0;
+    scratch.cs.err_pos = 0;
     let ok0: bool = match pool.publication {
         |pl_pool|::PublicationStatus::Ready ->
             |cli|::cli_publish_loaded_psi(
@@ -2058,23 +2066,23 @@ public machine os_publish_loaded_psi(
                 ts,
                 prog,
                 @pol.prov,
-                @mutable ef,
-                @mutable ir,
-                @mutable cs,
+                @mutable scratch.excl_facts,
+                @mutable scratch.ir,
+                @mutable scratch.cs,
                 @mutable pm,
                 @mutable publication
             ),
         _ -> false
     };
     let excl_rc: u8 = match ok0 {
-        true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
+        true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @scratch.excl_facts, entry_fid, entry_name_s, entry_name_l),
         _ -> 0
     };
     match excl_rc != 0 {
         true -> {
-            cs.ok = false;
-            cs.err_kind = excl_rc;
-            cs.err_pos = pol.err_pos;
+            scratch.cs.ok = false;
+            scratch.cs.err_kind = excl_rc;
+            scratch.cs.err_pos = pol.err_pos;
         },
         _ -> {}
     };
@@ -2089,11 +2097,21 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, path, owner_error);
             1
         },
-        !ok && ir.ok && cs.ok && !publication.canonical.ok -> {
+        !ok && scratch.ir.ok && scratch.cs.ok && !publication.canonical.ok -> {
             |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
             1
         },
-        !ok -> |lr_hlp|::report_project_failure(command, path, "psi", |lr_hlp|::project_failure(prog, @ir, @cs), pool, prog, @ir, @cs),
+        !ok ->
+            |lr_hlp|::report_project_failure(
+                command,
+                path,
+                "psi",
+                |lr_hlp|::project_failure(prog, @scratch.ir, @scratch.cs),
+                pool,
+                prog,
+                @scratch.ir,
+                @scratch.cs
+            ),
         has_max_out && publication.bytes.len > max_out -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
@@ -2196,7 +2214,8 @@ public machine os_handle_psi_inspect_machine_loaded(
     want_name: @[u8],
     pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
@@ -2216,7 +2235,7 @@ public machine os_handle_psi_inspect_machine_loaded(
         },
         _ -> {
             let d: |ptab|::Decl = prog.decls[did];
-            blocks? os_publish_loaded_psi(path, out_path, want_name, did, pool, d.file_id, d.name_start, d.name_len, 0, false, 0, pol, ts, prog)
+            blocks? os_publish_loaded_psi(path, out_path, want_name, did, pool, d.file_id, d.name_start, d.name_len, 0, false, 0, pol, ts, prog, scratch)
         }
     }
 }
@@ -2234,6 +2253,7 @@ public machine os_handle_build_loaded(
     pol: @mutable |lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch,
     publication: @mutable |build_report|::NativePublication
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
@@ -2256,6 +2276,7 @@ public machine os_handle_build_loaded(
         pol,
         ts,
         prog,
+        scratch,
         publication
     )
 }
@@ -2274,6 +2295,7 @@ public machine os_handle_build_loaded_deferred(
     pol: @mutable |lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch,
     publication: @mutable |build_report|::NativePublication
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
@@ -2287,16 +2309,14 @@ public machine os_handle_build_loaded_deferred(
         _ -> target
     };
     pol.prov.active_target = eff_target;
-    mutable ir: |psi|::TerminalMachine;
-    mutable cs: |cst|::CheckState;
-    mutable ef: |sa_cor|::ExclFacts;
-    mutable out: |obuf|::OutputBuffer;
-    ir.ok = true;
-    ir.err_kind = 0;
-    ir.err_pos = 0;
-    cs.ok = true;
-    cs.err_kind = 0;
-    cs.err_pos = 0;
+    |cli|::reset_excl_facts(@mutable scratch.excl_facts);
+    |emit|::reset_output(@mutable scratch.out);
+    scratch.ir.ok = true;
+    scratch.ir.err_kind = 0;
+    scratch.ir.err_pos = 0;
+    scratch.cs.ok = true;
+    scratch.cs.err_kind = 0;
+    scratch.cs.err_pos = 0;
     let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked_scoped(
         src,
         entry_fid,
@@ -2309,20 +2329,20 @@ public machine os_handle_build_loaded_deferred(
         ts,
         prog,
         @pol.prov,
-        @mutable ef,
-        @mutable ir,
-        @mutable cs,
-        @mutable out
+        @mutable scratch.excl_facts,
+        @mutable scratch.ir,
+        @mutable scratch.cs,
+        @mutable scratch.out
     );
     let excl_rc: u8 = match main_id0 > 0 {
-        true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
+        true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @scratch.excl_facts, entry_fid, entry_name_s, entry_name_l),
         _ -> 0
     };
     match excl_rc != 0 {
         true -> {
-            cs.ok = false;
-            cs.err_kind = excl_rc;
-            cs.err_pos = pol.err_pos;
+            scratch.cs.ok = false;
+            scratch.cs.err_kind = excl_rc;
+            scratch.cs.err_pos = pol.err_pos;
         },
         _ -> {}
     };
@@ -2331,19 +2351,19 @@ public machine os_handle_build_loaded_deferred(
         _ -> 0
     };
     pol.bindings.elf_imports.spec.call_patch_count = 0;
-    let conflict: bool = main_id > 0 && |component_applications|::conflicts(prog, @pol.bindings.applications, @out);
+    let conflict: bool = main_id > 0 && |component_applications|::conflicts(prog, @pol.bindings.applications, @scratch.out);
     let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && !conflict && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.import_count > 0 {
-        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.bindings.elf_imports, prog, 0),
+        true -> |elf64|::collect_elf_import_patches(@mutable scratch.out, @mutable pol.bindings.elf_imports, prog, 0),
         false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
     };
-    let missing_table_issuer: bool = main_id > 0 && pol.bindings.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
+    let missing_table_issuer: bool = main_id > 0 && pol.bindings.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @scratch.out, 0);
     let linked: u64 = match main_id > 0 && !conflict && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
             pol,
             prog,
-            @mutable out,
+            @mutable scratch.out,
             0
         )) {
-        true -> |native|::finish_program(eff_target, main_id, @mutable out),
+        true -> |native|::finish_program(eff_target, main_id, @mutable scratch.out),
         _ -> 0
     };
     // The same pre-optimization authority facts used by Build exclusions
@@ -2351,15 +2371,15 @@ public machine os_handle_build_loaded_deferred(
     // cannot establish the absence of a process exit.
     publication.target = eff_target;
     publication.process_exit = match {
-        (ef.any_direct_std_reach & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> |build_report|::POSSIBLE,
-        ef.any_unbound || pol.bindings.nat_ffi_count > 0 || pol.bindings.elf_imports.spec.import_count > 0 || out.has_dll_import != 0 || |cli|::target_is_wasm(eff_target) ->
+        (scratch.excl_facts.any_direct_std_reach & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> |build_report|::POSSIBLE,
+        scratch.excl_facts.any_unbound || pol.bindings.nat_ffi_count > 0 || pol.bindings.elf_imports.spec.import_count > 0 || scratch.out.has_dll_import != 0 || |cli|::target_is_wasm(eff_target) ->
             |build_report|::UNKNOWN,
         _ -> |build_report|::EXCLUDED
     };
     transition {
         linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.call_patch_count > 0 ->
-            blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.bindings.elf_imports.spec),
-        linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
+            blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @scratch.out, @pol.bindings.elf_imports.spec),
+        linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @scratch.out),
         conflict -> {
             |stderr_svc|::ErrorConsole::write("error: build ");
             |stderr_svc|::ErrorConsole::write(path);
@@ -2385,11 +2405,11 @@ public machine os_handle_build_loaded_deferred(
                 "build",
                 path,
                 "emit",
-                |lr_hlp|::emission_failure(|lr_hlp|::project_failure(prog, @ir, @cs), out.failure, src.length),
+                |lr_hlp|::emission_failure(|lr_hlp|::project_failure(prog, @scratch.ir, @scratch.cs), scratch.out.failure, src.length),
                 pool,
                 prog,
-                @ir,
-                @cs
+                @scratch.ir,
+                @scratch.cs
             )
     }
     machine bind_linux_syscalls(
