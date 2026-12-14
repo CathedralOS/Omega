@@ -1,0 +1,125 @@
+use {interpreter_activation_funding}/activation_funding.omg as interp_sub_00;
+use {interpreter_atomics_and_call_args}/atomic_operations.omg as interp_sub_01;
+use {interpreter_block_bindings}/arrival_memberships.omg as interp_sub_02;
+use {interpreter_byte_sequences}/equality.omg as interp_sub_03;
+use {interpreter_call_frames}/call_arguments_and_references.omg as interp_sub_04;
+use {interpreter_calls_and_components}/boundary_completion.omg as interp_sub_05;
+use {interpreter_element_views}/element_views.omg as interp_sub_06;
+use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as interp_sub_07;
+use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as interp_sub_08;
+use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as interp_sub_09;
+use {interpreter_embedding_instance_and_program}/call_observations_and_adapters.omg as interp_sub_10;
+use {interpreter_execution_capabilities}/execution_capabilities.omg as interp_sub_11;
+use {interpreter_facade}/components.omg as interp_sub_12;
+use {interpreter_frame_and_cleanup}/cleanup_delta.omg as interp_sub_13;
+use {interpreter_host_filesystem}/darwin_mapped.omg as interp_sub_14;
+use {interpreter_host_imports}/clock_and_wasm_host.omg as interp_sub_15;
+use {interpreter_host_imports_core}/descriptor_mode_and_grants.omg as interp_sub_16;
+use {interpreter_host_numerics}/affine_transform.omg as interp_sub_17;
+use {interpreter_memory_custody}/affine_frontier.omg as interp_sub_18;
+use {interpreter_memory_extents}/extent.omg as interp_sub_19;
+use {interpreter_memory_materialization}/fragment_writes.omg as interp_sub_20;
+use {interpreter_memory_primitives}/activation_storage.omg as interp_sub_21;
+use {interpreter_memory_providers}/entry_supply.omg as interp_sub_22;
+use {interpreter_memory_references}/aggregate_views.omg as interp_sub_23;
+use {interpreter_memory_storage}/resident_custody.omg as interp_sub_24;
+use {interpreter_native_worker_descriptors}/guest_descriptor_table.omg as interp_sub_25;
+use {interpreter_numeric_imports}/numeric_imports.omg as interp_sub_26;
+use {interpreter_original_homes}/original_homes.omg as interp_sub_27;
+use {interpreter_record_constructors}/owned_value_staging.omg as interp_sub_28;
+use {interpreter_record_operands}/constructor_claims.omg as interp_sub_29;
+use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.omg as interp_sub_30;
+use {interpreter_scalar_array_init_loans}/array_initialization.omg as interp_sub_31;
+use {interpreter_storage_access}/authorization.omg as interp_sub_32;
+use {interpreter_structural_copy_observe}/byte_record.omg as interp_sub_33;
+use {interpreter_structural_establish_mutate}/establishment_contracts.omg as interp_sub_34;
+use {interpreter_structural_storage}/aggregate_view_regions.omg as interp_sub_35;
+use {interpreter_terminators}/cleanup_delta.omg as interp_sub_36;
+use {interpreter_vm_and_processor}/processor_state.omg as interp_sub_37;
+use {linux_arguments}/linux_arguments.omg as interp_sub_38;
+use {native_sponsor}/native_sponsor.omg as interp_sub_39;
+use {retained_image}/retained_image.omg as interp_sub_40;
+use {storage_allocation}/allocation_admission.omg as interp_sub_41;
+
+public const INTERP_SUB_ENVELOPE_OK: u64 = 0u64;
+
+public data InterpreterEnvelopeResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_i32(
+    value: i32
+) -> i32 {
+    value
+}
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+public machine validate_interpreter_envelope(
+    enabled: bool
+) -> InterpreterEnvelopeResult {
+    transition !enabled {
+        true -> {
+            InterpreterEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u64(|interp_sub_00|::STORAGE_FIXED);
+            _ = touch_u64(|interp_sub_01|::ACCESS_OWNED);
+            _ = touch_u64(|interp_sub_02|::MULT_UNRESTRICTED);
+            _ = touch_u8(|interp_sub_03|::EQUALITY_OK);
+            _ = touch_u32(|interp_sub_04|::CALL_ARG_OK);
+            _ = touch_u8(|interp_sub_05|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
+            _ = touch_u8(|interp_sub_06|::ACCESS_OWNED);
+            _ = touch_u8(|interp_sub_07|::OBSERVATION_PHASE_ENTRY);
+            _ = touch_u8(|interp_sub_08|::STRUCTURAL_ACCESS_OWNED);
+            _ = touch_u8(|interp_sub_09|::COMPLETION_NORMAL_RETURN);
+            _ = touch_u8(|interp_sub_10|::PARAMETER_KIND_SCALAR);
+            _ = touch_u32(|interp_sub_11|::CAP_OK);
+            _ = touch_u64(|interp_sub_12|::MAX_RUNTIME_COMPONENTS);
+            _ = touch_u8(|interp_sub_13|::DELTA_ABSENT);
+            _ = touch_u8(|interp_sub_14|::DARWIN_MAPPED_OP_NONE);
+            _ = touch_u8(|interp_sub_15|::CLOCK_NAMESPACE_DARWIN);
+            _ = touch_i32(|interp_sub_16|::O_TEXT);
+            _ = touch_u8(|interp_sub_17|::TARGET_PROFILE_OTHER);
+            _ = touch_u64(|interp_sub_18|::MAX_FRONTIER);
+            _ = touch_u64(|interp_sub_19|::U64_MAX_VALUE);
+            _ = touch_u8(|interp_sub_20|::BYTE_ORDER_LITTLE);
+            _ = touch_u8(|interp_sub_21|::ACTIVATION_OK);
+            _ = touch_u8(|interp_sub_22|::SUPPLY_OK);
+            _ = touch_u8(|interp_sub_23|::TIP_NONE);
+            _ = touch_u8(|interp_sub_24|::ACCESSOR_KIND_READ);
+            _ = touch_u8(|interp_sub_25|::SLOT_FREE);
+            _ = touch_u8(|interp_sub_26|::FLOAT_EVAL_COMPILE_TIME);
+            _ = touch_u8(|interp_sub_27|::FD_SLOT_EMPTY);
+            _ = touch_u64(|interp_sub_28|::MAX_OWNED_FRONTIER);
+            _ = touch_u64(|interp_sub_29|::MAX_OP_CLAIMS);
+            _ = touch_u8(|interp_sub_30|::FIELD_CARRIER_BOOLEAN);
+            _ = touch_u64(|interp_sub_31|::VALUE_EMPTY_ARRAY);
+            _ = touch_u8(|interp_sub_32|::BORROW_SHARED);
+            _ = touch_u64(|interp_sub_33|::MAX_RECORD_BYTES);
+            _ = touch_u8(|interp_sub_34|::SHAPE_RECORD);
+            _ = touch_u8(|interp_sub_35|::AGGREGATE_TIP_INVALID);
+            _ = touch_u8(|interp_sub_36|::RETIRE_STRUCTURAL);
+            _ = touch_u64(|interp_sub_37|::SYSREG_CR0);
+            _ = touch_u8(|interp_sub_38|::ELF_ARGS_OK);
+            _ = touch_u8(|interp_sub_39|::INSTALL_COMMAND_TAG);
+            _ = touch_u8(|interp_sub_40|::TARGET_INVALID);
+            _ = touch_u8(|interp_sub_41|::ALLOC_OP_NONE);
+            InterpreterEnvelopeResult { status: INTERP_SUB_ENVELOPE_OK, checked_subpackages: 42u64 }
+        }
+    }
+}

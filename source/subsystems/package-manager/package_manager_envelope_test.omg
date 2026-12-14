@@ -1,0 +1,31 @@
+use package_manager_envelope.omg as env;
+
+public trait PackageManagerEnvelopeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_validate_package_manager_envelope()
+    satisfies PackageManagerEnvelopeTests::run
+    crashes? Trap
+{
+    let ok: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(true);
+    require_ok(ok.status == |env|::PM_SUB_ENVELOPE_OK);
+    require_ok(ok.checked_subpackages == 91u64);
+    let disabled: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(false);
+    require_ok(disabled.status == 1u64);
+    require_ok(disabled.checked_subpackages == 0u64);
+}
