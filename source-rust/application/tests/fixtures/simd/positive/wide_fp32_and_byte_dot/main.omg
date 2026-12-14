@@ -203,6 +203,7 @@ machine accumulate_float(
     third: |simd|::Lanes<f32, 16>,
     fourth: |simd|::Lanes<f32, 16>
 ) -> bool
+    crashes? Trap
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -228,6 +229,7 @@ machine accumulate_bytes(
     first: |simd|::Lanes<i32, 16>,
     second: |simd|::Lanes<i32, 16>
 ) -> bool
+    crashes? Trap
     terminates by remaining
 {
     transition remaining > 0u64 {

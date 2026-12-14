@@ -1110,7 +1110,7 @@ fn authored_getpid_build_runs_and_reopens_its_published_psi() {
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
-    let stdout = build(&["--build-dir", "native"]);
+    let stdout = build(&["build", "--build-dir", "native"]);
     let executable = stdout
         .lines()
         .find_map(|line| line.strip_prefix("published native output to "))
