@@ -3141,9 +3141,8 @@ public machine lower_machine_mono_prov(
         _ -> {}
     };
     transition {
-        // A resolved requirement still needs a target entry and placement.
-        // Never lower a native call using only its semantic arguments.
-        prog.native_callback_count != 0 -> |psi|::fail_machine_kind(ir, |arena|::CHK_CALLBACK_SLOT_INVALID, prog.native_callbacks[1].name_start),
+        decl_id < |arena|::MAX_DECLS && |lcor|::needs_callback_placement(prog, decl_id) ->
+            |psi|::fail_machine_kind(ir, |arena|::CHK_CALLBACK_SLOT_INVALID, prog.decls[decl_id].name_start),
         ensure_pending_plans(src, prog, mono, prov, ts, ir) -> run_pass(src, prog, mono, prov, decl_id, subst, depth, ts, ir, 0),
         _ -> false
     }

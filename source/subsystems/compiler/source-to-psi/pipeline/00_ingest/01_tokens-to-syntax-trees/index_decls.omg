@@ -4104,7 +4104,7 @@ public machine scan_trait_op(
         };
         transition {
             cs_res.next_tok == 0 -> 0,
-            prog.native_callback_count > 0 && prog.native_callback_count < |ptab|::MAX_NATIVE_CALLBACKS && prog.trait_op_count < |ptab|::MAX_TRAIT_OPS && prog.native_callbacks[prog.native_callback_count].operation == prog.trait_op_count + 1 && (is_boundary == 0 || |icor|::tok_kind(ts, cs_res.next_tok) != |lex|::TOK_SEMI) ->
+            has_native_callback(prog) && (is_boundary == 0 || |icor|::tok_kind(ts, cs_res.next_tok) != |lex|::TOK_SEMI) ->
                 |icor|::fail_zero_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, n_s),
             is_boundary != 0 && has_r == 0 -> fail_open(prog, n_s),
             true ->
@@ -4278,6 +4278,13 @@ public machine scan_trait_op(
         }
     }
 
+    machine has_native_callback(
+        prog: @|pops|::ProgramArena
+    ) -> bool {
+        prog.native_callback_count > 0 && prog.native_callback_count < |ptab|::MAX_NATIVE_CALLBACKS && prog.trait_op_count < |ptab|::MAX_TRAIT_OPS
+            && prog.native_callbacks[prog.native_callback_count].operation == prog.trait_op_count + 1
+    }
+
     machine emit_op(
         src: @[u8],
         ts: @|lex|::TokenStream,
@@ -4367,6 +4374,12 @@ public machine scan_trait_op(
             true -> {
                 |icor|::record_decl_effects(prog, sig_did, eff);
                 |icor|::record_decl_term(prog, sig_did, eff_term);
+                match sig_did < |arena|::MAX_DECLS && has_native_callback(prog) {
+                    true -> {
+                        prog.decl_proof_flags[sig_did] = prog.decl_proof_flags[sig_did] | |ptab|::FLAG_NATIVE_CALLBACK;
+                    },
+                    false -> {}
+                };
             },
             _ -> {}
         };

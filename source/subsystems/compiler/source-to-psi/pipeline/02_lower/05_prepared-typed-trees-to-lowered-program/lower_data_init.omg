@@ -1178,11 +1178,11 @@ machine eval_bnd_call(
         },
         _ -> 0
     };
-    let requirement: u64 = match observing_contract {
+    let requirement: u64 = match observing_contract || prog.native_callback_count > 0 {
         true -> |lcor|::find_boundary_req_op(src, prog, bnd_did, os, ol),
         false -> 0
     };
-    transition !observing_contract || is_closed_observation_signature(prog, requirement) {
+    transition !|lcor|::needs_callback_placement(prog, requirement) && (!observing_contract || is_closed_observation_signature(prog, requirement)) {
         true -> eval_extent_body(src, prog, prov, fid, impl_did, depth, expected_ty, observing_contract),
         false -> |mcor|::ConstEvalRes { ok: false, val: 0 }
     }

@@ -16,6 +16,7 @@ public const DECL_MEASURE: u8 = 11; // Package-private scalar or lexicographic m
 
 // Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
 public const FLAG_STREAM_BODY: u8 = 1; // A source body exists in another batch. Its bytes are not resident.
+public const FLAG_NATIVE_CALLBACK: u8 = 2; // Boundary requirement with native-only arguments.
 public const FLAG_IS_THEOREM: u8 = 16; // Fact-only proof machine (0 emitted bytes)
 public const FLAG_IS_AXIOM: u8 = 32; // `boundary let` assumption (noncomputable)
 public const FLAG_ASM_BODY: u8 = 64; // Checked `asm machine` body (M18)

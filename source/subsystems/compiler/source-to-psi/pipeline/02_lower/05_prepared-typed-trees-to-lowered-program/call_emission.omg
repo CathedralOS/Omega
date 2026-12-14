@@ -263,8 +263,12 @@ machine emit_call_after_args_sub(
     terminates?
 {
     let is_thm: bool = callee_id > 0 && callee_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[callee_id] & |arena|::FLAG_IS_THEOREM) != 0;
-    transition is_thm {
-        true -> do_lemma(src, prog, contract_substitution, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir),
+    transition {
+        |lcor|::needs_callback_placement(prog, contract_id) || |lcor|::needs_callback_placement(prog, callee_id) -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_CALLBACK_SLOT_INVALID, pos);
+            |lcor|::ExprResult { .. }
+        },
+        is_thm -> do_lemma(src, prog, contract_substitution, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir),
         _ ->
             emit_call_after_args_mode(
                 src,

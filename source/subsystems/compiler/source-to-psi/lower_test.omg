@@ -662,9 +662,26 @@ machine lower_native_callback_placement(
     crashes? Trap
     terminates?
 {
-    let src: @[u8] = "boundary trait Handler { machine run() reaches none; } boundary trait T { machine f<const Entry: Handler::run>(native callback start from Entry) reaches none; } machine main() {}";
+    let src: @[u8] = "boundary trait Handler { machine run() reaches none; } boundary trait T { machine f<const Entry: Handler::run>(native callback start from Entry) reaches none; machine g() reaches none; } machine main() {} machine caller() { T::f::<Worker::run>(); } Worker satisfies Handler { machine run() reaches none {} }";
     require_true(|index|::scan_file(src, ts, prog) && prog.native_callbacks[1].requirement_decl == 2);
-    require_true(!lower_plain(src, prog, mono, 5, ts, ir) && ir.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID && ir.err_pos == prog.native_callbacks[1].name_start);
+    require_true(lower_plain(src, prog, mono, 6, ts, ir) && ir.ok);
+    require_true(!lower_plain(src, prog, mono, 7, ts, ir) && !ir.ok && mono.err_code == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    require_true(!lower_plain(src, prog, mono, 4, ts, ir) && ir.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID && ir.err_pos == prog.decls[4].name_start);
+
+    // A native provider is shared by both operations. Only f needs a callback.
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 1);
+    require_true(|arena|::bind_provider(@mutable providers, 3, 0, 1, |arena|::PROV_NATIVE, 1));
+    |mono|::reset_mono(mono);
+    let other_name: u64 = prog.decls[5].name_start;
+    let other: |lcor|::PathCallTarget = |llfp|::from_boundary_slot_ex(src, prog, mono, @providers, 3, other_name, 1, 0, 0, 0, other_name);
+    require_true(other.kind == 2 && other.contract_id == 5 && mono.ok);
+    let name: u64 = prog.decls[4].name_start;
+    let blocked: |lcor|::PathCallTarget = |llfp|::from_boundary_slot_ex(src, prog, mono, @providers, 3, name, 1, 0, 0, 0, name);
+    require_true(blocked.kind == 0 && !mono.ok && mono.err_code == |arena|::CHK_CALLBACK_SLOT_INVALID && mono.err_pos == name);
+
+    let builtin: @[u8] = "boundary trait Handler { machine run() reaches none; } boundary trait Console { machine write_byte<const F: Handler::run>(b: u8, native callback f from F) reaches none; } machine main() { Console::write_byte(1u8); }";
+    require_true(|index|::scan_file(builtin, ts, prog) && !lower_plain(builtin, prog, mono, 5, ts, ir) && !ir.ok);
     require_true(|index|::scan_file("machine main() {}", ts, prog) && lower_plain("machine main() {}", prog, mono, 1, ts, ir));
 }
 

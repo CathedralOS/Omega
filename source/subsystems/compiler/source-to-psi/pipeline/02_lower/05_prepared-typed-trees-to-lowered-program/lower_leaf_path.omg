@@ -4963,6 +4963,12 @@ public machine from_boundary_slot_ex(
                 allow_bnd: false,
                 invoke_bit: 0
             },
+        // Even a bound provider cannot supply a missing native argument.
+        // Refuse before either provider dispatch or the unbound fallback.
+        |lcor|::needs_callback_placement(prog, req_did) -> {
+            _ = |mono|::fail_mono(mono, |arena|::CHK_CALLBACK_SLOT_INVALID, pos);
+            |lcor|::PathCallTarget { .. }
+        },
         pl.ambiguous -> fail_unbound_path(mono, pos),
         pl.found && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < |arena|::MAX_DECLS ->
             dispatch_sat_ex(src, prog, mono, pl.prov_decl, op_s, op_l, req_did, true, slot_did, args_s, args_e),
