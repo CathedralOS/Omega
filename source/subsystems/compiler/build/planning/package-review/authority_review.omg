@@ -69,28 +69,31 @@ public machine bytes_eq(
 // 1. Critical authority classification (`authority_review/authority.rs`)
 // ---------------------------------------------------------------------------
 
-// Maps a `CoreVocabulary` primary tag + sub-tag (for `CV_UNSAFE_ATOM`) to its
-// `PackageReviewDangerousAuthorityClass` tag, or `DANGEROUS_CLASS_NONE`.
+// Normalized reach includes Network for every child operation. Keep each
+// operation in the callable report and highlight its shared parent once.
 public machine critical_class(
-    vocab_tag: u8,
-    sub_tag: u8
+    vocabulary: |cv|::CoreVocabulary
 ) -> u8 {
-    match vocab_tag {
-        35u8 -> DANGEROUS_CLASS_NETWORK,
-        39u8 -> DANGEROUS_CLASS_FILESYSTEM,
-        29u8 -> DANGEROUS_CLASS_PROCESS,
-        30u8 -> DANGEROUS_CLASS_PROCESS,
-        33u8 -> DANGEROUS_CLASS_PROCESS,
-        24u8 -> DANGEROUS_CLASS_MACHINE_CONTROL,
-        25u8 -> DANGEROUS_CLASS_PORT_IO,
-        26u8 -> DANGEROUS_CLASS_INTERRUPT_CONTROL,
-        27u8 -> DANGEROUS_CLASS_INTERRUPT_ENTRY,
-        28u8 -> DANGEROUS_CLASS_ROOT_MEMORY,
-        38u8 -> DANGEROUS_CLASS_NATIVE_IMAGE_LOAD,
-        37u8 ->
-            match sub_tag == |cv|::UNSAFE_FOREIGN_CODE_EXECUTION {
+    match vocabulary.tag {
+        |cv|::CV_NETWORK_SERVICE ->
+            match vocabulary.sub == |cv|::NET_SVC_NETWORK {
+                true -> DANGEROUS_CLASS_NETWORK,
+                false -> DANGEROUS_CLASS_NONE
+            },
+        |cv|::CV_FILESYSTEM_SERVICE -> DANGEROUS_CLASS_FILESYSTEM,
+        |cv|::CV_STANDARD_INPUT_SERVICE -> DANGEROUS_CLASS_PROCESS,
+        |cv|::CV_STANDARD_OUTPUT_SERVICE -> DANGEROUS_CLASS_PROCESS,
+        |cv|::CV_PROCESS_EXIT_SERVICE -> DANGEROUS_CLASS_PROCESS,
+        |cv|::CV_MACHINE_CONTROL_SERVICE -> DANGEROUS_CLASS_MACHINE_CONTROL,
+        |cv|::CV_PORT_IO_SERVICE -> DANGEROUS_CLASS_PORT_IO,
+        |cv|::CV_INTERRUPT_CONTROL_SERVICE -> DANGEROUS_CLASS_INTERRUPT_CONTROL,
+        |cv|::CV_INTERRUPT_ENTRY_SERVICE -> DANGEROUS_CLASS_INTERRUPT_ENTRY,
+        |cv|::CV_ROOT_MEMORY_ACCESS_SERVICE -> DANGEROUS_CLASS_ROOT_MEMORY,
+        |cv|::CV_NATIVE_IMAGE_LOAD_SERVICE -> DANGEROUS_CLASS_NATIVE_IMAGE_LOAD,
+        |cv|::CV_UNSAFE_ATOM ->
+            match vocabulary.sub == |cv|::UNSAFE_FOREIGN_CODE_EXECUTION {
                 true -> DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION,
-                _ -> DANGEROUS_CLASS_NONE
+                false -> DANGEROUS_CLASS_NONE
             },
         _ -> DANGEROUS_CLASS_NONE
     }
@@ -101,8 +104,8 @@ public machine semantic_binding_critical_class(
     role: u8
 ) -> u8 {
     match role {
-        1u8 -> DANGEROUS_CLASS_PROCESS,
-        2u8 -> DANGEROUS_CLASS_FILESYSTEM,
+        |acc|::ROLE_PROCESS_EXIT -> DANGEROUS_CLASS_PROCESS,
+        |acc|::ROLE_FILESYSTEM_HOST -> DANGEROUS_CLASS_FILESYSTEM,
         _ -> DANGEROUS_CLASS_NONE
     }
 }

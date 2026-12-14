@@ -1,35 +1,6 @@
-// Data-oriented scalar demand position lookup, critical authority classification,
-// and dense generation-stamped callable-graph BFS reachability.
-// Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/demand.rs`
-// and `source-rust/subsystems/compiler/build/planning/package_review/authority_review/{authority.rs, native_execution.rs}`.
-// Dangerous authority classes (matching `PackageReviewDangerousAuthorityClass`).
-public const AUTHORITY_NONE: u8 = 0u8;
-public const AUTHORITY_NETWORK: u8 = 1u8;
-public const AUTHORITY_FILESYSTEM: u8 = 2u8;
-public const AUTHORITY_PROCESS: u8 = 3u8;
-public const AUTHORITY_MACHINE_CONTROL: u8 = 4u8;
-public const AUTHORITY_PORT_IO: u8 = 5u8;
-public const AUTHORITY_INTERRUPT_CONTROL: u8 = 6u8;
-public const AUTHORITY_INTERRUPT_ENTRY: u8 = 7u8;
-public const AUTHORITY_ROOT_MEMORY: u8 = 8u8;
-public const AUTHORITY_NATIVE_IMAGE_LOAD: u8 = 9u8;
-public const AUTHORITY_FOREIGN_CODE_EXECUTION: u8 = 10u8;
-
-// Core vocabulary tags relevant to critical authority classification.
-public const VOCAB_OTHER: u8 = 0u8;
-public const VOCAB_NETWORK: u8 = 1u8;
-public const VOCAB_FILESYSTEM: u8 = 2u8;
-public const VOCAB_STD_INPUT: u8 = 3u8;
-public const VOCAB_STD_OUTPUT: u8 = 4u8;
-public const VOCAB_PROCESS_EXIT: u8 = 5u8;
-public const VOCAB_MACHINE_CONTROL: u8 = 6u8;
-public const VOCAB_PORT_IO: u8 = 7u8;
-public const VOCAB_INTERRUPT_CONTROL: u8 = 8u8;
-public const VOCAB_INTERRUPT_ENTRY: u8 = 9u8;
-public const VOCAB_ROOT_MEMORY: u8 = 10u8;
-public const VOCAB_NATIVE_IMAGE_LOAD: u8 = 11u8;
-public const VOCAB_FOREIGN_CODE_EXECUTION: u8 = 12u8;
-
+// Scalar demand lookup and generation-stamped callable graph reachability.
+// Mirrors source-rust/subsystems/compiler/build/build-time/scalars/demand.rs
+// and planning/package_review/authority_review/native_execution.rs.
 public const MISSING_U32: u32 = 4294967295u32;
 
 public data DemandPositionEntry [copy] {
@@ -45,27 +16,6 @@ public data OptU32 [copy] {
 public data CallableEdge [copy] {
     from_node: u32;
     to_node: u32;
-}
-
-// Mirrors `authority.rs::critical_class`.
-public machine critical_service_class(
-    vocab_tag: u8
-) -> u8 {
-    match vocab_tag {
-        1u8 -> AUTHORITY_NETWORK,
-        2u8 -> AUTHORITY_FILESYSTEM,
-        3u8 -> AUTHORITY_PROCESS,
-        4u8 -> AUTHORITY_PROCESS,
-        5u8 -> AUTHORITY_PROCESS,
-        6u8 -> AUTHORITY_MACHINE_CONTROL,
-        7u8 -> AUTHORITY_PORT_IO,
-        8u8 -> AUTHORITY_INTERRUPT_CONTROL,
-        9u8 -> AUTHORITY_INTERRUPT_ENTRY,
-        10u8 -> AUTHORITY_ROOT_MEMORY,
-        11u8 -> AUTHORITY_NATIVE_IMAGE_LOAD,
-        12u8 -> AUTHORITY_FOREIGN_CODE_EXECUTION,
-        _ -> AUTHORITY_NONE
-    }
 }
 
 // O(log N) binary search over a sorted `(application_id, job_index)` slice.

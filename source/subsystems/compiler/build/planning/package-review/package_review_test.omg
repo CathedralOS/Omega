@@ -105,20 +105,26 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
     crashes? Trap
 {
     // Critical CoreVocabulary classifications (`authority.rs`).
-    require_true(|ar|::critical_class(|cv|::CV_NETWORK_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NETWORK);
-    require_true(|ar|::critical_class(|cv|::CV_FILESYSTEM_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_FILESYSTEM);
-    require_true(|ar|::critical_class(|cv|::CV_STANDARD_INPUT_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PROCESS);
-    require_true(|ar|::critical_class(|cv|::CV_STANDARD_OUTPUT_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PROCESS);
-    require_true(|ar|::critical_class(|cv|::CV_PROCESS_EXIT_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PROCESS);
-    require_true(|ar|::critical_class(|cv|::CV_STANDARD_ERROR_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NONE);
-    require_true(|ar|::critical_class(|cv|::CV_MACHINE_CONTROL_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_MACHINE_CONTROL);
-    require_true(|ar|::critical_class(|cv|::CV_PORT_IO_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PORT_IO);
-    require_true(|ar|::critical_class(|cv|::CV_INTERRUPT_CONTROL_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_INTERRUPT_CONTROL);
-    require_true(|ar|::critical_class(|cv|::CV_INTERRUPT_ENTRY_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_INTERRUPT_ENTRY);
-    require_true(|ar|::critical_class(|cv|::CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_ROOT_MEMORY);
-    require_true(|ar|::critical_class(|cv|::CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NATIVE_IMAGE_LOAD);
-    require_true(|ar|::critical_class(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_FOREIGN_CODE_EXECUTION) == |ar|::DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION);
-    require_true(|ar|::critical_class(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_RAW_MEMORY_READ) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_NETWORK)) == |ar|::DANGEROUS_CLASS_NETWORK);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_RESOLVE_NAME)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_INITIATE_CONTACT)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_SERVE)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_SEND)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_RECEIVE)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_CONTENT, 0u8)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_FILESYSTEM_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_FILESYSTEM);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_INPUT_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_OUTPUT_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_PROCESS_EXIT_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_ERROR_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_MACHINE_CONTROL_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_MACHINE_CONTROL);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_PORT_IO_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_PORT_IO);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_INTERRUPT_CONTROL_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_INTERRUPT_CONTROL);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_INTERRUPT_ENTRY_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_INTERRUPT_ENTRY);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_ROOT_MEMORY);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_NATIVE_IMAGE_LOAD);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_FOREIGN_CODE_EXECUTION)) == |ar|::DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_RAW_MEMORY_READ)) == |ar|::DANGEROUS_CLASS_NONE);
 
     // Semantic binding role critical classes.
     require_true(|ar|::semantic_binding_critical_class(|acc|::ROLE_PROCESS_EXIT) == |ar|::DANGEROUS_CLASS_PROCESS);
