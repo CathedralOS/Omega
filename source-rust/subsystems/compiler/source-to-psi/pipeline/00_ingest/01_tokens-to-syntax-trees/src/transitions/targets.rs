@@ -1,4 +1,5 @@
-use crate::expressions::operators::has_unary_expression_prefix;
+use crate::expressions::context::ExpressionContext;
+use crate::expressions::operators::{UnaryPrefix, take_unary_prefix};
 use crate::expressions::parse::parse_expression_handle;
 use crate::patterns::bindings::{DestructureBindings, rewrite_row_bindings};
 use crate::token_input::cursor::{Input, ParseResult};
@@ -19,29 +20,17 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     bindings: &[DestructureBindings],
 ) -> ParseResult<'tokens, 'source, TransitionTargetHandle> {
-    let (acknowledged, acknowledged_path) = match input.current_word_spelling() {
-        Some("suspends") => {
-            let after = input.take_contextual("suspends")?;
-            let (_, mut path) = crate::contracts::effects::operational_modality(after)?;
-            if path.at_contextual("blocks") {
-                let after = path.take_contextual("blocks")?;
-                (_, path) = crate::contracts::effects::operational_modality(after)?;
-            }
-            (true, path)
+    // Use the expression parser's decision about contextual calls such as
+    // blocks(args) versus blocks (callee)(args).
+    let target_shaped = match take_unary_prefix(input, ExpressionContext::Default)? {
+        Some((UnaryPrefix::Acknowledge { .. }, path)) => path.at_name_like(),
+        Some(_) => false,
+        None => {
+            input.at_name_like()
+                && !input.at_keyword(KeywordKind::True)
+                && !input.at_keyword(KeywordKind::False)
         }
-        Some("blocks") => {
-            let after = input.take_contextual("blocks")?;
-            let (_, path) = crate::contracts::effects::operational_modality(after)?;
-            (true, path)
-        }
-        _ => (false, input),
     };
-    let acknowledged_target = acknowledged && acknowledged_path.at_name_like();
-    let target_shaped = !has_unary_expression_prefix(input)?
-        && !input.at_keyword(KeywordKind::True)
-        && !input.at_keyword(KeywordKind::False)
-        && !input.at_keyword(KeywordKind::SelfValue)
-        && input.at_name_like();
     // A name can start a larger value such as next(input) + 1. Only
     // classify a terminal call once the entire arm has been parsed.
     let (expression, rest) = parse_expression_handle(syntax_trees, input)?;
@@ -53,11 +42,7 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     };
 
     Ok((
-        classify_transition_target_handle(
-            syntax_trees,
-            expression,
-            target_shaped || acknowledged_target,
-        ),
+        classify_transition_target_handle(syntax_trees, expression, target_shaped),
         rest,
     ))
 }

@@ -194,19 +194,27 @@ fn transition_arm_values_keep_operators_after_names() {
 
 #[test]
 fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
-    for (target, named, suspend_marker, block_marker) in [
-        ("blocks next(input; proof)", true, false, true),
-        ("blocks? next(input; proof)", true, false, true),
-        ("suspends blocks next(input; proof)", true, true, true),
-        ("blocks? Main::next(input; proof)", false, false, true),
-        ("suspends? Main::next(input; proof)", false, true, false),
-        ("blocks? |helper|::next(input; proof)", false, false, true),
-        ("(blocks next(input; proof))", false, false, true),
-        // `blocks (callee)(args)` acknowledges a parenthesized runtime call,
-        // while `blocks(args)` is an ordinary call of the contextual name.
-        ("blocks (next)(input; proof)", false, false, true),
-        ("blocks(input; proof)", true, false, false),
-        ("blocks pick().next(input; proof)", false, false, true),
+    use language_core::OperationalModality::{May, Must, Never};
+    for (target, named, suspend, block) in [
+        ("blocks next(input; proof)", true, Never, Must),
+        ("blocks? next(input; proof)", true, Never, May),
+        ("suspends blocks next(input; proof)", true, Must, Must),
+        (
+            "suspends? /* gap */ blocks? next(input; proof)",
+            true,
+            May,
+            May,
+        ),
+        ("suspends? blocks next(input; proof)", true, May, Must),
+        ("suspends blocks? next(input; proof)", true, Must, May),
+        ("blocks? Main::next(input; proof)", false, Never, May),
+        ("suspends? Main::next(input; proof)", false, May, Never),
+        ("blocks? |helper|::next(input; proof)", false, Never, May),
+        ("(blocks next(input; proof))", false, Never, Must),
+        ("blocks (next)(input; proof)", false, Never, Must),
+        ("blocks(input; proof)", true, Never, Never),
+        ("suspends(input; proof)", true, Never, Never),
+        ("blocks pick().next(input; proof)", false, Never, Must),
     ] {
         let source = format!("machine run(input: u32) -> u32 {{ transition {{ _ -> {target} }} }}");
         let parsed = crate::tests::parse_source(&source);
@@ -216,46 +224,45 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
             .state(parsed.items.state_handles(machine.states)[0]);
         let transition =
             &crate::tests::dispatch(&parsed, parsed.items.statements(state.statements)[0]).arms[0];
-        match parsed.statements.transition_target(transition.target) {
-            syntax_trees::statement::TransitionTargetNode::Named(expression) if named => {
-                let call = parsed.expressions.call(*expression);
-                let operational_acknowledgement = call.operational_acknowledgement;
-                let evidence_arguments = &call.evidence_arguments;
-                assert_eq!(
-                    operational_acknowledgement.acknowledges_block, block_marker,
-                    "{target}"
-                );
-                assert_eq!(
-                    operational_acknowledgement.acknowledges_suspend, suspend_marker,
-                    "{target}"
-                );
-                assert_eq!(evidence_arguments[0].as_str(&parsed), "proof");
-            }
-            syntax_trees::statement::TransitionTargetNode::Value(expression) if !named => {
-                let ExpressionNode::Call(call) = parsed.expressions.expression(*expression) else {
-                    panic!("parenthesized call: {target}")
-                };
-                assert_eq!(
-                    call.operational_acknowledgement.acknowledges_block, block_marker,
-                    "{target}"
-                );
-                assert_eq!(
-                    call.operational_acknowledgement.acknowledges_suspend, suspend_marker,
-                    "{target}",
-                );
-                if !block_marker && !suspend_marker {
-                    let ExpressionNode::Call(callee) = parsed.expressions.expression(call.callee)
-                    else {
-                        panic!("computed result of the ordinary blocks call: {target}")
-                    };
-                    assert_eq!(callee.target.as_str(&parsed), "blocks");
-                    assert!(!callee.operational_acknowledgement.acknowledges_block);
-                    assert!(!callee.operational_acknowledgement.acknowledges_suspend);
-                }
-                assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
-            }
+        use syntax_trees::statement::TransitionTargetNode;
+        let expression = match parsed.statements.transition_target(transition.target) {
+            TransitionTargetNode::Named(expression) if named => *expression,
+            TransitionTargetNode::Value(expression) if !named => *expression,
             _ => panic!("acknowledgement changed target form: {target}"),
-        }
+        };
+        let call = parsed.expressions.call(expression);
+        let acknowledgement = call.operational_acknowledgement;
+        assert_eq!(acknowledgement.suspend_modality, suspend, "{target}");
+        assert_eq!(acknowledgement.block_modality, block, "{target}");
+        assert_eq!(
+            acknowledgement.acknowledges_suspend,
+            suspend.is_possible(),
+            "{target}"
+        );
+        assert_eq!(
+            acknowledgement.acknowledges_block,
+            block.is_possible(),
+            "{target}"
+        );
+        assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
+    }
+}
+
+#[test]
+fn transition_acknowledgements_report_the_second_marker() {
+    for (markers, message) in [
+        ("blocks? suspends", "call modifiers must be written"),
+        ("suspends suspends?", "duplicate `suspends`"),
+        ("blocks blocks?", "duplicate `blocks`"),
+    ] {
+        let source = format!("machine run() {{ transition {{ _ -> {markers} next() }} }}");
+        let error = crate::tests::parse_error(&source);
+        assert!(error.message.contains(message), "{error:?}");
+        let span = error.source_span.span;
+        assert_eq!(
+            span.start,
+            source.find(markers).unwrap() + markers.find(' ').unwrap() + 1
+        );
     }
 }
 

@@ -154,10 +154,6 @@ pub(crate) enum UnaryPrefix<'tokens, 'source> {
     Move,
 }
 
-pub(crate) fn has_unary_expression_prefix(input: Input<'_, '_>) -> Result<bool, crate::ParseError> {
-    take_unary_prefix(input, ExpressionContext::Default).map(|prefix| prefix.is_some())
-}
-
 fn starts_parenthesized_call(input: Input<'_, '_>) -> bool {
     let Ok(after_open) = input.take_punctuation(PunctuationKind::LeftParen, "(") else {
         return false;
@@ -229,59 +225,7 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
                     }
                     Ok(None)
                 }
-                "suspends" => {
-                    let after_keyword = input.take_contextual("suspends")?;
-                    if !starts_ack_target(strip_optional_question(after_keyword)) {
-                        return Ok(None);
-                    }
-                    let (suspend, input) =
-                        crate::contracts::effects::operational_modality(after_keyword)?;
-                    if input.at_contextual("suspends") {
-                        return Err(input.error_here(
-                            "duplicate `suspends` call acknowledgement; write it exactly once",
-                        ));
-                    }
-                    let (block, input) = if input.at_contextual("blocks") {
-                        let after_block = input.take_contextual("blocks")?;
-                        crate::contracts::effects::operational_modality(after_block)?
-                    } else {
-                        (language_core::OperationalModality::Never, input)
-                    };
-                    Ok(Some((
-                        UnaryPrefix::Acknowledge {
-                            input,
-                            suspend,
-                            block,
-                        },
-                        input,
-                    )))
-                }
-                "blocks" => {
-                    let after_keyword = input.take_contextual("blocks")?;
-                    if !starts_ack_target(strip_optional_question(after_keyword)) {
-                        return Ok(None);
-                    }
-                    let (block, input) =
-                        crate::contracts::effects::operational_modality(after_keyword)?;
-                    if input.at_contextual("suspends") {
-                        return Err(input.error_here(
-                            "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
-                        ));
-                    }
-                    if input.at_contextual("blocks") {
-                        return Err(input.error_here(
-                            "duplicate `blocks` call acknowledgement; write it exactly once",
-                        ));
-                    }
-                    Ok(Some((
-                        UnaryPrefix::Acknowledge {
-                            input,
-                            suspend: language_core::OperationalModality::Never,
-                            block,
-                        },
-                        input,
-                    )))
-                }
+                keyword @ ("suspends" | "blocks") => take_acknowledgement(input, keyword),
                 "move" => {
                     let after_move = input.take_contextual("move")?;
                     if after_move.at_name_like()
@@ -332,26 +276,49 @@ fn starts_non_clause_call_target(rest: Input<'_, '_>) -> bool {
     }
 }
 
-fn strip_optional_question<'tokens, 'source>(
-    rest: Input<'tokens, 'source>,
-) -> Input<'tokens, 'source> {
-    if rest.at_punctuation(PunctuationKind::Question) {
-        rest.take_punctuation(PunctuationKind::Question, "?")
-            .unwrap_or(rest)
-    } else {
-        rest
-    }
-}
+fn take_acknowledgement<'tokens, 'source>(
+    input: Input<'tokens, 'source>,
+    keyword: &str,
+) -> Result<Option<(UnaryPrefix<'tokens, 'source>, Input<'tokens, 'source>)>, crate::ParseError> {
+    use crate::contracts::effects::operational_modality;
+    use language_core::OperationalModality::Never;
 
-fn starts_ack_target(rest: Input<'_, '_>) -> bool {
-    match rest.current_word_spelling() {
-        Some(keyword @ ("suspends" | "blocks")) => {
-            rest.take_contextual(keyword).is_ok_and(|after_modifier| {
-                starts_non_clause_call_target(strip_optional_question(after_modifier))
-            })
+    let (first, following) = operational_modality(input.take_contextual(keyword)?)?;
+    let second_word = following.current_word_spelling();
+    let (second, target) = match second_word {
+        Some(word @ ("suspends" | "blocks")) => {
+            operational_modality(following.take_contextual(word)?)?
         }
-        _ => starts_non_clause_call_target(rest),
+        _ => (Never, following),
+    };
+    // Without a call target these contextual words can themselves be names.
+    if !starts_non_clause_call_target(target) {
+        return Ok(None);
     }
+    let (suspend, block) = match (keyword, second_word) {
+        ("suspends", Some("suspends")) => {
+            return Err(following
+                .error_here("duplicate `suspends` call acknowledgement; write it exactly once"));
+        }
+        ("blocks", Some("blocks")) => {
+            return Err(following
+                .error_here("duplicate `blocks` call acknowledgement; write it exactly once"));
+        }
+        ("blocks", Some("suspends")) => return Err(following.error_here(
+            "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
+        )),
+        ("suspends", _) => (first, second),
+        ("blocks", _) => (Never, first),
+        _ => unreachable!("only call acknowledgement keywords reach this parser"),
+    };
+    Ok(Some((
+        UnaryPrefix::Acknowledge {
+            input: target,
+            suspend,
+            block,
+        },
+        target,
+    )))
 }
 
 pub(crate) fn apply_unary_prefix(

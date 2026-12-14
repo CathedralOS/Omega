@@ -88,23 +88,30 @@ public machine test_statement_tail_and_block_value_admission()
     assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_ROOT_OR_PROOF_BINDING, false) == |statements|::BLOCK_STATEMENT_REFUSED);
 }
 
-public machine test_transition_acknowledgements_and_targets()
+public machine test_transition_arm_targets()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap
 {
-    let suspends_word: [u8; 8] = [115u8, 117u8, 115u8, 112u8, 101u8, 110u8, 100u8, 115u8];
-    let blocks_word: [u8; 6] = [98u8, 108u8, 111u8, 99u8, 107u8, 115u8];
-    let other_word: [u8; 4] = [115u8, 116u8, 101u8, 112u8];
+    let empty: [u8; 4] = [
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_COMMENT_BLOCK,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE
+    ];
+    let body: [u8; 3] = [empty[1u64], |tokens|::KIND_IDENTIFIER, empty[3u64]];
+    assert_true(|transitions|::classify_transition_arm_target(@empty[..], false, false, false) == |transitions|::ARM_TARGET_EMPTY_TERMINAL);
+    assert_true(|transitions|::classify_transition_arm_target(@empty[0u64..3u64], false, false, false) == |transitions|::ARM_TARGET_BLOCK_VALUE);
+    assert_true(|transitions|::classify_transition_arm_target(@body[..], false, false, false) == |transitions|::ARM_TARGET_BLOCK_VALUE);
 
-    assert_true(|transitions|::classify_acknowledgement_word(@suspends_word[0u64..8u64]) == |transitions|::ACK_PREFIX_SUSPENDS);
-    assert_true(|transitions|::classify_acknowledgement_word(@blocks_word[0u64..6u64]) == |transitions|::ACK_PREFIX_BLOCKS);
-    assert_true(|transitions|::classify_acknowledgement_word(@other_word[0u64..4u64]) == |transitions|::ACK_PREFIX_NONE);
-
-    assert_true(|transitions|::classify_transition_arm_target(true, true, false, false, false) == |transitions|::ARM_TARGET_EMPTY_TERMINAL);
-    assert_true(|transitions|::classify_transition_arm_target(true, false, false, false, false) == |transitions|::ARM_TARGET_BLOCK_VALUE);
-    assert_true(|transitions|::classify_transition_arm_target(false, false, true, true, true) == |transitions|::ARM_TARGET_NAMED_MACHINE);
-    assert_true(|transitions|::classify_transition_arm_target(false, false, true, true, false) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
-    assert_true(|transitions|::classify_transition_arm_target(false, false, false, true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+    let call: [u8; 3] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
+    ];
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], true, true, true) == |transitions|::ARM_TARGET_NAMED_MACHINE);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], true, true, false) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], true, false, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], false, true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
 }
 
 public machine test_transition_guard_placement()
