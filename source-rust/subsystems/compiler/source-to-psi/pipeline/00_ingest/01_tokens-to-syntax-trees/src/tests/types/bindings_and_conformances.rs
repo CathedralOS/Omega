@@ -939,6 +939,27 @@ fn external_stack_demand_reads_three_semantic_tokens_across_trivia() {
 }
 
 #[test]
+fn ordinary_stack_demand_reports_the_next_token_or_end_of_source() {
+    let machine = "machine f() stack 8 bytes;";
+    for (tail, width) in [("", 0), (" // end", 0), ("data D {}", 4)] {
+        let source = format!("{machine}{tail}");
+        let tokens = crate::frontend_fixture::Lexer::new(&source)
+            .tokenize()
+            .unwrap();
+        let error = crate::parse_syntax_trees(&tokens).unwrap_err();
+        assert_eq!(error.kind, diagnostics::ParseRefusalKind::InvalidClause);
+        assert!(
+            error
+                .message
+                .contains("allowed only on a `boundary machine`")
+        );
+        let start = source.find("data").unwrap_or(source.len());
+        assert_eq!(error.source_span.span.start, start);
+        assert_eq!(error.source_span.span.end, start + width);
+    }
+}
+
+#[test]
 fn caller_stack_is_an_explicit_external_requirement() {
     let text = "boundary trait Firmware { machine emit() reaches none stack 128 bytes; }";
     let parsed = crate::tests::parse_source(text);

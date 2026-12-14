@@ -256,10 +256,9 @@ fn parse_declared_item<'tokens, 'source>(
                 ));
             }
             if item.admitted_same_stack_bytes != 0 {
-                return Err(crate::errors::parse_error::ParseError::with_kind(
+                return Err(rest.error_here_with_kind(
                     diagnostics::ParseRefusalKind::InvalidClause,
                     "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
-                    rest.current_source_span(),
                 ));
             }
             if item.bodyless && !item.satisfies.is_empty() {
