@@ -4290,6 +4290,159 @@ machine val_tree_carries_domain(
     }
 }
 
+// Lowering seeds invariants on record members as well as on the outer
+// parameter. Follow the projected reads back to one unchanged parameter.
+// A sibling at a different offset cannot supply this clause.
+machine nested_parameter_assumption(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    idx: u64,
+    slot: u64
+) -> bool {
+    let def: u64 = match idx > 0 && idx < |psi|::MAX_INSTS {
+        true -> |psi|::defining_inst(ir, ir.insts[idx].arg0, idx),
+        _ -> 0
+    };
+    transition def > 0 && def < |psi|::MAX_INSTS {
+        true -> comparison(prog, ir, cs, ir.insts[def], def, slot),
+        _ -> false
+    }
+    machine comparison(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        cmp: |psi|::Inst,
+        before: u64,
+        slot: u64
+    ) -> bool {
+        let a: u64 = |psi|::defining_inst(ir, cmp.arg0, before);
+        let b: u64 = |psi|::defining_inst(ir, cmp.arg1, before);
+        let order: bool = cmp.op == |psi|::OP_CMP_LE || cmp.op == |psi|::OP_CMP_LT || cmp.op == |psi|::OP_CMP_EQ || cmp.op == |psi|::OP_CMP_NEQ;
+        transition order && a > 0 && a < |psi|::MAX_INSTS && b > 0 && b < |psi|::MAX_INSTS {
+            true -> {
+                let left: |psi|::Inst = ir.insts[a];
+                let right: |psi|::Inst = ir.insts[b];
+                transition {
+                    left.op == |psi|::OP_CONST_INT -> projections(prog, ir, cs, right, right, slot),
+                    right.op == |psi|::OP_CONST_INT -> projections(prog, ir, cs, left, left, slot),
+                    _ -> projections(prog, ir, cs, left, right, slot)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine projections(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: |psi|::Inst,
+        b: |psi|::Inst,
+        slot: u64
+    ) -> bool {
+        let root: u64 = a.arg0;
+        transition root > 0 && root == b.arg0 && root <= ir.place_count && root < 32 && ir.places[root].kind == |psi|::PLACE_PARAM && cs.param_field_written[root] == 0 {
+            true -> {
+                let base: u64 = |cint|::place_slot(ir, root);
+                let param: |psi|::Place = ir.places[root];
+                let borrowed: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, param.type_id));
+                let ty: u16 = match borrowed {
+                    true -> param.elem_type,
+                    _ -> param.type_id
+                };
+                let parent: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
+                let read: u8 = match borrowed {
+                    true -> |psi|::OP_DEREF_FIELD_READ,
+                    _ -> |psi|::OP_FIELD_READ
+                };
+                let left: u64 = projected_offset(a, read);
+                let right: u64 = projected_offset(b, read);
+                base > 0 && base < |psi|::MAX_PLACES && cs.place_ver[base] == 0 && left < 16777216 && right < 16777216 && contains (
+                    prog,
+                    parent,
+                    left,
+                    right,
+                    slot,
+                    31
+                )
+            },
+            _ -> false
+        }
+    }
+    machine projected_offset(
+        inst: |psi|::Inst,
+        read: u8
+    ) -> u64 {
+        match {
+            inst.op == read -> inst.imm,
+            inst.op == |psi|::OP_INDEX_READ && ((inst.imm >> 24) & 65535u64) > 0 -> inst.imm & 16777215u64,
+            _ -> 16777216
+        }
+    }
+    machine contains(
+        prog: @|pops|::ProgramArena,
+        parent: u64,
+        left: u64,
+        right: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && parent > 0 && parent <= prog.decl_count && parent < |arena|::MAX_DECLS {
+            true -> {
+                let record: |ptab|::Decl = prog.decls[parent];
+                let field: u64 = child_at(prog, record, left, right, 0);
+                transition field > 0 && field < |arena|::MAX_MEMBERS && prog.members[field].byte_offset <= left && prog.members[field].byte_offset <= right {
+                    true -> {
+                        let member: |ptab|::Member = prog.members[field];
+                        let child: u64 = record_id(prog, member);
+                        transition slot_in_decl_or_parent(prog, child, slot, 0) {
+                            true -> true,
+                            _ -> contains (prog, child, left - member.byte_offset, right - member.byte_offset, slot, remaining - 1)
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine record_id(
+        prog: @|pops|::ProgramArena,
+        member: |ptab|::Member
+    ) -> u64 {
+        |psi|::data_decl_id(|psi|::strip_domains(prog, |cown|::member_type_to_data_ty(prog, member.type_id)))
+    }
+    machine child_at(
+        prog: @|pops|::ProgramArena,
+        record: |ptab|::Decl,
+        left: u64,
+        right: u64,
+        i: u64
+    ) -> u64
+        requires i <= 16
+        terminates by 16u64 - i
+    {
+        transition record.kind == |arena|::DECL_DATA && (record.flags & |arena|::FLAG_IS_SUM) == 0 && i < record.member_count && record.member_count <= 16
+                && record.first_member < |arena|::MAX_MEMBERS && i < |arena|::MAX_MEMBERS - record.first_member {
+            true -> {
+                let field: u64 = record.first_member + i;
+                let member: |ptab|::Member = prog.members[field];
+                let child: u64 = record_id(prog, member);
+                let start: u64 = member.byte_offset;
+                transition member.kind == |arena|::MEMBER_FIELD && child > 0 && child <= prog.decl_count && child < |arena|::MAX_DECLS && prog.decls[child].kind == |arena|::DECL_DATA
+                        && (prog.decls[child].flags & |arena|::FLAG_IS_SUM) == 0 && start <= left && start <= right && left - start < prog.decls[child].byte_size
+                        && right - start < prog.decls[child].byte_size {
+                    true -> field,
+                    _ -> child_at(prog, record, left, right, i + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 public machine check_assume_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -4439,7 +4592,13 @@ public machine check_assume_inst(
             slot: u64,
             cs: @|cst|::CheckState
         ) -> bool {
-            cs.blk_dead == 0 && (scan_params(prog, ir, slot, cs, 1) || scan_call_ret_data(prog, ir, idx, slot))
+            cs.blk_dead == 0 && (scan_params(prog, ir, slot, cs, 1) || scan_call_ret_data(prog, ir, idx, slot) || nested_parameter_assumption(
+                prog,
+                ir,
+                cs,
+                idx,
+                slot
+            ))
         }
         machine scan_params(
             prog: @|pops|::ProgramArena,
