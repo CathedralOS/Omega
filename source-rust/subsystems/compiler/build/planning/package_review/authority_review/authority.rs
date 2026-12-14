@@ -2,7 +2,7 @@
 use super::super::{input::PolicySource, semantic_bindings::checked_service};
 use build_providers::acceptance::AcceptedSemanticBindingRole as Role;
 use diagnostics::Diagnostic;
-use language_core::core_vocabulary::{CoreVocabulary, UnsafeAtom};
+use language_core::core_vocabulary::{CoreVocabulary, NetworkService, UnsafeAtom};
 use review_evidence::record::{
     PackageReviewDangerousAuthorityClass as Class, PackageReviewServiceIdentity,
 };
@@ -10,7 +10,9 @@ use review_evidence::record::{
 /// Core vocabulary lookup authenticates the toolchain declaration's full source bytes.
 fn critical_class(vocabulary: CoreVocabulary) -> Option<Class> {
     match vocabulary {
-        CoreVocabulary::NetworkService(_) => Some(Class::Network),
+        // Each network operation already contributes its Network parent to
+        // normalized reach. Keep the operation itself in the callable report.
+        CoreVocabulary::NetworkService(NetworkService::Network) => Some(Class::Network),
         CoreVocabulary::FilesystemService(_) => Some(Class::Filesystem),
         CoreVocabulary::StandardInputService
         | CoreVocabulary::StandardOutputService
@@ -134,6 +136,17 @@ fn compact_last_by_key<K: Ord, V>(entries: &mut Vec<(K, V)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_network_parent_is_a_core_critical_identity() {
+        for service in NetworkService::ALL {
+            assert_eq!(
+                critical_class(CoreVocabulary::NetworkService(service)),
+                (service == NetworkService::Network).then_some(Class::Network),
+                "{service:?}"
+            );
+        }
+    }
 
     #[test]
     fn critical_class_maps_expected_core_vocabulary() {

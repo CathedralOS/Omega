@@ -146,16 +146,6 @@ public machine test_authority_and_demand_dense_lookups()
     satisfies BuildPlanningTests::run
     crashes? Trap
 {
-    // Critical service classification matches Rust `authority.rs::critical_class`.
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_NETWORK) == |ad|::AUTHORITY_NETWORK);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_FILESYSTEM) == |ad|::AUTHORITY_FILESYSTEM);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_STD_INPUT) == |ad|::AUTHORITY_PROCESS);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_STD_OUTPUT) == |ad|::AUTHORITY_PROCESS);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_PROCESS_EXIT) == |ad|::AUTHORITY_PROCESS);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_NATIVE_IMAGE_LOAD) == |ad|::AUTHORITY_NATIVE_IMAGE_LOAD);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_FOREIGN_CODE_EXECUTION) == |ad|::AUTHORITY_FOREIGN_CODE_EXECUTION);
-    require_true(|ad|::critical_service_class(|ad|::VOCAB_OTHER) == |ad|::AUTHORITY_NONE);
-
     // O(log N) sorted demand position lookup mirrors `demand.rs::execution_order`.
     let positions: [|ad|::DemandPositionEntry; 4] = [
         |ad|::DemandPositionEntry { application_id: 10u32, job_index: 2u32 },

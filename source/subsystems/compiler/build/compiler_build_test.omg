@@ -8,6 +8,9 @@ use {compiler_build_model}/contracts.omg as model_contracts;
 use {product_publication}/output.omg as pub_output;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 use {build_planning}/observations.omg as plan_obs;
+use {compiler_foundation}/language-core/bundled_files.omg as bundled;
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {build_package_review}/authority_review.omg as authority;
 use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
@@ -90,6 +93,12 @@ public machine test_root_planning_review_and_registered_tests_wiring()
     let exit_zero: |plan_obs|::ProcessExitObservation = |root_build|::planning_exit_observation_exited(0i32);
     let exit_code_opt: |plan_obs|::OptI32 = |plan_obs|::exit_obs_code(exit_zero);
     require_true(exit_code_opt.some && exit_code_opt.value == 0i32);
+
+    let network: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(|bundled|::BF_CORE_NETWORK_AUTHORITY, "Network");
+    let send: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(|bundled|::BF_CORE_NETWORK_AUTHORITY, "NetworkSend");
+    require_true(network.found && send.found);
+    require_true(|root_build|::planning_critical_service_class(network.vocab) == |authority|::DANGEROUS_CLASS_NETWORK);
+    require_true(|root_build|::planning_critical_service_class(send.vocab) == |authority|::DANGEROUS_CLASS_NONE);
 
     let sources: [|pkg_closure|::ToolchainSourceCoordinate; 2] = [
         |pkg_closure|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 3u64, source_digest: 42u64 },
