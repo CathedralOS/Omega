@@ -1,0 +1,35 @@
+use psi_to_native_verification.omg as ver;
+
+public trait PsiToNativeVerificationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_psi_to_native_verification_envelope()
+    satisfies PsiToNativeVerificationTests::run
+    crashes? Trap
+{
+    let ok_res: |ver|::PsiToNativeVerificationEnvelopeResult = |ver|::validate_psi_to_native_verification_envelope(8u32);
+    require_ok(ok_res.status == |ver|::VER_OK);
+    require_ok(ok_res.alignment_valid);
+    require_ok(ok_res.checked_subpackages == 39u64);
+    require_ok(|ver|::psi_to_native_verification_ready());
+
+    // Negative twin: non-power-of-two alignment (3) must be refused.
+    let bad_res: |ver|::PsiToNativeVerificationEnvelopeResult = |ver|::validate_psi_to_native_verification_envelope(3u32);
+    require_ok(bad_res.status == |ver|::VER_ERR_ALIGNMENT);
+    require_ok(!bad_res.alignment_valid);
+}
