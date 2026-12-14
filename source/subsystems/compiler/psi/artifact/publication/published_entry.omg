@@ -255,18 +255,34 @@ public machine pub_push_export(
     }
 }
 
+data PoolSpanCmp [copy] {
+    valid: bool;
+    ord: i8;
+}
+
+machine span_in_pool(
+    pool_len: u64,
+    sp: |mp|::TextSpan
+) -> bool {
+    let s: u64 = sp.start as u64;
+    let l: u64 = sp.len as u64;
+    pool_len <= PUB_MAX_BYTES && s <= pool_len && l <= pool_len - s
+}
+
 machine cmp_pool_spans(
     pool: @[u8; 16384],
+    pool_len: u64,
     a: |mp|::TextSpan,
     b: |mp|::TextSpan
-) -> i8 {
+) -> PoolSpanCmp {
     let sa: u64 = a.start as u64;
     let la: u64 = a.len as u64;
     let sb: u64 = b.start as u64;
     let lb: u64 = b.len as u64;
-    match sa <= PUB_MAX_BYTES && la <= PUB_MAX_BYTES - sa && sb <= PUB_MAX_BYTES && lb <= PUB_MAX_BYTES - sb {
-        true -> cmp_loop(pool, sa, la, sb, lb, 0u64),
-        _ -> 0i8
+    match pool_len <= PUB_MAX_BYTES && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb && sa <= PUB_MAX_BYTES && la <= PUB_MAX_BYTES - sa
+            && sb <= PUB_MAX_BYTES && lb <= PUB_MAX_BYTES - sb {
+        true -> PoolSpanCmp { valid: true, ord: cmp_loop(pool, sa, la, sb, lb, 0u64) },
+        _ -> PoolSpanCmp { valid: false, ord: 0i8 }
     }
 
     machine cmp_loop(
@@ -308,13 +324,14 @@ machine cmp_pool_spans(
 
 machine cmp_export_key(
     pool: @[u8; 16384],
+    pool_len: u64,
     a: ExportedDataObject,
     b: ExportedDataObject
-) -> i8 {
-    let ct: i8 = cmp_pool_spans(pool, a.target, b.target);
-    match ct != 0i8 {
+) -> PoolSpanCmp {
+    let ct: PoolSpanCmp = cmp_pool_spans(pool, pool_len, a.target, b.target);
+    match !ct.valid || ct.ord != 0i8 {
         true -> ct,
-        _ -> cmp_pool_spans(pool, a.declaration_path, b.declaration_path)
+        _ -> cmp_pool_spans(pool, pool_len, a.declaration_path, b.declaration_path)
     }
 }
 
@@ -581,10 +598,18 @@ public machine pub_canonicalize(
         requires slot_index < PUB_MAX_EXPORTS
         terminates by slot_index
     {
-        transition slot_index > 0u64 && cmp_export_key(@m.pool, m.exported_data[slot_index - 1u64], key) > 0i8 {
+        transition slot_index > 0u64 {
             true -> {
-                m.exported_data[slot_index] = m.exported_data[slot_index - 1u64];
-                insert_export(m, slot_index - 1u64, key)
+                let cmp: PoolSpanCmp = cmp_export_key(@m.pool, m.pool_len, m.exported_data[slot_index - 1u64], key);
+                transition cmp.valid && cmp.ord > 0i8 {
+                    true -> {
+                        m.exported_data[slot_index] = m.exported_data[slot_index - 1u64];
+                        insert_export(m, slot_index - 1u64, key)
+                    },
+                    _ -> {
+                        m.exported_data[slot_index] = key;
+                    }
+                }
             },
             _ -> {
                 m.exported_data[slot_index] = key;
@@ -880,7 +905,7 @@ public machine pub_validate_declarations(
     let cc: u64 = m.calling_custody_count;
     let lc: u64 = m.calling_location_count;
     let xc: u64 = m.exported_data_count;
-    match ec <= PUB_MAX_OWNERS && cc <= PUB_MAX_OWNERS && lc <= PUB_MAX_LOCATIONS && xc <= PUB_MAX_EXPORTS {
+    match ec <= PUB_MAX_OWNERS && cc <= PUB_MAX_OWNERS && lc <= PUB_MAX_LOCATIONS && xc <= PUB_MAX_EXPORTS && m.pool_len <= PUB_MAX_BYTES && m.reloc_count <= PUB_MAX_RELOCS {
         true -> {
             let entry_ok: bool = ec == expected_entry_decls.length && owners_match_slice(@m.entry_custody, expected_entry_decls, 0u64);
             let calling_ok: bool = match m.calling_custody_ok {
@@ -888,7 +913,7 @@ public machine pub_validate_declarations(
                 _ -> true
             };
             let locs_ok: bool = locations_sorted_and_known(m, lc, expected_calling_decls, 0u64, 0u64);
-            let exp_ok: bool = exports_valid(m, xc, known_machines, 0u64);
+            let exp_ok: bool = exports_valid(m, xc, m.pool_len, m.reloc_count, known_machines, 0u64);
             entry_ok && calling_ok && locs_ok && exp_ok
         },
         _ -> false
@@ -1070,28 +1095,35 @@ public machine pub_validate_declarations(
     machine exports_valid(
         m: @PublishedEntryMetadata,
         export_count: u64,
+        pool_len: u64,
+        reloc_count: u64,
         known_machines: @[u64],
         export_index: u64
     ) -> bool
-        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
+        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS && pool_len <= PUB_MAX_BYTES && reloc_count <= PUB_MAX_RELOCS
         terminates by export_count - export_index
     {
         transition export_index < export_count {
             true -> {
                 let obj: ExportedDataObject = m.exported_data[export_index];
                 let ordered: bool = match export_index > 0u64 {
-                    true -> cmp_export_key(@m.pool, m.exported_data[export_index - 1u64], obj) < 0i8,
+                    true -> {
+                        let kcmp: PoolSpanCmp = cmp_export_key(@m.pool, pool_len, m.exported_data[export_index - 1u64], obj);
+                        kcmp.valid && kcmp.ord < 0i8
+                    },
                     _ -> true
                 };
                 let bs: u64 = obj.bytes.start as u64;
                 let bl: u64 = obj.bytes.len as u64;
                 let rs: u64 = obj.reloc_start as u64;
                 let rl: u64 = obj.reloc_len as u64;
-                match ordered && obj.target.len > 0u32 && obj.declaration_path.len > 0u32 && bl > 0u64 && is_power_of_two(obj.align) && bs <= PUB_MAX_BYTES
-                        && bl <= PUB_MAX_BYTES - bs && rs <= PUB_MAX_RELOCS && rl <= PUB_MAX_RELOCS - rs {
+                let spans_ok: bool = span_in_pool(pool_len, obj.target) && span_in_pool(pool_len, obj.declaration_path) && bs <= pool_len && bl <= pool_len - bs
+                    && rs <= reloc_count && rl <= reloc_count - rs;
+                match ordered && spans_ok && obj.target.len > 0u32 && obj.declaration_path.len > 0u32 && bl > 0u64 && is_power_of_two(obj.align)
+                        && bs <= PUB_MAX_BYTES && bl <= PUB_MAX_BYTES - bs && rs <= PUB_MAX_RELOCS && rl <= PUB_MAX_RELOCS - rs {
                     true ->
                         match check_relocs(m, bs, bl, rs, rl, known_machines, 0u64, 0u64) {
-                            true -> exports_valid(m, export_count, known_machines, export_index + 1u64),
+                            true -> exports_valid(m, export_count, pool_len, reloc_count, known_machines, export_index + 1u64),
                             _ -> false
                         },
                     _ -> false
