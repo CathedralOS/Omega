@@ -726,6 +726,7 @@ public data BodyDelimiters {
     scrutinee: u16;
     binding: u8;
     nested_header: bool;
+    borrow_mode: bool;
     type_head: bool;
     domain_only: bool;
     pending: |lex|::Token;
@@ -764,7 +765,7 @@ machine bracket_role(
         delimiters.binding == LOCAL_RELEVANCE || delimiters.nested_header -> 0,
         starts_array(previous) -> BRACKET_ARRAY,
         previous == |lex|::TOK_AS -> BRACKET_TYPE,
-        previous == |lex|::TOK_MUTABLE || previous == |lex|::TOK_IN -> 0,
+        delimiters.borrow_mode || previous == |lex|::TOK_IN -> 0,
         |lex|::is_word_token(previous) || previous == |lex|::TOK_INT || previous == |lex|::TOK_FLOAT || previous == |lex|::TOK_STRING || previous == |lex|::TOK_RPAREN || previous == |lex|::TOK_RBRACKET || previous == |lex|::TOK_RBRACE ->
             BRACKET_INDEX,
         _ -> 0
@@ -877,6 +878,7 @@ public machine start_body(
     delimiters.scrutinee = 0;
     delimiters.binding = 0;
     delimiters.nested_header = false;
+    delimiters.borrow_mode = false;
     delimiters.type_head = false;
     delimiters.domain_only = false;
 }
@@ -1063,6 +1065,13 @@ public machine accept_body_token(
     delimiters.type_head = (delimiters.type_head && kind == |lex|::TOK_COLON) || kind == |lex|::TOK_AS || kind == |lex|::TOK_IN || (delimiters.type_head
         && (|lex|::is_word_token(kind) || kind == |lex|::TOK_COLON2 || kind == |lex|::TOK_PIPE || kind == |lex|::TOK_AT || (cast_entry(kind) && (kind != |lex|::TOK_EQ
         || delimiters.domain_only)) || kind == |lex|::TOK_LBRACKET));
+    // An access modifier introduces a type or a place. The same word
+    // after a dot can take a postfix index. Keep this distinction across refills.
+    let bracket: u8 = match kind == |lex|::TOK_LBRACKET {
+        true -> bracket_role(delimiters, previous),
+        false -> 0
+    };
+    delimiters.borrow_mode = (previous == |lex|::TOK_AT || previous == |lex|::TOK_TICK_IDENT) && (kind == |lex|::TOK_MUTABLE || kind == |lex|::TOK_WRITE);
     delimiters.previous = kind;
     let closer: u8 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE as u8,
@@ -1081,7 +1090,7 @@ public machine accept_body_token(
                 _ -> {}
             };
             let role: u8 = match {
-                kind == |lex|::TOK_LBRACKET -> bracket_role(delimiters, previous),
+                kind == |lex|::TOK_LBRACKET -> bracket,
                 kind == |lex|::TOK_LPAREN && (starts_array(previous) || previous == |lex|::TOK_BANG || previous == |lex|::TOK_TILDE) -> PAREN_GROUP,
                 _ -> 0
             };
