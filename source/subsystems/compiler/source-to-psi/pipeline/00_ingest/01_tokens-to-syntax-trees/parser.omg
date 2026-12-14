@@ -5,6 +5,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/machine_items.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/conformances.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/owner.omg;
 use {syntax_trees_text}/machine_declarations.omg;
@@ -24,6 +25,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 public data Root [copy] {
     case Data(item: |records|::DataItem);
     case Constant(declaration: |declarations|::ConstSyntax);
+    case Conformance(declaration: |machine_declarations|::ConformanceItem);
     case Trait(declaration: |machine_declarations|::TraitDefinition);
     case Capability(declaration: |declarations|::CapabilityDefinition);
     case Package(declaration: |declarations|::PackageDeclaration);
@@ -34,6 +36,7 @@ public data Root [copy] {
 public data ParsedRootItems {
     items: [Root; 128];
     signatures: |machine_declarations|::MachinePage;
+    conformances: |machine_declarations|::ConformancePage;
     clauses: |machine_declarations|::ClausePage;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
@@ -58,6 +61,7 @@ public machine clear(
 {
     roots.count = 0;
     roots.signatures.used = 0;
+    roots.conformances.used = 0;
     roots.clauses.used = 0;
     roots.clauses.fact_count = 0;
     roots.clauses.realization_count = 0;
@@ -404,6 +408,32 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_operator(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_HOST -> ParseResult::Refused { error: |expected|::retired_host(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_PLATFORM -> ParseResult::Refused { error: |expected|::retired_platform(start, end) },
+                // Contextual declaration heads own their parameters. Only a
+                // remaining identifier can introduce a named implementation.
+                (word == |items|::ITEM_WORD_OTHER || word == |items|::ITEM_WORD_ASM || word == |items|::ITEM_WORD_RETIRED_SATISFIES || word == |items|::ITEM_WORD_RETIRED_MODULE) && |input|::cursor_code(stream, keyword) == |tokens|::KIND_IDENTIFIER && |conformances|::starts_after_name(source, stream, after) -> {
+                    transition |conformances|::parse(
+                            source,
+                            stream,
+                            keyword,
+                            visible,
+                            generation,
+                            @mutable roots.members[..],
+                            @mutable roots.used,
+                            @mutable roots.clauses,
+                            @mutable roots.parameters,
+                            @mutable roots.tables,
+                            pending,
+                            @mutable roots.conformances
+                        ) {
+                        |conformances|::Result::Parsed { declaration, rest } -> {
+                            roots.items[slot] = Root::Conformance { declaration: declaration };
+                            roots.count = slot + 1;
+                            parse_input_items(source, stream, rest, generation, roots, pending)
+                        },
+                        |conformances|::Result::Refused { error } -> ParseResult::Refused { error: error },
+                        |conformances|::Result::Incomplete -> ParseResult::Incomplete
+                    }
+                },
                 word == |items|::ITEM_WORD_RETIRED_SATISFIES -> ParseResult::Refused { error: |expected|::retired_satisfies(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_MODULE && after.pos < after.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) ->
                     ParseResult::Refused { error: |expected|::retired_module(start, end) },

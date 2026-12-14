@@ -14,6 +14,8 @@ const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 public data PathSpelling [copy] {
     case FullName;
     case LastMember;
+    // A selection row needs only the (possibly file-qualified) trait head.
+    case Head;
     // A projection keeps its term directly and returns an empty path span.
     case StaticArgument;
 }
@@ -152,7 +154,7 @@ machine append_members(
                 part.kind == |ids|::IDENT_KIND_MISSING || slot < base -> PathResult::Full,
                 // expressions/postfix.rs::parse_name_selection checks for a dot
                 // immediately after the head, before allocating path storage.
-                slot == base && requested in PathSpelling::StaticArgument && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT ->
+                slot == base && ((requested in PathSpelling::Head) || ((requested in PathSpelling::StaticArgument) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT)) ->
                     PathResult::Parsed {
                         name: part,
                         members: |rel|::PageHandleSpan { .. },

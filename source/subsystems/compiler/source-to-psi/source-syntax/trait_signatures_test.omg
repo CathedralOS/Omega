@@ -1,4 +1,5 @@
 use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 
 public trait TraitTests {
@@ -131,4 +132,94 @@ public machine test_trait_contracts_and_qualified_types()
     check(file.roots.clauses.fact_count == 2 && file.roots.qualifiers.used == 2);
     check(file.roots.parameters.used == 1 && file.roots.signatures.items[0].parameters.count == 1);
     check(|syntax|::parse_text("machine f(x: u8,) {}", @mutable file) in |syntax|::ParseResult::Parse);
+}
+
+public machine test_named_implementation_retains_order_and_qualified_paths()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "public Provider<T> satisfies |lib|::Trait<T> { |lib|::Trait::first = |impl|::Existing::go; public machine second(x:T) -> T { x } boundary machine third(); } use lib.omg; use impl.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 3 && file.roots.conformances.used == 3 && file.roots.qualifiers.used == 3);
+    match file.roots.items[0] {
+        |parser|::Root::Conformance { declaration } -> {
+            check(declaration.alias.source_span.span.start == 7 && declaration.is_public);
+            check(declaration.generics.type_parameters.count == 1 && declaration.trait_reference.arena_index != 0);
+            check(declaration.members.start.arena_index == 1 && declaration.members.count == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.conformances.items[0] {
+        |declarations|::ConformanceMember::Selection { declaring_trait, requirement, target } -> {
+            check(declaring_trait.source_span.span.start == 47 && requirement.source_span.span.start == 61);
+            check(target.start.arena_index == 1 && target.count == 2 && target.start.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.conformances.items[1] {
+        |declarations|::ConformanceMember::Machine { declaration, entry } -> {
+            check(declaration.is_public && !declaration.boundary && declaration.statements.count == 1);
+            check(entry.source_span.span.start == 106 && declaration.parameters.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.conformances.items[2] {
+        |declarations|::ConformanceMember::Machine { declaration, entry } -> {
+            check(declaration.bodyless && declaration.boundary && entry.source_span.span.start == 146);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_closed_maps_keep_separate_member_ranges_and_rewind()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "A satisfies T { machine a() { machine child() {} } } B satisfies U {} C satisfies V { V::c = selected; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 3 && file.roots.conformances.used == 2 && file.roots.tables.nested_machines.used == 1);
+    match file.roots.items[1] {
+        |parser|::Root::Conformance { declaration } -> {
+            check(declaration.members.count == 0 && declaration.members.start.arena_index == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.items[2] {
+        |parser|::Root::Conformance { declaration } -> {
+            check(declaration.members.count == 1 && declaration.members.start.arena_index == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("A satisfies T { T::x = |s|::f; } B satisfies U { machine x(y:T) {} U::z = ; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.conformances.used == 0 && file.roots.qualifiers.used == 0);
+    check(file.roots.parameters.used == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.type_references.count == 0);
+    check(|syntax|::parse_text("A<T: copy> satisfies T {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("A satisfies T { machine Type::method() {} }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("A satisfies T { machine + op() {} }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("A satisfies T { boundary machine op() reaches <= Log; }", @mutable file) in |syntax|::ParseResult::Parse);
+}
+
+public machine test_generic_declaration_heads_precede_implementation_aliases()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    // A valid domain family may be incomplete until its owner is wired.
+    // It must never be refused as a malformed implementation.
+    check(!(|syntax|::parse_text("domain<Value> Payload::Tagged<Value>;", @mutable file) in |syntax|::ParseResult::Parse));
+    check(|syntax|::parse_text("Provider<Value> Payload::Tagged<Value>;", @mutable file) in |syntax|::ParseResult::Parse);
 }
