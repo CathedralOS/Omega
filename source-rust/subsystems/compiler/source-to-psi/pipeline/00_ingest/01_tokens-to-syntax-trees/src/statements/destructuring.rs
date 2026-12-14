@@ -258,15 +258,12 @@ fn named_rows<'tokens, 'source>(
             (MatchFieldAction::Bind(field.clone()), after_field)
         };
         if let MatchFieldAction::Bind(binding) = &action {
-            let binding_name = binding.as_str(syntax_trees);
-            if rows.iter().any(|row| {
-                matches!(&row.action, MatchFieldAction::Bind(other)
-                    if other.as_str(syntax_trees) == binding_name)
-            }) {
-                return Err(row_start.error_here(format!(
-                    "pattern binding `{binding_name}` is introduced more than once in this pattern"
-                )));
-            }
+            crate::patterns::fields::check_pattern_binding(
+                syntax_trees,
+                row_start,
+                &rows,
+                binding.as_str(syntax_trees),
+            )?;
         }
         rows.push(TableMatchField {
             component: language_core::PatternComponent::Fields,

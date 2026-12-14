@@ -2,6 +2,8 @@
 // compound-assignment target stability, and retired statement checks.
 // Mirrors `01_tokens-to-syntax-trees/src/statements/{destructuring,local_data,expressions}.rs`.
 
+use {psi_tokens}/compact.omg as cm;
+
 public const TOKEN_OTHER: u8 = 0u8;
 public const TOKEN_LET: u8 = 1u8;
 public const TOKEN_MUTABLE: u8 = 2u8;
@@ -199,34 +201,13 @@ public machine classify_let_statement_head(
     }
 }
 
-machine check_duplicate_binding_loop(
-    binding_hashes: @[u64],
-    existing_count: u64,
-    scan_index: u64,
-    candidate_hash: u64
-) -> bool
-    requires scan_index <= existing_count, existing_count <= binding_hashes.length
-    terminates by (existing_count - scan_index)
-{
-    transition scan_index < existing_count {
-        false -> false,
-        true ->
-            match binding_hashes[scan_index] == candidate_hash {
-                true -> true,
-                false -> check_duplicate_binding_loop(binding_hashes, existing_count, scan_index + 1u64, candidate_hash)
-            }
-    }
-}
-
-// Mirrors duplicate pattern binding detection in `named_rows`.
+// The caller passes only earlier bindings, excluding waived fields.
 public machine has_duplicate_pattern_binding(
-    binding_hashes: @[u64],
-    existing_count: u64,
-    candidate_hash: u64
-) -> bool
-    requires existing_count <= binding_hashes.length
-{
-    check_duplicate_binding_loop(binding_hashes, existing_count, 0u64, candidate_hash)
+    source: @[u8],
+    earlier: @[|cm|::TokenSpan],
+    candidate: |cm|::TokenSpan
+) -> bool {
+    |cm|::contains_spelling(source, earlier, candidate)
 }
 
 machine validate_target_worklist_loop(

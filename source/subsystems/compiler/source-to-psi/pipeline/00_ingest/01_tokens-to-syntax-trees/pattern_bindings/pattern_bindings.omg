@@ -166,7 +166,7 @@ public machine filter_shadowed_bindings(
             true -> {
                 let field: BoundFieldDescriptor = fields[index];
                 transition {
-                    is_shadowed(source, shadows, field.binding, 0u64) -> scan(source, fields, shadows, output, index + 1u64, visible),
+                    |cm|::contains_spelling(source, shadows, field.binding) -> scan(source, fields, shadows, output, index + 1u64, visible),
                     !visible.compacted && (visible.start == visible.end || index == visible.end) -> {
                         let start: u64 = match visible.start == visible.end {
                             true -> index,
@@ -183,26 +183,6 @@ public machine filter_shadowed_bindings(
                         output[count] = field;
                         scan(source, fields, shadows, output, index + 1u64, ShadowFilterResult { compacted: true, start: 0u64, end: count + 1u64 })
                     }
-                }
-            }
-        }
-    }
-
-    machine is_shadowed(
-        source: @[u8],
-        shadows: @[|cm|::TokenSpan],
-        binding: |cm|::TokenSpan,
-        index: u64
-    ) -> bool
-        requires index <= shadows.length
-        terminates by shadows.length - index
-    {
-        transition index < shadows.length {
-            false -> false,
-            true -> {
-                transition |cm|::same_spelling(source, binding, shadows[index]) {
-                    true -> true,
-                    false -> is_shadowed(source, shadows, binding, index + 1u64)
                 }
             }
         }

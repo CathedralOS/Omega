@@ -1,7 +1,27 @@
+use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::TableMatchField;
+use syntax_trees::expression::{MatchFieldAction, TableMatchField};
 use syntax_trees::statement::TableOutcomeProofSelector;
+
+/// Named and positional patterns introduce only the written bindings.
+/// Waivers and value tests never reserve a name.
+pub(crate) fn check_pattern_binding(
+    syntax_trees: &SyntaxTrees,
+    input: Input<'_, '_>,
+    earlier: &[TableMatchField],
+    name: &str,
+) -> Result<(), ParseError> {
+    if earlier.iter().any(|field| {
+        matches!(&field.action, MatchFieldAction::Bind(binding)
+            if binding.as_str(syntax_trees) == name)
+    }) {
+        return Err(input.error_here(format!(
+            "pattern binding `{name}` is introduced more than once in this pattern"
+        )));
+    }
+    Ok(())
+}
 
 pub(crate) struct DestructureFields {
     pub(crate) fields: Vec<TableMatchField>,

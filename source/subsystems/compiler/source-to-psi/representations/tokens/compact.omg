@@ -100,6 +100,35 @@ public machine same_spelling(
     }
 }
 
+// Search the active span slice without copying names or allocating a table.
+public machine contains_spelling(
+    source: @[u8],
+    names: @[TokenSpan],
+    candidate: TokenSpan
+) -> bool {
+    scan(source, names, candidate, 0u64)
+
+    machine scan(
+        source: @[u8],
+        names: @[TokenSpan],
+        candidate: TokenSpan,
+        index: u64
+    ) -> bool
+        requires index <= names.length
+        terminates by names.length - index
+    {
+        transition index < names.length {
+            false -> false,
+            true -> {
+                transition same_spelling(source, names[index], candidate) {
+                    true -> true,
+                    false -> scan(source, names, candidate, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public data DecodedLiteralEntry [copy] {
     token_index: u32;
     byte_start: u32;
