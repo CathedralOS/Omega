@@ -1508,6 +1508,21 @@ impl Denotation {
                 let source = self.fixed_scalar_term(source)?;
                 self.app(exact, source)
             }
+            Proposition::FloatIntegerConversion(conversion) => {
+                self.float_integer_conversion_predicate(prop, conversion)?
+            }
+            Proposition::PortWritten { port, byte } => self.binary_scalar_predicate(
+                prop,
+                BinaryScalarPredicateKind::PortWritten,
+                port,
+                byte,
+            )?,
+            Proposition::ModelSpecificWritten { index, value } => self.binary_scalar_predicate(
+                prop,
+                BinaryScalarPredicateKind::ModelSpecificWritten,
+                index,
+                value,
+            )?,
             Proposition::IeeeFloatIntegerExact { source, target } => {
                 let Some(format) = source.scalar_type().as_ieee_float() else {
                     return self.atom(prop);
@@ -1598,6 +1613,86 @@ impl Denotation {
         )?;
         let head = self.constant(pos);
         Ok(Some(self.arena.apply_arguments(head, &args)))
+    }
+
+    /// Denotes a `FloatIntegerConversion` as an uninterpreted predicate applied
+    /// to its projected float source and denoted integer result so
+    /// `ValueEqualityTransport` can rewrite either operand via kernel identity
+    /// elimination (`J`) without any extra axioms.
+    pub(super) fn float_integer_conversion_predicate(
+        &mut self,
+        proposition: &Proposition,
+        conversion: &semantic_vocabulary::FloatIntegerConversion,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Some(format) = conversion.source.scalar_type().as_ieee_float() else {
+            return self.atom(proposition);
+        };
+        let source_carrier = self.meaning_carrier(format)?;
+        let source_argument = self.projected_float(&conversion.source)?;
+        let result_reflexive = self.denote(&Proposition::Equal(
+            conversion.result.clone(),
+            conversion.result.clone(),
+        ))?;
+        let Some((result_carrier, result_argument, _)) = self.identity_parts(result_reflexive)
+        else {
+            return self.atom(proposition);
+        };
+        let key = FloatIntegerConversionKey {
+            projection: conversion.projection,
+            operation: conversion.operation,
+            source_carrier,
+            result_carrier,
+        };
+        let position = self.interned_keyed(
+            |denotation| &mut denotation.tables.float_integer_conversion_predicates,
+            key,
+            |denotation| {
+                let result_to_prop = denotation.pi(result_carrier, denotation.type_zero);
+                Ok(denotation.pi(source_carrier, result_to_prop))
+            },
+        )?;
+        let head = self.constant(position);
+        Ok(self
+            .arena
+            .apply_arguments(head, &[source_argument, result_argument]))
+    }
+
+    /// Denotes a two-operand scalar proposition (`PortWritten`, `ModelSpecificWritten`)
+    /// as an uninterpreted predicate applied to its denoted scalar arguments so
+    /// `ValueEqualityTransport` can rewrite either operand via kernel identity
+    /// elimination (`J`).
+    pub(super) fn binary_scalar_predicate(
+        &mut self,
+        proposition: &Proposition,
+        kind: BinaryScalarPredicateKind,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let left_reflexive = self.denote(&Proposition::Equal(left.clone(), left.clone()))?;
+        let Some((left_carrier, left_argument, _)) = self.identity_parts(left_reflexive) else {
+            return self.atom(proposition);
+        };
+        let right_reflexive = self.denote(&Proposition::Equal(right.clone(), right.clone()))?;
+        let Some((right_carrier, right_argument, _)) = self.identity_parts(right_reflexive) else {
+            return self.atom(proposition);
+        };
+        let key = BinaryScalarPredicateKey {
+            kind,
+            left_carrier,
+            right_carrier,
+        };
+        let position = self.interned_keyed(
+            |denotation| &mut denotation.tables.binary_scalar_predicates,
+            key,
+            |denotation| {
+                let right_to_prop = denotation.pi(right_carrier, denotation.type_zero);
+                Ok(denotation.pi(left_carrier, right_to_prop))
+            },
+        )?;
+        let head = self.constant(position);
+        Ok(self
+            .arena
+            .apply_arguments(head, &[left_argument, right_argument]))
     }
 
     pub(in crate::bounded_denotation) fn conjunction_terms_slice(

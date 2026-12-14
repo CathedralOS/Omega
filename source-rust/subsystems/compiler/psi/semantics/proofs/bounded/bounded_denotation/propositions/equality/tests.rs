@@ -1212,3 +1212,347 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
     verify_bounded_proof_evidence(&ctx, &goal, &assms, &axioms, &proof, &mut Budget::default())
             .expect("boolean equality over wrapping-shift comparison must verify within default step budget");
 }
+
+#[test]
+fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismatch() {
+    use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
+    use numerics::integer_carrier::FixedInteger;
+    use semantic_vocabulary::{FloatIntegerConversion, IeeeFloatFormat};
+
+    let unsigned64 = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let float64 = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let integer64 = ScalarType::Integer(unsigned64);
+
+    let source_first_id = ValueId::new(1).unwrap();
+    let source_second_id = ValueId::new(2).unwrap();
+    let result_first_id = ValueId::new(3).unwrap();
+    let result_second_id = ValueId::new(4).unwrap();
+
+    let source_first = ScalarTerm::value(source_first_id, float64);
+    let source_second = ScalarTerm::value(source_second_id, float64);
+    let result_first = ScalarTerm::value(result_first_id, integer64);
+    let result_second = ScalarTerm::value(result_second_id, integer64);
+
+    let context = PropositionContext::from_value_types([
+        (source_first_id, float64),
+        (source_second_id, float64),
+        (result_first_id, integer64),
+        (result_second_id, integer64),
+    ])
+    .unwrap();
+
+    let saturating_operation = FloatSemanticOperation::from_source_identity(
+        "FloatSemantics",
+        "to_u64_saturating",
+        &[FloatSemanticValueKind::Meaning],
+        FloatSemanticValueKind::Integer(FixedInteger::unsigned(64)),
+    )
+    .unwrap()
+    .contract_identity();
+    let exact_operation = FloatSemanticOperation::from_source_identity(
+        "FloatSemantics",
+        "to_u64",
+        &[FloatSemanticValueKind::Meaning],
+        FloatSemanticValueKind::Integer(FixedInteger::unsigned(64)),
+    )
+    .unwrap()
+    .contract_identity();
+
+    let conversion_first = Proposition::FloatIntegerConversion(Box::new(
+        FloatIntegerConversion::new(
+            source_first.clone(),
+            result_first.clone(),
+            saturating_operation,
+        )
+        .unwrap(),
+    ));
+    let conversion_second_result = Proposition::FloatIntegerConversion(Box::new(
+        FloatIntegerConversion::new(
+            source_first.clone(),
+            result_second.clone(),
+            saturating_operation,
+        )
+        .unwrap(),
+    ));
+    let conversion_second_source = Proposition::FloatIntegerConversion(Box::new(
+        FloatIntegerConversion::new(
+            source_second.clone(),
+            result_first.clone(),
+            saturating_operation,
+        )
+        .unwrap(),
+    ));
+    let conversion_exact_result = Proposition::FloatIntegerConversion(Box::new(
+        FloatIntegerConversion::new(source_first.clone(), result_second.clone(), exact_operation)
+            .unwrap(),
+    ));
+
+    let result_equality = Proposition::Equal(result_first.clone(), result_second.clone());
+    let source_equality = Proposition::Equal(source_first.clone(), source_second.clone());
+
+    // 1. Rewriting an unflattened conjunction containing `FloatIntegerConversion`
+    //    across `result_first == result_second` and projecting the rewritten
+    //    reflexive equality must verify without extra assumptions.
+    let premise_conjunction =
+        Proposition::Conjunction(vec![result_equality.clone(), conversion_first.clone()]);
+    let transported_conjunction = Proposition::Conjunction(vec![
+        Proposition::Equal(result_second.clone(), result_second.clone()),
+        conversion_second_result.clone(),
+    ]);
+    let reflexive_goal = Proposition::Equal(result_second.clone(), result_second.clone());
+    let conjunction_assumptions = [premise_conjunction.clone(), result_equality.clone()];
+    let conjunction_proof = ProofNode {
+        conclusion: reflexive_goal.clone(),
+        rule: ProofRule::ConjunctionElimination {
+            conjunction: Arc::new(ProofNode {
+                conclusion: transported_conjunction,
+                rule: ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(ProofNode {
+                        conclusion: premise_conjunction,
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    equalities: vec![Arc::new(ProofNode {
+                        conclusion: result_equality.clone(),
+                        rule: ProofRule::Assumption { index: 1 },
+                    })],
+                },
+            }),
+            conjunct: 0,
+        },
+    };
+    denote_bounded_proof_evidence(
+        &context,
+        &reflexive_goal,
+        &conjunction_assumptions,
+        &[],
+        &conjunction_proof,
+    )
+    .expect("conjunction transport over FloatIntegerConversion result must verify");
+
+    // 2. Rewriting the floating-point source operand across a raw float equality.
+    let source_assumptions = [conversion_first.clone(), source_equality.clone()];
+    let source_proof = ProofNode {
+        conclusion: conversion_second_source.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: conversion_first.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![Arc::new(ProofNode {
+                conclusion: source_equality,
+                rule: ProofRule::Assumption { index: 1 },
+            })],
+        },
+    };
+    denote_bounded_proof_evidence(
+        &context,
+        &conversion_second_source,
+        &source_assumptions,
+        &[],
+        &source_proof,
+    )
+    .expect("transport over FloatIntegerConversion source via float equality must verify");
+
+    // 3. Negative twin: distinct conversion operations (`to_u64_saturating` vs `to_u64`)
+    //    must not unify under equality transport.
+    let mismatched_operation_assumptions = [conversion_first.clone(), result_equality.clone()];
+    let mismatched_operation_proof = ProofNode {
+        conclusion: conversion_exact_result.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: conversion_first.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![Arc::new(ProofNode {
+                conclusion: result_equality,
+                rule: ProofRule::Assumption { index: 1 },
+            })],
+        },
+    };
+    assert!(
+        denote_bounded_proof_evidence(
+            &context,
+            &conversion_exact_result,
+            &mismatched_operation_assumptions,
+            &[],
+            &mismatched_operation_proof,
+        )
+        .is_err(),
+        "transport across mismatched FloatIntegerConversion operations must be rejected"
+    );
+
+    // 4. Negative twin: changing the result without an equality must be rejected.
+    let missing_equality_proof = ProofNode {
+        conclusion: conversion_second_result.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: conversion_first.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: Vec::new(),
+        },
+    };
+    assert!(
+        denote_bounded_proof_evidence(
+            &context,
+            &conversion_second_result,
+            std::slice::from_ref(&conversion_first),
+            &[],
+            &missing_equality_proof,
+        )
+        .is_err(),
+        "transport of FloatIntegerConversion result without equality must be rejected"
+    );
+}
+
+#[test]
+fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects_kind_confusion() {
+    let unsigned16 = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let unsigned8 = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let unsigned32 = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let unsigned64 = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+
+    let port_first_id = ValueId::new(1).unwrap();
+    let port_second_id = ValueId::new(2).unwrap();
+    let byte_first_id = ValueId::new(3).unwrap();
+    let byte_second_id = ValueId::new(4).unwrap();
+    let index_first_id = ValueId::new(5).unwrap();
+    let index_second_id = ValueId::new(6).unwrap();
+    let value_first_id = ValueId::new(7).unwrap();
+    let value_second_id = ValueId::new(8).unwrap();
+
+    let port_first = ScalarTerm::value(port_first_id, ScalarType::Integer(unsigned16));
+    let port_second = ScalarTerm::value(port_second_id, ScalarType::Integer(unsigned16));
+    let byte_first = ScalarTerm::value(byte_first_id, ScalarType::Integer(unsigned8));
+    let byte_second = ScalarTerm::value(byte_second_id, ScalarType::Integer(unsigned8));
+    let index_first = ScalarTerm::value(index_first_id, ScalarType::Integer(unsigned32));
+    let index_second = ScalarTerm::value(index_second_id, ScalarType::Integer(unsigned32));
+    let value_first = ScalarTerm::value(value_first_id, ScalarType::Integer(unsigned64));
+    let value_second = ScalarTerm::value(value_second_id, ScalarType::Integer(unsigned64));
+
+    let context = PropositionContext::from_value_types([
+        (port_first_id, ScalarType::Integer(unsigned16)),
+        (port_second_id, ScalarType::Integer(unsigned16)),
+        (byte_first_id, ScalarType::Integer(unsigned8)),
+        (byte_second_id, ScalarType::Integer(unsigned8)),
+        (index_first_id, ScalarType::Integer(unsigned32)),
+        (index_second_id, ScalarType::Integer(unsigned32)),
+        (value_first_id, ScalarType::Integer(unsigned64)),
+        (value_second_id, ScalarType::Integer(unsigned64)),
+    ])
+    .unwrap();
+
+    let port_written_first = Proposition::PortWritten {
+        port: port_first.clone(),
+        byte: byte_first.clone(),
+    };
+    let port_written_second = Proposition::PortWritten {
+        port: port_second.clone(),
+        byte: byte_second.clone(),
+    };
+    let port_equality = Proposition::Equal(port_first.clone(), port_second);
+    let byte_equality = Proposition::Equal(byte_first.clone(), byte_second);
+    let port_assumptions = [
+        port_written_first.clone(),
+        port_equality.clone(),
+        byte_equality.clone(),
+    ];
+    let port_proof = ProofNode {
+        conclusion: port_written_second.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: port_written_first,
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![
+                Arc::new(ProofNode {
+                    conclusion: port_equality,
+                    rule: ProofRule::Assumption { index: 1 },
+                }),
+                Arc::new(ProofNode {
+                    conclusion: byte_equality,
+                    rule: ProofRule::Assumption { index: 2 },
+                }),
+            ],
+        },
+    };
+    denote_bounded_proof_evidence(
+        &context,
+        &port_written_second,
+        &port_assumptions,
+        &[],
+        &port_proof,
+    )
+    .expect("transport over PortWritten operands must verify");
+
+    let msr_written_first = Proposition::ModelSpecificWritten {
+        index: index_first.clone(),
+        value: value_first.clone(),
+    };
+    let msr_written_second = Proposition::ModelSpecificWritten {
+        index: index_second.clone(),
+        value: value_second.clone(),
+    };
+    let index_equality = Proposition::Equal(index_first.clone(), index_second);
+    let value_equality = Proposition::Equal(value_first.clone(), value_second);
+    let msr_assumptions = [
+        msr_written_first.clone(),
+        index_equality.clone(),
+        value_equality.clone(),
+    ];
+    let msr_proof = ProofNode {
+        conclusion: msr_written_second.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: msr_written_first.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![
+                Arc::new(ProofNode {
+                    conclusion: index_equality,
+                    rule: ProofRule::Assumption { index: 1 },
+                }),
+                Arc::new(ProofNode {
+                    conclusion: value_equality,
+                    rule: ProofRule::Assumption { index: 2 },
+                }),
+            ],
+        },
+    };
+    denote_bounded_proof_evidence(
+        &context,
+        &msr_written_second,
+        &msr_assumptions,
+        &[],
+        &msr_proof,
+    )
+    .expect("transport over ModelSpecificWritten operands must verify");
+
+    // Negative twin: even with identical operand terms, PortWritten and ModelSpecificWritten
+    // denote distinct predicates and must not substitute for each other.
+    let same_carrier_port = Proposition::PortWritten {
+        port: index_first,
+        byte: value_first,
+    };
+    let confused_proof = ProofNode {
+        conclusion: msr_written_first.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: same_carrier_port.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: Vec::new(),
+        },
+    };
+    assert!(
+        denote_bounded_proof_evidence(
+            &context,
+            &msr_written_first,
+            std::slice::from_ref(&same_carrier_port),
+            &[],
+            &confused_proof,
+        )
+        .is_err(),
+        "PortWritten must not transport into ModelSpecificWritten"
+    );
+}
