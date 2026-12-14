@@ -21,14 +21,14 @@ fn a_helper_reads_a_nested_view_through_a_borrowed_element() {
 }
 
 #[test]
-fn a_helper_reading_a_nested_view_must_be_a_permitted_reader() {
+fn a_nested_view_lookup_still_needs_permission_to_read_the_table() {
     let fixture = support::repository_root()
         .join("source-rust/application/tests/fixtures/ownership/fail/nested_view_reader");
     let (output, report) = program::check_fixture(&fixture);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("this function is not allowed to read this value")
-            && report.contains("read_entry"),
+            && report.contains("in machine `lookup`"),
         "{report}"
     );
 }

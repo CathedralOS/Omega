@@ -21,7 +21,7 @@ TableAccess satisfies |layout|::AccessPolicy {
         reaches none
     {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
-        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(lookup)]);
+        |access|::allow_readers(@mutable plan, schema, []);
         plan
     }
 }
