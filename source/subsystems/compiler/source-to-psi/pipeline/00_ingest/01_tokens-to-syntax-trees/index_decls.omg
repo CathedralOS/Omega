@@ -8,6 +8,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/rank_bindings.omg as ranks;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_types.omg as ityp;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_layouts.omg as ilay;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/index_callbacks.omg as callbacks;
 
 // Scan one case, consuming its trailing semicolon only when present.
 machine scan_one_variant(
@@ -5021,7 +5022,7 @@ public machine resolve_trait_refs(
 ) -> bool
     terminates?
 {
-    resolve_trait_refs_mode(src, prog, false)
+    resolve_trait_refs_mode(src, prog, false) && |callbacks|::resolve_native_parameters(src, prog)
 }
 public machine resolve_trait_refs_stream(
     src: @[u8],

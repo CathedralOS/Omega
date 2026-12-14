@@ -652,6 +652,22 @@ machine lower_lifecycle_example(
     require_true(|lower|::lifecycle_example(ts, prog, ir));
 }
 
+machine lower_native_callback_placement(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "boundary trait Handler { machine run() reaches none; } boundary trait T { machine f<const Entry: Handler::run>(native callback start from Entry) reaches none; } machine main() {}";
+    require_true(|index|::scan_file(src, ts, prog) && prog.native_callbacks[1].requirement_decl == 2);
+    require_true(!lower_plain(src, prog, mono, 5, ts, ir) && ir.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID && ir.err_pos == prog.native_callbacks[1].name_start);
+    require_true(|index|::scan_file("machine main() {}", ts, prog) && lower_plain("machine main() {}", prog, mono, 1, ts, ir));
+}
+
 machine lower_add_consts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

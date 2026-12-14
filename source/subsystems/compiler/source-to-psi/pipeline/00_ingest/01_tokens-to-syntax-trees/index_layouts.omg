@@ -637,7 +637,8 @@ public machine scan_param_list(
                             name_start: name.start,
                             name_len: name.len,
                             binder_start: binder.start,
-                            binder_len: binder.len
+                            binder_len: binder.len,
+                            ..
                         };
                         prog.native_callback_count = count + 1;
                         cursor + 5

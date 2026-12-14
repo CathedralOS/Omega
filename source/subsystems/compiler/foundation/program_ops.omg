@@ -173,6 +173,8 @@ public data ProgramArena {
     trait_op_count: u64; // Always <= 1023.
     native_callbacks: [|ptab|::NativeCallbackParameter; 1024]; // Live rows 1..=native_callback_count.
     native_callback_count: u64;
+    // Indexed by semantic Param for resolved operations with direct callbacks.
+    native_parameter_ordinal: [u8; 16384];
     trait_parents: [|ptab|::TraitParent; 512]; // :ProgramSentinelZero â€” live entries 1..=trait_parent_count.
     trait_parent_count: u64; // Always <= 511.
     sat_rows: [|ptab|::SatisfiesRow; 1024]; // :ProgramSentinelZero â€” live entries 1..=sat_row_count.

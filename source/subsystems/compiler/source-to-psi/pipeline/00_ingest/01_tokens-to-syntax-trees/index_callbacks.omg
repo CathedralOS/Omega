@@ -1,0 +1,195 @@
+// Resolve native-only parameters after the ordinary generic pass. A bare
+// requirement path must identify one operation, even on an overloaded trait.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {psi_application_identity}/callback_declarations.omg as declarations;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
+
+machine exact_requirement(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> bool {
+    transition {
+        did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS -> {
+            let requirement: |ptab|::Decl = prog.decls[did];
+            let owner: u64 = requirement.parent_decl;
+            transition {
+                requirement.kind == |arena|::DECL_MACHINE && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS -> {
+                    let d: |ptab|::Decl = prog.decls[owner];
+                    (d.kind == |arena|::DECL_TRAIT || d.kind == |arena|::DECL_BOUNDARY) && unique(
+                        src,
+                        prog,
+                        did,
+                        requirement,
+                        d.first_member,
+                        d.member_count,
+                        false
+                    )
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine unique(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        requirement: |ptab|::Decl,
+        slot: u64,
+        remaining: u64,
+        found: bool
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> found,
+            slot > 0 && slot <= prog.trait_op_count && slot < |ptab|::MAX_TRAIT_OPS -> {
+                let other: u64 = prog.trait_ops[slot].sig_decl;
+                transition {
+                    other == did -> unique(src, prog, did, requirement, slot + 1, remaining - 1, true),
+                    other > 0 && other < |arena|::MAX_DECLS && !|icor|::spans_eq(src, requirement.name_start, requirement.name_len, prog.decls[other].name_start, prog.decls[other].name_len) ->
+                        unique(src, prog, did, requirement, slot + 1, remaining - 1, found),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine unused_binder(
+    prog: @|pops|::ProgramArena,
+    first: u64,
+    end: u64,
+    binder: u64
+) -> bool
+    terminates by end
+{
+    transition {
+        end == first -> true,
+        end > first && end <= |ptab|::MAX_NATIVE_CALLBACKS && prog.native_callbacks[end - 1].binder_gparam != binder ->
+            unused_binder(prog, first, end - 1, binder),
+        _ -> false
+    }
+}
+
+// The static ordinal counts machine binders only. Two different binders
+// may name the same requirement, but one binder cannot fill two slots.
+machine bind_callback(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    first: u64,
+    row: u64,
+    gp: u64,
+    remaining: u64,
+    ordinal: u64
+) -> bool
+    requires row < |ptab|::MAX_NATIVE_CALLBACKS
+    terminates by remaining
+{
+    let callback: |ptab|::NativeCallbackParameter = prog.native_callbacks[row];
+    transition {
+        remaining > 0 && gp > 0 && gp <= prog.gparam_count && gp < |arena|::MAX_GPARAMS && ordinal < |arena|::MAX_GPARAMS -> {
+            let param: |ptab|::GenericParam = prog.gparams[gp];
+            let callable: bool = param.kind == |arena|::GPARAM_CALLABLE;
+            transition {
+                !|icor|::spans_eq(src, param.name_start, param.name_len, callback.binder_start, callback.binder_len) ->
+                    bind_callback(
+                        src,
+                        prog,
+                        first,
+                        row,
+                        gp + 1,
+                        remaining - 1,
+                        match callable {
+                            true -> ordinal + 1,
+                            false -> ordinal
+                        }
+                    ),
+                callable && exact_requirement(src, prog, param.trait_decl_id) && unused_binder(prog, first, row, gp) -> {
+                    prog.native_callbacks[row].binder_gparam = gp;
+                    prog.native_callbacks[row].requirement_decl = param.trait_decl_id;
+                    prog.native_callbacks[row].static_machine_ordinal = ordinal;
+                    true
+                },
+                _ -> |pops|::fail_program_span(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, callback.binder_start, callback.binder_len)
+            }
+        },
+        _ -> |pops|::fail_program_span(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, callback.binder_start, callback.binder_len)
+    }
+}
+
+// The parser appends callbacks in authored order. Merge the two ranges
+// directly, leaving semantic parameters and their indices untouched.
+public machine resolve_native_parameters(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    operations(src, prog, 1)
+    machine operations(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        first: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            first > prog.native_callback_count -> true,
+            first < |ptab|::MAX_NATIVE_CALLBACKS -> {
+                let entry: |ptab|::NativeCallbackParameter = prog.native_callbacks[first];
+                let op: u64 = entry.operation;
+                let did: u64 = match op > 0 && op <= prog.trait_op_count && op < |ptab|::MAX_TRAIT_OPS {
+                    true -> prog.trait_ops[op].sig_decl,
+                    _ -> 0
+                };
+                transition {
+                    did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS -> {
+                        let signature: |ptab|::Decl = prog.decls[did];
+                        walk(src, prog, signature, op, first, first, 0, 0)
+                    },
+                    _ -> |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, entry.name_start)
+                }
+            },
+            _ -> |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, 0)
+        }
+    }
+    machine walk(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        signature: |ptab|::Decl,
+        op: u64,
+        first: u64,
+        row: u64,
+        runtime: u64,
+        ordinal: u64
+    ) -> bool
+        terminates?
+    {
+        let direct: bool = row <= prog.native_callback_count && row < |ptab|::MAX_NATIVE_CALLBACKS && prog.native_callbacks[row].operation == op;
+        transition {
+            !direct && runtime == signature.param_count -> operations(src, prog, row),
+            ordinal >= |declarations|::BOUNDARY_NATIVE_PARAMETER_CAPACITY ->
+                |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, signature.name_start),
+            direct && row < |ptab|::MAX_NATIVE_CALLBACKS && prog.native_callbacks[row].native_ordinal <= ordinal -> {
+                let callback: |ptab|::NativeCallbackParameter = prog.native_callbacks[row];
+                transition {
+                    callback.native_ordinal != ordinal || |icor|::find_param_index(src, prog, signature.first_param, signature.param_count, callback.name_start, callback.name_len) != 0 ->
+                        |pops|::fail_program_span(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, callback.name_start, callback.name_len),
+                    bind_callback(src, prog, first, row, signature.first_gparam, signature.gparam_count, 0) ->
+                        walk(src, prog, signature, op, first, row + 1, runtime, ordinal + 1),
+                    _ -> false
+                }
+            },
+            runtime < signature.param_count && runtime < |arena|::MAX_PARAMS && signature.first_param < |arena|::MAX_PARAMS && signature.first_param + runtime < |arena|::MAX_PARAMS -> {
+                prog.native_parameter_ordinal[signature.first_param + runtime] = ordinal as u8;
+                walk(src, prog, signature, op, first, row, runtime + 1, ordinal + 1)
+            },
+            _ -> |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, signature.name_start)
+        }
+    }
+}
