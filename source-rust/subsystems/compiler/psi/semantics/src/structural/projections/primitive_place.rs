@@ -542,6 +542,16 @@ struct LookupWithList<I, F> {
     declaration: F,
 }
 
+pub(crate) fn declarations_with_lookup<'a>(
+    declarations: impl StructuralDeclarations<'a>,
+    declaration: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Clone,
+) -> impl StructuralDeclarations<'a> {
+    LookupWithList {
+        declarations,
+        declaration,
+    }
+}
+
 impl<'a, I, F> StructuralDeclarations<'a> for LookupWithList<I, F>
 where
     I: StructuralDeclarations<'a>,
@@ -1176,10 +1186,7 @@ pub fn visit_runtime_index_goals<'a>(
     let mut error = RuntimeIndexGoalError::InvalidPath;
     let mut position = 0;
     let walked = walk_primitive_projection_with_policy(
-        LookupWithList {
-            declarations,
-            declaration: &declaration,
-        },
+        declarations_with_lookup(declarations, &declaration),
         root,
         &path[..=last_index],
         plain_scalar_field,
@@ -1392,6 +1399,116 @@ mod declaration_lookup_tests {
             index: semantic_vocabulary::ValueId::new(9).unwrap(),
             obligation: ObligationId::new(obligation).unwrap(),
         }
+    }
+
+    #[test]
+    fn callable_premises_resolve_dense_and_shuffled_carriers() {
+        use semantic_vocabulary::{
+            DomainSemanticId, MachineId, PlaceId, StructuralCaseId, StructuralDomainId,
+        };
+        use terminal_psi::{
+            BoundaryParameterKind, StructuralCaseDeclaration, StructuralDomainDeclaration,
+            StructuralMultiplicity, StructuralParameterDeclaration, TerminalCallableEnvelope,
+            TerminalCallableTermination, TerminalCallableTerminationPremise, TerminalModule,
+        };
+
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let case = StructuralCaseId::new((1 << 32) + 10).unwrap();
+        let mut member = field(20, StructuralFieldType::Structural(id(2)), None);
+        member.identity = TerminalIdentityIndex(200);
+        module.types.structural_types = vec![
+            declaration(
+                1,
+                StructuralTypeShape::Mixed {
+                    fields: vec![member.clone()],
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: case,
+                        identity: TerminalIdentityIndex(100),
+                        fields: vec![member],
+                    }],
+                },
+            ),
+            declaration(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: id(3),
+                    length: terminal_psi::ArrayExtent::Literal(4),
+                },
+            ),
+            declaration(3, StructuralTypeShape::Opaque),
+        ];
+        let domain = StructuralDomainId::new(1).unwrap();
+        module
+            .types
+            .structural_domains
+            .push(StructuralDomainDeclaration {
+                id: domain,
+                semantic_domain: DomainSemanticId::new(1).unwrap(),
+                identity: TerminalIdentityIndex(1),
+                carrier: id(3),
+                required_memberships: None,
+                complete_predicate_theory: true,
+                predicate: None,
+                subject_identity: Default::default(),
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+            });
+        let parameters = [StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: id(1),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let check = |module: &TerminalModule, path| {
+            let envelope = TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::Terminates {
+                    premises: vec![TerminalCallableTerminationPremise {
+                        parameter: 0,
+                        domain,
+                        path,
+                    }],
+                },
+            };
+            crate::callable_envelopes::validate_callable_envelope(
+                module,
+                &envelope,
+                &[BoundaryParameterKind::Structural],
+                &[],
+                &parameters,
+            )
+        };
+        use StructuralPathSegment::{AllElements, Case, FixedIndex};
+        let mismatch = Err("callable progress premise has a different projected carrier");
+        let payload = || vec![Case(case), field_step(200), AllElements];
+        assert_eq!(check(&module, payload()), Ok(()));
+        assert_eq!(check(&module, vec![field_step(200), FixedIndex(3)]), Ok(()));
+        assert_eq!(
+            check(&module, vec![field_step(200), FixedIndex(4)]),
+            mismatch
+        );
+        assert_eq!(
+            check(&module, vec![Case(case), field_step(20), AllElements]),
+            mismatch
+        );
+        assert_eq!(check(&module, vec![Case(case)]), mismatch);
+        module.types.structural_types.swap(0, 2);
+        assert_eq!(check(&module, payload()), Ok(()));
+        module
+            .types
+            .structural_types
+            .push(declaration(3, StructuralTypeShape::Opaque));
+        assert_eq!(check(&module, payload()), mismatch);
     }
 
     #[test]
