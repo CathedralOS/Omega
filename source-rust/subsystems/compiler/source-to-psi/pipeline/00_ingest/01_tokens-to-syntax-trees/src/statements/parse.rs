@@ -1,9 +1,7 @@
 use crate::assembly::parse::parse_asm_block_statement_handles;
 use crate::declarations::items::starts_machine_declaration;
 use crate::expressions::parse::parse_expression_handle;
-use crate::statements::destructuring::{
-    parse_data_pattern_let, reject_retired_proof_output_binding, try_parse_proof_output_binding,
-};
+use crate::statements::destructuring::parse_data_pattern_let;
 use crate::statements::expressions::{
     expression_handle_to_statement_call, reject_retired_root_receiver,
 };
@@ -26,15 +24,12 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
-    reject_retired_proof_output_binding(input)?;
     match input.current_word_spelling() {
         Some("transition") => return parse_transition_block_handles(syntax_trees, input),
         Some("asm") => return parse_asm_block_statement_handles(syntax_trees, input),
         _ => {}
     }
-    if let Some(parsed) = try_parse_proof_output_binding(syntax_trees, input) {
-        Ok(parsed)
-    } else if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
+    if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
         Ok(parsed)
     } else if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
         let statement = syntax_trees

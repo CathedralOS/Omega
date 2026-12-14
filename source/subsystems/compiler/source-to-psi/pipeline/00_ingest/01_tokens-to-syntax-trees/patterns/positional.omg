@@ -132,24 +132,10 @@ data GroupContents [copy] {
 public machine starts_positional_arm(
     kinds: @[u8]
 ) -> bool {
-    let opening: u64 = next_semantic(kinds, 0u64);
+    let opening: u64 = |cm|::next_semantic(kinds, 0u64);
     transition opening < kinds.length && kinds[opening] == |ti|::PUNCT_LEFT_PAREN {
         true -> scan(kinds, opening + 1u64, 0u64, GroupContents::Empty),
         false -> false
-    }
-
-    machine next_semantic(
-        kinds: @[u8],
-        index: u64
-    ) -> u64
-        requires index <= kinds.length
-        ensures result <= kinds.length
-        terminates by kinds.length - index
-    {
-        transition index < kinds.length && |cm|::compact_is_trivia(kinds[index]) {
-            true -> next_semantic(kinds, index + 1u64),
-            false -> index
-        }
     }
 
     machine scan(
@@ -168,7 +154,7 @@ public machine starts_positional_arm(
                 match {
                     |cm|::compact_is_trivia(code) -> scan(kinds, index + 1u64, depth, contents),
                     is_closer_code(code) && depth == 0u64 -> {
-                        let following: u64 = next_semantic(kinds, index + 1u64);
+                        let following: u64 = |cm|::next_semantic(kinds, index + 1u64);
                         !(contents in GroupContents::Grouped) && (following == kinds.length || is_arm_follow_code(kinds[following]))
                     },
                     code == |ti|::PUNCT_COMMA && depth == 0u64 -> scan(kinds, index + 1u64, depth, GroupContents::Separated),
