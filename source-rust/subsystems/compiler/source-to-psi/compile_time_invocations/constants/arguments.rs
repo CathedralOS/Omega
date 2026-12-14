@@ -1092,7 +1092,14 @@ impl<'input> Arguments<'input> {
         use crate::compile_time_invocations::PreparedBuildMachineEntry;
         if job.application.is_none()
             && (PreparedBuildMachineEntry::uses_target_layout(module)
-                || matches!(dispatch, super::providers::Dispatch::AwaitingTarget))
+                || matches!(
+                    dispatch,
+                    super::providers::Dispatch::AwaitingTarget
+                        | super::providers::Dispatch::Selected {
+                            varies_across_build: true,
+                            ..
+                        }
+                ))
         {
             let symbol = self::entry(program, job)?;
             let contexts =

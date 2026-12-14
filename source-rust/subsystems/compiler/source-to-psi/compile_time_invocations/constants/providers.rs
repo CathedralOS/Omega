@@ -148,17 +148,71 @@ fn choices(
     Ok(selections)
 }
 
+fn same_provider_identity(
+    source: &crate::source_state::TypedTrees,
+    left: &provider_choice_inputs::ProviderSelectionIdentity,
+    right: &provider_choice_inputs::ProviderSelectionIdentity,
+) -> bool {
+    source.implementation_value_head(left.symbol) == source.implementation_value_head(right.symbol)
+        && left.package == right.package
+        && left.applied == right.applied
+        && left.application_identity == right.application_identity
+}
+
+fn provider_varies_across_build(
+    source: &crate::source_state::TypedTrees,
+    supplied: &[ProviderSelection],
+    inputs: ConstantProviderInputs<'_>,
+) -> bool {
+    supplied.iter().any(|chosen| {
+        if inputs.build.iter().any(|other| {
+            other.subject.same_declaration_as(&chosen.subject)
+                && !same_provider_identity(source, &chosen.provider_type, &other.provider_type)
+        }) {
+            return true;
+        }
+        let has_untargeted_override = inputs.build.iter().any(|other| {
+            other.target.is_none() && other.subject.same_declaration_as(&chosen.subject)
+        });
+        if has_untargeted_override {
+            return false;
+        }
+        inputs.defaults.iter().any(|group| {
+            let group_overridden = group.target.as_deref().is_some_and(|target| {
+                inputs.build.iter().any(|other| {
+                    other.subject.same_declaration_as(&chosen.subject)
+                        && other
+                            .target
+                            .is_some_and(|selected| selected.canonical_name() == target)
+                })
+            });
+            !group_overridden
+                && group.selections.iter().any(|other| {
+                    other.subject.same_declaration_as(&chosen.subject)
+                        && !same_provider_identity(
+                            source,
+                            &chosen.provider_type,
+                            &other.provider_type,
+                        )
+                })
+        })
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Dispatch<'target> {
     Independent,
-    Selected(&'target str),
+    Selected {
+        target: &'target str,
+        varies_across_build: bool,
+    },
     AwaitingTarget,
 }
 
 impl<'target> Dispatch<'target> {
     pub(super) fn target(self) -> Option<&'target str> {
         match self {
-            Self::Selected(target) => Some(target),
+            Self::Selected { target, .. } => Some(target),
             Self::Independent | Self::AwaitingTarget => None,
         }
     }
@@ -192,7 +246,12 @@ pub(super) fn bind<'target>(
             }
         }
         if supplied.len() == before {
-            return Ok(Dispatch::Selected(anchor));
+            let varies_across_build =
+                provider_varies_across_build(entry.accepted().source(), &supplied, inputs);
+            return Ok(Dispatch::Selected {
+                target: anchor,
+                varies_across_build,
+            });
         }
         program.bind_invocation_providers(entry, inputs.targets, &supplied)?;
     }

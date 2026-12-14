@@ -1692,6 +1692,7 @@ pub(super) fn demanded_policy_domains(
     program: &TypedTrees,
     request: lowered_source_publication::Compilation<'_>,
     scopes: &[FixedLayoutTargetScope],
+    explicit_providers: &[provider_choice_inputs::ProviderSelection],
     extra_roots: &[SymbolHandle],
     dependencies: &ComputationDependencyRows,
 ) -> Result<Vec<Handle<DomainDefinition>>, String> {
@@ -1810,10 +1811,46 @@ pub(super) fn demanded_policy_domains(
     }
     initial.extend_from_slice(extra_roots);
 
-    // Map selected providers and supplies lazily: a selected provider conformance
-    // or supply realization is entered ONLY if its trait or requirement is
-    // actually reached by `initial` or its transitive closure, never upfront for
-    // unreferenced default providers.
+    // Explicitly selected Build providers are lowered and checked by stage 05
+    // even when no entry calls their boundary trait, so their bodies and static
+    // arguments must enter `initial` eagerly. Default providers stay lazy and
+    // enter only when their trait or requirement is actually reached.
+    let scan_product_application =
+        |identity: &provider_choice_inputs::ProviderSelectionIdentity,
+         collector: &mut DomainDemandCollector<'_>,
+         initial: &mut Vec<SymbolHandle>,
+         decl_locals: &mut Vec<(
+            SymbolHandle,
+            crate::source_state::types::TypeReferenceHandle,
+        )>,
+         decl_seen_exprs: &mut ExprSeenStamps| {
+            if !identity.applied {
+                return;
+            }
+            let handle = provider_choice_inputs::source_application(identity.application);
+            if !program.product_operand_applications.is_valid(handle) {
+                return;
+            }
+            let operand = program.product_operand_applications.get(handle);
+            let mut pending_arguments = vec![&operand.argument];
+            while let Some(argument) = pending_arguments.pop() {
+                if argument.symbol.is_valid()
+                    && program.symbols.symbols().nodes().is_valid(argument.symbol)
+                {
+                    initial.push(argument.symbol);
+                }
+                if argument.type_reference.is_valid() {
+                    collector.scan_logical_input_type(
+                        argument.type_reference,
+                        decl_locals,
+                        decl_seen_exprs,
+                    );
+                }
+                if let Some(application) = &argument.application {
+                    pending_arguments.extend(application.arguments.iter());
+                }
+            }
+        };
     let mut selected_provider_targets: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
     for scope in scopes {
         for prov in &scope.provider_declarations {
@@ -1821,15 +1858,60 @@ pub(super) fn demanded_policy_domains(
             if !prov_sym.is_valid() || !program.symbols.symbols().nodes().is_valid(prov_sym) {
                 continue;
             }
-            if let Some(conformance) = program.conformance_by_symbol(prov_sym)
-                && conformance.trait_symbol.is_valid()
-            {
-                selected_provider_targets.push((conformance.trait_symbol, prov_sym));
-            }
-        }
-        for supply in scope.selected_supplies() {
-            if supply.slot.is_valid() && supply.provider.is_valid() {
-                selected_provider_targets.push((supply.slot, supply.provider));
+            let is_explicit = explicit_providers.contains(prov);
+            if is_explicit {
+                initial.push(prov_sym);
+                if let Some(conformance) = program.conformance_by_symbol(prov_sym) {
+                    initial.extend(
+                        crate::source_state::references::conformance_header_dependencies(
+                            program,
+                            conformance,
+                        ),
+                    );
+                }
+                scan_product_application(
+                    &prov.provider_type,
+                    &mut collector,
+                    &mut initial,
+                    &mut decl_locals,
+                    &mut decl_seen_exprs,
+                );
+                if let provider_choice_inputs::ProviderSelectionSubject::BoundaryTrait(subject)
+                | provider_choice_inputs::ProviderSelectionSubject::BoundaryRequirement(
+                    subject,
+                ) = &prov.subject
+                {
+                    scan_product_application(
+                        subject,
+                        &mut collector,
+                        &mut initial,
+                        &mut decl_locals,
+                        &mut decl_seen_exprs,
+                    );
+                }
+                for supply in crate::compile_product::provider_settlement::selected_supplies(prov) {
+                    if !program.symbols.symbols().nodes().is_valid(supply.slot) {
+                        continue;
+                    }
+                    initial.push(supply.slot);
+                    for requirement in supply.requirements(program) {
+                        initial.push(requirement);
+                        if let Ok(machine) = supply.realization(program, requirement) {
+                            initial.push(machine.symbol);
+                        }
+                    }
+                }
+            } else {
+                if let Some(conformance) = program.conformance_by_symbol(prov_sym)
+                    && conformance.trait_symbol.is_valid()
+                {
+                    selected_provider_targets.push((conformance.trait_symbol, prov_sym));
+                }
+                for supply in crate::compile_product::provider_settlement::selected_supplies(prov) {
+                    if supply.slot.is_valid() && supply.provider.is_valid() {
+                        selected_provider_targets.push((supply.slot, supply.provider));
+                    }
+                }
             }
         }
     }

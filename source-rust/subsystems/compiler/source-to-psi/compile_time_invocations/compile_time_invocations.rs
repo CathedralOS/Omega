@@ -350,6 +350,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
                     program,
                     demand.compilation,
                     demand.layout_scopes,
+                    demand.constant_providers.build,
                     &layout_roots,
                     &dependencies,
                 )
@@ -387,6 +388,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             program,
             demand.compilation,
             demand.layout_scopes,
+            demand.constant_providers.build,
             &layout_roots,
             &dependencies,
         )

@@ -256,8 +256,11 @@ fn write_frame_actual_compatible_application(
     {
         return true;
     }
-    use terminal_psi::StructuralTypeShape::{ByteSequence, ElementView, FixedArray, Reference};
+    use terminal_psi::StructuralTypeShape::{
+        ByteSequence, ElementView, FixedArray, PrimitiveScalar, Reference,
+    };
     match (&actual_decl.shape, &formal_decl.shape) {
+        (PrimitiveScalar(left), PrimitiveScalar(right)) => left == right,
         (ByteSequence(left), ByteSequence(right)) => left.is_borrowed() == right.is_borrowed(),
         (
             ElementView {
@@ -269,13 +272,43 @@ fn write_frame_actual_compatible_application(
                 access: right_access,
             },
         ) => {
-            left_access == right_access
+            let access_compatible = match (*left_access, *right_access) {
+                (None, None) | (None, Some(terminal_psi::StructuralAccess::SharedBorrow)) => true,
+                (Some(actual_access), None) => {
+                    actual_access != terminal_psi::StructuralAccess::WriteOnlyBorrow
+                }
+                (Some(actual_access), Some(formal_access)) => {
+                    terminal_psi::structural_access_covers(actual_access, formal_access)
+                }
+                _ => false,
+            };
+            access_compatible
                 && (left_element == right_element
                     || write_frame_actual_compatible_application(
                         types,
                         Some(*left_element),
                         *right_element,
                     ))
+        }
+        (
+            FixedArray {
+                element: left_element,
+                ..
+            },
+            ElementView {
+                element: right_element,
+                ..
+            },
+        ) => {
+            left_element == right_element
+                || write_frame_actual_compatible_application(
+                    types,
+                    Some(*left_element),
+                    *right_element,
+                )
+        }
+        (FixedArray { .. }, ByteSequence(right)) => {
+            right.is_borrowed() && crate::fixed_byte_extent(types, actual_decl.id).is_some()
         }
         (
             Reference {
@@ -315,6 +348,24 @@ fn write_frame_actual_compatible_application(
         }
         _ => false,
     }
+}
+
+fn write_frame_selected_type(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[StructuralPathSegment],
+    formal: semantic_vocabulary::StructuralTypeId,
+) -> Option<semantic_vocabulary::StructuralTypeId> {
+    crate::runtime_structural_path_tip(types, root, path)
+        .map(|declaration| declaration.id)
+        .or_else(|| {
+            crate::borrowed_primitive_projection_declaration(types, root, path, Some(formal))
+        })
+        .or_else(|| {
+            let window = crate::fixed_collection_storage_window(types, root, path)?;
+            crate::runtime_structural_path_tip(types, root, window.backing_path)
+                .map(|declaration| declaration.id)
+        })
 }
 
 pub fn call_write_regions_indexed(
@@ -400,16 +451,7 @@ pub fn call_write_regions_indexed(
         let root = caller
             .structural_place_type(actual.place)
             .ok_or("write-frame actual has no declared root")?;
-        let selected = crate::runtime_structural_path_tip(types, root, &actual.path)
-            .map(|declaration| declaration.id)
-            .or_else(|| {
-                crate::borrowed_primitive_projection_declaration(
-                    types,
-                    root,
-                    &actual.path,
-                    Some(formal.structural_type),
-                )
-            });
+        let selected = write_frame_selected_type(types, root, &actual.path, formal.structural_type);
         if selected != Some(formal.structural_type) {
             if write_frame_actual_compatible_application(types, selected, formal.structural_type) {
                 // Distinct applications (including lifetime-instantiated views)
@@ -767,16 +809,8 @@ pub fn precise_call_write_regions(
                 let root = caller
                     .structural_place_type(actual.place)
                     .ok_or("write-frame actual has no declared root")?;
-                let selected = crate::runtime_structural_path_tip(types, root, &actual.path)
-                    .map(|declaration| declaration.id)
-                    .or_else(|| {
-                        crate::borrowed_primitive_projection_declaration(
-                            types,
-                            root,
-                            &actual.path,
-                            Some(formal.structural_type),
-                        )
-                    });
+                let selected =
+                    write_frame_selected_type(types, root, &actual.path, formal.structural_type);
                 if selected != Some(formal.structural_type) {
                     if write_frame_actual_compatible_application(
                         types,
