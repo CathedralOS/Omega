@@ -1,0 +1,257 @@
+// Consolidation regression tests verifying Stage 1 package-manager modules
+// delegated onto canonical zero-dependency sub-packages:
+//   - `txn_journal.omg` -> `package_manager_transaction_review_and_state`,
+//     `package_manager_lockfile_primitives`, `pm_publication_transaction`
+//   - `lockfile.omg`, `local_snapshot.omg` -> `package_manager_local_capture_policy_and_identity`
+//   - `fetch_git.omg` -> `package_manager_lockfile_primitives`
+
+use txn_journal.omg;
+use lockfile.omg;
+use local_snapshot.omg;
+use fetch_git.omg;
+
+public trait PkgConsolidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes_512(
+    destination: @mutable [u8; 512],
+    source: @[u8]
+) -> u64
+    requires source.length <= 512
+{
+    walk(destination, source, 0);
+    source.length
+
+    machine walk(
+        destination: @mutable [u8; 512],
+        source: @[u8],
+        byte_index: u64
+    )
+        requires source.length <= 512, byte_index <= source.length
+        terminates by source.length - byte_index
+    {
+        transition byte_index < source.length {
+            true -> {
+                destination[byte_index] = source[byte_index];
+                walk(destination, source, byte_index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine bytes_equal_prefix(
+    left: @[u8],
+    right: @[u8],
+    byte_count: u64
+) -> bool {
+    transition byte_count <= left.length && byte_count <= right.length {
+        true -> walk(left, right, byte_count, 0),
+        _ -> false
+    }
+
+    machine walk(
+        left: @[u8],
+        right: @[u8],
+        byte_count: u64,
+        byte_index: u64
+    ) -> bool
+        requires byte_count <= left.length, byte_count <= right.length, byte_index <= byte_count
+        terminates by byte_count - byte_index
+    {
+        transition byte_index < byte_count {
+            true -> {
+                transition left[byte_index] == right[byte_index] {
+                    true -> walk(left, right, byte_count, byte_index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine test_journal_encode_decode_roundtrip_and_refusals()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // Positive twin 1: TXN_CMD_INSTALL with absent before-lock round-trips byte-exact.
+    mutable install_record: |txn_journal|::JournalRecord;
+    |txn_journal|::reset_journal_record(@mutable install_record);
+    install_record.cmd_kind = |txn_journal|::TXN_CMD_INSTALL;
+    install_record.proposal_digest.bytes[0] = 171; // 0xab
+    install_record.proposal_digest.bytes[15] = 18; // 0x12
+    install_record.proposal_digest.bytes[31] = 205; // 0xcd
+    install_record.before_build_len = copy_bytes_512(@mutable install_record.before_build, "build_v1");
+    install_record.after_build_len = copy_bytes_512(@mutable install_record.after_build, "build_v2_plus");
+    install_record.has_before_lock = false;
+    install_record.after_lock_len = copy_bytes_512(@mutable install_record.after_lock, "version = 4\n");
+
+    mutable encoded_buf: [u8; 2560];
+    mutable encoded_len: u64 = 0;
+    require_true(|txn_journal|::txn_journal_encode(@install_record, 512, 2560, @mutable encoded_buf, @mutable encoded_len) == 0);
+    require_true(encoded_len > 100 && encoded_len < 2560);
+    require_true(bytes_equal_prefix(@encoded_buf[..], "omega-package-transaction 2\ninstall ab", 38));
+
+    mutable decoded: |txn_journal|::JournalRecord;
+    require_true(|txn_journal|::txn_journal_decode(@encoded_buf[..], encoded_len, 512, 2560, @mutable decoded) == 0);
+    require_true(decoded.cmd_kind == |txn_journal|::TXN_CMD_INSTALL);
+    require_true(decoded.proposal_digest.bytes[0] == 171 && decoded.proposal_digest.bytes[15] == 18 && decoded.proposal_digest.bytes[31] == 205);
+    require_true(!decoded.has_before_lock && decoded.before_lock_len == 0);
+    require_true(decoded.before_build_len == 8 && bytes_equal_prefix(@decoded.before_build[..], "build_v1", 8));
+    require_true(decoded.after_build_len == 13 && bytes_equal_prefix(@decoded.after_build[..], "build_v2_plus", 13));
+    require_true(decoded.after_lock_len == 12 && bytes_equal_prefix(@decoded.after_lock[..], "version = 4\n", 12));
+
+    // Positive twin 2: TXN_CMD_UPDATE with empty before-build (0 bytes) and present before-lock.
+    mutable update_record: |txn_journal|::JournalRecord;
+    |txn_journal|::reset_journal_record(@mutable update_record);
+    update_record.cmd_kind = |txn_journal|::TXN_CMD_UPDATE;
+    update_record.proposal_digest.bytes[0] = 95; // 0x5f
+    update_record.before_build_len = 0;
+    update_record.after_build_len = copy_bytes_512(@mutable update_record.after_build, "new_build");
+    update_record.has_before_lock = true;
+    update_record.before_lock_len = copy_bytes_512(@mutable update_record.before_lock, "lock_v1\n");
+    update_record.after_lock_len = copy_bytes_512(@mutable update_record.after_lock, "lock_v2\n");
+
+    mutable update_len: u64 = 0;
+    require_true(|txn_journal|::txn_journal_encode(@update_record, 512, 2560, @mutable encoded_buf, @mutable update_len) == 0);
+    require_true(bytes_equal_prefix(@encoded_buf[..], "omega-package-transaction 2\nupdate 5f", 37));
+    require_true(|txn_journal|::txn_journal_decode(@encoded_buf[..], update_len, 512, 2560, @mutable decoded) == 0);
+    require_true(decoded.cmd_kind == |txn_journal|::TXN_CMD_UPDATE);
+    require_true(decoded.proposal_digest.bytes[0] == 95);
+    require_true(decoded.before_build_len == 0 && decoded.after_build_len == 9);
+    require_true(decoded.has_before_lock && decoded.before_lock_len == 8 && bytes_equal_prefix(@decoded.before_lock[..], "lock_v1\n", 8));
+    require_true(decoded.after_lock_len == 8 && bytes_equal_prefix(@decoded.after_lock[..], "lock_v2\n", 8));
+
+    // Negative twin 1: invalid cmd_kind on encode fails closed.
+    install_record.cmd_kind = 9;
+    mutable bad_len: u64 = 99;
+    require_true(|txn_journal|::txn_journal_encode(@install_record, 512, 2560, @mutable encoded_buf, @mutable bad_len) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+    require_true(bad_len == 0);
+    install_record.cmd_kind = |txn_journal|::TXN_CMD_INSTALL;
+
+    // Negative twin 2: file byte ceiling and journal byte ceiling fail closed on encode.
+    require_true(|txn_journal|::txn_journal_encode(@install_record, 4, 2560, @mutable encoded_buf, @mutable bad_len) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+    require_true(|txn_journal|::txn_journal_encode(@install_record, 512, 64, @mutable encoded_buf, @mutable bad_len) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Re-encode valid install journal to mutate for negative decode twins.
+    require_true(|txn_journal|::txn_journal_encode(@install_record, 512, 2560, @mutable encoded_buf, @mutable encoded_len) == 0);
+    require_true(encoded_len > 100 && encoded_len < 2560);
+
+    // Negative twin 3: trailing byte rejected.
+    encoded_buf[encoded_len] = 10;
+    require_true(|txn_journal|::txn_journal_decode(@encoded_buf[..], encoded_len + 1, 512, 2560, @mutable decoded) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Negative twin 4: truncated payload rejected.
+    require_true(|txn_journal|::txn_journal_decode(@encoded_buf[..], encoded_len - 1, 512, 2560, @mutable decoded) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Negative twin 5: uppercase hex in digest rejected (`'a'` -> `'A'` at byte 36).
+    encoded_buf[36] = 65;
+    require_true(|txn_journal|::txn_journal_decode(@encoded_buf[..], encoded_len, 512, 2560, @mutable decoded) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+    require_true(decoded.cmd_kind == 0);
+    encoded_buf[36] = 97;
+
+    // Negative twin 6: corrupt version header rejected.
+    encoded_buf[26] = 49; // '1' instead of '2'
+    require_true(|txn_journal|::txn_journal_decode(@encoded_buf[..], encoded_len, 512, 2560, @mutable decoded) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Negative twin 7: non-canonical decimal length (`01`) rejected.
+    let bad_leading_zero: [u8; 169] = "omega-package-transaction 2\ninstall 0000000000000000000000000000000000000000000000000000000000000000\nbefore-build 01\na\nafter-build 1\nb\nbefore-lock absent\nafter-lock 1\nc\n";
+    require_true(|txn_journal|::txn_journal_decode(@bad_leading_zero[..], 169, 512, 2560, @mutable decoded) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+}
+
+public machine test_resume_forward_and_discard_review_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    mutable record: |txn_journal|::JournalRecord;
+    |txn_journal|::reset_journal_record(@mutable record);
+    record.cmd_kind = |txn_journal|::TXN_CMD_INSTALL;
+    record.before_build_len = copy_bytes_512(@mutable record.before_build, "build_before");
+    record.after_build_len = copy_bytes_512(@mutable record.after_build, "build_after");
+    record.has_before_lock = false;
+    record.after_lock_len = copy_bytes_512(@mutable record.after_lock, "lock_after\n");
+
+    mutable action: u8 = 0;
+
+    // Positive 1: neither file replaced yet -> RESUME_FORWARD_COMPLETE and discard permitted.
+    require_true(|txn_journal|::txn_resume_forward(@record, "build_before", 12, false, "", 0, @mutable action) == 0);
+    require_true(action == |txn_journal|::RESUME_FORWARD_COMPLETE);
+    require_true(|txn_journal|::txn_discard_review(@record, "build_before", 12, false, "", 0) == 0);
+
+    // Positive 2: partial commit (build replaced, lock still absent) -> RESUME_FORWARD_COMPLETE, discard refused.
+    require_true(|txn_journal|::txn_resume_forward(@record, "build_after", 11, false, "", 0, @mutable action) == 0);
+    require_true(action == |txn_journal|::RESUME_FORWARD_COMPLETE);
+    require_true(|txn_journal|::txn_discard_review(@record, "build_after", 11, false, "", 0) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Positive 3: both files replaced -> RESUME_ALREADY_APPLIED, discard refused.
+    require_true(|txn_journal|::txn_resume_forward(@record, "build_after", 11, true, "lock_after\n", 11, @mutable action) == 0);
+    require_true(action == |txn_journal|::RESUME_ALREADY_APPLIED);
+    require_true(|txn_journal|::txn_discard_review(@record, "build_after", 11, true, "lock_after\n", 11) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Negative 1: concurrent external build edit -> RESUME_CONFLICT + CHK_TXN_JOURNAL_INVALID.
+    require_true(|txn_journal|::txn_resume_forward(@record, "third_party!", 12, false, "", 0, @mutable action) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+    require_true(action == |txn_journal|::RESUME_CONFLICT);
+    require_true(|txn_journal|::txn_discard_review(@record, "third_party!", 12, false, "", 0) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+
+    // Negative 2: out-of-order lock mutation (build still before, lock already after) -> RESUME_CONFLICT.
+    require_true(|txn_journal|::txn_resume_forward(@record, "build_before", 12, true, "lock_after\n", 11, @mutable action) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+    require_true(action == |txn_journal|::RESUME_CONFLICT);
+
+    // Positive 4: no-op lock change (before_lock == after_lock) while build is still before -> RESUME_FORWARD_COMPLETE.
+    record.has_before_lock = true;
+    record.before_lock_len = copy_bytes_512(@mutable record.before_lock, "lock_after\n");
+    require_true(|txn_journal|::txn_resume_forward(@record, "build_before", 12, true, "lock_after\n", 11, @mutable action) == 0);
+    require_true(action == |txn_journal|::RESUME_FORWARD_COMPLETE);
+    require_true(|txn_journal|::txn_discard_review(@record, "build_before", 12, true, "lock_after\n", 11) == 0);
+
+    // Negative 3: concurrent external lock edit on discard refuses.
+    require_true(|txn_journal|::txn_discard_review(@record, "build_before", 12, true, "other_lock\n", 11) == |txn_journal|::CHK_TXN_JOURNAL_INVALID);
+}
+
+public machine test_control_file_exclusion_and_commit_hex_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // Control-state exclusion (`lockfile.omg` + `local_snapshot.omg` via canonical `is_root_control_file`).
+    require_true(|lockfile|::is_excluded_control_file("omega.lock"));
+    require_true(|lockfile|::is_excluded_control_file("OMEGA.LOCK"));
+    require_true(|lockfile|::is_excluded_control_file("Omega.Lock"));
+    require_true(!|lockfile|::is_excluded_control_file("sub/omega.lock"));
+    require_true(!|lockfile|::is_excluded_control_file("omega.lock.bak"));
+    require_true(!|lockfile|::is_excluded_control_file(""));
+    require_true(|lockfile|::check_control_symlink(true, "OMEGA.LOCK") == |lockfile|::CHK_LOCK_CONTROL_STATE);
+    require_true(|lockfile|::check_control_symlink(true, "sub/omega.lock") == 0);
+    require_true(|lockfile|::check_control_symlink(false, "omega.lock") == 0);
+
+    require_true(|local_snapshot|::local_snap_is_excluded_control_path("omega.lock"));
+    require_true(|local_snapshot|::local_snap_is_excluded_control_path("OMEGA.LOCK"));
+    require_true(|local_snapshot|::local_snap_is_excluded_control_path(".git"));
+    require_true(|local_snapshot|::local_snap_is_excluded_control_path("build/.omega-owner"));
+    require_true(!|local_snapshot|::local_snap_is_excluded_control_path("sub/omega.lock"));
+    require_true(!|local_snapshot|::local_snap_is_excluded_control_path("src/main.omg"));
+
+    // Lowercase hex commit validation (`fetch_git.omg` via canonical `decode_lower_hex_nibble`).
+    require_true(|fetch_git|::validate_commit_hex("0123456789abcdef0123456789abcdef01234567"));
+    require_true(|fetch_git|::validate_commit_hex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    require_true(!|fetch_git|::validate_commit_hex("0123456789ABCDEF0123456789abcdef01234567"));
+    require_true(!|fetch_git|::validate_commit_hex("-123456789abcdef0123456789abcdef01234567"));
+    require_true(!|fetch_git|::validate_commit_hex("g123456789abcdef0123456789abcdef01234567"));
+    require_true(!|fetch_git|::validate_commit_hex("0123456789abcdef0123456789abcdef0123456"));
+}

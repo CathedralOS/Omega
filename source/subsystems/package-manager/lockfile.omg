@@ -1,3 +1,5 @@
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as local_capture;
+
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -39,8 +41,7 @@ public machine reset_lock_state(
 ) {
     match ls.dirty != 0 {
         true -> clear_rows(ls, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     ls.dirty = 0;
     ls.version = 0;
@@ -64,8 +65,7 @@ public machine reset_lock_state(
                 ls.pkg_target_mask[i] = 0;
                 clear_rows(ls, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -253,43 +253,12 @@ public machine verify_lock_inputs(
 
 // --- Control-state exclusion (`omega.lock` root ASCII case-insensitive) ---
 
-machine to_ascii_lower(
-    c: u8
-) -> u8 {
-    transition c >= 65 && c <= 90 {
-        true -> (c + 32),
-        _ -> c
-    }
-}
-
 // Returns true iff `rel_path` is root `omega.lock` (any ASCII case variant).
 // Nested paths like `sub/omega.lock` return false (remain ordinary source).
 public machine is_excluded_control_file(
     rel_path: @[u8]
 ) -> bool {
-    let want: [u8; 10] = "omega.lock";
-    transition rel_path.length == 10 {
-        true -> walk(rel_path, @want[..], 0),
-        _ -> false
-    }
-    machine walk(
-        p: @[u8],
-        w: @[u8],
-        i: u64
-    ) -> bool
-        requires p.length == 10, w.length == 10, i <= 10
-        terminates by 10 - i
-    {
-        transition i < 10 {
-            true -> {
-                transition to_ascii_lower(p[i]) == w[i] {
-                    true -> walk(p, w, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    |local_capture|::is_root_control_file(rel_path)
 }
 
 // Symlinks into excluded root control files reject (`CHK_LOCK_CONTROL_STATE`).

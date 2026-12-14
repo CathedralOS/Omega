@@ -1,10 +1,16 @@
 use {omega}/build/dependency.omg;
 use package_manager_test.omg as pmtest;
+use pkg_consolidation_test.omg as consol_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "omega_package_manager" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "local-capture-policy-and-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lockfile" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "publication-transaction" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "transaction-review-and-state" }));
     _ = builder.tests.group::<|pmtest|::PackageManagerTests::run, |pmtest|::with_package_manager_bufs>();
+    _ = builder.tests.group::<|consol_test|::PkgConsolidationTests::run>();
 }
