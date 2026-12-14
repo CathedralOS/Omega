@@ -114,19 +114,14 @@ public machine validate_operation_ordering(
     ordering_primary: u8,
     ordering_failure: u8
 ) -> bool {
-    transition (op_kind == OP_ATOMIC_LOAD) {
-        true -> ordering_valid_for_load(ordering_primary),
-        false -> {
-            transition (op_kind == OP_ATOMIC_STORE) {
-                true -> ordering_valid_for_store(ordering_primary),
-                false -> {
-                    transition (op_kind == OP_ATOMIC_CAS || op_kind == OP_ATOMIC_CAS_ONCE || op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
-                        true -> ordering_valid_cas_failure(ordering_failure, ordering_primary),
-                        false -> true
-                    }
-                }
-            }
-        }
+    transition {
+        op_kind == OP_READ || op_kind == OP_TAKE || op_kind == OP_WRITE || op_kind == OP_SWAP || op_kind == OP_COMPOUND_MUTATION -> true,
+        op_kind == OP_ATOMIC_LOAD -> ordering_valid_for_load(ordering_primary),
+        op_kind == OP_ATOMIC_STORE -> ordering_valid_for_store(ordering_primary),
+        op_kind >= OP_ATOMIC_FETCH_ADD && op_kind <= OP_ATOMIC_SWAP -> ordering_primary <= ORD_GLOBAL_ORDER,
+        op_kind == OP_ATOMIC_CAS || op_kind == OP_ATOMIC_CAS_ONCE || op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE ->
+            ordering_valid_cas_failure(ordering_failure, ordering_primary),
+        _ -> false
     }
 }
 
@@ -275,12 +270,13 @@ public machine authorize_descriptor(
     transition (!validate_operation_ordering(op_kind, ordering_primary, ordering_failure)) {
         true -> AUTH_ERR_INVALID_ORDERING,
         false -> {
+            let polarities_valid: bool = current_borrow <= BORROW_EXCLUSIVE && source_loan <= BORROW_EXCLUSIVE;
             let need_excl: bool = receiver_polarity(op_kind) == BORROW_EXCLUSIVE;
-            let borrow_ok: bool = !need_excl || (current_borrow == BORROW_EXCLUSIVE && source_loan == BORROW_EXCLUSIVE);
+            let borrow_ok: bool = polarities_valid && (!need_excl || (current_borrow == BORROW_EXCLUSIVE && source_loan == BORROW_EXCLUSIVE));
             transition (!borrow_ok) {
                 true -> AUTH_ERR_BORROW_POLARITY,
                 false -> {
-                    transition (permission_admits(descriptor.observation, descriptor.permissions_mask, op_kind)) {
+                    transition (descriptor.observation <= OBS_EXTERNAL && permission_admits(descriptor.observation, descriptor.permissions_mask, op_kind)) {
                         true -> AUTH_OK,
                         false -> AUTH_ERR_PERMISSION_DENIED
                     }

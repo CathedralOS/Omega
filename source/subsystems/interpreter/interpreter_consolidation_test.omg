@@ -216,6 +216,29 @@ machine memory_extents_and_storage_authorization_consolidation(
     mutable shared_ref: u64 = 0;
     require_true(|memory|::psi_ref_borrow(arena, rw_slot, 16, 8, 1, false, @mutable shared_ref) == |memory|::CHK_MEM_OK);
     require_true(|memory|::psi_authorize_field_access(arena, rw_slot, 16, 8, |memory|::ACC_ATOMIC_ADD, |memory|::ORD_RELAXED) == |memory|::CHK_MEM_ALIAS);
+    // Starting an exclusive loan overlapping an active ref fails with CHK_MEM_ALIAS.
+    mutable alias_loan: u64 = 0;
+    require_true(|memory|::psi_loan_begin_bytes(arena, rw_slot, 16, 8, @mutable alias_loan) == |memory|::CHK_MEM_ALIAS);
+    require_true(|memory|::psi_loan_begin_scalar(arena, rw_slot, 16, 0, 100, @mutable alias_loan) == |memory|::CHK_MEM_ALIAS);
+
+    // Shared reads against an active mutable ref fail with CHK_MEM_ALIAS.
+    mutable mut_ref: u64 = 0;
+    require_true(|memory|::psi_ref_borrow(arena, rw_slot, 24, 8, 1, true, @mutable mut_ref) == |memory|::CHK_MEM_OK);
+    require_true(|memory|::psi_authorize_field_access(arena, rw_slot, 24, 8, |memory|::ACC_READ, |memory|::ORD_NONE) == |memory|::CHK_MEM_ALIAS);
+    require_true(|memory|::psi_authorize_field_access(arena, rw_slot, 24, 8, |memory|::ACC_ATOMIC_LOAD, |memory|::ORD_ACQUIRE) == |memory|::CHK_MEM_ALIAS);
+    require_true(|memory|::psi_ref_release(arena, mut_ref) == |memory|::CHK_MEM_OK);
+    require_true(|memory|::psi_authorize_field_access(arena, rw_slot, 24, 8, |memory|::ACC_READ, |memory|::ORD_NONE) == |memory|::CHK_MEM_OK);
+
+    // Scalar loan refuses raw byte writes, blocks overlapping loans/refs/accesses, and restores access on end.
+    mutable sc_loan: u64 = 0;
+    require_true(|memory|::psi_loan_begin_scalar(arena, rw_slot, 32, 10, 20, @mutable sc_loan) == |memory|::CHK_MEM_OK);
+    require_true(|memory|::psi_loan_write_byte(arena, sc_loan, 0, 255u8) == |memory|::CHK_MEM_AUTH_ACCESS);
+    require_true(|memory|::psi_loan_begin_bytes(arena, rw_slot, 32, 8, @mutable alias_loan) == |memory|::CHK_MEM_ALIAS);
+    mutable overlap_ref: u64 = 0;
+    require_true(|memory|::psi_ref_borrow(arena, rw_slot, 32, 8, 1, false, @mutable overlap_ref) == |memory|::CHK_MEM_ALIAS);
+    require_true(|memory|::psi_authorize_field_access(arena, rw_slot, 32, 8, |memory|::ACC_READ, |memory|::ORD_NONE) == |memory|::CHK_MEM_ALIAS);
+    require_true(|memory|::psi_loan_end(arena, sc_loan) == |memory|::CHK_MEM_OK);
+    require_true(|memory|::psi_authorize_field_access(arena, rw_slot, 32, 8, |memory|::ACC_READ, |memory|::ORD_NONE) == |memory|::CHK_MEM_OK);
 }
 
 // 3. Byte-sequence predicates & equality (`{interpreter_byte_sequences}`) through `eval_simple_op`.

@@ -82,7 +82,7 @@ public machine ordering_valid_cmpxchg_failure(
     success: u8,
     failure: u8
 ) -> bool {
-    transition (!ordering_valid_for_load(failure)) {
+    transition (success > ORD_SEQ_CST || !ordering_valid_for_load(failure)) {
         true -> false,
         false -> {
             transition (failure == ORD_RELAXED) {
@@ -107,19 +107,13 @@ public machine validate_operation_ordering(
     ord1: u8,
     ord2: u8
 ) -> bool {
-    transition (op == OP_ATOMIC_LOAD) {
-        true -> ordering_valid_for_load(ord1),
-        false -> {
-            transition (op == OP_ATOMIC_STORE) {
-                true -> ordering_valid_for_store(ord1),
-                false -> {
-                    transition (op == OP_ATOMIC_CMPXCHG) {
-                        true -> ordering_valid_cmpxchg_failure(ord1, ord2),
-                        false -> true
-                    }
-                }
-            }
-        }
+    transition {
+        op <= OP_COMPOUND_MUTATION -> true,
+        op == OP_ATOMIC_LOAD -> ordering_valid_for_load(ord1),
+        op == OP_ATOMIC_STORE -> ordering_valid_for_store(ord1),
+        op == OP_ATOMIC_RMW -> ord1 <= ORD_SEQ_CST,
+        op == OP_ATOMIC_CMPXCHG -> ordering_valid_cmpxchg_failure(ord1, ord2),
+        _ -> false
     }
 }
 
@@ -192,8 +186,9 @@ public machine authorize_descriptor(
     transition (!validate_operation_ordering(op, ord1, ord2)) {
         true -> AUTH_INVALID_ORDERING,
         false -> {
-            let borrow_ok: bool = !operation_requires_exclusive(op) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE);
-            transition (borrow_ok && permission_admits_op(perms, op)) {
+            let polarities_valid: bool = current_borrow <= POLARITY_EXCLUSIVE && source_loan <= POLARITY_EXCLUSIVE;
+            let borrow_ok: bool = polarities_valid && (!operation_requires_exclusive(op) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE));
+            transition (borrow_ok && perms.observation <= OBS_VOLATILE && permission_admits_op(perms, op)) {
                 true -> AUTH_OK,
                 false -> AUTH_DENIED
             }

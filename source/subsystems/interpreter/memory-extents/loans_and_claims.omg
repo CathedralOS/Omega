@@ -347,8 +347,7 @@ machine shift_claims_left_loop(
     terminates by end_len - pos
 {
     transition (end_len == 0u64 || pos >= end_len - 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             live[pos] = live[pos + 1u64];
             shift_claims_left_loop(live, pos + 1u64, end_len)
@@ -657,6 +656,12 @@ machine authority_equal(
     a.address_space == b.address_space && a.provenance == b.provenance && a.era == b.era && a.lineage_root == b.lineage_root
 }
 
+machine is_single_valid_role_bit(
+    role_bit: u8
+) -> bool {
+    role_bit == ROLE_PUBLICATION || role_bit == ROLE_CACHE_MAINTENANCE || role_bit == ROLE_NOTIFICATION || role_bit == ROLE_COMPLETION || role_bit == ROLE_ACQUISITION
+}
+
 // Mirrors `ordering_events::admit_role_coverage` using a 5-bit role bitmask.
 machine admit_role_coverage_loop(
     device: u64,
@@ -669,10 +674,11 @@ machine admit_role_coverage_loop(
     idx: u64,
     covered_mask: u8
 ) -> u8
-    requires idx <= events.length
-    terminates by events.length - idx
+    requires event_count <= events.length
+    requires idx <= event_count
+    terminates by event_count - idx
 {
-    transition (idx >= event_count || idx >= events.length) {
+    transition (idx >= event_count) {
         true -> {
             transition (covered_mask != required_roles) {
                 true -> LC_ERR_MISSING_ROLE,
@@ -681,7 +687,7 @@ machine admit_role_coverage_loop(
         },
         false -> {
             let ev: OrderingEvent = events[idx];
-            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority)) {
+            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority) || !is_single_valid_role_bit(ev.role_bit)) {
                 true -> LC_ERR_MISMATCH,
                 false -> {
                     transition ((required_roles & ev.role_bit) == 0u8) {
@@ -719,7 +725,10 @@ public machine admit_role_coverage(
     events: @[OrderingEvent],
     event_count: u64
 ) -> u8 {
-    admit_role_coverage_loop(device, scope, request, authority, required_roles, events, event_count, 0u64, 0u8)
+    transition (event_count > events.length || (required_roles & ROLE_ALL_MASK) != required_roles) {
+        true -> LC_ERR_MISMATCH,
+        false -> admit_role_coverage_loop(device, scope, request, authority, required_roles, events, event_count, 0u64, 0u8)
+    }
 }
 
 // Mirrors `ordering_events::admit_acquisition_after_completion`.
@@ -809,7 +818,7 @@ machine admit_role_coverage_detailed_loop(
         },
         false -> {
             let ev: OrderingEvent = events[idx];
-            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority)) {
+            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority) || !is_single_valid_role_bit(ev.role_bit)) {
                 true -> RoleCoverageOutcome {
                         status: LC_ERR_MISMATCH,
                         covered_mask: covered_mask,
@@ -861,5 +870,12 @@ public machine admit_role_coverage_detailed(
 ) -> RoleCoverageOutcome
     requires event_count <= events.length
 {
-    admit_role_coverage_detailed_loop(device, scope, request, authority, required_roles, events, event_count, 0u64, 0u8)
+    transition (required_roles & ROLE_ALL_MASK) != required_roles {
+        true -> RoleCoverageOutcome {
+                status: LC_ERR_MISMATCH,
+                covered_mask: 0u8,
+                missing_mask: 0u8
+            },
+        false -> admit_role_coverage_detailed_loop(device, scope, request, authority, required_roles, events, event_count, 0u64, 0u8)
+    }
 }

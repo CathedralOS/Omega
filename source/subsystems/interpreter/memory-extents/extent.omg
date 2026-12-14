@@ -25,6 +25,7 @@ public const EXT_ERR_NOT_SIBLINGS: u8 = 7u8;
 public const EXT_ERR_GEOMETRY: u8 = 8u8;
 public const EXT_ERR_PEER_EXCLUSIVE: u8 = 9u8;
 public const EXT_ERR_DEPTH_LIMIT: u8 = 10u8;
+public const EXT_ERR_INVALID_POLARITY: u8 = 11u8;
 
 // Inline stack-ordered bit-packed lineage path (up to 64 conserved splits).
 // Mirrors our zero-allocation `SplitPath` optimization in Rust.
@@ -462,32 +463,30 @@ public machine extent_loan(
     length: u64,
     polarity: u8
 ) -> LoanResult {
-    transition (polarity == POLARITY_EXCLUSIVE && ext.sharing == SHARING_PEER_SHARED) {
-        true -> LoanResult { status: EXT_ERR_PEER_EXCLUSIVE, loan: empty_loan() },
-        false -> {
-            transition (offset > U64_MAX_VALUE - length) {
-                true -> LoanResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, loan: empty_loan() },
-                false -> {
-                    let end: u64 = offset + length;
-                    transition (end > ext.length || ext.base > U64_MAX_VALUE - offset) {
-                        true -> LoanResult { status: EXT_ERR_OUT_OF_RANGE, loan: empty_loan() },
-                        false ->
-                            LoanResult {
-                                status: EXT_OK,
-                                loan: ExtentLoan {
-                                    base: ext.base + offset,
-                                    length: length,
-                                    polarity: polarity,
-                                    address_space: ext.address_space,
-                                    rights_mask: ext.rights_mask,
-                                    provenance: ext.provenance,
-                                    era: ext.era,
-                                    origin_id: ext.origin_id,
-                                    lineage_root: ext.lineage_root
-                                }
-                            }
+    transition {
+        polarity != POLARITY_SHARED && polarity != POLARITY_EXCLUSIVE -> LoanResult { status: EXT_ERR_INVALID_POLARITY, loan: empty_loan() },
+        ext.sharing != SHARING_EXCLUSIVE && ext.sharing != SHARING_PEER_SHARED -> LoanResult { status: EXT_ERR_METADATA_MISMATCH, loan: empty_loan() },
+        polarity == POLARITY_EXCLUSIVE && ext.sharing == SHARING_PEER_SHARED -> LoanResult { status: EXT_ERR_PEER_EXCLUSIVE, loan: empty_loan() },
+        offset > U64_MAX_VALUE - length -> LoanResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, loan: empty_loan() },
+        _ -> {
+            let end: u64 = offset + length;
+            transition (end > ext.length || ext.base > U64_MAX_VALUE - offset) {
+                true -> LoanResult { status: EXT_ERR_OUT_OF_RANGE, loan: empty_loan() },
+                false ->
+                    LoanResult {
+                        status: EXT_OK,
+                        loan: ExtentLoan {
+                            base: ext.base + offset,
+                            length: length,
+                            polarity: polarity,
+                            address_space: ext.address_space,
+                            rights_mask: ext.rights_mask,
+                            provenance: ext.provenance,
+                            era: ext.era,
+                            origin_id: ext.origin_id,
+                            lineage_root: ext.lineage_root
+                        }
                     }
-                }
             }
         }
     }
