@@ -725,6 +725,7 @@ machine diag_push_repeat(
 // Only numeric evidence survives reuse of a source window and its machine.
 public data CheckEvidence [copy] {
     carrier: u16;
+    loan_access: u8;
     exact_result: |intervals|::SmOpt;
     required_terms: u64;
     term_limit: u64;
@@ -743,11 +744,11 @@ public machine check_evidence(
                 obligation: cs.err_inst,
                 ..
             },
-        _ -> arithmetic_evidence(prog, ir, cs)
+        _ -> instruction_evidence(prog, ir, cs)
     }
 }
 
-machine arithmetic_evidence(
+machine instruction_evidence(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
@@ -764,6 +765,16 @@ machine arithmetic_evidence(
                 _ -> false
             };
             transition {
+                cs.err_kind == |cst|::CHK_BORROW_CONFLICT ->
+                    CheckEvidence {
+                        loan_access: match {
+                            op.op == |psi|::OP_READ || op.op == |psi|::OP_FIELD_READ || op.op == |psi|::OP_INDEX_READ -> |psi|::ACC_OP_READ,
+                            op.op == |psi|::OP_STORE || op.op == |psi|::OP_FIELD_WRITE || op.op == |psi|::OP_INDEX_WRITE -> |psi|::ACC_OP_WRITE,
+                            op.op == |psi|::OP_MOVE -> |psi|::ACC_OP_TAKE,
+                            _ -> |psi|::ACC_OP_DIRECT
+                        },
+                        ..
+                    },
                 arithmetic && op.imm == |psi|::ARITH_EXACT -> {
                     let carrier: u16 = |psi|::strip_domains(prog, op.type_id);
                     CheckEvidence {
@@ -823,6 +834,7 @@ public machine checked_message(
     let site: bool = code == cs.err_kind && index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS;
     let named: bool = site && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE;
     transition {
+        named && code == |cst|::CHK_BORROW_CONFLICT -> loan_message(ir, cs, ir.insts[index], evidence),
         site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, evidence),
         named && evidence.carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) -> {
             mutable message: CheckMessage = CheckMessage {
@@ -1016,6 +1028,56 @@ public machine checked_message(
         };
     }
 
+    // An access to a whole local identifies the target without reconstructing
+    // projections. A move needs only the holder. Never guess among live loans.
+    machine loan_message(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        op: |psi|::Inst,
+        evidence: CheckEvidence
+    ) -> CheckMessage {
+        let root: u64 = match {
+            op.op == |psi|::OP_STORE -> op.dst,
+            op.op == |psi|::OP_READ || op.op == |psi|::OP_MOVE -> op.arg0,
+            _ -> 0
+        };
+        let holder: u64 = match root > 0 && root <= ir.place_count && root < |psi|::MAX_PLACES && cs.loan_count < 32 {
+            true -> unique_holder(cs, root, cs.loan_count, 0),
+            _ -> 0
+        };
+        transition holder > 0 && holder <= ir.place_count && holder < |psi|::MAX_PLACES && ir.places[holder].kind == |psi|::PLACE_LOCAL && root > 0
+                && root < |psi|::MAX_PLACES && ir.places[root].kind == |psi|::PLACE_LOCAL {
+            true ->
+                CheckMessage {
+                    code: cs.err_kind,
+                    evidence: evidence,
+                    base_start: ir.places[root].name_start,
+                    base_length: ir.places[root].name_len,
+                    target_start: ir.places[holder].name_start,
+                    target_length: ir.places[holder].name_len,
+                    ..
+                },
+            _ -> CheckMessage { code: cs.err_kind, evidence: evidence, .. }
+        }
+    }
+
+    machine unique_holder(
+        cs: @|cst|::CheckState,
+        root: u64,
+        loan: u64,
+        holder: u64
+    ) -> u64
+        requires loan < 32
+        terminates by loan
+    {
+        transition {
+            loan == 0 -> holder,
+            cs.loan_active[loan] == |cst|::LOAN_DEAD || (cs.loan_root[loan] as u64) != root -> unique_holder(cs, root, loan - 1, holder),
+            holder != 0 || cs.loan_member[loan] != 0 || cs.loan_carrier[loan] == 0 || (cs.loan_carrier[loan] as u64) == root -> 0,
+            _ -> unique_holder(cs, root, loan - 1, cs.loan_carrier[loan] as u64)
+        }
+    }
+
     // Only a literal producer names a constant index. Flow facts may be
     // narrower than the expression, or already restored after a failed proof.
     machine index_message(
@@ -1098,6 +1160,27 @@ machine append_check_message(
     let cast_site: bool = code == |cst|::CHK_DOMAIN_PREDICATE && caller && width > 0 && width <= 128 && base <= src.length && width <= src.length - base
         && printable(src, base, width) && size > 0 && size <= 128 && name <= src.length && size <= src.length - name && printable(src, name, size);
     let written: bool = match {
+        code == |cst|::CHK_BORROW_CONFLICT -> {
+            let access: u8 = message.evidence.loan_access;
+            let local: bool = target && printable(src, message.target_start, message.target_length) && width > 0 && width <= 128 && base <= src.length
+                && width <= src.length - base && printable(src, base, width);
+            let described: bool = match {
+                local && access == |psi|::ACC_OP_TAKE -> diag_push_slice(out, "the destination of this move receives an owned value"),
+                local && (access == |psi|::ACC_OP_READ || access == |psi|::ACC_OP_WRITE) -> {
+                    let verb: @[u8] = match access == |psi|::ACC_OP_READ {
+                        true -> "reads `",
+                        _ -> "mutates `"
+                    };
+                    diag_push_slice(out, verb) && diag_push_subslice(out, src, base, width) && diag_push_slice(out, "`")
+                },
+                access == |psi|::ACC_OP_READ -> diag_push_slice(out, "storage is observed outside its live exclusive reference"),
+                access == |psi|::ACC_OP_WRITE || access == |psi|::ACC_OP_TAKE ->
+                    diag_push_slice(out, "storage is changed while a conflicting reference remains live"),
+                _ -> diag_push_slice(out, chk_message(code))
+            };
+            described && (!local || (diag_push_slice(out, " while local borrow `") && diag_push_subslice(out, src, message.target_start, message.target_length)
+                && diag_push_slice(out, "` is still active"))) && diag_push_slice(out, " (conflicting loans)")
+        },
         code == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE && message.evidence.required_terms > message.evidence.term_limit ->
             diag_push_slice(out, "product expansion requires ") && diag_push_u64(out, message.evidence.required_terms) && diag_push_slice(
                 out,
