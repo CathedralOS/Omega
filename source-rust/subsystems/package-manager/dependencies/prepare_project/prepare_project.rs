@@ -565,168 +565,9 @@ impl LocalProjectPreparation {
     }
 
     pub fn acquire_root(&self) -> Result<AcquiredBuildSource, PrepareLocalProjectError> {
-        let request = self.discover_local_source_request();
+        let request =
+            discover_local_source_request(&self.canonical_root, &self.entry_relative, None);
         self.acquire_selected_root(&request)
-    }
-
-    fn discover_local_source_request(
-        &self,
-    ) -> build_consent::source_acquisition::SourceCaptureRequest {
-        use build_consent::source_acquisition::selection::source_snapshot_path_is_canonical;
-        use build_consent::source_acquisition::{SourceCaptureObligation, SourceCaptureRequest};
-        use std::collections::VecDeque;
-        use syntax_trees::item::{Item, UseItem};
-
-        let entry_rel = self.entry_relative.to_string_lossy().replace('\\', "/");
-        if !source_snapshot_path_is_canonical(entry_rel.as_bytes(), false) {
-            return SourceCaptureRequest::entire_tree();
-        }
-
-        let mut selected: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
-        let mut queue: VecDeque<String> = VecDeque::new();
-        let lookup_selected =
-            |entries: &[(Vec<u8>, SourceCaptureObligation)], path: &[u8]| -> Result<usize, usize> {
-                let Some((last, _)) = entries.last() else {
-                    return Err(0);
-                };
-                let last_index = entries.len() - 1;
-                match last.as_slice().cmp(path) {
-                    std::cmp::Ordering::Less => return Err(entries.len()),
-                    std::cmp::Ordering::Equal => return Ok(last_index),
-                    std::cmp::Ordering::Greater => {}
-                }
-                if last_index == 0 {
-                    return Err(0);
-                }
-                match entries[0].0.as_slice().cmp(path) {
-                    std::cmp::Ordering::Greater => return Err(0),
-                    std::cmp::Ordering::Equal => return Ok(0),
-                    std::cmp::Ordering::Less => {}
-                }
-                if last_index == 1 {
-                    return Err(1);
-                }
-                match entries[1..last_index]
-                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-                {
-                    Ok(offset) => Ok(offset + 1),
-                    Err(offset) => Err(offset + 1),
-                }
-            };
-        let insert_selected = |entries: &mut Vec<(Vec<u8>, SourceCaptureObligation)>,
-                               path: &[u8],
-                               obligation: SourceCaptureObligation|
-         -> bool {
-            match lookup_selected(entries, path) {
-                Ok(_) => false,
-                Err(insert_position) => {
-                    if insert_position == entries.len() {
-                        entries.push((path.to_vec(), obligation));
-                    } else {
-                        entries.insert(insert_position, (path.to_vec(), obligation));
-                    }
-                    true
-                }
-            }
-        };
-
-        insert_selected(
-            &mut selected,
-            entry_rel.as_bytes(),
-            SourceCaptureObligation::Required,
-        );
-        queue.push_back(entry_rel.clone());
-
-        if entry_rel != "build.omg" && self.canonical_root.join("build.omg").is_file() {
-            insert_selected(
-                &mut selected,
-                b"build.omg",
-                SourceCaptureObligation::Optional,
-            );
-            queue.push_back("build.omg".to_owned());
-        }
-
-        if entry_rel != "main.omg" && self.canonical_root.join("main.omg").is_file() {
-            insert_selected(
-                &mut selected,
-                b"main.omg",
-                SourceCaptureObligation::Optional,
-            );
-            queue.push_back("main.omg".to_owned());
-        }
-
-        let mut is_workspace = false;
-        while let Some(rel) = queue.pop_front() {
-            let full = self.canonical_root.join(&rel);
-            let Ok(text) = std::fs::read_to_string(&full) else {
-                continue;
-            };
-            if rel == entry_rel && text.contains("BuildProduct::Workspace") {
-                is_workspace = true;
-                break;
-            }
-            if let Ok(parsed) = source_syntax::parse_text(&text) {
-                for item in parsed.syntax.root_items() {
-                    let Item::Use(UseItem {
-                        root: None,
-                        components,
-                        ..
-                    }) = item
-                    else {
-                        continue;
-                    };
-                    let mut path = String::new();
-                    for (idx, part) in parsed
-                        .syntax
-                        .items
-                        .identifier_path_members(*components)
-                        .iter()
-                        .enumerate()
-                    {
-                        if idx > 0 {
-                            path.push('/');
-                        }
-                        path.push_str(part.as_str(&parsed.syntax));
-                    }
-                    path.push_str(".omg");
-                    if source_snapshot_path_is_canonical(path.as_bytes(), false)
-                        && insert_selected(
-                            &mut selected,
-                            path.as_bytes(),
-                            SourceCaptureObligation::Optional,
-                        )
-                    {
-                        queue.push_back(path);
-                    }
-                }
-            }
-            // Also pick up quoted relative `.omg` paths referenced in build entries
-            // (e.g. `BuildProduct::InterpretedBuild { entry: "configure.omg" }`).
-            for segment in text.split('"').skip(1).step_by(2) {
-                if segment.ends_with(".omg")
-                    && source_snapshot_path_is_canonical(segment.as_bytes(), false)
-                    && let Err(insert_position) = lookup_selected(&selected, segment.as_bytes())
-                    && self.canonical_root.join(segment).is_file()
-                {
-                    let entry = (
-                        segment.as_bytes().to_vec(),
-                        SourceCaptureObligation::Optional,
-                    );
-                    if insert_position == selected.len() {
-                        selected.push(entry);
-                    } else {
-                        selected.insert(insert_position, entry);
-                    }
-                    queue.push_back(segment.to_owned());
-                }
-            }
-        }
-
-        if is_workspace {
-            return SourceCaptureRequest::entire_tree();
-        }
-
-        SourceCaptureRequest::new(selected).unwrap_or_else(|_| SourceCaptureRequest::entire_tree())
     }
 
     pub fn acquire_selected_root(
@@ -836,4 +677,199 @@ impl LocalProjectPreparation {
             accepted: self.accepted,
         })
     }
+}
+
+pub(crate) fn discover_package_command_source_request(
+    project_root: &Path,
+    entry_relative: &Path,
+    entry_override: Option<&str>,
+) -> build_consent::source_acquisition::SourceCaptureRequest {
+    let owned_text;
+    let entry_text: Option<&str> = match entry_override {
+        Some(text) => Some(text),
+        None => match std::fs::read_to_string(project_root.join(entry_relative)) {
+            Ok(content) => {
+                owned_text = content;
+                Some(&owned_text)
+            }
+            Err(_) => None,
+        },
+    };
+    if entry_text.is_some_and(|text| {
+        text.contains("BuildProduct::Package") || text.contains("BuildProduct::Workspace")
+    }) {
+        return build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
+    }
+    discover_local_source_request(project_root, entry_relative, entry_override)
+}
+
+fn discover_local_source_request(
+    project_root: &Path,
+    entry_relative: &Path,
+    entry_override: Option<&str>,
+) -> build_consent::source_acquisition::SourceCaptureRequest {
+    use build_consent::source_acquisition::selection::source_snapshot_path_is_canonical;
+    use build_consent::source_acquisition::{SourceCaptureObligation, SourceCaptureRequest};
+    use std::collections::VecDeque;
+    use syntax_trees::item::{Item, UseItem};
+
+    let entry_relative_text = entry_relative.to_string_lossy().replace('\\', "/");
+    if !source_snapshot_path_is_canonical(entry_relative_text.as_bytes(), false) {
+        return SourceCaptureRequest::entire_tree();
+    }
+
+    let mut selected: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    let lookup_selected = |entries: &[(Vec<u8>, SourceCaptureObligation)],
+                           path: &[u8]|
+     -> Result<usize, usize> {
+        let Some((last, _)) = entries.last() else {
+            return Err(0);
+        };
+        let last_index = entries.len() - 1;
+        match last.as_slice().cmp(path) {
+            std::cmp::Ordering::Less => return Err(entries.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 0 {
+            return Err(0);
+        }
+        match entries[0].0.as_slice().cmp(path) {
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index == 1 {
+            return Err(1);
+        }
+        match entries[1..last_index].binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+        {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
+    };
+    let insert_selected = |entries: &mut Vec<(Vec<u8>, SourceCaptureObligation)>,
+                           path: &[u8],
+                           obligation: SourceCaptureObligation|
+     -> bool {
+        match lookup_selected(entries, path) {
+            Ok(_) => false,
+            Err(insert_position) => {
+                if insert_position == entries.len() {
+                    entries.push((path.to_vec(), obligation));
+                } else {
+                    entries.insert(insert_position, (path.to_vec(), obligation));
+                }
+                true
+            }
+        }
+    };
+
+    insert_selected(
+        &mut selected,
+        entry_relative_text.as_bytes(),
+        SourceCaptureObligation::Required,
+    );
+    queue.push_back(entry_relative_text.clone());
+
+    if entry_relative_text != "build.omg" && project_root.join("build.omg").is_file() {
+        insert_selected(
+            &mut selected,
+            b"build.omg",
+            SourceCaptureObligation::Optional,
+        );
+        queue.push_back("build.omg".to_owned());
+    }
+
+    if entry_relative_text != "main.omg" && project_root.join("main.omg").is_file() {
+        insert_selected(
+            &mut selected,
+            b"main.omg",
+            SourceCaptureObligation::Optional,
+        );
+        queue.push_back("main.omg".to_owned());
+    }
+
+    let mut is_workspace = false;
+    while let Some(relative_path) = queue.pop_front() {
+        let owned_text;
+        let text: &str = if relative_path == entry_relative_text
+            && let Some(override_text) = entry_override
+        {
+            override_text
+        } else {
+            let full_path = project_root.join(&relative_path);
+            let Ok(content) = std::fs::read_to_string(&full_path) else {
+                continue;
+            };
+            owned_text = content;
+            &owned_text
+        };
+        if relative_path == entry_relative_text && text.contains("BuildProduct::Workspace") {
+            is_workspace = true;
+            break;
+        }
+        if let Ok(parsed) = source_syntax::parse_text(text) {
+            for item in parsed.syntax.root_items() {
+                let Item::Use(UseItem {
+                    root: None,
+                    components,
+                    ..
+                }) = item
+                else {
+                    continue;
+                };
+                let mut import_path = String::new();
+                for (part_index, part) in parsed
+                    .syntax
+                    .items
+                    .identifier_path_members(*components)
+                    .iter()
+                    .enumerate()
+                {
+                    if part_index > 0 {
+                        import_path.push('/');
+                    }
+                    import_path.push_str(part.as_str(&parsed.syntax));
+                }
+                import_path.push_str(".omg");
+                if source_snapshot_path_is_canonical(import_path.as_bytes(), false)
+                    && insert_selected(
+                        &mut selected,
+                        import_path.as_bytes(),
+                        SourceCaptureObligation::Optional,
+                    )
+                {
+                    queue.push_back(import_path);
+                }
+            }
+        }
+        // Also pick up quoted relative `.omg` paths referenced in build entries
+        // (e.g. `BuildProduct::InterpretedBuild { entry: "configure.omg" }`).
+        for segment in text.split('"').skip(1).step_by(2) {
+            if segment.ends_with(".omg")
+                && source_snapshot_path_is_canonical(segment.as_bytes(), false)
+                && let Err(insert_position) = lookup_selected(&selected, segment.as_bytes())
+                && project_root.join(segment).is_file()
+            {
+                let entry = (
+                    segment.as_bytes().to_vec(),
+                    SourceCaptureObligation::Optional,
+                );
+                if insert_position == selected.len() {
+                    selected.push(entry);
+                } else {
+                    selected.insert(insert_position, entry);
+                }
+                queue.push_back(segment.to_owned());
+            }
+        }
+    }
+
+    if is_workspace {
+        return SourceCaptureRequest::entire_tree();
+    }
+
+    SourceCaptureRequest::new(selected).unwrap_or_else(|_| SourceCaptureRequest::entire_tree())
 }

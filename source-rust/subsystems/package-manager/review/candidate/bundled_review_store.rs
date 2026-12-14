@@ -1843,8 +1843,10 @@ machine build(builder: @mutable BuildPlan) {
         assert!(decode_verified_entry(base_key, &with_trailing).is_err());
 
         // Negative 8: isolated on-disk store round-trip and tamper rejection.
-        let isolated_store =
-            PrivateArtifactStoreRoot::open_at(root.join("isolated-review-store")).unwrap();
+        let isolated_store = PrivateArtifactStoreRoot::open_at(
+            root.canonicalize().unwrap().join("isolated-review-store"),
+        )
+        .unwrap();
         store_record_to(&isolated_store, base_key, &loaded);
         let reloaded = load_record_from(&isolated_store, base_key)
             .expect("valid persisted record must reload from isolated store");

@@ -430,6 +430,71 @@ fn acquire_root_captures_only_entry_and_transitive_imports_without_scanning_unre
 }
 
 #[test]
+fn staged_build_edit_matches_import_scoped_root_capture_with_nested_dependency() {
+    use crate::declarations::dependencies::edit::BuildFileReplacement;
+    use crate::dependencies::{LOCAL_PROJECT_CONTEXT, stage_build_dependency_edit};
+    use crate::resolution::source::AcquiredBuildSource;
+    use build_consent::source_acquisition::{
+        ExternalSourceContext, LocalSourceLimits, PrimaryGitChoices, SourceResolver,
+    };
+
+    let temporary = TemporaryDirectory::create("staged-scoped-capture", false).unwrap();
+    let project_root = temporary.path().join("app");
+    let nested_dep = project_root.join("dep");
+    std::fs::create_dir_all(&nested_dep).unwrap();
+    let build_source = "use main.omg as app;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"consumer\" };\n}\n";
+    std::fs::write(project_root.join("build.omg"), build_source).unwrap();
+    std::fs::write(project_root.join("main.omg"), "public machine main() {}\n").unwrap();
+    std::fs::write(
+        nested_dep.join("build.omg"),
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"marker\" };\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        nested_dep.join("main.omg"),
+        "public machine value() -> i32 { 65 }\n",
+    )
+    .unwrap();
+
+    let resolver = SourceResolver::for_current_user(PrimaryGitChoices::default()).unwrap();
+    let replacement = BuildFileReplacement::from_sources(
+        project_root.join("build.omg"),
+        build_source,
+        build_source.to_owned(),
+    );
+    let staged =
+        stage_build_dependency_edit(&replacement, &resolver, LocalSourceLimits::default(), None)
+            .unwrap();
+    let staged_acquired = AcquiredBuildSource::capture_staged(
+        &staged,
+        ExternalSourceContext::derive(LOCAL_PROJECT_CONTEXT),
+    )
+    .unwrap();
+    let pending = begin_local_project_preparation(
+        &project_root.join("build.omg"),
+        &[TargetProfile::host_if_supported().unwrap()],
+        true,
+    )
+    .unwrap();
+    let acquired = pending.acquire_root().unwrap();
+
+    assert!(
+        staged_acquired.same_source(&acquired),
+        "packages update staging and ordinary check capture must agree when a nested dependency exists"
+    );
+    assert_eq!(
+        staged_acquired.source_capture().tree(),
+        acquired.source_capture().tree(),
+    );
+    assert!(
+        !staged_acquired
+            .source_capture()
+            .tree()
+            .exists(Path::new("dep/main.omg"))
+    );
+}
+
+#[test]
 fn build_reuse_preserves_optional_request_authority_even_with_equal_captured_bytes() {
     use build_consent::source_acquisition::{
         SourceCaptureObligation as Obligation, SourceCaptureRequest,
