@@ -5961,6 +5961,31 @@ machine check_slice_parameter_length_after_call(
     require_true(!compile_and_check_mono(after_unproved, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_constructed_payload_bounds(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let scalar: @[u8] = "data Res { case Ok(value:u64); case Err; } machine make() -> Res ensures (result in Res::Ok) && result.value == 23u64 { let r:Res=Res::Ok { value: 23u64 }; let s:Res=r; s }";
+    require_true(compile_and_check_mono(scalar, tokens, program, mono, ir, state) && state.ok);
+    let record: @[u8] = "data Pair { a:u64; b:u64; } data Res { case Ok(value:Pair); case Err; } machine make() -> Res ensures (result in Res::Ok) && result.value.b == 23u64 { let r:Res=Res::Ok { value: Pair { a: 11u64, b: 23u64 } }; let s:Res=r; s }";
+    require_true(compile_and_check_mono(record, tokens, program, mono, ir, state) && state.ok);
+    let first: @[u8] = "data Pair { a:u64; b:u64; } data Res { case Ok(value:Pair); case Err; } machine make() -> Res ensures (result in Res::Ok) && result.value.a == 11u64 { Res::Ok { value: Pair { a: 11u64, b: 23u64 } } }";
+    require_true(compile_and_check_mono(first, tokens, program, mono, ir, state) && state.ok);
+    let sibling: @[u8] = "data Pair { a:u64; b:u64; } data Res { case Ok(value:Pair); case Err; } machine make() -> Res ensures (result in Res::Ok) && result.value.b == 11u64 { let r:Res=Res::Ok { value: Pair { a: 11u64, b: 23u64 } }; let s:Res=r; s }";
+    require_true(!compile_and_check_mono(sibling, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let replaced: @[u8] = "data Pair { a:u64; b:u64; } data Res { case Ok(value:Pair); case Err; } machine make() -> Res ensures (result in Res::Ok) && result.value.b == 23u64 { mutable r:Res=Res::Ok { value: Pair { a: 11u64, b: 23u64 } }; r = Res::Ok { value: Pair { a: 11u64, b: 55u64 } }; r }";
+    require_true(!compile_and_check_mono(replaced, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let tag: @[u8] = "data Res { case Ok(value:u64); case Err; } machine make() -> Res ensures (result in Res::Ok) && result.value == 23u64 { mutable r:Res=Res::Ok { value: 23u64 }; r = Res::Err; r }";
+    require_true(!compile_and_check_mono(tag, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_result_slice_projections(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
