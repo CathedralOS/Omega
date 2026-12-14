@@ -304,6 +304,14 @@ impl ExpressionTable {
         self.struct_fields.insert_many(fields)
     }
 
+    pub(crate) fn set_struct_field_value(
+        &mut self,
+        slot: Handle<TableStructLiteralField>,
+        value: ExpressionHandle,
+    ) {
+        self.struct_fields.get_mut(slot).value = value;
+    }
+
     /// Retain the selected path without staging it outside the syntax arena.
     pub fn insert_selected_members(
         &mut self,

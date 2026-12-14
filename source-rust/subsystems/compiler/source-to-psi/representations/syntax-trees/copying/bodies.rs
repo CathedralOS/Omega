@@ -1313,21 +1313,27 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<TableStructLiteralField>,
     ) -> HandleSpan<TableStructLiteralField> {
-        if span.is_empty() {
+        let Some((first, remaining)) = other.expressions.struct_fields(span).split_first() else {
             return HandleSpan::empty();
-        }
-        let copied_fields: Vec<_> = other
+        };
+        let first = TableStructLiteralField {
+            value: self.copy_expression_handle(other, first.value),
+            ..first.clone()
+        };
+        // A value can append another literal's fields. Reserve the outer row
+        // with its authored names before descending into the remaining values.
+        let pending = remaining.iter().map(|field| TableStructLiteralField {
+            value: ExpressionHandle::invalid(),
+            ..field.clone()
+        });
+        let copied = self
             .expressions
-            .struct_fields(span)
-            .iter()
-            .map(|field| TableStructLiteralField {
-                qualifier: field.qualifier.clone(),
-                name: field.name.clone(),
-                value: self.copy_expression_handle(other, field.value),
-            })
-            .collect();
-
-        self.expressions.insert_struct_fields(copied_fields)
+            .insert_struct_fields(std::iter::once(first).chain(pending));
+        for (field, slot) in remaining.iter().zip(copied.handles().skip(1)) {
+            let value = self.copy_expression_handle(other, field.value);
+            self.expressions.set_struct_field_value(slot, value);
+        }
+        copied
     }
 
     pub(crate) fn copy_item_identifier_span(
