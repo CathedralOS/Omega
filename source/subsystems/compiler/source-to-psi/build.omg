@@ -27,6 +27,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../math-kernel" }));
