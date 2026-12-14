@@ -2494,12 +2494,44 @@ machine test_check_m13_recast_geometry_slices_and_authority(
     let ok6nb: bool = |index|::scan_file(@t6_nb[..], ts, prog) && lower_plain(@t6_nb[..], prog, mono, 1, ts, ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_RECAST_INVALID_BITS;
 
+    let aligned: [u8; 108] = "data Buffer{prefix:u64;payload:[u8;8];tail:u8;}machine view(b:@Buffer)->u64{let v:@u64=@b.payload as @u64;0}";
+    let aligned_ok: bool = |index|::scan_file(@aligned[..], ts, prog) && lower_plain(@aligned[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    let misplaced: [u8; 108] = "data Buffer{prefix:u8;payload:[u8;8];tail:u64;}machine view(b:@Buffer)->u64{let v:@u64=@b.payload as @u64;0}";
+    let misplaced_ok: bool = |index|::scan_file(@misplaced[..], ts, prog) && lower_plain(@misplaced[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    let short_field: [u8; 100] = "data Buffer{prefix:u64;payload:[u8;7];}machine view(b:@Buffer)->u64{let v:@u64=@b.payload as @u64;0}";
+    let short_field_ok: bool = |index|::scan_file(@short_field[..], ts, prog) && lower_plain(@short_field[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    let weak_base: [u8; 100] = "data Buffer{prefix:u32;payload:[u8;8];}machine view(b:@Buffer)->u64{let v:@u64=@b.payload as @u64;0}";
+    let weak_base_ok: bool = |index|::scan_file(@weak_base[..], ts, prog) && lower_plain(@weak_base[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    let invalid_bits: [u8; 102] = "data Buffer{prefix:u64;payload:[u8;1];}machine view(b:@Buffer)->u64{let v:@bool=@b.payload as @bool;0}";
+    let invalid_bits_ok: bool = |index|::scan_file(@invalid_bits[..], ts, prog) && lower_plain(@invalid_bits[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_RECAST_INVALID_BITS;
+
     transition {
         !ok4p -> 221,
         !ok4n -> 222,
         !ok5n -> 223,
         !ok6na -> 224,
         !ok6nb -> 225,
+        !aligned_ok -> 226,
+        !misplaced_ok -> 227,
+        !short_field_ok -> 228,
+        !weak_base_ok -> 229,
+        !invalid_bits_ok -> 230,
         _ -> 0
     }
 }

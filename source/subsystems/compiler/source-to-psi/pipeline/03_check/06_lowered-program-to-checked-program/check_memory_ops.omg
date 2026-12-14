@@ -1485,6 +1485,46 @@ public machine check_recast_inst(
             }
         }
     }
+    // A byte array only requires byte alignment on its own. A direct
+    // projection can prove more from the record base and field offset.
+    // Confine the proof to the declared bytes of that member.
+    machine aligned_byte_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        source: u64,
+        definition: u64,
+        place: u64,
+        carrier: u16,
+        alignment: u64
+    ) -> bool
+        requires source < |psi|::MAX_VALS, place < |psi|::MAX_PLACES
+    {
+        let root: |psi|::Place = ir.places[place];
+        let record: u16 = match |psi|::is_borrow_type(root.type_id) {
+            true -> root.elem_type,
+            _ -> root.type_id
+        };
+        let did: u64 = |psi|::data_decl_id(record);
+        let tid: u64 = carrier as u64;
+        transition definition > 0 && definition <= ir.inst_count && definition < |psi|::MAX_INSTS && |psi|::is_data_type(record) && did > 0 && did <= prog.decl_count
+                && did < |arena|::MAX_DECLS && tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && alignment > 0 {
+            true -> {
+                let projection: |psi|::Inst = ir.insts[definition];
+                let offset: u64 = projection.imm & 4294967295;
+                let field: u64 = ir.inst_field_idx[definition] as u64;
+                let owner: |ptab|::Decl = prog.decls[did];
+                let first: u64 = owner.first_member;
+                let array: |ptab|::TypeEntry = prog.types[tid];
+                projection.arg0 == place && projection.arg1 != |psi|::FIELD_WHOLE && projection.dst == source && projection.type_id == |psi|::TY_BORROW
+                    && ir.val_elem_types[source] == carrier && ir.field_borrows[definition].domains == 0 && array.kind == |arena|::TYK_ARRAY && array.elem_ty == |psi|::TY_U8
+                    && array.byte_size > 0 && array.byte_size == array.array_len && owner.kind == |arena|::DECL_DATA && owner.align > 0 && owner.align % alignment == 0
+                    && offset % alignment == 0 && offset <= owner.byte_size && array.byte_size <= owner.byte_size - offset && first > 0 && first < |arena|::MAX_MEMBERS
+                    && field < owner.member_count && first + field < |arena|::MAX_MEMBERS && prog.members[first + field].kind == |arena|::MEMBER_FIELD
+                    && prog.members[first + field].type_id == carrier && prog.members[first + field].byte_offset == offset
+            },
+            _ -> false
+        }
+    }
     machine chk_rules(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -1518,8 +1558,9 @@ public machine check_recast_inst(
         let is_mut: bool = dst_acc == |psi|::ACCESS_MUT || dst_acc == |psi|::ACCESS_WRITE;
         let is_def: bool = (flags & |psi|::RECAST_FLAG_DEFERRED) != 0;
         let auth_bad: bool = si.obs_kind == |arena|::OBS_ATOMIC || si.obs_kind == |arena|::OBS_EXTERNAL || si.has_policy;
-        let geom_ok: bool = si.ok && si.byte_size == dst_te.byte_size && dst_al <= si.align;
-        let pad_ok: bool = same_ty || (si.layout_flags & |arena|::TYF_NO_PADDING) != 0;
+        let bytes: bool = dst_acc == |psi|::ACCESS_SHARED && f_cty != 0 && aligned_byte_field(prog, ir, src_v, di, src_pid, f_cty, dst_al);
+        let geom_ok: bool = si.ok && si.byte_size == dst_te.byte_size && (dst_al <= si.align || bytes);
+        let pad_ok: bool = same_ty || (si.layout_flags & |arena|::TYF_NO_PADDING) != 0 || bytes;
         let sl: u64 = resolve_recast_leaf_slot(ir, di, src_pid, cs);
         let is_int_src: bool = si.tid != (|psi|::TY_ARRAY as u64) && si.tid < 65536 && !|psi|::is_data_type(si.tid as u16) && !|psi|::is_layout_storage_type(si.tid as u16)
             && si.byte_size == 1 && ir.places[src_pid].type_id != |psi|::TY_ARRAY && ir.places[src_pid].type_id != |psi|::TY_SLICE;
