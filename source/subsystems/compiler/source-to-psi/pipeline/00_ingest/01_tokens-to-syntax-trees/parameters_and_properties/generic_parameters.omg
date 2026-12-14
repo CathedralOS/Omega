@@ -1,188 +1,348 @@
-// Stage 01 generic parameter introducer dispatch, syntax-context rules, and duplicate/order checks.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/parameters/generics.rs.
+// parameters/generics.rs. All declaration headers use this cursor. Only
+// the declaration kind changes which binders are legal after the name.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use properties.omg as props;
 
-use {omega}/language/core/math/nat.omg;
+const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
+const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
+const TICK: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
+const COLON: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
+const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
 
-public const GENERIC_SYNTAX_TYPE_AND_CONST: u32 = 0u32;
-public const GENERIC_SYNTAX_STATIC_BINDERS: u32 = 1u32;
-public const GENERIC_SYNTAX_PROPOSITION_DECLARATION: u32 = 2u32;
-public const GENERIC_SYNTAX_CALLABLE_SIGNATURE: u32 = 3u32;
-public const GENERIC_SYNTAX_TRAIT_REQUIREMENTS: u32 = 4u32;
-public const GENERIC_SYNTAX_REQUIREMENT_SIGNATURE: u32 = 5u32;
-public const GENERIC_SYNTAX_MACHINE_DECLARATION: u32 = 6u32;
-public const GENERIC_SYNTAX_DATA_DECLARATION: u32 = 7u32;
-public const GENERIC_SYNTAX_MATHEMATICAL_DEFINITION: u32 = 8u32;
+public data Syntax [copy] {
+    case DataDeclaration;
+    case MachineDeclaration;
+    case TraitRequirements;
+    case RequirementSignature;
+}
 
-public const GENERIC_INTRODUCER_TYPE: u32 = 0u32;
-public const GENERIC_INTRODUCER_SOME: u32 = 1u32;
-public const GENERIC_INTRODUCER_CONST: u32 = 2u32;
-public const GENERIC_INTRODUCER_MACHINE: u32 = 3u32;
-public const GENERIC_INTRODUCER_PROPOSITION: u32 = 4u32;
+public data Issue [copy] {
+    case LeadingBounds;
+    case LateLifetime;
+    case Duplicate(name: |spans|::SyntaxSpan);
+    case SomeOutsideData;
+    case MachineBounds;
+    case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool);
+    case RetiredProposition;
+    case RemovedBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
+    case ConformanceSubject(name: |spans|::SyntaxSpan);
+    case RetiredEvidence(name: |spans|::SyntaxSpan);
+}
 
-public const GENERIC_CHECK_OK: u32 = 0u32;
-public const GENERIC_CHECK_LIFETIME_AFTER_RUNTIME: u32 = 1u32;
-public const GENERIC_CHECK_DUPLICATE_NAME: u32 = 2u32;
-public const GENERIC_CHECK_SOME_OUTSIDE_DATA: u32 = 3u32;
-public const GENERIC_CHECK_INFERRED_MACHINE_FORBIDDEN: u32 = 4u32;
-public const GENERIC_CHECK_RETIRED_MACHINE_BINDER: u32 = 5u32;
-public const GENERIC_CHECK_RETIRED_PROPOSITION_BINDER: u32 = 6u32;
-public const GENERIC_CHECK_BRACKETS_ON_MACHINE: u32 = 7u32;
-public const GENERIC_CHECK_BRACKETS_ON_PROPOSITION: u32 = 8u32;
+public data Error [copy] {
+    case Identifier(refusal: |input|::ParseRefusal);
+    case Type(issue: |refs|::TypeError);
+    case Property(issue: |props|::PropertyError);
+    case Binder(issue: Issue);
+}
 
-// Single-lookup classification of generic parameter introducer words.
-public machine classify_generic_introducer(
-    word_bytes: @[u8],
-    followed_by_name: bool
-) -> u32 {
-    transition word_bytes.length == 4u64 {
+public data Result [copy] {
+    case Parsed(binders: |decl|::GenericParameters, after_header: |input|::ParserCursor);
+    case Refused(error: Error, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine range(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> |spans|::PageHandleSpan {
+    match first < end && first < 4294967295u32 {
+        false -> |spans|::PageHandleSpan { .. },
+        true -> |spans|::PageHandleSpan {
+                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                count: end - first
+            }
+    }
+}
+
+public machine parse_generic_parameters(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    syntax: Syntax,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == LESS {
+        false -> Result::Parsed {
+                binders: |decl|::GenericParameters { .. },
+                after_header: cursor
+            },
         true -> {
-            let is_some: bool = followed_by_name && word_bytes[0u64] == 115u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 109u8 && word_bytes[3u64] == 101u8;
-            match is_some {
-                true -> GENERIC_INTRODUCER_SOME,
-                false -> GENERIC_INTRODUCER_TYPE
+            let lifetimes: u32 = tables.generics.lifetime_count;
+            let types: u32 = tables.generics.type_count;
+            parse_list(source, stream, |input|::cursor_advance(stream, cursor), generation, syntax, lifetimes, types, tables, |tokens|::COMPACT_MAX_TOKENS)
+        }
+    }
+}
+
+machine expected(
+    code: u8
+) -> Error {
+    Error::Type { issue: |refs|::TypeError::Expected { code: code } }
+}
+
+machine parse_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    syntax: Syntax,
+    lifetimes: u32,
+    types: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0 {
+        true -> Result::Incomplete,
+        false -> {
+            transition parse_binder(source, stream, cursor, generation, syntax, lifetimes, types, tables) {
+                Binder::Incomplete -> Result::Incomplete,
+                Binder::Refused { error, site } -> Result::Refused { error: error, site: site },
+                Binder::Taken { rest } -> {
+                    let code: u8 = |input|::cursor_code(stream, rest);
+                    let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition {
+                        code == |input|::PUNCT_COMMA -> parse_list(source, stream, next, generation, syntax, lifetimes, types, tables, remaining - 1),
+                        code == GREATER ->
+                            Result::Parsed {
+                                binders: |decl|::GenericParameters {
+                                    lifetime_parameters: range(lifetimes, tables.generics.lifetime_count, generation),
+                                    type_parameters: range(types, tables.generics.type_count, generation)
+                                },
+                                after_header: next
+                            },
+                        _ -> Result::Refused { error: expected(GREATER), site: rest }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Binder [copy] {
+    case Taken(rest: |input|::ParserCursor);
+    case Refused(error: Error, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine refuse(
+    cursor: |input|::ParserCursor,
+    issue: Issue
+) -> Binder {
+    Binder::Refused { error: Error::Binder { issue: issue }, site: cursor }
+}
+
+machine word(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    spelling: @[u8]
+) -> bool {
+    cursor.pos < cursor.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), spelling)
+}
+
+// Identifier handles denote occurrences. Equality here is equality of
+// spelling within this header, including across the two parameter classes.
+machine duplicate(
+    source: @[u8],
+    name: |spans|::SyntaxSpan,
+    page: @|decl|::GenericParameterPage,
+    lifetimes: u32,
+    types: u32,
+    offset: u32
+) -> bool
+    terminates by 4294967295u32 - offset
+    crashes? Trap
+{
+    let lifetime: u64 = (lifetimes as u64) + (offset as u64);
+    let index: u64 = (types as u64) + (offset as u64);
+    let named_lifetime: bool = lifetime < (page.lifetime_count as u64) && lifetime < page.lifetimes.length;
+    let named_type: bool = index < (page.type_count as u64) && index < page.types.length;
+    transition {
+        offset >= page.lifetime_count && offset >= page.type_count -> false,
+        named_lifetime && same_name(source, name, page.lifetimes[lifetime].source_span.span) -> true,
+        named_type && same_name(source, name, page.types[index].name.source_span.span) -> true,
+        _ -> duplicate(source, name, page, lifetimes, types, offset + 1u32)
+    }
+}
+
+machine same_name(
+    source: @[u8],
+    left: |spans|::SyntaxSpan,
+    right: |spans|::SyntaxSpan
+) -> bool
+    crashes? Trap
+{
+    left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length && |keywords|::lexeme_equals(
+        @source[left.start..left.end],
+        @source[right.start..right.end]
+    )
+}
+
+machine removed_bound(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> |spans|::SyntaxSpan {
+    match |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Taken { member,.. } -> member.source_span.span,
+        _ -> |spans|::SyntaxSpan { .. }
+    }
+}
+
+machine parse_binder(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    syntax: Syntax,
+    lifetimes: u32,
+    types: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Binder
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let is_some: bool = word(source, stream, cursor, "some") && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, next));
+    let is_const: bool = word(source, stream, cursor, "const");
+    transition {
+        code == |input|::PUNCT_LEFT_BRACKET -> refuse(cursor, Issue::LeadingBounds),
+        code == TICK && tables.generics.type_count != types -> refuse(cursor, Issue::LateLifetime),
+        is_some && !(syntax in Syntax::DataDeclaration) -> refuse(cursor, Issue::SomeOutsideData),
+        word(source, stream, cursor, "proposition") -> refuse(cursor, Issue::RetiredProposition),
+        _ -> {
+            let at_name: |input|::ParserCursor = match code == TICK || code == MACHINE || is_some || is_const {
+                true -> next,
+                false -> cursor
+            };
+            transition |input|::take_identifier(stream, at_name, generation) {
+                |input|::IdentifierResult::Refused { refusal } -> Binder::Refused { error: Error::Identifier { refusal: refusal }, site: at_name },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let name: |spans|::SyntaxSpan = member.source_span.span;
+                    let repeated: bool = duplicate(source, name, @tables.generics, lifetimes, types, 0u32);
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    let colon: bool = |input|::cursor_code(stream, rest) == COLON;
+                    transition {
+                        code == MACHINE -> refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
+                        is_const && !colon -> Binder::Refused { error: expected(COLON), site: rest },
+                        is_const -> annotated(source, stream, after, generation, member, true, repeated, tables),
+                        repeated -> refuse(rest, Issue::Duplicate { name: name }),
+                        code == TICK -> {
+                            let slot: u32 = tables.generics.lifetime_count;
+                            transition (slot as u64) < tables.generics.lifetimes.length && slot < 4294967295u32 {
+                                false -> Binder::Incomplete,
+                                true -> {
+                                    tables.generics.lifetimes[slot as u64] = member;
+                                    tables.generics.lifetime_count = slot + 1u32;
+                                    Binder::Taken { rest: rest }
+                                }
+                            }
+                        },
+                        is_some -> append(source, stream, rest, member, |decl|::TypeParameterKind::SomeType, @mutable tables.generics),
+                        word(source, stream, rest, "satisfies") -> {
+                            let bound: |spans|::SyntaxSpan = removed_bound(stream, after, generation);
+                            refuse(rest, Issue::RemovedBound { name: name, bound: bound })
+                        },
+                        !colon -> append(source, stream, rest, member, |decl|::TypeParameterKind::Type, @mutable tables.generics),
+                        |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && word(source, stream, |input|::cursor_advance(stream, after), "satisfies") ->
+                            refuse(rest, Issue::ConformanceSubject { name: name }),
+                        // Trait colon binders use mathematical arrow domains, never a value type.
+                        syntax in Syntax::TraitRequirements -> Binder::Incomplete,
+                        _ -> annotated(source, stream, after, generation, member, false, false, tables)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A const annotation belongs to its introducer. Rust diagnoses errors in
+// it before duplicate names, unlike the value suffix on a plain binder.
+machine annotated(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    name: |ids|::Identifier,
+    is_const: bool,
+    repeated: bool,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Binder
+    crashes? Trap
+{
+    transition is_const && |input|::cursor_code(stream, cursor) == MACHINE {
+        true -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let code: u8 = |input|::cursor_code(stream, next);
+            transition {
+                code == LESS || code == |input|::PUNCT_LEFT_PAREN ->
+                    Binder::Refused {
+                        error: Error::Type { issue: |refs|::inline_callable_error() },
+                        site: next
+                    },
+                repeated -> refuse(next, Issue::Duplicate { name: name.source_span.span }),
+                code == |input|::PUNCT_LEFT_BRACKET -> refuse(next, Issue::MachineBounds),
+                _ -> append(source, stream, next, name, |decl|::TypeParameterKind::InferredMachine, @mutable tables.generics)
             }
         },
         false -> {
-            transition word_bytes.length == 5u64 {
+            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables) {
+                |refs|::TypeResult::Incomplete -> Binder::Incomplete,
+                |refs|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
+                |refs|::TypeResult::Parsed { handle, rest } -> {
+                    transition {
+                        repeated -> refuse(rest, Issue::Duplicate { name: name.source_span.span }),
+                        !is_const && word(source, stream, rest, "satisfies") -> refuse(rest, Issue::RetiredEvidence { name: name.source_span.span }),
+                        _ -> {
+                            let kind: |decl|::TypeParameterKind = match is_const {
+                                true -> |decl|::TypeParameterKind::Const { type_reference: handle },
+                                false -> |decl|::TypeParameterKind::Value { type_reference: handle }
+                            };
+                            append(source, stream, rest, name, kind, @mutable tables.generics)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    member: |ids|::Identifier,
+    kind: |decl|::TypeParameterKind,
+    page: @mutable |decl|::GenericParameterPage
+) -> Binder {
+    transition |props|::parse_property_brackets(source, stream, cursor) {
+        |props|::PropertyResult::Expected { site, code } -> Binder::Refused { error: expected(code), site: site },
+        |props|::PropertyResult::Refused { site, issue } -> Binder::Refused { error: Error::Property { issue: issue }, site: site },
+        |props|::PropertyResult::Parsed { properties, rest } -> {
+            let slot: u32 = page.type_count;
+            transition (slot as u64) < page.types.length && slot < 4294967295u32 {
+                false -> Binder::Incomplete,
                 true -> {
-                    let is_const: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 115u8
-                        && word_bytes[4u64] == 116u8;
-                    match is_const {
-                        true -> GENERIC_INTRODUCER_CONST,
-                        false -> GENERIC_INTRODUCER_TYPE
-                    }
-                },
-                false -> {
-                    transition word_bytes.length == 7u64 {
-                        true -> {
-                            let is_machine: bool = word_bytes[0u64] == 109u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8
-                                && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8;
-                            match is_machine {
-                                true -> GENERIC_INTRODUCER_MACHINE,
-                                false -> GENERIC_INTRODUCER_TYPE
-                            }
-                        },
-                        false -> {
-                            transition word_bytes.length == 11u64 {
-                                true -> {
-                                    let is_proposition: bool = word_bytes[0u64] == 112u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 111u8
-                                        && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 111u8 && word_bytes[5u64] == 115u8 && word_bytes[6u64] == 105u8
-                                        && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 105u8 && word_bytes[9u64] == 111u8 && word_bytes[10u64] == 110u8;
-                                    match is_proposition {
-                                        true -> GENERIC_INTRODUCER_PROPOSITION,
-                                        false -> GENERIC_INTRODUCER_TYPE
-                                    }
-                                },
-                                false -> GENERIC_INTRODUCER_TYPE
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine syntax_allows_inferred_machine_parameters(
-    syntax_kind: u32
-) -> bool {
-    syntax_kind != GENERIC_SYNTAX_TYPE_AND_CONST && syntax_kind != GENERIC_SYNTAX_MATHEMATICAL_DEFINITION
-}
-
-public machine syntax_allows_value_parameters(
-    syntax_kind: u32
-) -> bool {
-    syntax_kind == GENERIC_SYNTAX_REQUIREMENT_SIGNATURE || syntax_kind == GENERIC_SYNTAX_CALLABLE_SIGNATURE || syntax_kind == GENERIC_SYNTAX_MACHINE_DECLARATION
-        || syntax_kind == GENERIC_SYNTAX_MATHEMATICAL_DEFINITION || syntax_kind == GENERIC_SYNTAX_DATA_DECLARATION
-}
-
-// Validate generic parameter placement, context eligibility, and duplicate-name absence.
-public machine validate_generic_parameter(
-    syntax_kind: u32,
-    introducer_kind: u32,
-    is_lifetime_parameter: bool,
-    saw_runtime_parameter: bool,
-    is_const_machine: bool,
-    is_relation_family: bool,
-    has_property_brackets: bool,
-    is_duplicate_name: bool
-) -> u32 {
-    transition is_lifetime_parameter && saw_runtime_parameter {
-        true -> GENERIC_CHECK_LIFETIME_AFTER_RUNTIME,
-        false -> {
-            transition is_duplicate_name {
-                true -> GENERIC_CHECK_DUPLICATE_NAME,
-                false -> {
-                    transition introducer_kind == GENERIC_INTRODUCER_SOME && syntax_kind != GENERIC_SYNTAX_DATA_DECLARATION {
-                        true -> GENERIC_CHECK_SOME_OUTSIDE_DATA,
-                        false -> {
-                            transition introducer_kind == GENERIC_INTRODUCER_CONST && is_const_machine && !syntax_allows_inferred_machine_parameters(syntax_kind) {
-                                true -> GENERIC_CHECK_INFERRED_MACHINE_FORBIDDEN,
-                                false -> {
-                                    transition introducer_kind == GENERIC_INTRODUCER_MACHINE && syntax_kind != GENERIC_SYNTAX_PROPOSITION_DECLARATION {
-                                        true -> GENERIC_CHECK_RETIRED_MACHINE_BINDER,
-                                        false -> {
-                                            transition introducer_kind == GENERIC_INTRODUCER_PROPOSITION {
-                                                true -> GENERIC_CHECK_RETIRED_PROPOSITION_BINDER,
-                                                false -> {
-                                                    transition has_property_brackets && (introducer_kind == GENERIC_INTRODUCER_MACHINE || is_const_machine) {
-                                                        true -> GENERIC_CHECK_BRACKETS_ON_MACHINE,
-                                                        false -> {
-                                                            transition has_property_brackets && is_relation_family {
-                                                                true -> GENERIC_CHECK_BRACKETS_ON_PROPOSITION,
-                                                                false -> GENERIC_CHECK_OK
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Zero-allocation duplicate identifier-id scan over existing lifetime and type parameter tables.
-public machine has_duplicate_parameter_id(
-    lifetime_ids: @[u32],
-    type_parameter_ids: @[u32],
-    candidate_id: u32
-) -> bool {
-    transition contains_u32(lifetime_ids, candidate_id) {
-        true -> true,
-        false -> contains_u32(type_parameter_ids, candidate_id)
-    }
-
-    machine contains_u32(
-        items: @[u32],
-        target_id: u32
-    ) -> bool {
-        let item_count: u64 = items.length;
-        scan_item(items, item_count, 0u64, target_id)
-
-        machine scan_item(
-            items: @[u32],
-            item_count: u64,
-            item_index: u64,
-            target_id: u32
-        ) -> bool
-            requires item_count == items.length
-            requires item_index <= item_count
-            terminates by (item_count - item_index) -> |nat|::Nat::Descending
-        {
-            transition item_index >= item_count {
-                true -> false,
-                false -> {
-                    transition items[item_index] == target_id {
-                        true -> true,
-                        false -> scan_item(items, item_count, item_index + 1u64, target_id)
-                    }
+                    page.types[slot as u64] = |decl|::TypeParameter { name: member, kind: kind, bounds: properties };
+                    page.type_count = slot + 1u32;
+                    Binder::Taken { rest: rest }
                 }
             }
         }
