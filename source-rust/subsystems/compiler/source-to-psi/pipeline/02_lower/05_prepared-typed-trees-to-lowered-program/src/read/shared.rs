@@ -520,8 +520,11 @@ impl SharedProgram {
             // against its admitted source registry before constructing the
             // compilation.
             let sources = self.exact_toolchain_sources(typed).map_err(str::to_owned)?;
+            // Prepare sequentially under `OnceLock::get_or_init`: invoking
+            // `worker_budget::join` here would let cooperative helping steal a
+            // sibling task onto the initializing thread and self-deadlock.
             Ok(std::sync::Arc::new(
-                crate::source_state::service_declarations::PreparedServiceCatalog::prepare(
+                crate::source_state::service_declarations::PreparedServiceCatalog::prepare_sequential(
                     context, sources,
                 ),
             ))

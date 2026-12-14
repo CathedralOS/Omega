@@ -229,41 +229,52 @@ impl PreparedServiceCatalog {
         context: ProviderPlanningContext<'_>,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Self {
+        if worker_budget::current_workers() <= 1 {
+            return Self::prepare_sequential(context, exact_toolchain_sources);
+        }
         let applied_roots = context.typed.applied_trait_roots();
-        let (signatures, mut catalog) = if worker_budget::current_workers() > 1 {
-            worker_budget::join(
-                || {
-                    Arc::new(
-                        super::signatures::PreparedBoundarySignatures::prepare_with_roots(
-                            context.typed,
-                            &applied_roots,
-                        ),
-                    )
-                },
-                || {
-                    Self::assemble(
-                        context,
-                        Arc::new(super::signatures::PreparedBoundarySignatures::empty()),
+        let (signatures, mut catalog) = worker_budget::join(
+            || {
+                Arc::new(
+                    super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+                        context.typed,
                         &applied_roots,
-                        exact_toolchain_sources,
-                    )
-                },
-            )
-        } else {
-            let signatures = Arc::new(
-                super::signatures::PreparedBoundarySignatures::prepare_with_roots(
-                    context.typed,
+                    ),
+                )
+            },
+            || {
+                Self::assemble(
+                    context,
+                    Arc::new(super::signatures::PreparedBoundarySignatures::empty()),
                     &applied_roots,
-                ),
-            );
-            let catalog = Self::assemble(
-                context,
-                Arc::clone(&signatures),
+                    exact_toolchain_sources,
+                )
+            },
+        );
+        catalog.signatures = signatures;
+        catalog
+    }
+
+    /// Prepare a service catalog without invoking `worker_budget` parallelism.
+    /// Safe to run inside `OnceLock::get_or_init` when multiple pool workers
+    /// may initialize the same lock concurrently.
+    pub fn prepare_sequential(
+        context: ProviderPlanningContext<'_>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Self {
+        let applied_roots = context.typed.applied_trait_roots();
+        let signatures = Arc::new(
+            super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+                context.typed,
                 &applied_roots,
-                exact_toolchain_sources,
-            );
-            (signatures, catalog)
-        };
+            ),
+        );
+        let mut catalog = Self::assemble(
+            context,
+            Arc::clone(&signatures),
+            &applied_roots,
+            exact_toolchain_sources,
+        );
         catalog.signatures = signatures;
         catalog
     }

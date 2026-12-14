@@ -273,17 +273,10 @@ impl PrivateTargetReferences {
             bloom: &'a [u64; PrivateTargetReferences::BLOOM_WORDS],
             rows: Vec<((u32, u32), Option<(u32, u32)>)>,
             current: Option<(u32, u32)>,
-            in_declaration: bool,
-            record_outside_declarations: bool,
-            unit_range: Option<std::ops::Range<usize>>,
-            next_unit: usize,
         }
 
         impl Extend<SymbolHandle> for Collector<'_> {
             fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
-                if !self.in_declaration && !self.record_outside_declarations {
-                    return;
-                }
                 for symbol in symbols {
                     if !symbol.is_valid() {
                         continue;
@@ -307,81 +300,25 @@ impl PrivateTargetReferences {
             fn specialization_origin(&mut self, _: SymbolHandle) {}
 
             fn declaration(&mut self, symbol: SymbolHandle) -> bool {
-                if let Some(range) = &self.unit_range {
-                    let unit = self.next_unit;
-                    self.next_unit += 1;
-                    if !range.contains(&unit) {
-                        self.in_declaration = false;
-                        self.current = None;
-                        return false;
-                    }
-                }
-                self.in_declaration = true;
                 self.current = symbol.is_valid().then(|| key(symbol));
                 true
             }
         }
 
-        let workers = worker_budget::current_workers();
-        let mut rows = if workers > 1 {
-            use worker_budget::prelude::*;
-            let sidecars = MachineSidecarIndex::default();
-            let mut counter = Collector {
-                indexed_targets: &indexed_targets,
-                bloom: &bloom,
-                rows: Vec::new(),
-                current: None,
-                in_declaration: false,
-                record_outside_declarations: true,
-                unit_range: Some(0..0),
-                next_unit: 0,
-            };
-            visit_program_with_sidecars(typed, &mut counter, &sidecars);
-            let units = counter.next_unit;
-            let runs = workers.min(units).max(1);
-            let mut merged = counter.rows;
-            if units > 0 {
-                let chunks: Vec<Vec<((u32, u32), Option<(u32, u32)>)>> = (0..runs)
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map(|run| {
-                        let start = units * run / runs;
-                        let end = units * (run + 1) / runs;
-                        let mut collector = Collector {
-                            indexed_targets: &indexed_targets,
-                            bloom: &bloom,
-                            rows: Vec::new(),
-                            current: None,
-                            in_declaration: false,
-                            record_outside_declarations: false,
-                            unit_range: Some(start..end),
-                            next_unit: 0,
-                        };
-                        visit_program_with_sidecars(typed, &mut collector, &sidecars);
-                        collector.rows
-                    })
-                    .collect();
-                let extra: usize = chunks.iter().map(Vec::len).sum();
-                merged.reserve(extra);
-                for chunk in chunks {
-                    merged.extend(chunk);
-                }
-            }
-            merged
-        } else {
-            let mut collector = Collector {
-                indexed_targets: &indexed_targets,
-                bloom: &bloom,
-                rows: Vec::new(),
-                current: None,
-                in_declaration: false,
-                record_outside_declarations: true,
-                unit_range: None,
-                next_unit: 0,
-            };
-            visit_program(typed, &mut collector);
-            collector.rows
+        // `PrivateTargetReferences::build` runs inside `SharedProgram`'s
+        // `OnceLock::get_or_init`, which parallel Stage 05 workers (such as
+        // `prepare_generic_forms`) enter concurrently. Using `worker_budget`
+        // parallel iterators here would let cooperative helping (`try_pop`)
+        // steal a sibling task onto the initializing thread and re-enter the
+        // same `OnceLock`, self-deadlocking the worker pool.
+        let mut collector = Collector {
+            indexed_targets: &indexed_targets,
+            bloom: &bloom,
+            rows: Vec::new(),
+            current: None,
         };
+        visit_program(typed, &mut collector);
+        let mut rows = collector.rows;
         if rows.len() > 1 {
             if !rows.is_sorted() {
                 rows.sort_unstable();
@@ -603,5 +540,70 @@ mod tests {
             table.targets_referenced_outside_indexed(&[caller], &lowered_with_caller),
             None
         );
+    }
+
+    #[test]
+    fn private_target_references_once_lock_completes_under_parallel_budget() {
+        use crate::source_state::machine::Machine;
+        use crate::source_symbols::SymbolTableBuilder;
+        use std::sync::OnceLock;
+        use symbols::{SymbolKind, SymbolNameRef};
+        use worker_budget::prelude::*;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let machine_symbols = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_0")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_1")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_2")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_3")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_4")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_5")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_6")),
+                (SymbolKind::Machine, SymbolNameRef::Static("helper_7")),
+            ],
+        );
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut private_handles = Vec::with_capacity(8);
+        for index in 0..8 {
+            let symbol = machine_symbols.handle_at(index);
+            private_handles.push(symbol);
+            let machine = Machine {
+                symbol,
+                ..Default::default()
+            };
+            typed
+                .tables
+                .machines
+                .append_to_span(&mut typed.roots.machines, machine);
+        }
+        let target = private_handles[0];
+        let lowered = LoweredSymbols::new([target]).unwrap();
+
+        let budget = worker_budget::ExecutionBudget::with_workers(4)
+            .expect("4-worker execution budget should spawn");
+        budget.run(|| {
+            for _ in 0..8 {
+                let shared_index: OnceLock<PrivateTargetReferences> = OnceLock::new();
+                let results: Vec<Vec<(u32, u32)>> = (0..32usize)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|_| {
+                        shared_index
+                            .get_or_init(|| PrivateTargetReferences::build(&typed))
+                            .targets_referenced_outside(&typed, &[target], &lowered)
+                    })
+                    .collect();
+                assert_eq!(results.len(), 32);
+                for outside in results {
+                    assert!(outside.is_empty());
+                }
+            }
+        });
     }
 }
