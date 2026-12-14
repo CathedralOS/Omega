@@ -427,6 +427,12 @@ pub fn verify_execution_plan(
             "borrowed storage geometry differs from the target's",
         ));
     }
+    if plan.proved_value_ranges != target.proved_value_ranges {
+        return Err(mismatch(
+            None,
+            "proved value ranges differ from the target's",
+        ));
+    }
     if plan.function_abis != function_abis(target, &closed_types)? {
         return Err(mismatch(None, "function ABI rows differ from the target's"));
     }

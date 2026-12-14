@@ -17,6 +17,20 @@ use crate::{
 };
 
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
+    prune_dead_metadata_inner(function, None);
+}
+
+pub fn prune_dead_metadata_with_register_flags(
+    function: &mut SelectedFunction,
+    register_flags: &mut Vec<bool>,
+) {
+    prune_dead_metadata_inner(function, Some(register_flags));
+}
+
+fn prune_dead_metadata_inner(
+    function: &mut SelectedFunction,
+    register_flags: Option<&mut Vec<bool>>,
+) {
     let mut live_insts = DenseIdSet::with_capacity(
         function
             .instructions_and_terminators()
@@ -144,6 +158,15 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             live_vregs.contains(reg.id.0) && live_insts.contains(instruction.0)
         }
     });
+
+    if let Some(flags) = register_flags {
+        let remapped: Vec<bool> = function
+            .virtual_registers
+            .iter()
+            .map(|register| flags.get(register.id.0 as usize).copied().unwrap_or(false))
+            .collect();
+        *flags = remapped;
+    }
 
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
     if function
@@ -600,5 +623,36 @@ mod tests {
         renum.assign(12, 1);
         assert_eq!(renum.get(5), 0);
         assert_eq!(renum.get(12), 1);
+    }
+
+    #[test]
+    fn prune_dead_metadata_with_register_flags_remaps_surviving_flags() {
+        let mut function = sample_function(0, 0, 1);
+        let scalar_type = function.virtual_registers[0].scalar_type;
+        let class = function.virtual_registers[0].class;
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        // Add a dead intermediate register at index 0 and move the live register to index 1.
+        contracts.virtual_registers[0].id = VirtualRegisterId(1);
+        contracts.virtual_registers.insert(
+            0,
+            crate::VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type,
+                class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(99),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        );
+        function.blocks[0].instructions[0].operands[0].virtual_register = VirtualRegisterId(1);
+
+        let mut flags = vec![false, true];
+        prune_dead_metadata_with_register_flags(&mut function, &mut flags);
+        assert_eq!(function.virtual_registers.len(), 1);
+        assert_eq!(function.virtual_registers[0].id, VirtualRegisterId(0));
+        assert_eq!(flags, vec![true]);
     }
 }

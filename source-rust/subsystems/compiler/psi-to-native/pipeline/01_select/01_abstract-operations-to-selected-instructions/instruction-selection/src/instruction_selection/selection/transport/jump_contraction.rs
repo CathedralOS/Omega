@@ -97,7 +97,10 @@ impl CopySpec {
 /// arms after folding a statically-decided branch comparison to `Jump`),
 /// dropping their calls, memory accesses, boundary settlements, and block
 /// parameter virtual registers before compacting and renumbering.
-fn prune_unreachable_blocks(function: &mut SelectedFunction) -> bool {
+fn prune_unreachable_blocks(
+    function: &mut SelectedFunction,
+    register_flags: Option<&mut Vec<bool>>,
+) -> bool {
     if function.blocks.len() <= 1 {
         return false;
     }
@@ -187,20 +190,50 @@ fn prune_unreachable_blocks(function: &mut SelectedFunction) -> bool {
         }
         _ => true,
     });
-    selected_instructions::compaction::prune_dead_metadata(function);
+    if let Some(flags) = register_flags {
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
+    } else {
+        selected_instructions::compaction::prune_dead_metadata(function);
+    }
     selected_instructions::compaction::renumber_function(function);
     true
 }
 
+#[cfg(test)]
 pub(crate) fn contract(
     function: &mut SelectedFunction,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
+    contract_inner(function, constraints, catalog, None)
+}
+
+pub(crate) fn contract_with_tracking(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    tracking: &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
+) -> Result<(), SelectedInstructionError> {
+    contract_inner(function, constraints, catalog, Some(tracking))
+}
+
+fn contract_inner(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    mut tracking: Option<
+        &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
+    >,
+) -> Result<(), SelectedInstructionError> {
     if function.blocks.is_empty() {
         return Ok(());
     }
-    prune_unreachable_blocks(function);
+    prune_unreachable_blocks(
+        function,
+        tracking
+            .as_deref_mut()
+            .map(|state| &mut state.canonical_registers),
+    );
     let copy_spec = CopySpec::from_constraints(constraints, catalog)?;
     if function.blocks.len() <= 1 {
         return Ok(());
@@ -706,10 +739,23 @@ pub(crate) fn contract(
                                     merge_provenance(&mut term_inst.provenance, leftover);
                                 }
                             }
+                            let a_source_origin = function.blocks[a_pos].origin;
+                            let b_source_origin = function.blocks[b_pos].origin;
                             let a_block = &mut function.blocks[a_pos];
                             a_block.instructions.extend(copies.instructions);
                             a_block.instructions.extend(b_instructions);
                             a_block.terminator = b_terminator;
+                            if let (
+                                Some(state),
+                                SelectedBlockOrigin::Source(host_source_block),
+                                SelectedBlockOrigin::Source(folded_source_block),
+                            ) = (tracking.as_deref_mut(), a_source_origin, b_source_origin)
+                            {
+                                state.record_folded_terminator_source(
+                                    host_source_block,
+                                    folded_source_block,
+                                );
+                            }
                             shift_settlements(
                                 function,
                                 b_id,
@@ -760,6 +806,7 @@ pub(crate) fn contract(
                             combined.edges.extend(a_edge);
                             combined.edges.extend(e_prov.edges);
                             combined.edges.extend(e_edge);
+                            combined.obligations.extend(e_prov.obligations);
                             combined.work.extend(a_work);
                             combined.work.extend(e_prov.work);
                             combined.work.extend(e_work);
@@ -797,11 +844,24 @@ pub(crate) fn contract(
                                     merge_provenance(&mut term_inst.provenance, leftover);
                                 }
                             }
+                            let a_source_origin = function.blocks[a_pos].origin;
+                            let b_source_origin = function.blocks[b_pos].origin;
                             let a_block = &mut function.blocks[a_pos];
                             a_block.instructions.extend(e_instructions);
                             a_block.instructions.extend(copies.instructions);
                             a_block.instructions.extend(b_instructions);
                             a_block.terminator = b_terminator;
+                            if let (
+                                Some(state),
+                                SelectedBlockOrigin::Source(host_source_block),
+                                SelectedBlockOrigin::Source(folded_source_block),
+                            ) = (tracking.as_deref_mut(), a_source_origin, b_source_origin)
+                            {
+                                state.record_folded_terminator_source(
+                                    host_source_block,
+                                    folded_source_block,
+                                );
+                            }
                             shift_settlements(
                                 function,
                                 b_id,
@@ -868,11 +928,21 @@ pub(crate) fn contract(
             )
         {
             block.origin = SelectedBlockOrigin::Source(target);
+            if let Some(state) = tracking.as_deref_mut() {
+                state.disqualify_refinement_block(target);
+            }
             any_changed = true;
         }
     }
     if any_pruned_vregs {
-        selected_instructions::compaction::prune_dead_metadata(function);
+        if let Some(state) = tracking {
+            selected_instructions::compaction::prune_dead_metadata_with_register_flags(
+                function,
+                &mut state.canonical_registers,
+            );
+        } else {
+            selected_instructions::compaction::prune_dead_metadata(function);
+        }
     }
     if order_blocks_for_fallthrough(function) {
         any_changed = true;
@@ -1503,7 +1573,9 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
 }
 
 mod forward_fixed_views;
+#[cfg(test)]
 pub(crate) use forward_fixed_views::forward_fixed_views;
+pub(crate) use forward_fixed_views::forward_fixed_views_with_register_flags;
 
 mod boolean_branch_fusion;
 use boolean_branch_fusion::{
@@ -1796,6 +1868,7 @@ fn emit_binding_copies(
         !data.operations.is_empty()
             || !data.values.is_empty()
             || !data.edges.is_empty()
+            || !data.obligations.is_empty()
             || !data.work.is_empty()
     });
     Ok(EmittedCopies {
@@ -2066,10 +2139,29 @@ fn block_has_mul_before_add(instructions: &[SelectedInstruction]) -> bool {
 /// followed by `WrappingAddI64` / `ExactAddI64` / `ByteViewAddress` into a
 /// single `MultiplyAddI64` (`madd Xd, Xn, Xm, Xa` on AArch64) when the target
 /// constraint catalog supplies `keys.multiply_add_i64`.
+#[cfg(test)]
 pub(crate) fn fuse_multiply_add(
     function: &mut SelectedFunction,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    fuse_multiply_add_inner(function, constraints, catalog, None)
+}
+
+pub(crate) fn fuse_multiply_add_with_register_flags(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    register_flags: &mut Vec<bool>,
+) -> Result<(), SelectedInstructionError> {
+    fuse_multiply_add_inner(function, constraints, catalog, Some(register_flags))
+}
+
+fn fuse_multiply_add_inner(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    register_flags: Option<&mut Vec<bool>>,
 ) -> Result<(), SelectedInstructionError> {
     let Some(madd_key) = constraints.keys.multiply_add_i64 else {
         return Ok(());
@@ -2333,7 +2425,13 @@ pub(crate) fn fuse_multiply_add(
                 }
             }
         }
-        selected_instructions::compaction::prune_dead_metadata(function);
+        if let Some(flags) = register_flags {
+            selected_instructions::compaction::prune_dead_metadata_with_register_flags(
+                function, flags,
+            );
+        } else {
+            selected_instructions::compaction::prune_dead_metadata(function);
+        }
         selected_instructions::compaction::renumber_function(function);
     }
     Ok(())
@@ -2505,10 +2603,29 @@ fn block_has_rotate_candidate(instructions: &[SelectedInstruction]) -> bool {
 /// bit pattern. Fusion requires at least one of the two shifts to be single-use
 /// (so instruction count strictly decreases) and checks that `x` is not
 /// redefined between the earlier shift and the combining instruction.
+#[cfg(test)]
 pub(crate) fn fuse_rotate_right(
     function: &mut SelectedFunction,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    fuse_rotate_right_inner(function, constraints, catalog, None)
+}
+
+pub(crate) fn fuse_rotate_right_with_register_flags(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    register_flags: &mut Vec<bool>,
+) -> Result<(), SelectedInstructionError> {
+    fuse_rotate_right_inner(function, constraints, catalog, Some(register_flags))
+}
+
+fn fuse_rotate_right_inner(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    register_flags: Option<&mut Vec<bool>>,
 ) -> Result<(), SelectedInstructionError> {
     let ror_key = constraints.keys.extend_integer_word;
     let ror_row = row(catalog, ror_key)?;
@@ -3110,7 +3227,13 @@ pub(crate) fn fuse_rotate_right(
                 }
             }
         }
-        selected_instructions::compaction::prune_dead_metadata(function);
+        if let Some(flags) = register_flags {
+            selected_instructions::compaction::prune_dead_metadata_with_register_flags(
+                function, flags,
+            );
+        } else {
+            selected_instructions::compaction::prune_dead_metadata(function);
+        }
         selected_instructions::compaction::renumber_function(function);
     }
     Ok(())

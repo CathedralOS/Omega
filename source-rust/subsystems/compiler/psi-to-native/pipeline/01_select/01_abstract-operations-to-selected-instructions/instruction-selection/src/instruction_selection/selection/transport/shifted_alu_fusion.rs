@@ -112,10 +112,29 @@ fn block_has_shift_before_alu(instructions: &[selected_instructions::SelectedIns
 /// `constraints.keys.multiply_add_i64.is_some()` so x86-64 is never rewritten).
 /// Runs after `fuse_rotate_right` so complementary shift pairs still collapse
 /// into `RotateRightI64Immediate` first.
+#[cfg(test)]
 pub(crate) fn fuse_shifted_alu(
     function: &mut SelectedFunction,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    fuse_shifted_alu_inner(function, constraints, catalog, None)
+}
+
+pub(crate) fn fuse_shifted_alu_with_register_flags(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    register_flags: &mut Vec<bool>,
+) -> Result<(), SelectedInstructionError> {
+    fuse_shifted_alu_inner(function, constraints, catalog, Some(register_flags))
+}
+
+fn fuse_shifted_alu_inner(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    register_flags: Option<&mut Vec<bool>>,
 ) -> Result<(), SelectedInstructionError> {
     if constraints.keys.multiply_add_i64.is_none() {
         return Ok(());
@@ -523,7 +542,13 @@ pub(crate) fn fuse_shifted_alu(
                 }
             }
         }
-        selected_instructions::compaction::prune_dead_metadata(function);
+        if let Some(flags) = register_flags {
+            selected_instructions::compaction::prune_dead_metadata_with_register_flags(
+                function, flags,
+            );
+        } else {
+            selected_instructions::compaction::prune_dead_metadata(function);
+        }
         selected_instructions::compaction::renumber_function(function);
     }
     Ok(())

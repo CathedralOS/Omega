@@ -76,6 +76,10 @@ pub enum SelectedFunctionInvariantError {
         block: SelectedBlockId,
         register: VirtualRegisterId,
     },
+    InvalidSelectedValueRanges {
+        machine: MachineId,
+        reason: &'static str,
+    },
 }
 
 impl std::fmt::Display for SelectedFunctionInvariantError {
@@ -136,7 +140,50 @@ pub fn verify_selected_plan_invariants_with_scratch(
     for function in &plan.functions {
         verify_selected_function_invariants_with_scratch(function, scratch)?;
     }
+    verify_selected_plan_value_ranges(plan)
+}
+
+fn verify_selected_plan_value_ranges(
+    plan: &SelectedInstructionPlan,
+) -> Result<(), SelectedFunctionInvariantError> {
+    let range_entries = plan.contracts.all_selected_value_ranges();
+    if let Some(pair) = range_entries
+        .windows(2)
+        .find(|window| window[0].0 >= window[1].0)
+    {
+        return Err(SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+            machine: pair[1].0,
+            reason: "selected value range entries are unordered or duplicated by machine",
+        });
+    }
+    for (machine, ranges) in range_entries {
+        ranges.verify_invariants().map_err(|reason| {
+            SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+                machine: *machine,
+                reason,
+            }
+        })?;
+    }
+    for function in &plan.functions {
+        if let Some(ranges) = plan.contracts.selected_value_ranges(function.machine) {
+            verify_selected_function_value_ranges(function, ranges)?;
+        }
+    }
     Ok(())
+}
+
+/// Verifies Stage-05 `SelectedValueRanges` structural invariants and exact
+/// register/block bounds against `function`.
+pub fn verify_selected_function_value_ranges(
+    function: &SelectedFunction,
+    ranges: &crate::SelectedValueRanges,
+) -> Result<(), SelectedFunctionInvariantError> {
+    ranges.verify_for_function(function).map_err(|reason| {
+        SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+            machine: function.machine,
+            reason,
+        }
+    })
 }
 
 /// Verifies structural invariants only for functions in `plan` whose
@@ -149,8 +196,16 @@ pub fn verify_selected_plan_invariants_delta(
     let mut scratch = SelectedInvariantScratch::new();
     plan.functions
         .try_for_each_changed_since(&baseline.functions, |function| {
-            verify_selected_function_invariants_with_scratch(function, &mut scratch)
-        })
+            verify_selected_function_invariants_with_scratch(function, &mut scratch)?;
+            if let Some(ranges) = plan.contracts.selected_value_ranges(function.machine) {
+                verify_selected_function_value_ranges(function, ranges)?;
+            }
+            Ok(())
+        })?;
+    if !std::sync::Arc::ptr_eq(&plan.contracts, &baseline.contracts) {
+        verify_selected_plan_value_ranges(plan)?;
+    }
+    Ok(())
 }
 
 /// Verifies structural invariants for a single `SelectedFunction` in O(N) linear time.

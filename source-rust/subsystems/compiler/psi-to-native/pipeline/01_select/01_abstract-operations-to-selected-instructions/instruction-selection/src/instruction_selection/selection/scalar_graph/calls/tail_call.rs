@@ -252,11 +252,12 @@ fn collect_sorted_foreign_call_ops(function: &SelectedFunction) -> Vec<Operation
     foreign_call_ops
 }
 
-pub(crate) fn promote(
+pub(crate) fn promote_with_register_flags(
     function: &mut SelectedFunction,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    register_flags: &mut Vec<bool>,
 ) -> Result<(), SelectedInstructionError> {
     if hardware_entry.is_some()
         || !function.local_storage_slots.is_empty()
@@ -559,7 +560,10 @@ pub(crate) fn promote(
     }
 
     if any_changed {
-        selected_instructions::compaction::prune_dead_metadata(function);
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags(
+            function,
+            register_flags,
+        );
         selected_instructions::compaction::renumber_function(function);
     }
     Ok(())

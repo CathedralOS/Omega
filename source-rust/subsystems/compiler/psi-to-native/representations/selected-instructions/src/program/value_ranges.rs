@@ -1,0 +1,347 @@
+/*
+  Stage-05 converged per-virtual-register proved integer intervals carried from
+  instruction selection (`ScopedValueRanges`) into downstream optimization
+  stages.
+
+  Stored as flat sorted `Arc` slices and a CSR block-refinement table with zero
+  maps and zero heap allocations when absent. Every entry is projected only for
+  strictly single-definition virtual registers after all Stage-05 post-selection
+  passes have completed, respecting entry integer normalization requirements.
+*/
+
+use std::sync::Arc;
+
+use operation_evidence::value_ranges::ValueRange;
+
+use crate::{SelectedBlockId, SelectedFunction, VirtualRegisterId};
+
+/// Flat dense-ID Stage-05 proved integer intervals for one `SelectedFunction`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedValueRanges {
+    /// Strictly sorted unique `(VirtualRegisterId, ValueRange)` pairs for
+    /// single-definition virtual registers.
+    pub register_ranges: Arc<[(VirtualRegisterId, ValueRange)]>,
+    /// Optional CSR offsets indexed by `SelectedBlockId::0`.
+    /// Either empty (with empty `block_entries`) or length `block_count + 1`
+    /// starting at `0` and ending at `block_entries.len()`.
+    pub block_offsets: Arc<[u32]>,
+    /// Per-block strictly narrower branch-guard refinements sliced by
+    /// `block_offsets[block.0]..block_offsets[block.0 + 1]`. Each block slice is
+    /// strictly sorted with unique `VirtualRegisterId` keys.
+    pub block_entries: Arc<[(VirtualRegisterId, ValueRange)]>,
+}
+
+impl SelectedValueRanges {
+    pub fn is_empty(&self) -> bool {
+        self.register_ranges.is_empty() && self.block_entries.is_empty()
+    }
+
+    pub fn register_range(&self, register: VirtualRegisterId) -> Option<ValueRange> {
+        self.register_ranges
+            .binary_search_by_key(&register, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| self.register_ranges[position].1)
+    }
+
+    pub fn block_refinements(&self, block: SelectedBlockId) -> &[(VirtualRegisterId, ValueRange)] {
+        let block_index = block.0 as usize;
+        let Some(&start) = self.block_offsets.get(block_index) else {
+            return &[];
+        };
+        let Some(&end) = self.block_offsets.get(block_index + 1) else {
+            return &[];
+        };
+        let start_index = start as usize;
+        let end_index = end as usize;
+        if start_index <= end_index && end_index <= self.block_entries.len() {
+            &self.block_entries[start_index..end_index]
+        } else {
+            &[]
+        }
+    }
+
+    pub fn range_at_block(
+        &self,
+        register: VirtualRegisterId,
+        block: SelectedBlockId,
+    ) -> Option<ValueRange> {
+        let base_range = self.register_range(register);
+        let block_slice = self.block_refinements(block);
+        let refinement = block_slice
+            .binary_search_by_key(&register, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| block_slice[position].1);
+        match (base_range, refinement) {
+            (Some(base), Some(refined)) => base.intersect(refined).or(Some(base)),
+            (Some(base), None) => Some(base),
+            (None, Some(refined)) => Some(refined),
+            (None, None) => None,
+        }
+    }
+
+    /// Verifies internal ordering, uniqueness, closed-interval validity, and
+    /// CSR offset integrity independent of later control-flow mutations.
+    pub fn verify_invariants(&self) -> Result<(), &'static str> {
+        verify_sorted_register_ranges(&self.register_ranges)?;
+        if self.block_offsets.is_empty() {
+            if !self.block_entries.is_empty() {
+                return Err("selected value range block entries present without CSR offsets");
+            }
+            return Ok(());
+        }
+        if self.block_offsets[0] != 0 {
+            return Err("selected value range CSR offsets must start at zero");
+        }
+        let expected_end = u32::try_from(self.block_entries.len())
+            .map_err(|_| "selected value range block entry count exceeds u32")?;
+        if *self.block_offsets.last().unwrap_or(&0) != expected_end {
+            return Err("selected value range CSR terminal offset disagrees with entry length");
+        }
+        for window in self.block_offsets.windows(2) {
+            let start = window[0] as usize;
+            let end = window[1] as usize;
+            if start > end || end > self.block_entries.len() {
+                return Err("selected value range CSR offsets are non-monotonic or out of bounds");
+            }
+            verify_sorted_register_ranges(&self.block_entries[start..end])?;
+        }
+        Ok(())
+    }
+
+    /// Verifies structural invariants plus exact register and block bounds
+    /// against `function` at Stage-05 selection exit.
+    pub fn verify_for_function(&self, function: &SelectedFunction) -> Result<(), &'static str> {
+        self.verify_invariants()?;
+        let dense_ids = function.ids_are_positions();
+        let register_count = function.virtual_registers.len();
+        let register_declared = |register: VirtualRegisterId| -> bool {
+            if dense_ids {
+                (register.0 as usize) < register_count
+            } else {
+                function
+                    .virtual_registers
+                    .iter()
+                    .any(|declared| declared.id == register)
+            }
+        };
+        for &(register, _) in self.register_ranges.iter() {
+            if !register_declared(register) {
+                return Err("selected value range references undeclared virtual register");
+            }
+        }
+        if !self.block_offsets.is_empty() {
+            if !function
+                .blocks
+                .iter()
+                .enumerate()
+                .all(|(position, block)| block.id.0 as usize == position)
+            {
+                return Err("selected value range CSR block offsets require dense block IDs");
+            }
+            if self.block_offsets.len() != function.blocks.len() + 1 {
+                return Err(
+                    "selected value range CSR offset length differs from function block count",
+                );
+            }
+        }
+        for &(register, _) in self.block_entries.iter() {
+            if !register_declared(register) {
+                return Err(
+                    "selected value range block entry references undeclared virtual register",
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+fn verify_sorted_register_ranges(
+    entries: &[(VirtualRegisterId, ValueRange)],
+) -> Result<(), &'static str> {
+    for &(_, range) in entries {
+        if range.min > range.max {
+            return Err("selected value range has inverted interval bounds");
+        }
+    }
+    if entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err("selected value ranges are not strictly sorted by virtual register ID");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionPlan, SelectedInstructionProvenance, SelectedProgramContracts,
+        SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+        verify_selected_function_value_ranges, verify_selected_plan_invariants,
+        verify_selected_plan_invariants_delta,
+    };
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+        WorkScheduleIdentity,
+    };
+    use target::NativeTarget;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    fn sample_function_with_two_registers() -> SelectedFunction {
+        let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let terminator = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: terminator,
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        };
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_type,
+                        class: RegisterClassId(0),
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_type,
+                        class: RegisterClassId(0),
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(2).unwrap(),
+                            parameter_index: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![block]),
+        }
+    }
+
+    #[test]
+    fn selected_value_ranges_lookup_and_invariants_accept_valid_and_reject_corrupt_tables() {
+        let function = sample_function_with_two_registers();
+        let valid = SelectedValueRanges {
+            register_ranges: Arc::from([
+                (VirtualRegisterId(0), ValueRange::new(0, 100).unwrap()),
+                (VirtualRegisterId(1), ValueRange::new(10, 50).unwrap()),
+            ]),
+            block_offsets: Arc::from([0u32, 1u32]),
+            block_entries: Arc::from([(VirtualRegisterId(0), ValueRange::new(0, 15).unwrap())]),
+        };
+        assert_eq!(
+            valid.register_range(VirtualRegisterId(0)),
+            Some(ValueRange::new(0, 100).unwrap())
+        );
+        assert_eq!(
+            valid.range_at_block(VirtualRegisterId(0), SelectedBlockId(0)),
+            Some(ValueRange::new(0, 15).unwrap())
+        );
+        assert_eq!(
+            verify_selected_function_value_ranges(&function, &valid),
+            Ok(())
+        );
+
+        let plan = SelectedInstructionPlan {
+            contracts: Arc::new(
+                SelectedProgramContracts::default()
+                    .with_selected_value_ranges(vec![(function.machine, Arc::new(valid.clone()))]),
+            ),
+            psi: terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
+            },
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            target: NativeTarget::linux_x64(),
+            entry: function.machine,
+            functions: vec![function.clone()].into(),
+        };
+        assert_eq!(verify_selected_plan_invariants(&plan), Ok(()));
+
+        // Negative: unsorted register keys.
+        let unsorted = SelectedValueRanges {
+            register_ranges: Arc::from([
+                (VirtualRegisterId(1), ValueRange::new(0, 10).unwrap()),
+                (VirtualRegisterId(0), ValueRange::new(0, 10).unwrap()),
+            ]),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        };
+        assert!(unsorted.verify_invariants().is_err());
+
+        // Negative: inverted interval.
+        let inverted = SelectedValueRanges {
+            register_ranges: Arc::from([(VirtualRegisterId(0), ValueRange { min: 20, max: 10 })]),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        };
+        assert!(inverted.verify_invariants().is_err());
+
+        // Negative: undeclared virtual register.
+        let undeclared = SelectedValueRanges {
+            register_ranges: Arc::from([(VirtualRegisterId(99), ValueRange::new(0, 10).unwrap())]),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        };
+        assert!(verify_selected_function_value_ranges(&function, &undeclared).is_err());
+
+        // Negative: CSR offset length mismatches block count.
+        let bad_block_count = SelectedValueRanges {
+            register_ranges: Arc::from([]),
+            block_offsets: Arc::from([0u32, 0u32, 1u32]),
+            block_entries: Arc::from([(VirtualRegisterId(0), ValueRange::new(0, 5).unwrap())]),
+        };
+        assert!(verify_selected_function_value_ranges(&function, &bad_block_count).is_err());
+
+        // Negative: non-dense block IDs rejected whenever CSR block_offsets are present.
+        let mut non_dense_function = function.clone();
+        non_dense_function.entry_block = SelectedBlockId(3);
+        non_dense_function.blocks[0].id = SelectedBlockId(3);
+        assert!(verify_selected_function_value_ranges(&non_dense_function, &valid).is_err());
+
+        // Negative: plan and delta verifiers reject corrupted SelectedValueRanges.
+        let corrupt_plan = SelectedInstructionPlan {
+            contracts: Arc::new(
+                SelectedProgramContracts::default()
+                    .with_selected_value_ranges(vec![(function.machine, Arc::new(inverted))]),
+            ),
+            ..plan.clone()
+        };
+        assert!(verify_selected_plan_invariants(&corrupt_plan).is_err());
+        assert!(verify_selected_plan_invariants_delta(&corrupt_plan, &plan).is_err());
+    }
+}

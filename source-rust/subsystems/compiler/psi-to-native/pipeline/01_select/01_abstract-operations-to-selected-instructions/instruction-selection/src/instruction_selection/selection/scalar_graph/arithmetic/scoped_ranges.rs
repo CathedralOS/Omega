@@ -1000,11 +1000,25 @@ impl ScopedValueRanges {
         self.def_range(value)
     }
 
-    fn def_range(&self, value: ValueId) -> Option<ValueRange> {
+    pub(crate) fn def_range(&self, value: ValueId) -> Option<ValueRange> {
         self.def_ranges
             .binary_search_by_key(&value, |(id, _)| *id)
             .ok()
             .map(|idx| self.def_ranges[idx].1)
+    }
+
+    pub(crate) fn has_block_refinements(&self) -> bool {
+        !self.block_refinement_entries.is_empty()
+    }
+
+    pub(crate) fn block_refinements(&self, block_index: usize) -> &[(ValueId, ValueRange)] {
+        if block_index + 1 < self.block_refinement_offsets.len() {
+            let start = self.block_refinement_offsets[block_index];
+            let end = self.block_refinement_offsets[block_index + 1];
+            &self.block_refinement_entries[start..end]
+        } else {
+            &[]
+        }
     }
 }
 

@@ -88,7 +88,14 @@ impl AbstractOperationPlan {
 }
 
 pub mod ownership;
-pub use operation_evidence::value_ranges::{MachineValueRanges, ProvedValueRanges, ValueRange};
+pub use operation_evidence::fact_transport::{
+    self, EntryContractClauseOrigin, EntryContractOrderProvenance, EntryContractRangeProvenance,
+    NativeFactTransportBuilder, NativeFactTransportTable, PhysicalCarrier, RetainedProofIdentity,
+    SealedSiteFact, SealedSiteOwner,
+};
+pub use operation_evidence::value_ranges::{
+    MachineValueRanges, ProvedValueRanges, SealedIndexOrder, ValueOrder, ValueRange,
+};
 pub use operation_operands::access_lifecycles::AccessLifecycleOperands;
 pub use operation_operands::access_references::{
     AccessReferenceBacking, BorrowedExtentBacking, ResidentReferenceBacking,
