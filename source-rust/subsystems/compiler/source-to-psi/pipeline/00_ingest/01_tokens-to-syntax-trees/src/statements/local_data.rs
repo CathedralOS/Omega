@@ -39,93 +39,126 @@ pub(crate) fn parse_if_transition_statement_handle<'tokens, 'source>(
     ))
 }
 
+// A member only needs its receiver. An indexed place also saves the copied
+// collection while its index is being copied. Keep shallow paths inline.
+#[derive(Clone, Copy, Default)]
+struct TargetCopyFrame {
+    original: ExpressionHandle,
+    collection: ExpressionHandle,
+}
+
+#[derive(Default)]
+struct TargetCopyStack {
+    inline: [TargetCopyFrame; 8],
+    depth: usize,
+    overflow: Vec<TargetCopyFrame>,
+}
+
+impl TargetCopyStack {
+    fn push(&mut self, frame: TargetCopyFrame) {
+        if self.depth < self.inline.len() {
+            self.inline[self.depth] = frame;
+        } else {
+            self.overflow.push(frame);
+        }
+        self.depth += 1;
+    }
+
+    fn pop(&mut self) -> Option<TargetCopyFrame> {
+        self.depth = self.depth.checked_sub(1)?;
+        if self.depth < self.inline.len() {
+            Some(self.inline[self.depth])
+        } else {
+            self.overflow.pop()
+        }
+    }
+}
+
+/// Build the independent read side of a compound assignment in postorder.
+/// An index may be a literal, plain name or member. A member's receiver
+/// follows the ordinary place rules, even when the member is an index.
 pub(crate) fn copy_compound_assignment_target(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
-) -> Option<ExpressionHandle> {
-    let copy = match syntax_trees.expressions.expression(expression) {
-        ExpressionNode::Name {
-            members,
-            application: None,
-        } => {
-            let path = *members;
+) -> ExpressionHandle {
+    let expressions = &mut syntax_trees.expressions;
+    let mut pending = TargetCopyStack::default();
+    let mut current = expression;
+    let mut copying_index = false;
+    let original_count = expressions.expression_count();
+    let copies = expressions.frontier();
+
+    'descend: loop {
+        // Reject cycles and dangling handles, including slots just filled by this copy.
+        if pending.depth >= original_count
+            || copies.contains(current)
+            || !expressions.contains_expression(current)
+        {
+            return ExpressionHandle::invalid();
+        }
+        let leaf = match expressions.expression(current) {
             ExpressionNode::Name {
-                members: syntax_trees
-                    .expressions
-                    .copy_identifier_path_prefix(path, path.len()),
+                members,
                 application: None,
+            } => {
+                let path = *members;
+                ExpressionNode::Name {
+                    members: expressions.copy_identifier_path_prefix(path, path.len()),
+                    application: None,
+                }
             }
-        }
-        ExpressionNode::Member(member) => {
-            let receiver_handle = member.receiver;
-            let access_source_span = member.access_source_span;
-            let qualifier = member.qualifier.clone();
-            let member_name = member.member.clone();
-            let position = member.position;
-            let case_variant = member.case_variant.clone();
-            let receiver = copy_compound_assignment_target(syntax_trees, receiver_handle)?;
-            ExpressionNode::Member(TableMemberExpression {
-                receiver,
-                access_source_span,
-                qualifier,
-                member: member_name,
-                position,
-                case_variant,
-            })
-        }
-        ExpressionNode::Indexed(indexed) => {
-            let collection_handle = indexed.collection;
-            let index_handle = indexed.index;
-            let collection = copy_compound_assignment_target(syntax_trees, collection_handle)?;
-            let index = copy_stable_compound_assignment_index(syntax_trees, index_handle)?;
-            ExpressionNode::Indexed(TableIndexedExpression { collection, index })
-        }
-        _ => return None,
-    };
-
-    Some(syntax_trees.expressions.insert(copy))
-}
-
-fn copy_stable_compound_assignment_index(
-    syntax_trees: &mut SyntaxTrees,
-    expression: ExpressionHandle,
-) -> Option<ExpressionHandle> {
-    let copy = match syntax_trees.expressions.expression(expression) {
-        ExpressionNode::Boolean(value) => ExpressionNode::Boolean(*value),
-        ExpressionNode::Integer(value) => ExpressionNode::Integer(value.clone()),
-        ExpressionNode::Name {
-            members,
-            application: None,
-        } => {
-            let path = *members;
-            ExpressionNode::Name {
-                members: syntax_trees
-                    .expressions
-                    .copy_identifier_path_prefix(path, path.len()),
-                application: None,
+            ExpressionNode::Boolean(value) if copying_index => ExpressionNode::Boolean(*value),
+            ExpressionNode::Integer(value) if copying_index => {
+                ExpressionNode::Integer(value.clone())
             }
-        }
-        ExpressionNode::Member(member) => {
-            let receiver_handle = member.receiver;
-            let access_source_span = member.access_source_span;
-            let qualifier = member.qualifier.clone();
-            let member_name = member.member.clone();
-            let position = member.position;
-            let case_variant = member.case_variant.clone();
-            let receiver = copy_compound_assignment_target(syntax_trees, receiver_handle)?;
-            ExpressionNode::Member(TableMemberExpression {
-                receiver,
-                access_source_span,
-                qualifier,
-                member: member_name,
-                position,
-                case_variant,
-            })
-        }
-        _ => return None,
-    };
+            ExpressionNode::Member(member) => {
+                pending.push(TargetCopyFrame {
+                    original: current,
+                    ..Default::default()
+                });
+                current = member.receiver;
+                copying_index = false;
+                continue;
+            }
+            ExpressionNode::Indexed(indexed) if !copying_index => {
+                pending.push(TargetCopyFrame {
+                    original: current,
+                    ..Default::default()
+                });
+                current = indexed.collection;
+                continue;
+            }
+            _ => return ExpressionHandle::invalid(),
+        };
+        let mut copied = expressions.insert(leaf);
+        expressions.set_source_span(copied, expressions.source_span(current));
 
-    Some(syntax_trees.expressions.insert(copy))
+        while let Some(frame) = pending.pop() {
+            let parent = match expressions.expression(frame.original) {
+                ExpressionNode::Member(member) => ExpressionNode::Member(TableMemberExpression {
+                    receiver: copied,
+                    ..member.clone()
+                }),
+                ExpressionNode::Indexed(indexed) if !frame.collection.is_valid() => {
+                    pending.push(TargetCopyFrame {
+                        collection: copied,
+                        ..frame
+                    });
+                    current = indexed.index;
+                    copying_index = true;
+                    continue 'descend;
+                }
+                ExpressionNode::Indexed(_) => ExpressionNode::Indexed(TableIndexedExpression {
+                    collection: frame.collection,
+                    index: copied,
+                }),
+                _ => unreachable!("only member and indexed places are pending"),
+            };
+            copied = expressions.insert(parent);
+            expressions.set_source_span(copied, expressions.source_span(frame.original));
+        }
+        return copied;
+    }
 }
 
 pub(crate) fn parse_local_data<'tokens, 'source>(
@@ -178,4 +211,119 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
         },
         input,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend_fixture::Lexer;
+    use crate::tests::{parse_error, parse_source};
+    use source_text::SourceId;
+
+    #[test]
+    fn compound_assignment_accepts_members_of_places_as_stable_indices() {
+        parse_source("machine update() { items[other[0].key] += 1; }");
+        for target in ["items[compute()]", "items[other[0]]", "compute()"] {
+            let error = parse_error(&format!("machine update() {{ {target} += 1; }}"));
+            assert!(
+                error
+                    .message
+                    .contains("compound assignment target must be a place"),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compound_read_copies_source_spans_and_uses_distinct_handles() {
+        let source_id = SourceId::default();
+        let tokens = Lexer::new("items[other.key]").tokenize().unwrap();
+        let mut trees = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut trees);
+        let (target, rest) = parse_expression_handle(&mut trees, input).unwrap();
+        assert!(rest.is_empty());
+        let read = copy_compound_assignment_target(&mut trees, target);
+        let expressions = &trees.expressions;
+        let ExpressionNode::Indexed(original) = expressions.expression(target) else {
+            panic!()
+        };
+        let ExpressionNode::Indexed(copy) = expressions.expression(read) else {
+            panic!()
+        };
+        for (before, after) in [
+            (target, read),
+            (original.collection, copy.collection),
+            (original.index, copy.index),
+        ] {
+            assert_ne!(before, after);
+            assert_ne!(expressions.source_span(before), Default::default());
+            assert_eq!(
+                expressions.source_span(before),
+                expressions.source_span(after)
+            );
+        }
+    }
+
+    fn insert_name(trees: &mut SyntaxTrees) -> ExpressionHandle {
+        trees.expressions.insert(ExpressionNode::Name {
+            members: Default::default(),
+            application: None,
+        })
+    }
+
+    #[test]
+    fn compound_read_rejects_default_and_dangling_handles() {
+        for index in [
+            ExpressionHandle::invalid(),
+            ExpressionHandle::from_arena_index(3),
+        ] {
+            let mut trees = SyntaxTrees::new(SourceId::default());
+            let collection = insert_name(&mut trees);
+            let target =
+                trees
+                    .expressions
+                    .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                        collection,
+                        index,
+                    }));
+            assert!(
+                !copy_compound_assignment_target(&mut trees, ExpressionHandle::invalid())
+                    .is_valid()
+            );
+            assert!(!copy_compound_assignment_target(&mut trees, target).is_valid());
+        }
+    }
+
+    #[test]
+    fn compound_read_copies_deep_index_chains() {
+        let mut trees = SyntaxTrees::new(SourceId::default());
+        let base = insert_name(&mut trees);
+        let index = trees.expressions.insert(ExpressionNode::Boolean(true));
+        let mut target = base;
+        for _ in 0..4096 {
+            target = trees
+                .expressions
+                .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                    collection: target,
+                    index,
+                }));
+        }
+        let mut read = copy_compound_assignment_target(&mut trees, target);
+        for _ in 0..4096 {
+            let ExpressionNode::Indexed(copy) = trees.expressions.expression(read) else {
+                panic!()
+            };
+            assert_ne!(copy.index, index);
+            assert!(matches!(
+                trees.expressions.expression(copy.index),
+                ExpressionNode::Boolean(true)
+            ));
+            read = copy.collection;
+        }
+        assert_ne!(read, base);
+        assert!(matches!(
+            trees.expressions.expression(read),
+            ExpressionNode::Name { .. }
+        ));
+    }
 }
