@@ -11,6 +11,7 @@ use representations/binding_relevance.omg as relevance;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/integer_constants.omg as integers;
 use {psi_tokens}/compact.omg;
 use {stage01_declarations}/item_dispatch.omg;
+use {stage01_assembly_and_signatures}/assembly_contracts.omg as asm_contracts;
 
 public machine scan_one_paren_field(
     src: @[u8],
@@ -4687,14 +4688,17 @@ public machine resolve_named_ranks(
     ) -> u8 {
         let nat: [u8; 3] = "Nat";
         let slice: [u8; 5] = "Slice";
-        let desc: [u8; 10] = "Descending";
         let inc: [u8; 12] = "IncreasingTo";
         let bd: [u8; 15] = "BoundedDistance";
         let len: [u8; 6] = "Length";
+        let is_descending_nat: bool = os <= src.length && ol <= src.length - os && ns <= src.length && nl <= src.length - ns && |asm_contracts|::is_descending_nat_view_tail(
+            @src[os..os + ol],
+            @src[ns..ns + nl]
+        );
         let is_nat: bool = |icor|::span_eq_lit(src, os, ol, @nat[..]);
         let is_slice: bool = |icor|::span_eq_lit(src, os, ol, @slice[..]);
         match {
-            !has_arg && is_nat && |icor|::span_eq_lit(src, ns, nl, @desc[..]) -> |arena|::RANK_VIEW_DESC,
+            !has_arg && is_descending_nat -> |arena|::RANK_VIEW_DESC,
             has_arg && is_nat && |icor|::span_eq_lit(src, ns, nl, @inc[..]) -> |arena|::RANK_VIEW_INC_TO,
             !has_arg && is_nat && |icor|::span_eq_lit(src, ns, nl, @bd[..]) -> |arena|::RANK_VIEW_BOUNDED_DIST,
             !has_arg && is_slice && |icor|::span_eq_lit(src, ns, nl, @len[..]) -> |arena|::RANK_VIEW_SLICE_LEN,

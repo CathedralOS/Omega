@@ -17,8 +17,6 @@ use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as sscan;
 use {source_lexer_literals}/quoted_bytes.omg as quoted_literals;
-use {psi_tokens}/keywords.omg as token_keywords;
-use {psi_tokens}/punctuation.omg as token_punctuation;
 
 public data CompactLexResult [copy] {
     ok: bool;
@@ -262,31 +260,11 @@ machine scan_one_raw(
         end: u64
     ) -> RawStep
         requires start < end, i > start, i <= end, end <= src.length
-        terminates by end - i
     {
-        let hit: u64 = |sscan|::find_str_stop_simd(src, i, end);
-        match hit < end {
-            true -> {
-                let b: u8 = src[hit];
-                transition {
-                    b == 34u8 -> ok_step(|lex|::TOK_STRING, start, hit + 1u64),
-                    b == 92u8 && hit + 1u64 < end -> {
-                        let next_i: u64 = hit + 2u64;
-                        match next_i > start && next_i <= end && end - next_i < end - i {
-                            true -> scan_str(src, start, next_i, end),
-                            _ -> fail_step(start)
-                        }
-                    },
-                    b == 10u8 -> fail_step(start),
-                    _ -> {
-                        let next_i: u64 = hit + 1u64;
-                        match next_i > start && next_i <= end && end - next_i < end - i {
-                            true -> scan_str(src, start, next_i, end),
-                            _ -> fail_step(start)
-                        }
-                    }
-                }
-            },
+        mutable decoded: |quoted_literals|::DecodedQuotedBytes;
+        let scanned: |quoted_literals|::ScannedQuotedLiteral = |quoted_literals|::scan_quoted_bytes(@src[0u64..end], start, @mutable decoded);
+        match scanned.status == |quoted_literals|::QUOTED_OK && scanned.span_end > start && scanned.span_end <= end {
+            true -> ok_step(|lex|::TOK_STRING, start, scanned.span_end),
             _ -> fail_step(start)
         }
     }
@@ -1425,29 +1403,4 @@ public machine lex_compact_soa_packed(
                 }
         }
     }
-}
-
-// Quoted-byte literal decoding wired from `{source_lexer_literals}`.
-public machine decode_quoted_string_literal(
-    source: @[u8],
-    start: u64,
-    decoded: @mutable |quoted_literals|::DecodedQuotedBytes
-) -> |quoted_literals|::ScannedQuotedLiteral
-    requires start < source.length
-{
-    |quoted_literals|::scan_quoted_bytes(source, start, decoded)
-}
-
-// Keyword classification wired from `{psi_tokens}`.
-public machine classify_compact_keyword(
-    lexeme: @[u8]
-) -> |token_keywords|::KeywordMatch {
-    |token_keywords|::keyword_from_lexeme(lexeme)
-}
-
-// Punctuation prefix matching wired from `{psi_tokens}`.
-public machine classify_compact_punctuation(
-    source: @[u8]
-) -> |token_punctuation|::PunctuationMatch {
-    |token_punctuation|::punctuation_matching_prefix(source)
 }

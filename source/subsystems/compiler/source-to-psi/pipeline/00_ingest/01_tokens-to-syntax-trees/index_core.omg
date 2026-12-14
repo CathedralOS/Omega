@@ -8,6 +8,8 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use representations/layout.omg as lay;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations/imports.omg;
+use {stage01_contracts}/effects_and_clauses.omg as contract_effects;
+use {stage01_parameters_and_properties}/type_and_binding_properties.omg as type_props;
 
 public machine tok_kind(
     ts: @|lex|::TokenStream,
@@ -608,17 +610,24 @@ public machine scan_data_attrs(
             k == |lex|::TOK_RBRACKET && cnt > 0 && cur < |lex|::TOK_LAST -> AttrScanResult { next_tok: cur + 1, flags: fl },
             k == |lex|::TOK_COMMA && cnt > 0 && cur < 4094 -> walk(src, ts, cur + 1, fl, cnt, prog),
             k == |lex|::TOK_IDENT && cur < 4094 && cnt < 8 -> {
-                let s_copy: [u8; 4] = "copy";
-                let s_lin: [u8; 6] = "linear";
                 let ts_s: u64 = ts.tokens[cur].start;
                 let ts_l: u64 = ts.tokens[cur].len;
-                let is_c: bool = span_eq_lit(src, ts_s, ts_l, @s_copy[..]);
-                let is_l: bool = span_eq_lit(src, ts_s, ts_l, @s_lin[..]);
-                let has_c: bool = (fl & |arena|::FLAG_COPY) != 0;
-                let has_l: bool = (fl & |arena|::FLAG_LINEAR) != 0;
+                let property_kind: u32 = match ts_s <= src.length && ts_l <= src.length - ts_s {
+                    true -> |type_props|::classify_type_property_word(@src[ts_s..ts_s + ts_l]),
+                    _ -> |type_props|::TYPE_PROPERTY_UNKNOWN
+                };
+                let current_multiplicity: u32 = match {
+                    (fl & |arena|::FLAG_COPY) != 0 -> |type_props|::MULTIPLICITY_COPY,
+                    (fl & |arena|::FLAG_LINEAR) != 0 -> |type_props|::MULTIPLICITY_LINEAR,
+                    _ -> |type_props|::MULTIPLICITY_UNSET
+                };
+                let next_multiplicity: u32 = match property_kind == |type_props|::TYPE_PROPERTY_COPY || property_kind == |type_props|::TYPE_PROPERTY_LINEAR {
+                    true -> |type_props|::apply_multiplicity_property(current_multiplicity, property_kind),
+                    _ -> |type_props|::MULTIPLICITY_CONFLICT
+                };
                 transition {
-                    is_c && !has_c && !has_l -> walk(src, ts, cur + 1, fl | |arena|::FLAG_COPY, cnt + 1, prog),
-                    is_l && !has_c && !has_l -> walk(src, ts, cur + 1, fl | |arena|::FLAG_LINEAR, cnt + 1, prog),
+                    next_multiplicity == |type_props|::MULTIPLICITY_COPY -> walk(src, ts, cur + 1, fl | |arena|::FLAG_COPY, cnt + 1, prog),
+                    next_multiplicity == |type_props|::MULTIPLICITY_LINEAR -> walk(src, ts, cur + 1, fl | |arena|::FLAG_LINEAR, cnt + 1, prog),
                     _ -> fail_a(prog, ts_s)
                 }
             },
@@ -2189,12 +2198,14 @@ public machine parse_crashes_tokens(
                 let k: u16 = ts.tokens[cur].kind;
                 let s: u64 = ts.tokens[cur].start;
                 let l: u64 = ts.tokens[cur].len;
-                let s_trap: [u8; 4] = "Trap";
-                let s_abort: [u8; 5] = "Abort";
+                let crash_cause: u32 = match k == |lex|::TOK_IDENT && s <= src.length && l <= src.length - s {
+                    true -> |contract_effects|::classify_crash_cause(@src[s..s + l]),
+                    _ -> |contract_effects|::CRASH_CAUSE_UNKNOWN
+                };
                 transition {
                     k == |lex|::TOK_PLUS || k == |lex|::TOK_COMMA -> walk(src, ts, cur + 1, end_i, mask, allow_guard),
-                    k == |lex|::TOK_IDENT && span_eq_lit(src, s, l, @s_trap[..]) -> walk(src, ts, cur + 1, end_i, mask | |arena|::CRASH_TRAP, allow_guard),
-                    k == |lex|::TOK_IDENT && span_eq_lit(src, s, l, @s_abort[..]) -> walk(src, ts, cur + 1, end_i, mask | |arena|::CRASH_ABORT, allow_guard),
+                    crash_cause == |contract_effects|::CRASH_CAUSE_TRAP -> walk(src, ts, cur + 1, end_i, mask | |arena|::CRASH_TRAP, allow_guard),
+                    crash_cause == |contract_effects|::CRASH_CAUSE_ABORT -> walk(src, ts, cur + 1, end_i, mask | |arena|::CRASH_ABORT, allow_guard),
                     allow_guard && mask != 0 -> {
                         let e: u64 = tok_end(ts, end_i - 1);
                         match e > s {
