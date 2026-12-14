@@ -722,6 +722,8 @@ public data BodyDelimiter [copy] {
     comparison: u16;
     scrutinee: u16;
     cast: u8;
+    call_required: bool;
+    argument_group: bool;
     application: u64;
 }
 
@@ -729,11 +731,17 @@ public data BodyDelimiters {
     expected: [BodyDelimiter; 1024];
     count: u64;
     braces: u64;
+    constant: bool;
+    outer_application: u64;
+    path_end: bool;
+    grouped_name: bool;
+    prior: u16;
     previous: u16;
     angles: u16;
     comparison: u16;
     scrutinee: u16;
     cast: u8;
+    call_required: bool;
     application: u64;
     binding: u8;
     nested_header: bool;
@@ -928,6 +936,7 @@ machine missing_operand(
     let previous: u16 = delimiters.previous;
     let depth: u64 = delimiters.count;
     transition {
+        kind == |lex|::TOK_COLON2 && !delimiters.nested_header && starts_array(previous) && !delimiters.path_end -> true,
         kind == |lex|::TOK_COMMA && (previous == |lex|::TOK_LPAREN || previous == |lex|::TOK_LBRACKET || previous == |lex|::TOK_COMMA) -> true,
         kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_COMMA && depth > 0 && depth <= MAX_SYNTAX_DEPTH ->
             delimiters.expected[depth - 1].role == BRACKET_ARRAY,
@@ -954,6 +963,12 @@ public machine start_body(
 ) {
     delimiters.count = 0;
     delimiters.braces = 0;
+    delimiters.constant = false;
+    delimiters.outer_application = 0;
+    delimiters.call_required = false;
+    delimiters.path_end = false;
+    delimiters.grouped_name = false;
+    delimiters.prior = 0;
     delimiters.previous = |lex|::TOK_LBRACE;
     delimiters.angles = 0;
     delimiters.comparison = 0;
@@ -1053,6 +1068,22 @@ machine check_comparison(
     }
 }
 
+machine argument_end(
+    kind: u16
+) -> bool {
+    kind == |lex|::TOK_GT || kind == |lex|::TOK_SHR || kind == |lex|::TOK_COMMA
+}
+
+machine expected_closer(
+    closer: u16
+) -> u8 {
+    transition closer {
+        |lex|::TOK_RPAREN -> |ptab|::PARSE_RPAREN,
+        |lex|::TOK_RBRACKET -> |ptab|::PARSE_RBRACKET,
+        _ -> |ptab|::PARSE_SEMI
+    }
+}
+
 public machine check_body_syntax(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -1096,26 +1127,62 @@ public machine check_body_syntax(
         },
         _ -> {}
     };
+    let depth: u64 = delimiters.count;
+    let application: u64 = delimiters.application;
+    let requires_call: bool = delimiters.call_required && delimiters.angles == 0 && application != 0 && (previous == |lex|::TOK_GT || previous == |lex|::TOK_SHR);
     match delimiters.angles == 0 {
         true -> {
-            delimiters.application = match {
-                kind == |lex|::TOK_COLON2 -> token.start,
-                kind == |lex|::TOK_LT && previous == |lex|::TOK_COLON2 -> delimiters.application,
-                _ -> 0
+            // A named path can stand alone. A postfix list on a computed
+            // value or a member must be followed by a call, even across windows.
+            match {
+                kind == |lex|::TOK_COLON2 -> {
+                    delimiters.application = token.start;
+                    delimiters.call_required = delimiters.cast != 0 || delimiters.prior == |lex|::TOK_DOT || previous == |lex|::TOK_RBRACE || (previous != |lex|::TOK_IDENT
+                        && ends_operand(previous));
+                },
+                kind == |lex|::TOK_LT && previous == |lex|::TOK_COLON2 -> {
+                    match binding == 0 && delimiters.outer_application == 0 {
+                        true -> {
+                            delimiters.outer_application = application;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {
+                    delimiters.application = 0;
+                }
             };
         },
         _ -> {}
     };
-    let depth: u64 = delimiters.count;
-    transition {
+    let valid: bool = match {
         delimiters.count >= MAX_SYNTAX_DEPTH -> |pops|::fail_program_span(program, |ptab|::CHK_SYNTAX_DEPTH, token.start, token.len),
+        requires_call && kind != |lex|::TOK_LPAREN -> fail_application(program, application),
         in_properties -> {
             let next: u8 = property_step(src, 0, token, binding);
             delimiters.binding = next;
             next != 0 || |arena|::fail_program(program, token.start)
         },
+        delimiters.grouped_name && argument_end(kind) -> fail_application(program, application),
         previous == |lex|::TOK_LPAREN && kind == |lex|::TOK_RPAREN && depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == PAREN_GROUP && delimiters.expected[depth - 1].application != 0 ->
             fail_application(program, delimiters.expected[depth - 1].application),
+        kind >= |lex|::TOK_PLUS_PCT && kind <= |lex|::TOK_SHR_BANG && starts_array(previous) -> expected_expression(program, token),
+        (delimiters.constant || delimiters.outer_application != 0) && kind >= |lex|::TOK_PLUS_PCT && kind <= |lex|::TOK_SHR_BANG -> {
+            let shift: bool = kind == |lex|::TOK_SHR_PCT || kind == |lex|::TOK_SHR_PIPE || kind == |lex|::TOK_SHR_BANG;
+            let length: u64 = match shift {
+                true -> 2,
+                _ -> token.len
+            };
+            fail_parse(program, |ptab|::PARSE_CONSTANT_POLICY, |lex|::Token { kind: kind, start: token.start, len: length })
+        },
+        previous == |lex|::TOK_DOT && !|lex|::is_word_token(kind) && kind != |lex|::TOK_PIPE -> fail_expected(program, |ptab|::PARSE_IDENTIFIER, token),
+        (kind == |lex|::TOK_INT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_BANG || kind == |lex|::TOK_TILDE) && binding == 0 && !delimiters.nested_header && (delimiters.angles == 0 || delimiters.grouped_name) && ends_operand(previous) -> {
+            let closer: u16 = match depth > 0 && depth <= MAX_SYNTAX_DEPTH {
+                true -> delimiters.expected[depth - 1].closer as u16,
+                _ -> 0
+            };
+            fail_expected(program, expected_closer(closer), token)
+        },
         depth == 0 && delimiters.angles == 0 && delimiters.type_head && delimiters.cast == 0 && !delimiters.nested_header && (kind == |lex|::TOK_MINUS || kind == |lex|::TOK_PLUS) ->
             fail_expected(program, |ptab|::PARSE_SEMI, token),
         delimiters.angles > 0 && !check_static_arguments(delimiters, token, program) -> false,
@@ -1155,7 +1222,21 @@ public machine check_body_syntax(
             };
             true
         }
+    };
+    transition {
+        valid -> true,
+        program.err_kind == |ptab|::CHK_SYNTAX_DEPTH -> false,
+        _ -> argument_error(delimiters, program)
     }
+}
+
+// A failed speculative argument parse rewinds to the outermost ::.
+// Groups and inner applications must not replace that position.
+machine argument_error(
+    delimiters: @BodyDelimiters,
+    program: @mutable |pops|::ProgramArena
+) -> bool {
+    delimiters.outer_application != 0 && fail_application(program, delimiters.outer_application)
 }
 
 public machine accept_body_token(
@@ -1165,6 +1246,12 @@ public machine accept_body_token(
     let depth: u64 = delimiters.count;
     let previous: u16 = delimiters.previous;
     let next_angles: u16 = type_angles(delimiters, delimiters.angles, kind);
+    match next_angles == 0 && delimiters.angles > 0 && delimiters.application == delimiters.outer_application {
+        true -> {
+            delimiters.outer_application = 0;
+        },
+        _ -> {}
+    };
     delimiters.cast = next_cast(delimiters, kind, next_angles);
     delimiters.angles = next_angles;
     // The whole-file walk also crosses nested machine parameter lists.
@@ -1189,6 +1276,23 @@ public machine accept_body_token(
         false -> 0
     };
     delimiters.borrow_mode = (previous == |lex|::TOK_AT || previous == |lex|::TOK_TICK_IDENT) && (kind == |lex|::TOK_MUTABLE || kind == |lex|::TOK_WRITE);
+    // A grouped path alone is a name. Any operator or call inside
+    // the group makes it a value expression. Wait for the separator
+    // to distinguish (x) from (x) + 1 across lexer windows.
+    delimiters.grouped_name = match depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].argument_group {
+        true -> {
+            delimiters.expected[depth - 1].argument_group = kind == |lex|::TOK_IDENT || kind == |lex|::TOK_COLON2;
+            kind == |lex|::TOK_RPAREN && previous == |lex|::TOK_IDENT
+        },
+        _ -> false
+    };
+    // The first pipe in x | y | is an operator and cannot open |y|::.
+    delimiters.path_end = match {
+        previous == |lex|::TOK_PIPE && |lex|::is_word_token(kind) -> !ends_operand(delimiters.prior),
+        kind == |lex|::TOK_PIPE && delimiters.prior == |lex|::TOK_PIPE -> delimiters.path_end,
+        _ -> false
+    };
+    delimiters.prior = previous;
     delimiters.previous = kind;
     let closer: u8 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE as u8,
@@ -1218,6 +1322,8 @@ public machine accept_body_token(
                 comparison: delimiters.comparison,
                 scrutinee: delimiters.scrutinee,
                 cast: delimiters.cast,
+                call_required: delimiters.call_required,
+                argument_group: role == PAREN_GROUP && delimiters.application != 0 && (previous == |lex|::TOK_LT || previous == |lex|::TOK_COMMA),
                 application: delimiters.application
             };
             delimiters.cast = match {
@@ -1225,6 +1331,7 @@ public machine accept_body_token(
                 kind == |lex|::TOK_LPAREN && previous == |lex|::TOK_AS -> CAST_UNIT,
                 _ -> 0
             };
+            delimiters.call_required = false;
             delimiters.application = 0;
             delimiters.angles = 0;
             delimiters.comparison = 0;
@@ -1240,6 +1347,7 @@ public machine accept_body_token(
                         true -> 0,
                         _ -> delimiters.expected[depth - 1].cast
                     };
+                    delimiters.call_required = delimiters.expected[depth - 1].call_required;
                     delimiters.application = delimiters.expected[depth - 1].application;
                     delimiters.angles = delimiters.expected[depth - 1].angles;
                     delimiters.comparison = delimiters.expected[depth - 1].comparison;
@@ -1275,6 +1383,7 @@ public machine const_initializer_end(
 {
     mutable delimiters: BodyDelimiters;
     start_body(@mutable delimiters);
+    delimiters.constant = true;
     delimiters.previous = |lex|::TOK_EQ;
     walk(src, ts, first, first, !annotated, syntax_only, @mutable delimiters, prog)
 
@@ -1298,7 +1407,7 @@ public machine const_initializer_end(
         // before requiring the declaration's trailing semicolon.
         let complete: bool = prev == |lex|::TOK_INT || prev == |lex|::TOK_FLOAT || prev == |lex|::TOK_RPAREN;
         let follows: bool = |infix|::binding_power(k) != 0 || k == |lex|::TOK_AS || k == |lex|::TOK_IN || k == |lex|::TOK_DOT || k == |lex|::TOK_LBRACKET
-            || k == |lex|::TOK_LPAREN;
+            || k == |lex|::TOK_LPAREN || k == |lex|::TOK_COLON2;
         transition {
             top && anonymous && complete && !follows && cur > first -> {
                 let start: u64 = tok_start(ts, first);
@@ -1347,7 +1456,10 @@ public machine const_initializer_end(
                         _ = |pops|::fail_program_span(prog, |ptab|::CHK_WIDTH_OVER_LIMIT, token.start, token.len);
                         0
                     },
-                    !check_initializer_token(ts, cur, src.length, delimiters, angles, prog) -> 0,
+                    !check_initializer_token(ts, cur, src.length, delimiters, angles, prog) -> {
+                        _ = argument_error(delimiters, prog);
+                        0
+                    },
                     !accept_body_token(delimiters, k) -> fail_zero(prog, token.start),
                     _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token, suffix.length), syntax_only, delimiters, prog)
                 }
@@ -1391,11 +1503,7 @@ public machine const_initializer_end(
         let group: bool = frame.role == PAREN_GROUP;
         let paren: bool = frame.closer as u16 == |lex|::TOK_RPAREN;
         let bracket: bool = frame.closer as u16 == |lex|::TOK_RBRACKET;
-        let expected: u8 = match {
-            paren -> |ptab|::PARSE_RPAREN,
-            bracket -> |ptab|::PARSE_RBRACKET,
-            _ -> |ptab|::PARSE_SEMI
-        };
+        let expected: u8 = expected_closer(frame.closer as u16);
         let operand: bool = needs_operand(prev) || prev == |lex|::TOK_LPAREN || prev == |lex|::TOK_COMMA;
         let next: |lex|::Token = token_or_end(ts, cur + 1, end);
         transition {
@@ -1419,7 +1527,7 @@ public machine const_initializer_end(
             depth == 0 && (k == |lex|::TOK_DOT2 || k == |lex|::TOK_DOT2EQ) -> fail_expected(prog, expected, token),
             operand && (k == |lex|::TOK_DOT || (k == |lex|::TOK_COLON2 && prev != |lex|::TOK_PIPE) || (|infix|::binding_power(k) > 0 && k != |lex|::TOK_MINUS && k != |lex|::TOK_PIPE)) ->
                 expected_expression(prog, token),
-            (atom(prev) || prev == |lex|::TOK_RPAREN || prev == |lex|::TOK_RBRACKET) && atom(k) -> fail_expected(prog, expected, token),
+            ends_operand(prev) && atom(k) -> fail_expected(prog, expected, token),
             (k == |lex|::TOK_RPAREN && !paren) || (k == |lex|::TOK_RBRACKET && !bracket) || k == |lex|::TOK_RBRACE ->
                 match operand {
                     true -> expected_expression(prog, token),
@@ -1427,13 +1535,19 @@ public machine const_initializer_end(
                 },
             _ -> true
         }
-        machine atom(
-            kind: u16
-        ) -> bool {
-            kind == |lex|::TOK_INT || kind == |lex|::TOK_IDENT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_STRING || kind == |lex|::TOK_TRUE
-                || kind == |lex|::TOK_FALSE
-        }
     }
+}
+
+machine ends_operand(
+    kind: u16
+) -> bool {
+    atom(kind) || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET
+}
+
+machine atom(
+    kind: u16
+) -> bool {
+    kind == |lex|::TOK_INT || kind == |lex|::TOK_IDENT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_STRING || kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE
 }
 
 public machine skip_braced_body(
@@ -4481,8 +4595,49 @@ public machine fail_lex_at(
         _ -> rel
     };
     let issue: u16 = ts.err_kind;
-    let token: |lex|::Token = |lex|::Token { start: pos, len: ts.err_len, .. };
+    let numeric: u16 = match {
+        issue == |lex|::ERR_INTEGER || issue == |lex|::ERR_INTEGER_SUFFIX -> |lex|::TOK_INT,
+        issue == |lex|::ERR_FLOAT || issue == |lex|::ERR_FLOAT_SUFFIX || issue == |lex|::ERR_RETIRED_REAL -> |lex|::TOK_FLOAT,
+        _ -> |lex|::TOK_EOF
+    };
+    let token: |lex|::Token = |lex|::Token { kind: numeric, start: pos, len: ts.err_len };
+    // Rust validates a numeric suffix only when it consumes the literal.
+    // After a complete operand the delimiter error takes precedence.
+    let expected: u8 = match numeric != |lex|::TOK_EOF && ts.count > 0 && ends_operand(tok_kind(ts, ts.count)) {
+        true -> prefix_closer(ts, ts.count, 0),
+        _ -> 0
+    };
     |lex|::reset_tokens(ts);
+    transition {
+        expected != 0 -> fail_expected(prog, expected, token),
+        _ -> lex_error(prog, issue, token)
+    }
+
+    machine prefix_closer(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64
+    ) -> u8
+        terminates by i
+    {
+        let k: u16 = tok_kind(ts, i);
+        transition {
+            i == 0 || i >= |lex|::TOK_CAP -> |ptab|::PARSE_SEMI,
+            depth == 0 && k == |lex|::TOK_LPAREN -> |ptab|::PARSE_RPAREN,
+            depth == 0 && k == |lex|::TOK_LBRACKET -> |ptab|::PARSE_RBRACKET,
+            depth == 0 && (k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI) -> |ptab|::PARSE_SEMI,
+            depth > 0 && (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LBRACE) -> prefix_closer(ts, i - 1, depth - 1),
+            depth < |lex|::TOK_CAP && (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RBRACE) -> prefix_closer(ts, i - 1, depth + 1),
+            _ -> prefix_closer(ts, i - 1, depth)
+        }
+    }
+}
+
+machine lex_error(
+    prog: @mutable |pops|::ProgramArena,
+    issue: u16,
+    token: |lex|::Token
+) -> bool {
     transition issue {
         |lex|::ERR_INTEGER_SUFFIX -> fail_parse(prog, |ptab|::PARSE_INTEGER_SUFFIX, token),
         |lex|::ERR_INTEGER -> fail_parse(prog, |ptab|::PARSE_INTEGER_LITERAL, token),
@@ -4490,7 +4645,7 @@ public machine fail_lex_at(
         |lex|::ERR_FLOAT_SUFFIX -> fail_parse(prog, |ptab|::PARSE_FLOAT_SUFFIX, token),
         |lex|::ERR_RETIRED_REAL -> fail_parse(prog, |ptab|::PARSE_RETIRED_REAL, token),
         |lex|::ERR_QUOTED_TICK -> expected_expression(prog, token),
-        _ -> |arena|::fail_program(prog, pos)
+        _ -> |arena|::fail_program(prog, token.start)
     }
 }
 

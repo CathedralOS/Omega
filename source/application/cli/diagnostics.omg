@@ -226,6 +226,7 @@ public machine parse_message(
     detail: u8
 ) -> @[u8] {
     transition detail {
+        |ptab|::PARSE_CONSTANT_POLICY -> "the policy operator `",
         |ptab|::PARSE_IDENTIFIER -> "expected identifier",
         |ptab|::PARSE_ASSIGN -> "expected `=`",
         |ptab|::PARSE_SEMI -> "expected `;`",
