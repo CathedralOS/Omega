@@ -1,29 +1,27 @@
-// Flat sorted `AccessRamOrigin` accumulator/deduplicator, carrier uniformity
-// verification, and O(log N) sorted callee-to-caller range lookup.
-// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs` 1:1.
-
+// Access origin ordering and caller ranges from
+// source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs.
 use access_ram_origins.omg as aro;
 
 public data FlatAccessOrigin [copy] {
     kind: u8;
-    machine_id: u32;
-    operation_id: u32;
-    place_id: u32;
-    carrier: u32;
+    machine_id: u64;
+    operation_id: u64;
+    place_id: u64;
+    carrier: u64;
 }
 
 public data CanonicalOriginsResult [copy] {
     valid: bool;
-    unique_count: u64;
     needs_plan_correspondence: bool;
+    unique_count: u64;
 }
 
 public data CalleeCallerEdge [copy] {
-    callee_id: u32;
-    caller_id: u32;
-    position_block: u32;
+    callee_id: u64;
+    caller_id: u64;
+    position_block: u64;
     position_step: u32;
-    owner_id: u32;
+    owner_id: u64;
 }
 
 public data CallerRange [copy] {
@@ -31,375 +29,255 @@ public data CallerRange [copy] {
     count: u64;
 }
 
+// Compare fields in Rust's derived order without copying the rows.
 machine compare_origins(
-    a: FlatAccessOrigin,
-    b: FlatAccessOrigin
+    left: @FlatAccessOrigin,
+    right: @FlatAccessOrigin
 ) -> i8 {
-    match a.kind < b.kind {
-        true -> -1i8,
-        false ->
-            match a.kind > b.kind {
-                true -> 1i8,
-                false ->
-                    match a.machine_id < b.machine_id {
-                        true -> -1i8,
-                        false ->
-                            match a.machine_id > b.machine_id {
-                                true -> 1i8,
-                                false ->
-                                    match a.operation_id < b.operation_id {
-                                        true -> -1i8,
-                                        false ->
-                                            match a.operation_id > b.operation_id {
-                                                true -> 1i8,
-                                                false ->
-                                                    match a.place_id < b.place_id {
-                                                        true -> -1i8,
-                                                        false ->
-                                                            match a.place_id > b.place_id {
-                                                                true -> 1i8,
-                                                                false ->
-                                                                    match a.carrier < b.carrier {
-                                                                        true -> -1i8,
-                                                                        false ->
-                                                                            match a.carrier > b.carrier {
-                                                                                true -> 1i8,
-                                                                                false -> 0i8
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        left.kind < right.kind -> -1i8,
+        left.kind > right.kind -> 1i8,
+        left.machine_id < right.machine_id -> -1i8,
+        left.machine_id > right.machine_id -> 1i8,
+        left.operation_id < right.operation_id -> -1i8,
+        left.operation_id > right.operation_id -> 1i8,
+        left.place_id < right.place_id -> -1i8,
+        left.place_id > right.place_id -> 1i8,
+        left.carrier < right.carrier -> -1i8,
+        left.carrier > right.carrier -> 1i8,
+        _ -> 0i8
     }
 }
 
-machine sift_origin_left(
-    rows: @mutable [FlatAccessOrigin],
-    cursor: u64
-)
-    reaches none
-    requires cursor < rows.length
-    terminates by cursor
-{
-    match cursor > 0u64 {
-        true -> {
-            let prev: u64 = cursor - 1u64;
-            match compare_origins(rows[prev], rows[cursor]) > 0i8 {
-                true -> {
-                    let tmp: FlatAccessOrigin = rows[prev];
-                    rows[prev] = rows[cursor];
-                    rows[cursor] = tmp;
-                    sift_origin_left(rows, prev)
-                },
-                false -> done()
-            }
-        },
-        false -> done()
-    }
-
-    machine done() {
-    }
-}
-
-machine sort_origins_from(
-    rows: @mutable [FlatAccessOrigin],
-    len: u64,
-    idx: u64
-)
-    reaches none
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx
-{
-    match idx < len {
-        true -> {
-            sift_origin_left(rows, idx);
-            sort_origins_from(rows, len, idx + 1u64)
-        },
-        false -> done()
-    }
-
-    machine done() {
-    }
-}
-
-machine dedup_sorted_origins(
-    rows: @mutable [FlatAccessOrigin],
-    len: u64,
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    requires len <= rows.length
-    requires len >= 1u64
-    requires read_idx <= len
-    requires write_idx >= 1u64
-    requires write_idx <= read_idx
-    ensures result <= len
-    terminates by len - read_idx
-{
-    match read_idx < len {
-        true -> {
-            let prev: FlatAccessOrigin = rows[write_idx - 1u64];
-            let curr: FlatAccessOrigin = rows[read_idx];
-            match compare_origins(prev, curr) == 0i8 {
-                true -> dedup_sorted_origins(rows, len, read_idx + 1u64, write_idx),
-                false -> {
-                    rows[write_idx] = curr;
-                    dedup_sorted_origins(rows, len, read_idx + 1u64, write_idx + 1u64)
-                }
-            }
-        },
-        false -> write_idx
-    }
-}
-
-machine check_uniform_carrier(
-    rows: @[FlatAccessOrigin],
-    len: u64,
-    expected_carrier: u32,
-    idx: u64
-) -> bool
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx
-{
-    match idx < len {
-        true ->
-            match rows[idx].carrier == expected_carrier {
-                true -> check_uniform_carrier(rows, len, expected_carrier, idx + 1u64),
-                false -> false
-            },
-        false -> true
-    }
-}
-
-machine has_non_provider_origin(
-    rows: @[FlatAccessOrigin],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx
-{
-    match idx < len {
-        true ->
-            match rows[idx].kind != |aro|::ORIGIN_PROVIDER_FORMATION {
-                true -> true,
-                false -> has_non_provider_origin(rows, len, idx + 1u64)
-            },
-        false -> false
-    }
-}
-
-machine origins_strictly_ascending(
-    rows: @[FlatAccessOrigin],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= rows.length
-    requires idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
-    match idx < len {
-        true ->
-            match compare_origins(rows[idx - 1u64], rows[idx]) < 0i8 {
-                true -> origins_strictly_ascending(rows, len, idx + 1u64),
-                false -> false
-            },
-        false -> true
-    }
-}
-
-// Mirrors flat origin canonicalization and carrier uniformity check in `boundary_formations` / `resolve`.
+// Track ordering, carrier agreement and the plan requirement in one
+// pass. Only unordered rows need a heap. Sorted duplicates compact directly.
 public machine canonicalize_access_origins(
     rows: @mutable [FlatAccessOrigin],
     len: u64,
-    expected_carrier: u32
+    expected_carrier: u64
 ) -> CanonicalOriginsResult
     requires len <= rows.length
+    ensures result.unique_count <= len
 {
-    match len == 0u64 {
-        true -> CanonicalOriginsResult {
-                valid: false,
-                unique_count: 0u64,
-                needs_plan_correspondence: false
+    transition len == 0 {
+        true -> CanonicalOriginsResult { .. },
+        false -> scan(@mutable rows[0..len], expected_carrier, 0, true, false, true, false)
+    }
+
+    machine scan(
+        rows: @mutable [FlatAccessOrigin],
+        carrier: u64,
+        index: u64,
+        ordered: bool,
+        repeated: bool,
+        valid: bool,
+        needs_plan: bool
+    ) -> CanonicalOriginsResult
+        requires index <= rows.length, rows.length > 0
+        ensures result.unique_count <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            true -> {
+                let order: i8 = match ordered && index > 0 {
+                    true -> compare_origins(@rows[index - 1], @rows[index]),
+                    false -> -1i8
+                };
+                let kind: u8 = rows[index].kind;
+                let formation: bool = kind == |aro|::ORIGIN_FORMATION || kind == |aro|::ORIGIN_PROVIDER_FORMATION;
+                let identified: bool = kind == |aro|::ORIGIN_PRIVATE_ENTRY || (formation && rows[index].operation_id != 0 && rows[index].place_id != 0);
+                let matches: bool = identified && rows[index].machine_id != 0 && carrier != 0 && rows[index].carrier == carrier;
+                scan(
+                    rows,
+                    carrier,
+                    index + 1,
+                    ordered && order <= 0i8,
+                    repeated || order == 0i8,
+                    valid && matches,
+                    needs_plan || kind != |aro|::ORIGIN_PROVIDER_FORMATION
+                )
             },
-        false -> {
-            let unique_count: u64 = match len == 1u64 || origins_strictly_ascending(rows, len, 1u64) {
-                true -> len,
-                false -> {
-                    sort_origins_from(rows, len, 1u64);
-                    dedup_sorted_origins(rows, len, 1u64, 1u64)
+            false -> {
+                let unique: u64 = match ordered {
+                    false -> {
+                        let count: u64 = rows.length;
+                        build_heap(rows, count, count / 2);
+                        extract_heap(rows, count);
+                        compact(rows, 1, 1)
+                    },
+                    true ->
+                        match repeated {
+                            true -> compact(rows, 1, 1),
+                            false -> rows.length
+                        }
+                };
+                CanonicalOriginsResult {
+                    valid: valid,
+                    needs_plan_correspondence: needs_plan,
+                    unique_count: unique
                 }
-            };
-            let uniform: bool = check_uniform_carrier(rows, unique_count, expected_carrier, 0u64);
-            let needs_corr: bool = has_non_provider_origin(rows, unique_count, 0u64);
-            CanonicalOriginsResult {
-                valid: uniform,
-                unique_count: unique_count,
-                needs_plan_correspondence: needs_corr
             }
         }
     }
-}
 
-// Lower-bound binary search for first edge with `callee_id >= target` (mirrors `partition_point`).
-machine lower_bound_callee(
-    edges: @[CalleeCallerEdge],
-    target_callee: u32,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= edges.length
-    requires span <= edges.length - lo
-    ensures result <= edges.length
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < edges.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match edges[mid].callee_id < target_callee {
-                        true -> lower_bound_callee(edges, target_callee, mid + 1u64, span_m1 - half),
-                        false -> lower_bound_callee(edges, target_callee, lo, half)
+    machine compact(
+        rows: @mutable [FlatAccessOrigin],
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires write_index > 0, write_index <= read_index, read_index <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - read_index
+    {
+        transition {
+            read_index >= rows.length -> write_index,
+            compare_origins(@rows[read_index], @rows[write_index - 1]) == 0i8 -> compact(rows, read_index + 1, write_index),
+            _ -> {
+                rows[write_index] = rows[read_index];
+                compact(rows, read_index + 1, write_index + 1)
+            }
+        }
+    }
+
+    // Only the first size / 2 nodes have children. The second bound
+    // proves both child indices representable even for a full u64 heap.
+    machine sift_down(
+        rows: @mutable [FlatAccessOrigin],
+        size: u64,
+        root: u64
+    )
+        requires root < size, size <= rows.length
+        terminates by size - root
+    {
+        transition root < size / 2 && root < 18446744073709551615u64 / 2 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2 + 1;
+                let right: u64 = left + 1;
+                transition left < size && left < rows.length {
+                    false -> {},
+                    true -> {
+                        let child: u64 = match right < size && right < rows.length && compare_origins(@rows[right], @rows[left]) > 0i8 {
+                            true -> right,
+                            false -> left
+                        };
+                        transition child > root && child < size && child < rows.length && size - child < size - root && compare_origins(
+                                @rows[child],
+                                @rows[root]
+                            ) > 0i8 {
+                            false -> {},
+                            true -> {
+                                let saved: FlatAccessOrigin = rows[root];
+                                rows[root] = rows[child];
+                                rows[child] = saved;
+                                sift_down(rows, size, child)
+                            }
+                        }
                     }
-                },
-                false -> lo
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        rows: @mutable [FlatAccessOrigin],
+        size: u64,
+        next_root: u64
+    )
+        requires size <= rows.length, next_root <= size
+        terminates by next_root
+    {
+        transition next_root > 0 {
+            false -> {},
+            true -> {
+                let root: u64 = next_root - 1;
+                sift_down(rows, size, root);
+                build_heap(rows, size, root)
+            }
+        }
+    }
+
+    machine extract_heap(
+        rows: @mutable [FlatAccessOrigin],
+        size: u64
+    )
+        requires size <= rows.length
+        terminates by size
+    {
+        transition size > 1 {
+            false -> {},
+            true -> {
+                let last: u64 = size - 1;
+                let largest: FlatAccessOrigin = rows[0];
+                rows[0] = rows[last];
+                rows[last] = largest;
+                sift_down(rows, last, 0);
+                extract_heap(rows, last)
             }
         }
     }
 }
 
-// Upper-bound binary search for first edge with `callee_id > target`.
-machine upper_bound_callee(
-    edges: @[CalleeCallerEdge],
-    target_callee: u32,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= edges.length
-    requires span <= edges.length - lo
-    ensures result <= edges.length
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < edges.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match edges[mid].callee_id <= target_callee {
-                        true -> upper_bound_callee(edges, target_callee, mid + 1u64, span_m1 - half),
-                        false -> upper_bound_callee(edges, target_callee, lo, half)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-// Mirrors `AccessRamOriginAnalysis::callee_caller_range` O(1) endpoint/whole-slice
-// fast paths with O(log N) interior partition-point range lookup.
+// Search the sorted callee column only. Misses return the insertion point.
+// Whole spans and singleton runs at the front need no binary search.
 public machine lookup_callee_caller_range(
     edges: @[CalleeCallerEdge],
     len: u64,
-    target_callee: u32
+    target_callee: u64
 ) -> CallerRange
     requires len <= edges.length
+    ensures result.start <= len, result.count <= len - result.start
 {
-    match len == 0u64 {
-        true -> CallerRange { start: 0u64, count: 0u64 },
-        false -> {
-            let first: u32 = edges[0u64].callee_id;
-            match target_callee < first {
-                true -> CallerRange { start: 0u64, count: 0u64 },
-                false -> {
-                    let last_index: u64 = len - 1u64;
-                    let last: u32 = edges[last_index].callee_id;
-                    match target_callee > last {
-                        true -> CallerRange { start: len, count: 0u64 },
-                        false ->
-                            match last_index == 0u64 {
-                                true -> CallerRange { start: 0u64, count: 1u64 },
-                                false ->
-                                    match target_callee == first {
-                                        true ->
-                                            match target_callee == last {
-                                                true -> CallerRange { start: 0u64, count: len },
-                                                false ->
-                                                    match edges[1u64].callee_id != target_callee {
-                                                        true -> CallerRange { start: 0u64, count: 1u64 },
-                                                        false ->
-                                                            match last_index <= 2u64 {
-                                                                true -> CallerRange { start: 0u64, count: 2u64 },
-                                                                false -> {
-                                                                    let end: u64 = upper_bound_callee(@edges[0u64..len], target_callee, 2u64, last_index - 2u64);
-                                                                    CallerRange { start: 0u64, count: end }
-                                                                }
-                                                            }
-                                                    }
-                                            },
-                                        false ->
-                                            match last_index <= 1u64 {
-                                                true ->
-                                                    match target_callee == last {
-                                                        true -> CallerRange { start: 1u64, count: 1u64 },
-                                                        false -> CallerRange { start: 1u64, count: 0u64 }
-                                                    },
-                                                false -> {
-                                                    let start: u64 = lower_bound_callee(@edges[0u64..len], target_callee, 1u64, last_index - 1u64);
-                                                    match target_callee == last {
-                                                        true -> CallerRange { start: start, count: len - start },
-                                                        false ->
-                                                            match start < last_index {
-                                                                false -> CallerRange { start: start, count: 0u64 },
-                                                                true ->
-                                                                    match edges[start].callee_id != target_callee {
-                                                                        true -> CallerRange { start: start, count: 0u64 },
-                                                                        false -> {
-                                                                            let next_idx: u64 = start + 1u64;
-                                                                            match edges[next_idx].callee_id != target_callee {
-                                                                                true -> CallerRange { start: start, count: 1u64 },
-                                                                                false -> {
-                                                                                    let after_next: u64 = next_idx + 1u64;
-                                                                                    match after_next < last_index {
-                                                                                        false -> CallerRange { start: start, count: 2u64 },
-                                                                                        true -> {
-                                                                                            let end: u64 = upper_bound_callee(
-                                                                                                @edges[0u64..len],
-                                                                                                target_callee,
-                                                                                                after_next,
-                                                                                                last_index - after_next
-                                                                                            );
-                                                                                            match end >= start {
-                                                                                                true -> CallerRange { start: start, count: end - start },
-                                                                                                false -> CallerRange { start: start, count: 0u64 }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
+    transition {
+        len == 0 || target_callee == 0 -> CallerRange { .. },
+        len > 0 && target_callee < edges[0].callee_id -> CallerRange { .. },
+        len > 0 && target_callee > edges[len - 1].callee_id -> CallerRange { start: len, .. },
+        len > 0 -> {
+            let last: u64 = len - 1;
+            let start: u64 = match target_callee == edges[0].callee_id || last == 0 {
+                true -> 0,
+                false -> partition(edges, target_callee, 1, last, false)
+            };
+            transition {
+                start >= len -> CallerRange { start: len, .. },
+                edges[start].callee_id != target_callee -> CallerRange { start: start, .. },
+                edges[last].callee_id == target_callee -> CallerRange { start: start, count: len - start },
+                len - start >= 1 && (start + 1 >= last || edges[start + 1].callee_id != target_callee) -> CallerRange { start: start, count: 1 },
+                start + 1 < last -> {
+                    let after_pair: u64 = start + 2;
+                    let end: u64 = partition(edges, target_callee, after_pair, last, true);
+                    transition end >= start && end <= len && end - start <= len - start {
+                        true -> CallerRange { start: start, count: end - start },
+                        false -> CallerRange { .. }
                     }
+                },
+                _ -> CallerRange { .. }
+            }
+        },
+        _ -> CallerRange { .. }
+    }
+
+    machine partition(
+        edges: @[CalleeCallerEdge],
+        target: u64,
+        first: u64,
+        end: u64,
+        include_equal: bool
+    ) -> u64
+        requires first <= end && end <= edges.length
+        ensures result >= first && result <= end
+        terminates by end - first
+    {
+        transition first == end {
+            true -> first,
+            false -> {
+                let middle: u64 = first + (end - first) / 2;
+                transition {
+                    middle < first || middle >= end -> first,
+                    end - (middle + 1) >= end - first || middle - first >= end - first -> first,
+                    edges[middle].callee_id < target || (include_equal && edges[middle].callee_id == target) ->
+                        partition(edges, target, middle + 1, end, include_equal),
+                    _ -> partition(edges, target, first, middle, include_equal)
                 }
             }
         }

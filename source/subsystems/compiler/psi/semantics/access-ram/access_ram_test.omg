@@ -447,104 +447,257 @@ machine access_ram_origins_follow_long_chains_and_detect_back_edges()
     }
 }
 
-machine flat_access_origins_and_caller_index_test()
+machine flat_access_origins_sort_and_validate_carriers()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
-    let o_a: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+    let formation: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
         kind: |aro|::ORIGIN_FORMATION,
-        machine_id: 1u32,
-        operation_id: 10u32,
-        place_id: 3u32,
-        carrier: 42u32
+        machine_id: 1u64,
+        operation_id: 10u64,
+        place_id: 3u64,
+        carrier: 42u64
     };
-    let o_p: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+    let provider: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
         kind: |aro|::ORIGIN_PROVIDER_FORMATION,
-        machine_id: 2u32,
-        operation_id: 20u32,
-        place_id: 4u32,
-        carrier: 42u32
+        machine_id: 2u64,
+        operation_id: 20u64,
+        place_id: 4u64,
+        carrier: 42u64
     };
-    let o_bad_carrier: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+    let mismatched: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
         kind: |aro|::ORIGIN_FORMATION,
-        machine_id: 3u32,
-        operation_id: 30u32,
-        place_id: 5u32,
-        carrier: 99u32
+        machine_id: 3u64,
+        operation_id: 30u64,
+        place_id: 5u64,
+        carrier: 99u64
     };
 
-    // 1. Positive twin: unsorted duplicates sort and deduplicate; non-provider origin requires plan correspondence.
-    mutable origins: [|foi|::FlatAccessOrigin; 4] = [o_p, o_a, o_p, o_a];
-    let c_ok: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 4u64, 42u32);
-    expect(c_ok.valid && c_ok.unique_count == 2u64 && c_ok.needs_plan_correspondence);
+    // Unsorted formations require plan correspondence after deduplication.
+    mutable origins: [|foi|::FlatAccessOrigin; 4] = [provider, formation, provider, formation];
+    let merged: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 4u64, 42u64);
+    expect(merged.valid && merged.unique_count == 2u64 && merged.needs_plan_correspondence);
     expect(origins[0u64].kind == |aro|::ORIGIN_FORMATION && origins[1u64].kind == |aro|::ORIGIN_PROVIDER_FORMATION);
 
     // Provider-only origins do not require plan correspondence.
-    mutable prov_only: [|foi|::FlatAccessOrigin; 2] = [o_p, o_p];
-    let c_prov: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable prov_only[..], 2u64, 42u32);
-    expect(c_prov.valid && c_prov.unique_count == 1u64 && !c_prov.needs_plan_correspondence);
+    mutable providers: [|foi|::FlatAccessOrigin; 2] = [provider, provider];
+    let provider_result: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable providers[..], 2u64, 42u64);
+    expect(provider_result.valid && provider_result.unique_count == 1u64 && !provider_result.needs_plan_correspondence);
 
     // Single-origin and already strictly-ascending fast paths preserve exact order without rewriting.
-    mutable single_origin: [|foi|::FlatAccessOrigin; 1] = [o_a];
-    let c_single: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable single_origin[..], 1u64, 42u32);
-    expect(c_single.valid && c_single.unique_count == 1u64 && c_single.needs_plan_correspondence);
-    mutable sorted_origins: [|foi|::FlatAccessOrigin; 2] = [o_a, o_p];
-    let c_sorted: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable sorted_origins[..], 2u64, 42u32);
-    expect(c_sorted.valid && c_sorted.unique_count == 2u64 && c_sorted.needs_plan_correspondence);
+    mutable single_origin: [|foi|::FlatAccessOrigin; 1] = [formation];
+    let single_result: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable single_origin[..], 1u64, 42u64);
+    expect(single_result.valid && single_result.unique_count == 1u64 && single_result.needs_plan_correspondence);
+    mutable sorted_origins: [|foi|::FlatAccessOrigin; 2] = [formation, provider];
+    let sorted_result: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable sorted_origins[..], 2u64, 42u64);
+    expect(sorted_result.valid && sorted_result.unique_count == 2u64 && sorted_result.needs_plan_correspondence);
     expect(sorted_origins[0u64].kind == |aro|::ORIGIN_FORMATION && sorted_origins[1u64].kind == |aro|::ORIGIN_PROVIDER_FORMATION);
 
-    // 2. Negative twins: empty origin list or mismatched carrier is rejected.
-    let c_empty: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 0u64, 42u32);
-    expect(!c_empty.valid && c_empty.unique_count == 0u64);
-    mutable bad_origins: [|foi|::FlatAccessOrigin; 2] = [o_a, o_bad_carrier];
-    let c_bad: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable bad_origins[..], 2u64, 42u32);
-    expect(!c_bad.valid && c_bad.unique_count == 2u64);
+    // Reject an empty list or mismatched carrier.
+    let empty_result: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 0u64, 42u64);
+    expect(!empty_result.valid && empty_result.unique_count == 0u64);
+    mutable bad_origins: [|foi|::FlatAccessOrigin; 2] = [formation, mismatched];
+    let invalid_result: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable bad_origins[..], 2u64, 42u64);
+    expect(!invalid_result.valid && invalid_result.unique_count == 2u64);
+}
 
-    // 3. Sorted callee-to-caller range lookup (O(log N) lower bound + contiguous slice count).
+machine callee_caller_ranges_handle_empty_and_singleton_spans()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
     let edges: [|foi|::CalleeCallerEdge; 4] = [
         |foi|::CalleeCallerEdge {
-            callee_id: 1u32,
-            caller_id: 3u32,
-            position_block: 1u32,
+            callee_id: 1u64,
+            caller_id: 3u64,
+            position_block: 1u64,
             position_step: 0u32,
-            owner_id: 1u32
+            owner_id: 1u64
         },
         |foi|::CalleeCallerEdge {
-            callee_id: 2u32,
-            caller_id: 1u32,
-            position_block: 1u32,
+            callee_id: 2u64,
+            caller_id: 1u64,
+            position_block: 1u64,
             position_step: 1u32,
-            owner_id: 2u32
+            owner_id: 2u64
         },
         |foi|::CalleeCallerEdge {
-            callee_id: 2u32,
-            caller_id: 3u32,
-            position_block: 2u32,
+            callee_id: 2u64,
+            caller_id: 3u64,
+            position_block: 2u64,
             position_step: 0u32,
-            owner_id: 3u32
+            owner_id: 3u64
         },
         |foi|::CalleeCallerEdge {
-            callee_id: 5u32,
-            caller_id: 1u32,
-            position_block: 1u32,
+            callee_id: 5u64,
+            caller_id: 1u64,
+            position_block: 1u64,
             position_step: 2u32,
-            owner_id: 4u32
+            owner_id: 4u64
         }
     ];
-    let r1: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 1u32);
-    expect(r1.start == 0u64 && r1.count == 1u64);
-    let r2: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 2u32);
-    expect(r2.start == 1u64 && r2.count == 2u64);
-    let r5: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 5u32);
-    expect(r5.start == 3u64 && r5.count == 1u64);
-    let r_miss: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 4u32);
-    expect(r_miss.count == 0u64);
-    let r_empty: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 0u64, 1u32);
-    expect(r_empty.start == 0u64 && r_empty.count == 0u64);
-    let r_one: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 1u64, 1u32);
-    expect(r_one.start == 0u64 && r_one.count == 1u64);
-    let r_two_gap: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 2u64, 99u32);
-    expect(r_two_gap.start == 2u64 && r_two_gap.count == 0u64);
-    let r_all_same: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[1u64..3u64], 2u64, 2u32);
-    expect(r_all_same.start == 0u64 && r_all_same.count == 2u64);
+    let first: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 1u64);
+    expect(first.start == 0u64 && first.count == 1u64);
+    let middle: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 2u64);
+    expect(middle.start == 1u64 && middle.count == 2u64);
+    let last: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 5u64);
+    expect(last.start == 3u64 && last.count == 1u64);
+    let missing: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 4u64);
+    expect(missing.count == 0u64);
+    let empty: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 0u64, 1u64);
+    expect(empty.start == 0u64 && empty.count == 0u64);
+    let singleton: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 1u64, 1u64);
+    expect(singleton.start == 0u64 && singleton.count == 1u64);
+    let above_last: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 2u64, 99u64);
+    expect(above_last.start == 2u64 && above_last.count == 0u64);
+    let same_callee: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[1u64..3u64], 2u64, 2u64);
+    expect(same_callee.start == 0u64 && same_callee.count == 2u64);
+}
+
+machine flat_origins_keep_full_width_formation_ids()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    let high: u64 = 4294967297u64;
+    let first: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 1,
+        operation_id: 1,
+        place_id: 1,
+        carrier: 1
+    };
+    let other_machine: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: high,
+        operation_id: 1,
+        place_id: 1,
+        carrier: 1
+    };
+    let other_operation: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 1,
+        operation_id: high,
+        place_id: 1,
+        carrier: 1
+    };
+    let other_place: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 1,
+        operation_id: 1,
+        place_id: high,
+        carrier: 1
+    };
+    let other_carrier: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 1,
+        operation_id: 1,
+        place_id: 1,
+        carrier: high
+    };
+    let largest: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 18446744073709551615u64,
+        operation_id: 1,
+        place_id: 1,
+        carrier: 1
+    };
+    mutable rows: [|foi|::FlatAccessOrigin; 8] = [
+        largest,
+        other_machine,
+        other_operation,
+        other_place,
+        other_carrier,
+        first,
+        first,
+        other_carrier
+    ];
+    let mixed: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable rows[..], 7, 1);
+    expect(!mixed.valid && mixed.unique_count == 6 && mixed.needs_plan_correspondence);
+    expect(rows[0].carrier == 1 && rows[1].carrier == high && rows[2].place_id == high);
+    expect(rows[3].operation_id == high && rows[4].machine_id == high && rows[5].machine_id == 18446744073709551615u64);
+    expect(rows[7].carrier == high);
+    expect(|foi|::canonicalize_access_origins(@mutable rows[7..8], 1, high).valid);
+
+    mutable sorted: [|foi|::FlatAccessOrigin; 4] = [first, first, other_operation, other_operation];
+    let unique: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable sorted[..], 4, 1);
+    expect(unique.valid && unique.unique_count == 2 && sorted[1].operation_id == high);
+    sorted[0] = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 1,
+        operation_id: 0,
+        place_id: 1,
+        carrier: 1
+    };
+    expect(!|foi|::canonicalize_access_origins(@mutable sorted[..], 1, 1).valid);
+    sorted[0] = |foi|::FlatAccessOrigin { .. };
+    expect(!|foi|::canonicalize_access_origins(@mutable sorted[..], 1, 0).valid);
+    sorted[0] = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_PRIVATE_ENTRY,
+        machine_id: high,
+        carrier: high,
+        ..
+    };
+    let private_entry: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable sorted[..], 1, high);
+    expect(private_entry.valid && private_entry.needs_plan_correspondence);
+}
+
+machine caller_ranges_keep_full_width_ids_and_insertion_points()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    let high: u64 = 4294967297u64;
+    let maximum: u64 = 18446744073709551615u64;
+    let first: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
+        callee_id: 1,
+        caller_id: high,
+        position_block: high,
+        position_step: 0,
+        owner_id: high
+    };
+    let middle: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
+        callee_id: high,
+        caller_id: maximum,
+        position_block: high,
+        position_step: 4294967295u32,
+        owner_id: high
+    };
+    let last: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
+        callee_id: maximum,
+        caller_id: 1,
+        position_block: 1,
+        position_step: 1,
+        owner_id: 1
+    };
+    let edges: [|foi|::CalleeCallerEdge; 9] = [
+        first,
+        first,
+        first,
+        middle,
+        middle,
+        middle,
+        middle,
+        last,
+        last
+    ];
+    check_range(@edges[..], 0, 0, 0);
+    check_range(@edges[..], 1, 0, 3);
+    check_range(@edges[..], 2, 3, 0);
+    check_range(@edges[..], high, 3, 4);
+    check_range(@edges[..], high + 1, 7, 0);
+    check_range(@edges[..], maximum, 7, 2);
+    check_range(@edges[2..4], 2, 1, 0);
+    check_range(@edges[3..9], 1, 0, 0);
+    check_range(@edges[3..7], high, 0, 4);
+    check_range(@edges[3..7], maximum, 4, 0);
+
+    machine check_range(
+        edges: @[|foi|::CalleeCallerEdge],
+        target: u64,
+        start: u64,
+        count: u64
+    )
+        crashes? Trap
+    {
+        let span: |foi|::CallerRange = |foi|::lookup_callee_caller_range(edges, edges.length, target);
+        expect(span.start == start && span.count == count);
+    }
 }

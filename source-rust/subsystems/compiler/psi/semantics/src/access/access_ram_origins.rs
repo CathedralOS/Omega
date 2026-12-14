@@ -544,7 +544,8 @@ fn canonicalize_origins(mut origins: Vec<AccessRamOrigin>) -> Option<Vec<AccessR
         return None;
     }
     if origins.len() > 1 && !origins.windows(2).all(|pair| pair[0] < pair[1]) {
-        origins.sort();
+        // Equal origins are interchangeable after deduplication.
+        origins.sort_unstable();
         origins.dedup();
     }
     Some(origins)
@@ -562,22 +563,11 @@ fn callee_caller_range(edges: &[CalleeCallerEdge], callee: MachineId) -> (usize,
     if callee > last {
         return (edges.len(), edges.len());
     }
-    if callee == first {
-        if callee == last {
-            return (0, edges.len());
-        }
-        if edges[1].0 != callee {
-            return (0, 1);
-        }
-        let end = 2 + edges[2..last_index]
-            .partition_point(|&(edge_callee, _, _, _)| edge_callee == callee);
-        return (0, end);
-    }
-    if last_index <= 1 {
-        return if callee == last { (1, 2) } else { (1, 1) };
-    }
-    let start =
-        1 + edges[1..last_index].partition_point(|&(edge_callee, _, _, _)| edge_callee < callee);
+    let start = if callee == first {
+        0
+    } else {
+        1 + edges[1..last_index].partition_point(|edge| edge.0 < callee)
+    };
     if callee == last {
         return (start, edges.len());
     }
@@ -587,10 +577,7 @@ fn callee_caller_range(edges: &[CalleeCallerEdge], callee: MachineId) -> (usize,
     if edges[start + 1].0 != callee {
         return (start, start + 1);
     }
-    let end = start
-        + 2
-        + edges[start + 2..last_index]
-            .partition_point(|&(edge_callee, _, _, _)| edge_callee == callee);
+    let end = start + 2 + edges[start + 2..last_index].partition_point(|edge| edge.0 == callee);
     (start, end)
 }
 
@@ -599,10 +586,10 @@ mod tests {
     use super::*;
     use semantic_vocabulary::BlockId;
 
-    fn formation(machine: u64, op: u64, place: u64, carrier: u64) -> AccessRamOrigin {
+    fn formation(machine: u64, operation: u64, place: u64, carrier: u64) -> AccessRamOrigin {
         AccessRamOrigin::Formation(AccessRamFormation {
             machine: MachineId::new(machine).unwrap(),
-            operation: OperationId::new(op).unwrap(),
+            operation: OperationId::new(operation).unwrap(),
             place: PlaceId::new(place).unwrap(),
             carrier: StructuralTypeId::new(carrier).unwrap(),
         })
@@ -663,6 +650,49 @@ mod tests {
             (machine, (block, 0), Some(owner), &source),
             0,
         );
+    }
+
+    #[test]
+    fn canonicalize_origins_keeps_full_width_formation_ids() {
+        let high = (1u64 << 32) + 1;
+        let ordered = [
+            formation(1, 1, 1, 1),
+            formation(1, 1, 1, high),
+            formation(1, 1, high, 1),
+            formation(1, high, 1, 1),
+            formation(high, 1, 1, 1),
+            formation(u64::MAX, 1, 1, 1),
+        ];
+        for rotation in 0..ordered.len() {
+            let mut origins = [ordered.as_slice(), ordered.as_slice()].concat();
+            origins.rotate_left(rotation);
+            origins.reverse();
+            let storage = origins.as_ptr();
+            let unique = canonicalize_origins(origins).unwrap();
+            assert_eq!(unique, ordered);
+            assert_eq!(unique.as_ptr(), storage);
+        }
+    }
+
+    #[test]
+    fn callee_caller_range_matches_partition_points_for_every_subslice() {
+        let high = (1u64 << 32) + 1;
+        let caller = MachineId::new(u64::MAX).unwrap();
+        let position = (BlockId::new(high).unwrap(), u32::MAX);
+        let owner = DescriptorInvocationOwner::Operation(OperationId::new(high).unwrap());
+        let edges = [1, 1, 1, 3, high, high, high, high, u64::MAX, u64::MAX]
+            .map(|raw| (MachineId::new(raw).unwrap(), caller, position, owner));
+        for start in 0..=edges.len() {
+            for end in start..=edges.len() {
+                let span = &edges[start..end];
+                for raw in [1, 2, 3, high - 1, high, high + 1, u64::MAX] {
+                    let callee = MachineId::new(raw).unwrap();
+                    let first = span.partition_point(|edge| edge.0 < callee);
+                    let after = span.partition_point(|edge| edge.0 <= callee);
+                    assert_eq!(callee_caller_range(span, callee), (first, after));
+                }
+            }
+        }
     }
 
     #[test]
