@@ -350,7 +350,9 @@ machine parse_capability_member(
     parameters: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables
-) -> MemberResult {
+) -> MemberResult
+    crashes? Trap
+{
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let word: @[u8] = |text|::spelling(source, span);
     let code: u8 = |input|::cursor_code(stream, cursor);
