@@ -6,11 +6,11 @@
 //   `range_strength_reduce.omg`.
 
 use {compiler_psi}/psi.omg;
-use {compiler_psi_to_native}/representations/target_program.omg as tp;
-use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/scoped_ranges.omg as sr;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/range_strength_reduce.omg as rsr;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
+use representations/target_program.omg as tp;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/scoped_ranges.omg as sr;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/range_strength_reduce.omg as rsr;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
 
 public trait ScopedRangesTests {
     machine run(

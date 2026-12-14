@@ -3,8 +3,8 @@
 // pairing, post-index addressing, vector stream pairing, OutputBuffer compaction
 // + fixup shifting, and x86-64 local basic-block latency list scheduling.
 
-use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_sched.omg as sched;
-use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_sched.omg as sched;
+use representations/output_buffer.omg as obuf;
 
 public trait PostAllocOptTests {
     machine run()
