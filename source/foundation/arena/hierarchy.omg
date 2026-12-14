@@ -32,8 +32,7 @@ public machine hierarchy_init(
                 hierarchy.links[slot_index] = HierarchyNodeLinks { parent: |h|::handle_invalid(), children: |h|::span_empty() };
                 clear_links(hierarchy, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -113,17 +112,14 @@ public machine hierarchy_insert_children(
                             true -> {
                                 hierarchy.links[slot_index] = HierarchyNodeLinks { parent: parent, children: |h|::span_empty() };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 init_children(hierarchy, parent, span, child_offset + 1u32)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -226,23 +222,24 @@ public machine hierarchy_validate(
 ) -> bool
     requires |sa|::ARENA_MAX_SLOTS <= parents_scratch.length && |sa|::ARENA_MAX_SLOTS <= state_scratch.length && |sa|::ARENA_MAX_SLOTS <= chain_scratch.length
 {
-    match hier.slots.active_count == 0u64 || hier.slots.len == 0u64 {
-        true -> true,
-        _ -> {
-            let slot_count: u64 = match hier.slots.len <= |sa|::ARENA_MAX_SLOTS {
-                true -> hier.slots.len,
-                _ -> |sa|::ARENA_MAX_SLOTS
-            };
-            let links_res: LinkCheckResult = check_links(hier, parents_scratch, 0u64, slot_count, true);
-            match links_res.ok {
-                true ->
-                    match links_res.strictly_top_down {
-                        true -> true,
-                        _ -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch)
-                    },
-                _ -> false
+    match hier.slots.len > |sa|::ARENA_MAX_SLOTS || hier.slots.active_count > hier.slots.len {
+        true -> false,
+        _ ->
+            match hier.slots.len == 0u64 {
+                true -> true,
+                _ -> {
+                    let slot_count: u64 = hier.slots.len;
+                    let links_res: LinkCheckResult = check_links(hier, parents_scratch, 0u64, slot_count, 0u64, true);
+                    match links_res.ok {
+                        true ->
+                            match links_res.strictly_top_down {
+                                true -> true,
+                                _ -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch)
+                            },
+                        _ -> false
+                    }
+                }
             }
-        }
     }
 
     machine check_links(
@@ -250,9 +247,10 @@ public machine hierarchy_validate(
         parents_scratch: @mutable [u32],
         slot_index: u64,
         slot_count: u64,
+        live_count: u64,
         strictly_top_down: bool
     ) -> LinkCheckResult
-        requires slot_index <= slot_count && slot_count <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
+        requires slot_index <= slot_count && live_count <= slot_index && slot_count <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
         terminates by slot_count - slot_index
     {
         transition slot_index < slot_count {
@@ -264,7 +262,7 @@ public machine hierarchy_validate(
                 match !live {
                     true -> {
                         parents_scratch[slot_index] = 0u32;
-                        check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, strictly_top_down)
+                        check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, live_count, strictly_top_down)
                     },
                     _ -> {
                         let generation: u32 = match hierarchy.slots.implicit_slot_metadata {
@@ -288,14 +286,17 @@ public machine hierarchy_validate(
                             true -> {
                                 parents_scratch[slot_index] = parent_handle.arena_index;
                                 let next_top_down: bool = strictly_top_down && (!parent_valid || parent_handle.arena_index < self_index);
-                                check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, next_top_down)
+                                check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, live_count + 1u64, next_top_down)
                             },
                             _ -> LinkCheckResult { ok: false, strictly_top_down: false }
                         }
                     }
                 }
             },
-            _ -> LinkCheckResult { ok: true, strictly_top_down: strictly_top_down }
+            _ -> LinkCheckResult {
+                    ok: live_count == hierarchy.slots.active_count,
+                    strictly_top_down: strictly_top_down
+                }
         }
     }
 
