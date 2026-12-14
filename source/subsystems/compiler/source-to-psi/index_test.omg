@@ -1957,16 +1957,18 @@ machine index_body_delimiters(
 // 1023 calls consume 4092 body tokens. Share the setup and check each
 // grammar boundary independently within the interpreter work budget.
 machine window_prefix(
-    source: @mutable [u8; 4119]
-) {
+    source: @mutable [u8]
+)
+    requires source.length >= 4106
+{
     write(@mutable source[0..14], "machine f() { ", 0);
     calls(source, 0);
 
     machine calls(
-        source: @mutable [u8; 4119],
+        source: @mutable [u8],
         call_index: u64
     )
-        requires call_index <= 1023
+        requires call_index <= 1023, source.length >= 4106
         terminates by 1023 - call_index
     {
         transition call_index < 1023 {
@@ -1994,11 +1996,32 @@ machine index_delimiters_between_windows(
 
     // Two groups open at the end of the first window and close in the next.
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     write(@mutable source[4106..4119], "g((1 + 1)); }", 0);
     require_true(|index|::scan_file(@source[..], tokens, program));
     source[4115] = 93;
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+}
+
+machine index_guard_operands(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::parse_file("machine f(x:bool,y:bool) -> u64 { match x { true if !y -> 1, _ -> 0 } }", tokens, program));
+    require_true(|index|::parse_file("machine f(x:u64,y:bool) -> u64 { match x { 2 if 1u64 < x -> 1, _ -> 0 } }", tokens, program));
+    let adjacent: @[u8] = "machine f(x:bool,y:bool) -> bool { match x { true -> y !x, _ -> false } }";
+    require_true(!|index|::parse_file(adjacent, tokens, program) && program.err_parse == |tables|::PARSE_SEMI && program.err_pos == 55);
+
+    // The guard keyword is token 4095. The first token in the next
+    // window must still be read as the start of an expression.
+    mutable source: [u8; 4138];
+    window_prefix(@mutable source[..]);
+    write(@mutable source[4098..4138], "g(!x);match x { _ if !y -> 1, _ -> 0 } }", 0);
+    require_true(|index|::parse_file(@source[..], tokens, program));
 }
 
 machine index_assembly_between_windows(
@@ -2010,7 +2033,7 @@ machine index_assembly_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // The instruction is token 4095. Its closing brace starts the next window.
     write(@mutable source[4106..4119], "asm{nop}[]  }", 0);
     require_true(|index|::parse_file(@source[..], tokens, program));
@@ -2027,7 +2050,7 @@ machine index_borrow_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // After 1022 calls and a two-token statement, write ends the first
     // window and the fixed array type starts the second.
     mutable borrowed: [u8; 4123];
@@ -2045,7 +2068,7 @@ machine index_operands_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // After 1022 calls the '+' is token 4095. The first token of the
     // next window must supply its operand, even across a refill.
     write(@mutable source[4102..4119], "let x:u8=1+;    }", 0);
@@ -2068,7 +2091,7 @@ machine index_casts_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // The sign is the last token in the first window.
     write(@mutable source[4106..4119], "x as + 1    }", 0);
     require_true(!|index|::parse_file(@source[..], ts, prog) && prog.err_parse == |tables|::PARSE_ADD_PATH && prog.err_pos == 4113);
@@ -2092,7 +2115,7 @@ machine index_comparisons_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // The right operand of == ends the window. Keep the comparison
     // across the refill, and distinguish explicit calls from missing ::.
     write(@mutable source[4106..4119], "a==b==c     }", 0);
@@ -2112,7 +2135,7 @@ machine index_properties_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // The property list opens at token 4095 and resumes in a new window.
     write(@mutable source[4106..4119], "let x[]:u8; }", 0);
     require_true(|index|::scan_file(@source[..], tokens, program));
@@ -2136,7 +2159,7 @@ machine index_selectors_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // The selector starts in one window and the first invalid punctuation
     // is in the next. Preserve the inclusive separator across trivia too.
     write(@mutable source[4106..4119], "a[0,1]      }", 0);
@@ -2155,7 +2178,7 @@ machine index_utf8_between_windows(
     terminates?
 {
     mutable source: [u8; 4119];
-    window_prefix(@mutable source);
+    window_prefix(@mutable source[..]);
     // The chunked path must reject an incomplete code point even in a
     // comment after the last declaration.
     write(@mutable source[4106..4119], "} // comment\xF0", 0);
