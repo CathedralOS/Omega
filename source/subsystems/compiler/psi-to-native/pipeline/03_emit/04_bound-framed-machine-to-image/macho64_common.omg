@@ -2431,7 +2431,9 @@ public machine begin_macho64_linked(
     let align_ok: bool = is_x86_64 || (code_len & 3u64) == 0u64;
     let main_ok: bool = spec.is_dylib || (main_off < code_len && (is_x86_64 || (main_off & 3u64) == 0u64));
     let id_ok: bool = !spec.is_dylib || spec.install_name_len > 0u16;
-    transition code_len > 0u64 && code_len <= 12272u64 && align_ok && main_ok && id_ok && code_len <= code.length && total <= img.cap && total <= b.length {
+    let counts_ok: bool = (spec.import_count as u64) <= MACHO_MAX_IMPORTS && (spec.call_patch_count as u64) <= MACHO_MAX_PATCHES;
+    transition code_len > 0u64 && code_len <= 12272u64 && align_ok && main_ok && id_ok && counts_ok && code_len <= code.length && total <= img.cap
+            && total <= b.length {
         true -> do_begin(spec, code, code_len, main_off, is_x86_64, total, img, b),
         _ -> fail_m(img)
     }

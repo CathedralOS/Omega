@@ -665,13 +665,15 @@ public machine write_pe64_arm64_linked_text_prefix(
     {
         let tgt: u64 = (lay.user_code_rva as u64) + main_off;
         let bl_pc: u64 = (lay.text_rva as u64) + 4;
-        let bl_delta: u32 = match tgt >= bl_pc && tgt - bl_pc < |pe64|::PE_MAX_LINKED_CODE {
+        let bl_ok: bool = tgt >= bl_pc && tgt - bl_pc < |pe64|::PE_MAX_LINKED_CODE && ((tgt - bl_pc) & 3) == 0;
+        let bl_delta: u32 = match bl_ok {
             true -> ((tgt - bl_pc) >> 2) as u32,
             _ -> 0
         };
         transition {
             spec.is_dll ->
                 (|slab|::img_view_put_u32_le(img, b, 0, |a64|::enc_movz(|a64|::REG_X0, 1, 0)) && |slab|::img_view_put_u32_le(img, b, 4, |a64|::enc_ret())),
+            !bl_ok -> false,
             spec.subsystem == |pe64|::PE_SUBSYS_EFI_APP || spec.import_count == 0 ->
                 (|slab|::img_view_put_u32_le(img, b, 0, |a64|::enc_stp_fp_lr_pre()) && |slab|::img_view_put_u32_le(img, b, 4, |a64|::enc_bl(bl_delta))
                     && |slab|::img_view_put_u32_le(img, b, 8, |a64|::enc_ldp_fp_lr_post()) && |slab|::img_view_put_u32_le(img, b, 12, |a64|::enc_ret())),
@@ -687,12 +689,13 @@ public machine write_pe64_arm64_linked_text_prefix(
         let iat0: u64 = lay.iat_rvas[0] as u64;
         let adrp_page: u64 = ((lay.text_rva as u64) + 8) >> 12;
         let iat_page: u64 = iat0 >> 12;
-        let pg_delta: u32 = match iat_page >= adrp_page {
+        let pg_ok: bool = iat_page >= adrp_page;
+        let pg_delta: u32 = match pg_ok {
             true -> (iat_page - adrp_page) as u32,
             _ -> 0
         };
         let lo12: u32 = (iat0 & 4095) as u32;
-        |slab|::img_view_put_u32_le(img, b, 0, |a64|::enc_stp_fp_lr_pre()) && |slab|::img_view_put_u32_le(img, b, 4, |a64|::enc_bl(bl_delta))
+        pg_ok && |slab|::img_view_put_u32_le(img, b, 0, |a64|::enc_stp_fp_lr_pre()) && |slab|::img_view_put_u32_le(img, b, 4, |a64|::enc_bl(bl_delta))
             && |slab|::img_view_put_u32_le(img, b, 8, |a64|::enc_adrp(|a64|::REG_X16, pg_delta)) && |slab|::img_view_put_u32_le(
             img,
             b,
@@ -711,8 +714,13 @@ public machine write_pe64_arm64_linked_text_prefix(
         requires th_rel <= 512, i <= |pe64|::PE_MAX_IMPORTS
         terminates by |pe64|::PE_MAX_IMPORTS - i
     {
-        transition i < (spec.import_count as u64) && i < |pe64|::PE_MAX_IMPORTS {
-            true -> step_th(spec, lay, th_rel, img, b, i),
+        transition i < (spec.import_count as u64) {
+            true -> {
+                transition i < |pe64|::PE_MAX_IMPORTS {
+                    true -> step_th(spec, lay, th_rel, img, b, i),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -729,12 +737,13 @@ public machine write_pe64_arm64_linked_text_prefix(
         let tf: u64 = th_rel + i * 12;
         let tr: u64 = lay.thunk_rvas[i] as u64;
         let ir: u64 = lay.iat_rvas[i] as u64;
-        let pg_delta: u32 = match (ir >> 12) >= (tr >> 12) {
+        let pg_ok: bool = (ir >> 12) >= (tr >> 12);
+        let pg_delta: u32 = match pg_ok {
             true -> ((ir >> 12) - (tr >> 12)) as u32,
             _ -> 0
         };
         let lo12: u32 = (ir & 4095) as u32;
-        let ok: bool = |slab|::img_view_put_u32_le(img, b, tf, |a64|::enc_adrp(|a64|::REG_X16, pg_delta)) && |slab|::img_view_put_u32_le(
+        let ok: bool = pg_ok && |slab|::img_view_put_u32_le(img, b, tf, |a64|::enc_adrp(|a64|::REG_X16, pg_delta)) && |slab|::img_view_put_u32_le(
             img,
             b,
             tf + 4,

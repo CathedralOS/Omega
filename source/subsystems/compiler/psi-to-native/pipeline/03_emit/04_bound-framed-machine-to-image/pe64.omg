@@ -2428,18 +2428,15 @@ public machine write_pe64_linked_text_prefix(
     {
         let tgt: u64 = (lay.user_code_rva as u64) + main_off;
         let next_ip: u64 = (lay.text_rva as u64) + 9;
-        let rel: u32 = match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA {
+        let rel_ok: bool = tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA;
+        let rel: u32 = match rel_ok {
             true -> ((tgt - next_ip) & 4294967295) as u32,
             _ -> 0
         };
-        |slab|::img_view_put_u8(img, b, 0, 72) && |slab|::img_view_put_u8(img, b, 1, 131) && |slab|::img_view_put_u8(img, b, 2, 236) && |slab|::img_view_put_u8(
-            img,
-            b,
-            3,
-            40
-        ) && |slab|::img_view_put_u8(img, b, 4, 232) && |slab|::img_view_put_u32_le(img, b, 5, rel) && |slab|::img_view_put_u8(img, b, 9, 72)
-            && |slab|::img_view_put_u8(img, b, 10, 131) && |slab|::img_view_put_u8(img, b, 11, 196) && |slab|::img_view_put_u8(img, b, 12, 40)
-            && |slab|::img_view_put_u8(img, b, 13, 195)
+        rel_ok && |slab|::img_view_put_u8(img, b, 0, 72) && |slab|::img_view_put_u8(img, b, 1, 131) && |slab|::img_view_put_u8(img, b, 2, 236)
+            && |slab|::img_view_put_u8(img, b, 3, 40) && |slab|::img_view_put_u8(img, b, 4, 232) && |slab|::img_view_put_u32_le(img, b, 5, rel)
+            && |slab|::img_view_put_u8(img, b, 9, 72) && |slab|::img_view_put_u8(img, b, 10, 131) && |slab|::img_view_put_u8(img, b, 11, 196)
+            && |slab|::img_view_put_u8(img, b, 12, 40) && |slab|::img_view_put_u8(img, b, 13, 195)
     }
     machine write_exit(
         lay: Pe64LinkedLayout,
@@ -2451,24 +2448,22 @@ public machine write_pe64_linked_text_prefix(
     {
         let tgt: u64 = (lay.user_code_rva as u64) + main_off;
         let next_ip: u64 = (lay.text_rva as u64) + 9;
-        let rel: u32 = match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA {
+        let rel_ok: bool = tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA;
+        let rel: u32 = match rel_ok {
             true -> ((tgt - next_ip) & 4294967295) as u32,
             _ -> 0
         };
         let iat0: u64 = lay.iat_rvas[0] as u64;
         let call_next: u64 = (lay.text_rva as u64) + 17;
-        let disp: u32 = match iat0 >= call_next && iat0 <= PE_MAX_LINKED_RVA {
+        let disp_ok: bool = iat0 >= call_next && iat0 <= PE_MAX_LINKED_RVA;
+        let disp: u32 = match disp_ok {
             true -> ((iat0 - call_next) & 4294967295) as u32,
             _ -> 0
         };
-        |slab|::img_view_put_u8(img, b, 0, 72) && |slab|::img_view_put_u8(img, b, 1, 131) && |slab|::img_view_put_u8(img, b, 2, 236) && |slab|::img_view_put_u8(
-            img,
-            b,
-            3,
-            40
-        ) && |slab|::img_view_put_u8(img, b, 4, 232) && |slab|::img_view_put_u32_le(img, b, 5, rel) && |slab|::img_view_put_u8(img, b, 9, 137)
-            && |slab|::img_view_put_u8(img, b, 10, 193) && |slab|::img_view_put_u8(img, b, 11, 255) && |slab|::img_view_put_u8(img, b, 12, 21)
-            && |slab|::img_view_put_u32_le(img, b, 13, disp) && |slab|::img_view_put_u8(img, b, 17, 204)
+        rel_ok && disp_ok && |slab|::img_view_put_u8(img, b, 0, 72) && |slab|::img_view_put_u8(img, b, 1, 131) && |slab|::img_view_put_u8(img, b, 2, 236)
+            && |slab|::img_view_put_u8(img, b, 3, 40) && |slab|::img_view_put_u8(img, b, 4, 232) && |slab|::img_view_put_u32_le(img, b, 5, rel)
+            && |slab|::img_view_put_u8(img, b, 9, 137) && |slab|::img_view_put_u8(img, b, 10, 193) && |slab|::img_view_put_u8(img, b, 11, 255)
+            && |slab|::img_view_put_u8(img, b, 12, 21) && |slab|::img_view_put_u32_le(img, b, 13, disp) && |slab|::img_view_put_u8(img, b, 17, 204)
     }
     machine write_thunks(
         spec: @PeLinkSpec,
@@ -2480,8 +2475,13 @@ public machine write_pe64_linked_text_prefix(
         requires i <= PE_MAX_IMPORTS
         terminates by ((PE_MAX_IMPORTS - i) * 2u64 + 1u64)
     {
-        transition i < (spec.import_count as u64) && i < PE_MAX_IMPORTS {
-            true -> step_th(spec, lay, img, b, i),
+        transition i < (spec.import_count as u64) {
+            true -> {
+                transition i < PE_MAX_IMPORTS {
+                    true -> step_th(spec, lay, img, b, i),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -2498,11 +2498,12 @@ public machine write_pe64_linked_text_prefix(
         let tf: u64 = 32 + i * 6;
         let tr: u64 = lay.thunk_rvas[i] as u64;
         let ir: u64 = lay.iat_rvas[i] as u64;
-        let disp: u32 = match ir >= tr + 6 && ir <= PE_MAX_LINKED_RVA {
+        let disp_ok: bool = ir >= tr + 6 && ir <= PE_MAX_LINKED_RVA;
+        let disp: u32 = match disp_ok {
             true -> ((ir - (tr + 6)) & 4294967295) as u32,
             _ -> 0
         };
-        let ok: bool = |slab|::img_view_put_u8(img, b, tf, 255) && |slab|::img_view_put_u8(img, b, tf + 1, 37) && |slab|::img_view_put_u32_le(
+        let ok: bool = disp_ok && |slab|::img_view_put_u8(img, b, tf, 255) && |slab|::img_view_put_u8(img, b, tf + 1, 37) && |slab|::img_view_put_u32_le(
             img,
             b,
             tf + 2,
@@ -2850,8 +2851,13 @@ public machine emit_pe64_linked(
         requires k <= PE_MAX_PATCHES
         terminates by ((PE_MAX_PATCHES - k) * 2u64 + 1u64)
     {
-        transition k < (spec.call_patch_count as u64) && k < PE_MAX_PATCHES {
-            true -> step_pc(spec, lay, code_len, img, b, k),
+        transition k < (spec.call_patch_count as u64) {
+            true -> {
+                transition k < PE_MAX_PATCHES {
+                    true -> step_pc(spec, lay, code_len, img, b, k),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -2870,16 +2876,18 @@ public machine emit_pe64_linked(
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
         let site_f: u64 = (lay.user_code_file as u64) + coff;
         let site_r: u64 = (lay.user_code_rva as u64) + coff;
-        let tgt_r: u64 = match imp_i < PE_MAX_IMPORTS {
+        let imp_ok: bool = imp_i < (spec.import_count as u64) && imp_i < PE_MAX_IMPORTS;
+        let tgt_r: u64 = match imp_ok {
             true -> lay.thunk_rvas[imp_i] as u64,
             _ -> 0
         };
         let next_ip: u64 = site_r + 5;
-        let rel32: u32 = match (tgt_r >= next_ip && tgt_r <= PE_MAX_LINKED_RVA) || (next_ip > tgt_r && next_ip <= PE_MAX_LINKED_RVA) {
+        let disp_ok: bool = (tgt_r >= next_ip && tgt_r <= PE_MAX_LINKED_RVA) || (next_ip > tgt_r && next_ip <= PE_MAX_LINKED_RVA);
+        let rel32: u32 = match disp_ok {
             true -> displacement(tgt_r, next_ip),
             _ -> 0
         };
-        let ok: bool = coff <= PE_MAX_LINKED_CODE && coff + 5 <= code_len && imp_i < (spec.import_count as u64) && |slab|::img_view_put_u8(img, b, site_f, 232)
+        let ok: bool = coff <= PE_MAX_LINKED_CODE && coff + 5 <= code_len && imp_ok && disp_ok && |slab|::img_view_put_u8(img, b, site_f, 232)
             && |slab|::img_view_put_u32_le(img, b, site_f + 1, rel32);
         transition ok {
             true -> patch_x64_calls(spec, lay, code_len, img, b, k + 1),
@@ -3291,12 +3299,13 @@ public machine patch_import_site(
     {
         let dest: u64 = lay.thunk_rvas[slot] as u64;
         let next: u64 = rva + 5;
-        let rel: u32 = match (dest >= next && dest <= PE_MAX_LINKED_RVA) || (next > dest && next <= PE_MAX_LINKED_RVA) {
-            true -> displacement(dest, next),
-            _ -> 0
-        };
-        site[0] = 232;
-        write_site_word(site, 1, rel)
+        transition (dest >= next && dest <= PE_MAX_LINKED_RVA) || (next > dest && next <= PE_MAX_LINKED_RVA) {
+            true -> {
+                site[0] = 232;
+                write_site_word(site, 1, displacement(dest, next))
+            },
+            _ -> false
+        }
     }
     machine do_iat(
         lay: @Pe64LinkedLayout,

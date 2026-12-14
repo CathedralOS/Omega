@@ -139,8 +139,13 @@ public machine emit_macho64_arm64_linked(
         requires i <= MACHO_MAX_IMPORTS
         terminates by ((MACHO_MAX_IMPORTS - i) * 2u64 + 1u64)
     {
-        transition i < (spec.import_count as u64) && i < MACHO_MAX_IMPORTS {
-            true -> step_st(spec, img, b, i),
+        transition i < (spec.import_count as u64) {
+            true -> {
+                transition i < MACHO_MAX_IMPORTS {
+                    true -> step_st(spec, img, b, i),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -176,8 +181,13 @@ public machine emit_macho64_arm64_linked(
         requires k <= MACHO_MAX_PATCHES
         terminates by ((MACHO_MAX_PATCHES - k) * 2u64 + 1u64)
     {
-        transition k < (spec.call_patch_count as u64) && k < MACHO_MAX_PATCHES {
-            true -> step_pc(spec, uc_off, code_len, img, b, k),
+        transition k < (spec.call_patch_count as u64) {
+            true -> {
+                transition k < MACHO_MAX_PATCHES {
+                    true -> step_pc(spec, uc_off, code_len, img, b, k),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -194,24 +204,22 @@ public machine emit_macho64_arm64_linked(
     {
         let coff: u64 = spec.call_code_off[k] as u64;
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
-        let site: u64 = match uc_off <= 65536u64 && coff <= 65536u64 {
+        let site_ok: bool = uc_off <= 65536u64 && coff <= 65536u64 && (coff & 3u64) == 0u64 && coff + 4u64 <= code_len;
+        let imp_ok: bool = imp_i < MACHO_MAX_IMPORTS && imp_i < (spec.import_count as u64);
+        let site: u64 = match site_ok {
             true -> uc_off + coff,
             false -> 0u64
         };
-        let tgt: u64 = match imp_i < MACHO_MAX_IMPORTS {
+        let tgt: u64 = match imp_ok {
             true -> MACHO_DYN_STUBS_OFF + imp_i * 12u64,
             false -> 0u64
         };
-        let simm26: u32 = match tgt >= site && tgt <= 65536u64 {
+        let disp_ok: bool = site_ok && imp_ok && tgt >= site && tgt <= 65536u64;
+        let simm26: u32 = match disp_ok {
             true -> ((tgt - site) >> 2u64) as u32,
             false -> 0u32
         };
-        let ok: bool = (coff & 3u64) == 0u64 && coff <= 65536u64 && coff + 4u64 <= code_len && imp_i < (spec.import_count as u64) && |slab|::img_view_put_u32_le(
-            img,
-            b,
-            site,
-            |a64|::enc_bl(simm26)
-        );
+        let ok: bool = disp_ok && |slab|::img_view_put_u32_le(img, b, site, |a64|::enc_bl(simm26));
         transition ok {
             true -> patch_calls(spec, uc_off, code_len, img, b, k + 1u64),
             _ -> false
