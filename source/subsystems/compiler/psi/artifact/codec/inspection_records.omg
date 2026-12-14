@@ -28,6 +28,7 @@ public data RecordLayout [copy] {
 public data InspectionRecords {
     case PendingModuleValidation(layout: RecordLayout);
     case InvalidEnvelope;
+    case InvalidSemanticHeader(reason: |prefix|::SemanticHeaderError);
     case InvalidSemanticPrefix;
     case InvalidOptimization;
     case InvalidDeclarations;
@@ -70,6 +71,7 @@ public machine read_with_declarations(
                 false -> InspectionRecords::ResourceLimit,
                 true ->
                     match |prefix|::decode_semantic_prefix(semantic, identities, @mutable work) {
+                        |prefix|::PrefixResult::InvalidHeader { reason } -> InspectionRecords::InvalidSemanticHeader { reason: reason },
                         |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
                         |prefix|::PrefixResult::Decoded { next, entry, identity_count, identity_start } -> {
                             mutable enc: |digest|::DomainDigestEncoder;

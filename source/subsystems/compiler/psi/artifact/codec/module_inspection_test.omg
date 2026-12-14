@@ -790,6 +790,32 @@ public machine test_module_inspection_non_scalar_populated(
     let v4_dec: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..v4_len], |cm|::default_load_limits());
     let sem_s: u64 = v4_dec.slices.semantic_start;
     let sem_l: u64 = v4_dec.slices.semantic_len;
+    // A historical format wins over an invalid vocabulary and a stale optimization digest.
+    match sem_s <= 8180u64 && sem_l >= 12u64 {
+        true -> {
+            let saved_format: u8 = bufs.artifact[sem_s + 8u64];
+            let saved_vocabulary: u8 = bufs.artifact[sem_s + 10u64];
+            bufs.artifact[sem_s + 8u64] = 33u8;
+            bufs.artifact[sem_s + 10u64] = 0u8;
+            require_ok(
+                match inspect_default(bufs, v4_len) {
+                    |mi|::ModuleInspection::RecordRefusal { reason } ->
+                        match reason {
+                            |records|::InspectionRecords::InvalidSemanticHeader { reason as header } ->
+                                match header {
+                                    |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> (marker == 289u16),
+                                    _ -> false
+                                },
+                            _ -> false
+                        },
+                    _ -> false
+                }
+            );
+            bufs.artifact[sem_s + 8u64] = saved_format;
+            bufs.artifact[sem_s + 10u64] = saved_vocabulary;
+        },
+        false -> require_ok(false)
+    };
     match v4_dec.status == |env|::ENV_OK && sem_l > 0u64 && sem_s <= v4_len && sem_l <= v4_len - sem_s {
         false -> {
             crash Trap;

@@ -594,12 +594,52 @@ public machine test_semantic_prefix()
     encoded[13] = 2;
     encoded[8] = 68;
     require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidHeader -> true,
+        match |prefix|::decode_semantic_prefix(@encoded[0..10], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidHeader { reason } ->
+                match reason {
+                    |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> (marker == 324u16),
+                    _ -> false
+                },
             _ -> false
         }
     );
     encoded[8] = 69;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[0..11], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidHeader { reason } ->
+                match reason {
+                    |prefix|::SemanticHeaderError::UnexpectedEnd -> true,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    encoded[10] = 0;
+    encoded[11] = 255;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[0..12], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidHeader { reason } ->
+                match reason {
+                    |prefix|::SemanticHeaderError::UnsupportedVocabularyMarker { marker } -> (marker == 65280u16),
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    encoded[0] = 0;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[0..12], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidHeader { reason } ->
+                match reason {
+                    |prefix|::SemanticHeaderError::InvalidMagic -> true,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    encoded[0] = 80;
+    encoded[10] = 143;
+    encoded[11] = 0;
     work.limit = work.used;
     require_true(
         match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {

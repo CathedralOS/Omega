@@ -1171,7 +1171,15 @@ public machine decode_semantic_module(
                             }
                     }
                 },
-                |prefix|::PrefixResult::InvalidHeader -> failed_semantic_module(|codec|::CODEC_ERR_INVALID_MAGIC, SECTION_SEMANTIC_PREFIX, 0u64),
+                |prefix|::PrefixResult::InvalidHeader { reason } ->
+                    match reason {
+                        |prefix|::SemanticHeaderError::InvalidMagic -> failed_semantic_module(|codec|::CODEC_ERR_INVALID_MAGIC, SECTION_SEMANTIC_PREFIX, 0u64),
+                        |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker as _ } ->
+                            failed_semantic_module(|codec|::CODEC_ERR_UNSUPPORTED_FORMAT_MARKER, SECTION_SEMANTIC_PREFIX, 8u64),
+                        |prefix|::SemanticHeaderError::UnsupportedVocabularyMarker { marker as _ } ->
+                            failed_semantic_module(|codec|::CODEC_ERR_UNSUPPORTED_VOCABULARY_MARKER, SECTION_SEMANTIC_PREFIX, 10u64),
+                        |prefix|::SemanticHeaderError::UnexpectedEnd -> failed_semantic_module(|codec|::CODEC_ERR_UNEXPECTED_END, SECTION_SEMANTIC_PREFIX, 0u64)
+                    },
                 |prefix|::PrefixResult::InvalidEntry -> failed_semantic_module(|codec|::CODEC_ERR_INVALID_TAG, SECTION_SEMANTIC_PREFIX, 0u64),
                 |prefix|::PrefixResult::InvalidIdentities -> failed_semantic_module(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, SECTION_SEMANTIC_PREFIX, 0u64),
                 |prefix|::PrefixResult::Truncated -> failed_semantic_module(|codec|::CODEC_ERR_UNEXPECTED_END, SECTION_SEMANTIC_PREFIX, 0u64),

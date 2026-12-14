@@ -6,12 +6,21 @@
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
 use {wire}/codec_bytes.omg as bytes;
-use {wire}/cursor.omg;
+use {wire}/record_views.omg as views;
 use {wire}/fnv1a.omg as fnv;
 use loading_and_sections.omg as loading;
 
 const SEMANTIC_MAGIC: [u8; 8] = "PSITERM\0";
-const SEMANTIC_MARKERS: u32 = 325u32 | (143u32 << 16u32);
+const FORMAT_MARKER: u16 = 325u16;
+const VOCABULARY_MARKER: u16 = 143u16;
+const SEMANTIC_MARKERS: u32 = (FORMAT_MARKER as u32) | ((VOCABULARY_MARKER as u32) << 16u32);
+
+public data SemanticHeaderError [copy] {
+    case InvalidMagic;
+    case UnsupportedFormatMarker(marker: u16);
+    case UnsupportedVocabularyMarker(marker: u16);
+    case UnexpectedEnd;
+}
 
 public data CallableEntry [copy] {
     case None;
@@ -20,7 +29,7 @@ public data CallableEntry [copy] {
 }
 public data PrefixResult {
     case Decoded(entry: CallableEntry, identity_count: u64, identity_start: u64, next: u64);
-    case InvalidHeader;
+    case InvalidHeader(reason: SemanticHeaderError);
     case InvalidEntry;
     case InvalidIdentities;
     case Truncated;
@@ -105,16 +114,32 @@ public machine decode_semantic_prefix(
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
-    mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
-    // The generic header reads one little-endian u32. Here it contains two u16 markers.
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable pos, @SEMANTIC_MAGIC, SEMANTIC_MARKERS);
-    transition header.status {
-        |cursor|::HEADER_OK -> {
-            mutable records_pos: |records|::WireReader = |records|::WireReader { offset: pos.offset };
-            read_entry(encoded, @mutable records_pos, slots, work)
-        },
-        |cursor|::HEADER_TRUNCATED -> PrefixResult::Truncated,
-        _ -> PrefixResult::InvalidHeader
+    // Rust checks the format before reading the vocabulary, even on a short header.
+    transition {
+        encoded.length < 8u64 -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
+        !|views|::view_bytes_equal(encoded, |views|::FieldSpan { offset: 0u64, length: 8u64 }, @SEMANTIC_MAGIC[..]) ->
+            PrefixResult::InvalidHeader { reason: SemanticHeaderError::InvalidMagic },
+        _ -> {
+            mutable reader: |records|::WireReader = |records|::WireReader { offset: 8u64 };
+            let format: |records|::ReadU16Result = |records|::read_u16(@mutable reader, encoded);
+            transition {
+                format.status != |err|::CODEC_OK -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
+                format.value != FORMAT_MARKER -> PrefixResult::InvalidHeader {
+                        reason: SemanticHeaderError::UnsupportedFormatMarker { marker: format.value }
+                    },
+                _ -> {
+                    let vocabulary: |records|::ReadU16Result = |records|::read_u16(@mutable reader, encoded);
+                    transition {
+                        vocabulary.status != |err|::CODEC_OK -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
+                        vocabulary.value != VOCABULARY_MARKER ->
+                            PrefixResult::InvalidHeader {
+                                reason: SemanticHeaderError::UnsupportedVocabularyMarker { marker: vocabulary.value }
+                            },
+                        _ -> read_entry(encoded, @mutable reader, slots, work)
+                    }
+                }
+            }
+        }
     }
 }
 
