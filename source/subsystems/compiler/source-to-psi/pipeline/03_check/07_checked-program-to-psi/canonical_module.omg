@@ -12,6 +12,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_domain_catalog.omg as sdomain;
@@ -20,11 +21,15 @@ use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
 use {psi_artifact_codec}/canonical_publish.omg as canon;
 use pipeline/03_check/07_checked-program-to-psi/publish.omg as pub_seal;
 
+const CALL_RESULT_UNIT: u8 = 0u8;
+const CALL_RESULT_STRUCTURAL: u8 = 2u8;
+
 public data CanonicalStage03Module {
     input: |canon|::CanonicalPublishInput;
     decl_to_machine_id: [u64; 4096];
     decl_to_type_id: [u64; 4096];
     decl_to_service_id: [u64; 4096];
+    decl_to_boundary_id: [u64; 4096];
     domain_bit_to_id: [u64; 64];
     declarations_collected: bool;
     // Registration assigns forward-call identities. Assembly consumes the
@@ -72,6 +77,32 @@ data LoweredFieldType [copy] {
     field_type: |sfield|::FieldType;
 }
 
+data LoweredScalar [copy] {
+    ok: bool;
+    scalar_type: |scalar|::ScalarType;
+}
+
+data BoundaryStructParamRef [copy] {
+    access: u8;
+    pointee_tid: u16;
+}
+
+data LoweredBoundaryStructTarget [copy] {
+    ok: bool;
+    type_id: u64;
+    multiplicity: u8;
+}
+
+data LoweredBoundaryResult [copy] {
+    ok: bool;
+    result: |acall|::BoundaryCallResultWire;
+}
+
+data BoundaryParamStep [copy] {
+    ok: bool;
+    struct_count: u64;
+}
+
 data ServiceParentStep [copy] {
     ok: bool;
     covered_mask: u64;
@@ -84,6 +115,7 @@ public machine canonical_stage03_init(
     clear_decl_map(@mutable module.decl_to_machine_id, 0u64);
     clear_decl_map(@mutable module.decl_to_type_id, 0u64);
     clear_decl_map(@mutable module.decl_to_service_id, 0u64);
+    clear_decl_map(@mutable module.decl_to_boundary_id, 0u64);
     clear_domain_map(@mutable module.domain_bit_to_id, 0u64);
     module.declarations_collected = false;
     module.assembled = 0;
@@ -405,6 +437,141 @@ machine lower_field_type(
     }
 }
 
+machine lower_plain_scalar(
+    prog: @|pops|::ProgramArena,
+    type_id: u16
+) -> LoweredScalar {
+    let st: |scalar|::ScalarType = plain_scalar_field_type(type_id);
+    transition {
+        st.tag != 0u8 -> LoweredScalar { ok: true, scalar_type: st },
+        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES -> {
+            let te: |ptab|::TypeEntry = prog.types[type_id as u64];
+            let bw: u64 = te.bit_width;
+            let bad_flags: u8 = |arena|::TYF_WRAP | |arena|::TYF_MUT | |arena|::TYF_BOOL | |arena|::TYF_UNIT | |arena|::TYF_NEVER | |arena|::TYF_WRITE | |arena|::TYF_ERASED;
+            transition te.kind == |arena|::TYK_PRIM && te.lifetime_id == 0u8 && (te.flags & bad_flags) == 0u8 && bw >= 1u64 && bw <= 64u64 {
+                true -> {
+                    let width: u16 = bw as u16;
+                    let wst: |scalar|::ScalarType = match (te.flags & |arena|::TYF_SIGNED) != 0u8 {
+                        true -> |scalar|::signed_type(width),
+                        _ -> |scalar|::unsigned_type(width)
+                    };
+                    LoweredScalar { ok: true, scalar_type: wst }
+                },
+                _ -> LoweredScalar { ok: false, scalar_type: |scalar|::unknown_type() }
+            }
+        },
+        _ -> LoweredScalar { ok: false, scalar_type: |scalar|::unknown_type() }
+    }
+}
+
+machine resolve_boundary_struct_target(
+    decl_to_type_id: @[u64; 4096],
+    prog: @|pops|::ProgramArena,
+    type_id: u16
+) -> LoweredBoundaryStructTarget {
+    let fail: LoweredBoundaryStructTarget = LoweredBoundaryStructTarget { ok: false, type_id: 0u64, multiplicity: 0u8 };
+    let target_did: u64 = match {
+        |psi|::is_data_type(type_id) -> |psi|::data_decl_id(type_id),
+        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES -> {
+            let te: |ptab|::TypeEntry = prog.types[type_id as u64];
+            match (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.lifetime_id == 0u8 && te.flags == 0u8 {
+                true -> te.decl_id,
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    };
+    transition target_did > 0u64 && target_did < |arena|::MAX_DECLS {
+        true -> {
+            let tid: u64 = decl_to_type_id[target_did];
+            let mult: u8 = map_data_multiplicity(prog.decls[target_did].copy_kind);
+            transition tid != 0u64 && mult != 0u8 {
+                true -> LoweredBoundaryStructTarget { ok: true, type_id: tid, multiplicity: mult },
+                _ -> fail
+            }
+        },
+        _ -> fail
+    }
+}
+
+machine classify_boundary_struct_param(
+    prog: @|pops|::ProgramArena,
+    p: |ptab|::Param
+) -> BoundaryStructParamRef {
+    let tid: u16 = p.type_id;
+    transition {
+        tid == |psi|::TY_BORROW -> BoundaryStructParamRef {
+                access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+                pointee_tid: p.elem_type
+            },
+        tid == |psi|::TY_BORROW_MUT -> BoundaryStructParamRef {
+                access: |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+                pointee_tid: p.elem_type
+            },
+        tid == |psi|::TY_BORROW_WRITE -> BoundaryStructParamRef {
+                access: |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW,
+                pointee_tid: p.elem_type
+            },
+        tid > |psi|::TY_BUILTIN_MAX && (tid as u64) <= prog.type_count && (tid as u64) < |arena|::MAX_TYPES -> {
+            let te: |ptab|::TypeEntry = prog.types[tid as u64];
+            transition te.kind == |arena|::TYK_BORROW {
+                true -> {
+                    let acc: u8 = match {
+                        te.lifetime_id != 0u8 -> 0u8,
+                        te.flags == 0u8 -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+                        te.flags == |arena|::TYF_MUT -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+                        te.flags == |arena|::TYF_WRITE -> |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW,
+                        _ -> 0u8
+                    };
+                    BoundaryStructParamRef { access: acc, pointee_tid: te.elem_ty }
+                },
+                _ -> BoundaryStructParamRef { access: |sfield|::TAG_ACCESS_OWNED, pointee_tid: tid }
+            }
+        },
+        _ -> BoundaryStructParamRef { access: |sfield|::TAG_ACCESS_OWNED, pointee_tid: tid }
+    }
+}
+
+machine lower_boundary_result(
+    decl_to_type_id: @[u64; 4096],
+    prog: @|pops|::ProgramArena,
+    d: |ptab|::Decl,
+    did: u64
+) -> LoweredBoundaryResult
+    requires did < |arena|::MAX_DECLS
+{
+    mutable res: |acall|::BoundaryCallResultWire;
+    let rty: u16 = prog.callables.ret_ty[did];
+    transition {
+        (rty == |psi|::TY_NONE && d.ret_type_len == 0u64) || rty == |psi|::TY_UNIT -> {
+            res.tag = CALL_RESULT_UNIT;
+            LoweredBoundaryResult { ok: true, result: res }
+        },
+        rty == |psi|::TY_NONE -> LoweredBoundaryResult { ok: false, result: res },
+        _ -> {
+            let sc: LoweredScalar = lower_plain_scalar(prog, rty);
+            transition sc.ok {
+                true -> LoweredBoundaryResult {
+                        ok: true,
+                        result: |canon|::boundary_call_result_scalar(sc.scalar_type)
+                    },
+                _ -> {
+                    let st: LoweredBoundaryStructTarget = resolve_boundary_struct_target(decl_to_type_id, prog, rty);
+                    transition st.ok {
+                        true -> {
+                            res.tag = CALL_RESULT_STRUCTURAL;
+                            res.structural_type = st.type_id;
+                            res.multiplicity = st.multiplicity;
+                            LoweredBoundaryResult { ok: true, result: res }
+                        },
+                        _ -> LoweredBoundaryResult { ok: false, result: res }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine canonical_stage03_collect_declarations(
     module: @mutable CanonicalStage03Module,
     src: @[u8],
@@ -419,11 +586,16 @@ public machine canonical_stage03_collect_declarations(
             false
         },
         _ -> {
-            let ok: bool = reserve_decls(module, prog, 1u64) && reserve_domains(module, prog, 1u64) && populate_types(module, src, prog, 1u64)
-                && populate_domains(module, src, prog, 1u64) && populate_services(module, src, prog, 1u64);
+            let reserved_ok: bool = reserve_decls(module, prog, 1u64) && reserve_domains(module, prog, 1u64);
+            let populated_ok: bool = reserved_ok && populate_types(module, src, prog, 1u64) && populate_domains(module, src, prog, 1u64) && populate_services(
+                module,
+                src,
+                prog,
+                1u64
+            ) && populate_boundary_machines(module, src, prog, 1u64);
             module.declarations_collected = true;
-            module.ok = ok;
-            ok
+            module.ok = populated_ok;
+            populated_ok
         }
     }
 
@@ -447,10 +619,49 @@ public machine canonical_stage03_collect_declarations(
     ) -> bool
         requires did < |arena|::MAX_DECLS
     {
-        let hdr_ok: bool = d.name_len > 0u64 && d.parent_decl == 0u64 && d.member_count == 0u64;
-        let gen_ok: bool = d.lifetime_count == 0u64 && d.gparam_count == 0u64 && d.mono_origin_decl == 0u64;
+        let hdr_ok: bool = d.name_len > 0u64 && d.parent_decl == 0u64 && d.lifetime_count == 0u64 && d.gparam_count == 0u64 && d.mono_origin_decl == 0u64;
         let bit: u8 = prog.effects.boundary_bit[did];
-        hdr_ok && gen_ok && bit >= 1u8 && bit <= |arena|::MAX_BOUNDARY_BITS
+        hdr_ok && ops_slice_ok(prog, d.first_member, d.member_count) && bit >= 1u8 && bit <= |arena|::MAX_BOUNDARY_BITS
+
+        machine ops_slice_ok(
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            count: u64
+        ) -> bool {
+            transition {
+                count == 0u64 -> true,
+                first == 0u64 || first > prog.trait_op_count || first >= |arena|::MAX_TRAIT_OPS -> false,
+                count - 1u64 > prog.trait_op_count - first || count > |arena|::MAX_TRAIT_OPS - first -> false,
+                _ -> true
+            }
+        }
+    }
+
+    machine boundary_op_decl_supported(
+        module: @CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        d: |ptab|::Decl
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+    {
+        let parent: u64 = d.parent_decl;
+        transition parent == 0u64 || parent >= did || parent >= |arena|::MAX_DECLS {
+            true -> false,
+            _ -> {
+                let owner_ok: bool = module.decl_to_service_id[parent] != 0u64 && prog.decls[parent].file_id == d.file_id;
+                let bad_decl_fl: u8 = |arena|::FLAG_HAS_BODY | |arena|::FLAG_HAS_DEFAULT | |arena|::FLAG_GENERIC_TEMPLATE;
+                let hdr_ok: bool = d.name_len > 0u64 && (d.flags & bad_decl_fl) == 0u8 && prog.decl_proof_flags[did] == 0u8;
+                let gen_ok: bool = d.lifetime_count == 0u64 && d.gparam_count == 0u64 && d.mono_origin_decl == 0u64 && d.mono_id == 0u64;
+                let contract_ok: bool = d.req_count == 0u64 && d.contract_count == 0u64 && d.ret_lifetime_origin == 0u8 && prog.ret_lifetime_mask[did] == 0u16
+                    && prog.ret_projected_mask[did] == 0u16;
+                let bad_eff_fl: u8 = |arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS | |arena|::EFF_HAS_SUSPENDS | |arena|::EFF_HAS_BLOCKS | |arena|::EFF_HAS_INVOKES | |arena|::EFF_IS_CLEANUP;
+                let eff_fl: u8 = prog.effects.decl_op_flags[did] | prog.effects.derived_op_flags[did];
+                let eff_ok: bool = (eff_fl & bad_eff_fl) == 0u8 && prog.effects.decl_must_flags[did] == 0u8 && prog.effects.decl_crashes[did] == 0u8
+                    && prog.effects.derived_crashes[did] == 0u8 && prog.effects.decl_invokes[did] == 0u64 && prog.effects.derived_invokes[did] == 0u64;
+                owner_ok && hdr_ok && gen_ok && contract_ok && eff_ok
+            }
+        }
     }
 
     machine reserve_decls(
@@ -465,9 +676,24 @@ public machine canonical_stage03_collect_declarations(
             true -> true,
             _ -> {
                 let d: |ptab|::Decl = prog.decls[did];
-                let skip: bool = is_omega_pkg_decl(prog, d) || (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
+                let is_omega: bool = is_omega_pkg_decl(prog, d);
+                let is_bnd_op: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0u8;
+                let skip_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
                 transition {
-                    skip -> reserve_decls(module, prog, did + 1u64),
+                    is_omega -> reserve_decls(module, prog, did + 1u64),
+                    is_bnd_op -> {
+                        let count: u64 = module.input.boundary_machine_count;
+                        transition boundary_op_decl_supported(module, prog, did, d) && count < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+                            true -> {
+                                let assigned: u64 = count + 1u64;
+                                module.input.boundary_machine_count = assigned;
+                                module.decl_to_boundary_id[did] = assigned;
+                                reserve_decls(module, prog, did + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    skip_tpl -> reserve_decls(module, prog, did + 1u64),
                     d.kind == |arena|::DECL_DATA -> {
                         let count: u64 = module.input.structural_type_count;
                         transition data_decl_supported(prog, did, d) && count < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
@@ -974,9 +1200,10 @@ public machine canonical_stage03_collect_declarations(
                 transition !named || name_end <= name_start || self_mask == 0u64 || (want_mask & 9223372036854775808u64) != 0u64 {
                     true -> false,
                     _ -> {
+                        let ops_ok: bool = verify_boundary_trait_ops(module, prog, did, d.first_member, d.member_count);
                         let step: ServiceParentStep = append_service_parents(module, prog, did, svc_id, want_mask, 1u64, 0u64, 0u64);
                         let end_parent: u64 = module.input.service_parent_count;
-                        transition step.ok && step.covered_mask == want_mask && end_parent >= first_parent {
+                        transition ops_ok && step.ok && step.covered_mask == want_mask && end_parent >= first_parent {
                             true -> {
                                 module.input.services[svc_id - 1u64] = |canon|::PublishedServiceSpec {
                                     id: svc_id,
@@ -989,6 +1216,69 @@ public machine canonical_stage03_collect_declarations(
                             },
                             _ -> false
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_boundary_trait_ops(
+        module: @CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        owner_did: u64,
+        first: u64,
+        count: u64
+    ) -> bool {
+        transition {
+            count == 0u64 -> true,
+            first == 0u64 || first > prog.trait_op_count || first >= |arena|::MAX_TRAIT_OPS -> false,
+            count - 1u64 > prog.trait_op_count - first || count > |arena|::MAX_TRAIT_OPS - first -> false,
+            _ -> walk_ops(module, prog, owner_did, first, count, 0u64)
+        }
+
+        machine has_dup_sig(
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            limit: u64,
+            idx: u64,
+            sig_did: u64
+        ) -> bool
+            requires idx <= limit, first < |arena|::MAX_TRAIT_OPS, limit <= |arena|::MAX_TRAIT_OPS - first
+            terminates by limit - idx
+        {
+            transition {
+                idx == limit -> false,
+                prog.trait_ops[first + idx].sig_decl == sig_did -> true,
+                _ -> has_dup_sig(prog, first, limit, idx + 1u64, sig_did)
+            }
+        }
+
+        machine walk_ops(
+            module: @CanonicalStage03Module,
+            prog: @|pops|::ProgramArena,
+            owner_did: u64,
+            first: u64,
+            count: u64,
+            offset: u64
+        ) -> bool
+            requires offset <= count, first < |arena|::MAX_TRAIT_OPS, count <= |arena|::MAX_TRAIT_OPS - first
+            terminates by count - offset
+        {
+            transition offset == count {
+                true -> true,
+                _ -> {
+                    let op: |ptab|::TraitOp = prog.trait_ops[first + offset];
+                    let sig: u64 = op.sig_decl;
+                    let hdr_ok: bool = op.owner_trait == owner_did && op.is_boundary != 0u8 && op.has_default == 0u8;
+                    transition hdr_ok && sig > owner_did && sig <= prog.decl_count && sig < |arena|::MAX_DECLS {
+                        true -> {
+                            let linked: bool = module.decl_to_boundary_id[sig] != 0u64 && prog.decls[sig].parent_decl == owner_did;
+                            transition linked && offset <= |arena|::MAX_TRAIT_OPS - first && !has_dup_sig(prog, first, offset, 0u64, sig) {
+                                true -> walk_ops(module, prog, owner_did, first, count, offset + 1u64),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
                     }
                 }
             }
@@ -1022,6 +1312,327 @@ public machine canonical_stage03_collect_declarations(
                                 module.input.service_parents[pidx] = p_svc;
                                 module.input.service_parent_count = pidx + 1u64;
                                 append_service_parents(module, prog, did, svc_id, want_mask, p_did + 1u64, p_svc, covered_mask | p_mask)
+                            },
+                            _ -> ServiceParentStep { ok: false, covered_mask: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine populate_boundary_machines(
+        module: @mutable CanonicalStage03Module,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> bool
+        requires did <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - did
+    {
+        transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+            true -> true,
+            _ -> {
+                let bm_id: u64 = module.decl_to_boundary_id[did];
+                transition bm_id == 0u64 {
+                    true -> populate_boundary_machines(module, src, prog, did + 1u64),
+                    _ -> {
+                        transition populate_one_boundary_machine(module, src, prog, did, bm_id) {
+                            true -> populate_boundary_machines(module, src, prog, did + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trait_ops_contains(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        target_did: u64
+    ) -> bool {
+        transition {
+            count == 0u64 -> false,
+            first == 0u64 || first > prog.trait_op_count || first >= |arena|::MAX_TRAIT_OPS -> false,
+            count - 1u64 > prog.trait_op_count - first || count > |arena|::MAX_TRAIT_OPS - first -> false,
+            _ -> scan_ops(prog, first, count, 0u64, target_did)
+        }
+
+        machine scan_ops(
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            count: u64,
+            offset: u64,
+            target_did: u64
+        ) -> bool
+            requires offset <= count, first < |arena|::MAX_TRAIT_OPS, count <= |arena|::MAX_TRAIT_OPS - first
+            terminates by count - offset
+        {
+            transition {
+                offset == count -> false,
+                prog.trait_ops[first + offset].sig_decl == target_did -> true,
+                _ -> scan_ops(prog, first, count, offset + 1u64, target_did)
+            }
+        }
+    }
+
+    machine populate_one_boundary_machine(
+        module: @mutable CanonicalStage03Module,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        bm_id: u64
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+    {
+        transition bm_id == 0u64 || bm_id > |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+            true -> false,
+            _ -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                let parent_did: u64 = d.parent_decl;
+                transition parent_did == 0u64 || parent_did >= did || parent_did >= |arena|::MAX_DECLS {
+                    true -> false,
+                    _ -> {
+                        let owning_svc: u64 = module.decl_to_service_id[parent_did];
+                        let parent_decl: |ptab|::Decl = prog.decls[parent_did];
+                        let listed: bool = trait_ops_contains(prog, parent_decl.first_member, parent_decl.member_count, did);
+                        transition listed && owning_svc >= 1u64 && owning_svc <= |canon|::CANONICAL_MAX_SERVICES && owning_svc <= module.input.service_count {
+                            true -> {
+                                let owner_svc: |canon|::PublishedServiceSpec = module.input.services[owning_svc - 1u64];
+                                finish_boundary_machine(module, src, prog, did, bm_id, d, owning_svc, owner_svc.name_start, owner_svc.name_len)
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_boundary_machine(
+        module: @mutable CanonicalStage03Module,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        bm_id: u64,
+        d: |ptab|::Decl,
+        owning_svc: u64,
+        owner_start: u64,
+        owner_len: u64
+    ) -> bool
+        requires did < |arena|::MAX_DECLS, bm_id >= 1u64, bm_id <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+    {
+        let name_start: u64 = module.input.name_len;
+        let named: bool = append_declaration_path(@mutable module.input, src, prog, did, d.file_id);
+        let name_end: u64 = module.input.name_len;
+        transition !named || name_end <= name_start || owner_len == 0u64 {
+            true -> false,
+            _ -> {
+                let first_po: u64 = module.input.boundary_param_order_count;
+                let first_sc: u64 = module.input.boundary_scalar_param_count;
+                let first_st: u64 = module.input.boundary_struct_param_count;
+                let params_ok: bool = lower_boundary_params(module, prog, d.first_param, d.param_count);
+                let end_po: u64 = module.input.boundary_param_order_count;
+                let end_sc: u64 = module.input.boundary_scalar_param_count;
+                let end_st: u64 = module.input.boundary_struct_param_count;
+                let res: LoweredBoundaryResult = lower_boundary_result(@module.decl_to_type_id, prog, d, did);
+                let reaches_mask: u64 = prog.effects.decl_reaches[did];
+                let derived_r: u64 = prog.effects.derived_reaches[did];
+                let is_bound_u8: u8 = prog.effects.decl_reach_is_bound[did];
+                let reach_hdr_ok: bool = is_bound_u8 <= 1u8 && (reaches_mask & 9223372036854775808u64) == 0u64 && (derived_r & ~reaches_mask) == 0u64;
+                transition params_ok && res.ok && reach_hdr_ok && end_po >= first_po && end_sc >= first_sc && end_st >= first_st {
+                    false -> false,
+                    _ -> {
+                        let first_reach: u64 = module.input.boundary_service_id_count;
+                        let rstep: ServiceParentStep = append_boundary_service_ids(module, prog, reaches_mask, 1u64, 0u64, 0u64);
+                        let end_reach: u64 = module.input.boundary_service_id_count;
+                        transition rstep.ok && rstep.covered_mask == reaches_mask && end_reach >= first_reach {
+                            true -> {
+                                let reach_count: u64 = end_reach - first_reach;
+                                let is_inst_bound: bool = is_bound_u8 != 0u8;
+                                module.input.boundary_machines[bm_id - 1u64] = |canon|::PublishedBoundaryMachineSpec {
+                                    id: bm_id,
+                                    name_start: name_start,
+                                    name_len: name_end - name_start,
+                                    owner_start: owner_start,
+                                    owner_len: owner_len,
+                                    role: |acall|::BOUNDARY_ROLE_CALLABLE,
+                                    kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+                                    completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+                                    unconditional_termination: (prog.term.has_terminates[did] & |arena|::TERM_OPT_OUT) == 0u8,
+                                    has_attachment: false,
+                                    attachment: 0u64,
+                                    first_param_order: first_po,
+                                    param_order_count: end_po - first_po,
+                                    first_scalar_param: first_sc,
+                                    scalar_param_count: end_sc - first_sc,
+                                    first_struct_param: first_st,
+                                    struct_param_count: end_st - first_st,
+                                    result: res.result,
+                                    first_require: 0u64,
+                                    require_count: 0u64,
+                                    first_fixed_reach: match is_inst_bound {
+                                        true -> 0u64,
+                                        _ -> first_reach
+                                    },
+                                    fixed_reach_count: match is_inst_bound {
+                                        true -> 0u64,
+                                        _ -> reach_count
+                                    },
+                                    service_reach_is_installation_bound: is_inst_bound,
+                                    has_owning_service: true,
+                                    owning_service: owning_svc,
+                                    first_service_ceiling: first_reach,
+                                    service_ceiling_count: reach_count,
+                                    first_sync_entry: 0u64,
+                                    sync_entry_count: 0u64
+                                };
+                                true
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_boundary_params(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64
+    ) -> bool {
+        transition {
+            count == 0u64 -> true,
+            first == 0u64 || first > prog.param_count || first >= |arena|::MAX_PARAMS -> false,
+            count - 1u64 > prog.param_count - first || count > |arena|::MAX_PARAMS - first -> false,
+            _ -> walk_boundary_params(module, prog, first, count, 0u64, 0u64)
+        }
+
+        machine walk_boundary_params(
+            module: @mutable CanonicalStage03Module,
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            count: u64,
+            offset: u64,
+            struct_idx: u64
+        ) -> bool
+            requires offset <= count, first < |arena|::MAX_PARAMS, count <= |arena|::MAX_PARAMS - first
+            terminates by count - offset
+        {
+            transition offset == count {
+                true -> true,
+                _ -> {
+                    let step: BoundaryParamStep = lower_one_boundary_param(module, prog, first + offset, offset, struct_idx);
+                    transition step.ok {
+                        true -> walk_boundary_params(module, prog, first, count, offset + 1u64, step.struct_count),
+                        _ -> false
+                    }
+                }
+            }
+        }
+
+        machine lower_one_boundary_param(
+            module: @mutable CanonicalStage03Module,
+            prog: @|pops|::ProgramArena,
+            slot: u64,
+            param_offset: u64,
+            struct_idx: u64
+        ) -> BoundaryParamStep
+            requires slot < |arena|::MAX_PARAMS
+        {
+            let fail: BoundaryParamStep = BoundaryParamStep { ok: false, struct_count: struct_idx };
+            let erased: bool = (prog.param_flags[slot] & |arena|::PARAM_ERASED) != 0u8;
+            let p: |ptab|::Param = prog.params[slot];
+            transition erased || p.pending_element || p.lifetime_id != 0u8 || p.type_id == 0u16 {
+                true -> fail,
+                _ -> {
+                    let sc: LoweredScalar = lower_plain_scalar(prog, p.type_id);
+                    transition sc.ok {
+                        true -> {
+                            let pidx: u64 = module.input.boundary_param_order_count;
+                            transition pidx < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER && |canon|::push_boundary_scalar_param(
+                                    @mutable module.input,
+                                    sc.scalar_type
+                                ) {
+                                true -> {
+                                    module.input.boundary_param_order[pidx] = |acall|::PARAMETER_KIND_SCALAR;
+                                    module.input.boundary_param_order_count = pidx + 1u64;
+                                    BoundaryParamStep { ok: true, struct_count: struct_idx }
+                                },
+                                _ -> fail
+                            }
+                        },
+                        _ -> lower_one_boundary_struct_param(module, prog, p, param_offset, struct_idx, fail)
+                    }
+                }
+            }
+        }
+
+        machine lower_one_boundary_struct_param(
+            module: @mutable CanonicalStage03Module,
+            prog: @|pops|::ProgramArena,
+            p: |ptab|::Param,
+            param_offset: u64,
+            struct_idx: u64,
+            fail: BoundaryParamStep
+        ) -> BoundaryParamStep {
+            let pref: BoundaryStructParamRef = classify_boundary_struct_param(prog, p);
+            let st: LoweredBoundaryStructTarget = resolve_boundary_struct_target(@module.decl_to_type_id, prog, pref.pointee_tid);
+            let pidx: u64 = module.input.boundary_param_order_count;
+            let stidx: u64 = module.input.boundary_struct_param_count;
+            transition pref.access != 0u8 && st.ok && struct_idx < |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS && param_offset < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER {
+                false -> fail,
+                _ -> {
+                    transition pidx < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER && stidx < |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS {
+                        true -> {
+                            module.input.boundary_param_order[pidx] = |acall|::PARAMETER_KIND_STRUCTURAL;
+                            module.input.boundary_param_order_count = pidx + 1u64;
+                            module.input.boundary_struct_params[stidx] = |canon|::PublishedBoundaryStructuralParam {
+                                place_id: param_offset + 1u64,
+                                position: struct_idx as u32,
+                                structural_type: st.type_id,
+                                multiplicity: st.multiplicity,
+                                access: pref.access
+                            };
+                            module.input.boundary_struct_param_count = stidx + 1u64;
+                            BoundaryParamStep { ok: true, struct_count: struct_idx + 1u64 }
+                        },
+                        _ -> fail
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_boundary_service_ids(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        want_mask: u64,
+        s_did: u64,
+        prev_svc: u64,
+        covered_mask: u64
+    ) -> ServiceParentStep
+        requires s_did <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - s_did
+    {
+        transition s_did > prog.decl_count || s_did >= |arena|::MAX_DECLS {
+            true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
+            _ -> {
+                let s_svc: u64 = module.decl_to_service_id[s_did];
+                let s_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[s_did]);
+                transition s_svc == 0u64 || s_mask == 0u64 || (want_mask & s_mask) == 0u64 {
+                    true -> append_boundary_service_ids(module, prog, want_mask, s_did + 1u64, prev_svc, covered_mask),
+                    _ -> {
+                        let bidx: u64 = module.input.boundary_service_id_count;
+                        transition (covered_mask & s_mask) == 0u64 && s_svc > prev_svc && bidx < |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS {
+                            true -> {
+                                module.input.boundary_service_ids[bidx] = s_svc;
+                                module.input.boundary_service_id_count = bidx + 1u64;
+                                append_boundary_service_ids(module, prog, want_mask, s_did + 1u64, s_svc, covered_mask | s_mask)
                             },
                             _ -> ServiceParentStep { ok: false, covered_mask: 0u64 }
                         }
