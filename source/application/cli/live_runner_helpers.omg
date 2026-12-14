@@ -11,6 +11,9 @@ use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/macho64_common.omg as macho_c;
 use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use {omega_interpreter}/psi_memory.omg as pmem;
+use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as plock;
 use {omega_package_manager}/graph.omg as pgraph;
@@ -342,6 +345,35 @@ public machine slice_eq(
 
 // --- Error State Reset & Reporting ---
 
+public machine reset_compile_pass_state(
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) {
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    ir.err_diag = 0;
+    ir.decl_id = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    cs.err_inst = 0;
+    cs.floor_only_mode = 0u8;
+}
+
+public machine reset_compile_exec_state(
+    st: @mutable |pw_cod|::PsiExecState
+) {
+    st.frame_depth = 0;
+    st.result_width = 0;
+    st.task_count = 0;
+    st.work_budget = 0;
+    st.steps = 0;
+    st.pending_native_provider_step = 0;
+    st.retained_provider_home_count = 0;
+    |pw_cod|::reset_act_pool(@mutable st.act_pool);
+}
+
 public machine reset_err_state(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -355,12 +387,7 @@ public machine reset_err_state(
     prog.ok = true;
     prog.err_kind = 0;
     prog.err_pos = 0;
-    ir.ok = true;
-    ir.err_kind = 0;
-    ir.err_pos = 0;
-    cs.ok = true;
-    cs.err_kind = 0;
-    cs.err_pos = 0;
+    reset_compile_pass_state(ir, cs);
 }
 
 // Keep the stage, diagnostic and source coordinate together. NONE means
@@ -2914,8 +2941,8 @@ public data StreamExclLedger {
 }
 
 // Reusable per-command compiler scratch allocated inside page-backed
-// `ProjectWorkspace` so CLI command dispatch and streaming compilation do not
-// stack-allocate large IR, checker, output, linker, or exclusion buffers.
+// `ProjectWorkspace` so CLI command dispatch, Psi publication, interpreter
+// execution, and streaming compilation do not stack-allocate large buffers.
 public data CompilerScratch {
     ir: |psi|::TerminalMachine;
     cs: |cst|::CheckState;
@@ -2926,6 +2953,12 @@ public data CompilerScratch {
     fix_kind: [u8; 65536];
     fix_pos: [u32; 65536];
     fix_target: [u32; 65536];
+    pm: |pw_cod|::PsiModule;
+    publication: |cli|::PsiPublication;
+    exec_st: |pw_cod|::PsiExecState;
+    mem: |pmem|::PsiMemArena;
+    env: |phost|::PsiHostEnv;
+    tsv: |phost|::PsiBatchTsv;
 }
 
 public machine comp_parent_hash(

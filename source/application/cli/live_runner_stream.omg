@@ -46,15 +46,14 @@ machine read_and_exec(
     src_buf: @mutable [u8; 65536],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
+    scratch: @mutable |lr_hlp|::CompilerScratch
 )
     blocks?
     reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     transition |bytes|::no_nul(path) {
-        true -> blocks? do_read(cmd, cmd_name, path, out_path, src_buf, ts, prog, ir, cs),
+        true -> blocks? do_read(cmd, cmd_name, path, out_path, src_buf, ts, prog, scratch),
         _ -> |lr_hlp|::report_simple_fail(cmd_name, path, "io_path", "path contains NUL")
     }
     machine do_read(
@@ -65,8 +64,7 @@ machine read_and_exec(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        scratch: @mutable |lr_hlp|::CompilerScratch
     )
         requires |bytes|::no_nul(path)
         blocks?
@@ -75,7 +73,7 @@ machine read_and_exec(
     {
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable src_buf[..], |lr_hlp|::CLI_SRC_CAP);
         transition io_res {
-            |fs|::IoResult::Ok { count } -> blocks? dispatch_len(cmd, cmd_name, path, out_path, src_buf, count, ts, prog, ir, cs),
+            |fs|::IoResult::Ok { count } -> blocks? dispatch_len(cmd, cmd_name, path, out_path, src_buf, count, ts, prog, scratch),
             _ -> |lr_hlp|::report_simple_fail(cmd_name, path, "io_read", "cannot read source file")
         }
     }
@@ -88,15 +86,14 @@ machine read_and_exec(
         count: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        scratch: @mutable |lr_hlp|::CompilerScratch
     )
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition count <= |lr_hlp|::CLI_SRC_CAP {
-            true -> blocks? run_cmd(cmd, path, out_path, @src_buf[0..count], ts, prog, ir, cs),
+            true -> blocks? run_cmd(cmd, path, out_path, @src_buf[0..count], ts, prog, scratch),
             _ -> |lr_hlp|::report_simple_fail(cmd_name, path, "io_read", "source exceeds 64 KiB buffer")
         }
     }
@@ -107,17 +104,16 @@ machine read_and_exec(
         src: @[u8],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        scratch: @mutable |lr_hlp|::CompilerScratch
     )
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition cmd {
-            1 -> |lr_pol|::handle_check(path, src, ts, prog, ir, cs),
-            2 -> |lr_pol|::handle_run(path, src, ts, prog, ir, cs),
-            3 -> blocks? |lr_pol|::handle_build(path, out_path, src, ts, prog, ir, cs),
+            1 -> |lr_pol|::handle_check(path, src, ts, prog, @mutable scratch.ir, @mutable scratch.cs),
+            2 -> |lr_pol|::handle_run(path, src, ts, prog, scratch),
+            3 -> blocks? |lr_pol|::handle_build(path, out_path, src, ts, prog, scratch),
             _ -> {}
         }
     }
@@ -133,6 +129,7 @@ public data ProjectWorkspace {
     // Use the page-backed project allocation so they do not consume the CLI stack.
     tokens: |lex|::TokenStream;
     scratch: |lr_hlp|::CompilerScratch;
+    link: |pl_pool|::StreamLinkView;
 }
 
 public data ProjectTables {
@@ -231,21 +228,10 @@ public machine process_line(
                     src_buf,
                     @mutable project.tokens,
                     @mutable project.tables.program,
-                    @mutable project.scratch.ir,
-                    @mutable project.scratch.cs
+                    @mutable project.scratch
                 ),
             |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 ->
-                blocks? read_and_exec(
-                    2,
-                    "run",
-                    @line[s1..e1],
-                    "",
-                    src_buf,
-                    @mutable project.tokens,
-                    @mutable project.tables.program,
-                    @mutable project.scratch.ir,
-                    @mutable project.scratch.cs
-                ),
+                blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, @mutable project.tokens, @mutable project.tables.program, @mutable project.scratch),
             |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 ->
                 blocks? read_and_exec(
                     3,
@@ -255,8 +241,7 @@ public machine process_line(
                     src_buf,
                     @mutable project.tokens,
                     @mutable project.tables.program,
-                    @mutable project.scratch.ir,
-                    @mutable project.scratch.cs
+                    @mutable project.scratch
                 ),
             |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> {
                 let _ok: bool = blocks? batch_check_one_project(@line[s1..e1], project);
@@ -278,7 +263,8 @@ public machine os_handle_source_parse_leaf(
     path: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 ) -> i32
     reaches |process_authority|::StandardError
     terminates?
@@ -344,7 +330,7 @@ public machine os_handle_source_parse_leaf(
         },
         _ -> {
             let failure: |lr_hlp|::CompilerFailure = |lr_hlp|::load_failure(ts, prog);
-            |lr_pol|::report_load_fail(path, |loader|::LOAD_ERR_INDEX, false, failure, failure.position, prog);
+            |lr_pol|::report_load_fail(path, |loader|::LOAD_ERR_INDEX, false, failure, failure.position, prog, scratch);
             1
         }
     }
@@ -393,7 +379,6 @@ public machine os_handle_run_loaded_deferred(
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
-    mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = plan.disable_opt_mask;
     let compile_status: i32 = compile_to_psi_leaf(
         path,
@@ -407,17 +392,27 @@ public machine os_handle_run_loaded_deferred(
         pol,
         ts,
         prog,
-        scratch,
-        @mutable pm
+        scratch
     );
     transition compile_status == 0 {
         true -> {
-            match pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
-                true -> blocks? resolve_live_provider_images(@mutable pm, 0),
+            match scratch.pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
+                true -> blocks? resolve_live_provider_images(@mutable scratch.pm, 0),
                 _ -> {}
             };
             transition {
-                _ -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm)
+                _ ->
+                    blocks? |lr_pol|::os_exec_psi_module_with_host_workspace(
+                        path,
+                        av,
+                        plan,
+                        budget,
+                        @scratch.pm,
+                        @mutable scratch.exec_st,
+                        @mutable scratch.mem,
+                        @mutable scratch.env,
+                        @mutable scratch.tsv
+                    )
             }
         },
         _ -> compile_status
@@ -469,26 +464,19 @@ public machine os_handle_run_loaded_deferred(
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        scratch: @mutable |lr_hlp|::CompilerScratch,
-        pm: @mutable |pw_cod|::PsiModule
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
         let src: @[u8] = @pool.buf[0..pool.len];
-        mutable publication: |cli|::PsiPublication;
         |cli|::reset_excl_facts(@mutable scratch.excl_facts);
         let retain_layouts: bool = (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
             && pol.bindings.elf_imports.spec.import_count == 0;
         ts.ok = true;
         ts.err_pos = 0;
-        scratch.ir.ok = true;
-        scratch.ir.err_kind = 0;
-        scratch.ir.err_pos = 0;
-        scratch.cs.ok = true;
-        scratch.cs.err_kind = 0;
-        scratch.cs.err_pos = 0;
+        |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
         let destination: |cli|::PsiDestination = match retain_layouts {
             true -> |cli|::PsiDestination::ExecutionWithLayouts,
             _ -> |cli|::PsiDestination::Execution
@@ -508,8 +496,8 @@ public machine os_handle_run_loaded_deferred(
             @mutable scratch.excl_facts,
             @mutable scratch.ir,
             @mutable scratch.cs,
-            pm,
-            @mutable publication
+            @mutable scratch.pm,
+            @mutable scratch.publication
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @scratch.excl_facts, entry_fid, entry_name_s, entry_name_l),
@@ -524,15 +512,15 @@ public machine os_handle_run_loaded_deferred(
             _ -> {}
         };
         let ok: bool = ok0 && excl_rc == 0;
-        match ok && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
-            true -> install_live_code_layouts(@mutable publication.layouts.output, pm),
+        match ok && scratch.publication.layouts.enabled && scratch.publication.layouts.needed && !scratch.publication.layouts.incomplete {
+            true -> install_live_code_layouts(@mutable scratch.publication.layouts.output, @mutable scratch.pm),
             _ -> {}
         };
         match ok && (pol.bindings.nat_ffi_count > 0 || pol.bindings.elf_imports.spec.import_count > 0) {
             true ->
                 |cln_ir|::rewrite_psi_mod_nat_ffi(
                     src,
-                    pm,
+                    @mutable scratch.pm,
                     prog,
                     @pol.bindings.nat_ffi_req_did,
                     @pol.bindings.nat_ffi_sym,
@@ -924,7 +912,8 @@ machine run_nonbuild_passes(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     scratch: @mutable |lr_hlp|::CompilerScratch,
-    st: @mutable |pl_pool|::StreamPassStats
+    st: @mutable |pl_pool|::StreamPassStats,
+    link: @mutable |pl_pool|::StreamLinkView
 ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -938,10 +927,9 @@ machine run_nonbuild_passes(
                 _ -> |loader|::STREAM_MODE_CHECK
             }
     };
-    mutable link: |pl_pool|::StreamLinkView;
-    |loader|::stream_link_disabled(@mutable link);
+    |loader|::stream_link_disabled(link);
 
-    blocks? |stream_project|::compile(pool, sidx, pol, mode, eff_target, plan.disable_optimization, ts, prog, scratch, st, @mutable link)
+    blocks? |stream_project|::compile(pool, sidx, pol, mode, eff_target, plan.disable_optimization, ts, prog, scratch, st, link)
 }
 
 machine os_handle_stream_nonbuild(
@@ -955,14 +943,15 @@ machine os_handle_stream_nonbuild(
     pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    scratch: @mutable |lr_hlp|::CompilerScratch
+    scratch: @mutable |lr_hlp|::CompilerScratch,
+    link: @mutable |pl_pool|::StreamLinkView
 ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     mutable st: |pl_pool|::StreamPassStats;
-    let ok: bool = blocks? run_nonbuild_passes(plan, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog, scratch, @mutable st);
+    let ok: bool = blocks? run_nonbuild_passes(plan, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog, scratch, @mutable st, link);
     match is_scan {
         true -> |lr_hlp|::report_scan_stats(pool, sidx, @st, plan.verbose),
         _ -> {
@@ -998,14 +987,15 @@ machine os_handle_stream_build(
     pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    scratch: @mutable |lr_hlp|::CompilerScratch
+    scratch: @mutable |lr_hlp|::CompilerScratch,
+    link: @mutable |pl_pool|::StreamLinkView
 ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     transition |bytes|::no_nul(out_path) {
-        true -> blocks? begin_build(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog, scratch),
+        true -> blocks? begin_build(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog, scratch, link),
         _ -> {
             |lr_hlp|::report_err_simple("build", path, "invalid output path");
             1
@@ -1023,7 +1013,8 @@ machine begin_build(
     pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    cscratch: @mutable |lr_hlp|::CompilerScratch
+    cscratch: @mutable |lr_hlp|::CompilerScratch,
+    link: @mutable |pl_pool|::StreamLinkView
 ) -> i32
     requires |bytes|::no_nul(out_path)
     blocks?
@@ -1036,7 +1027,7 @@ machine begin_build(
         true -> {
             let opened: bool = blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable scratch);
             let rc: i32 = match opened {
-                true -> blocks? link_build(plan, eff_target, path, pool, sidx, pol, ts, prog, cscratch, scratch.file, image.file),
+                true -> blocks? link_build(plan, eff_target, path, pool, sidx, pol, ts, prog, cscratch, link, scratch.file, image.file),
                 _ -> 1
             };
             let cleaned: bool = opened && blocks? |executable_output|::discard(@scratch);
@@ -1069,6 +1060,7 @@ machine link_build(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     scratch: @mutable |lr_hlp|::CompilerScratch,
+    link: @mutable |pl_pool|::StreamLinkView,
     code: |fs|::File,
     image: |fs|::File
 ) -> i32
@@ -1077,9 +1069,8 @@ machine link_build(
     terminates?
 {
     mutable st: |pl_pool|::StreamPassStats;
-    mutable link: |pl_pool|::StreamLinkView;
-    |loader|::stream_link_init(@mutable link, code);
-    let ok: bool = blocks? run_passes_build_leaf(eff_target, plan.disable_optimization, pool, sidx, pol, ts, prog, scratch, @mutable st, @mutable link);
+    |loader|::stream_link_init(link, code);
+    let ok: bool = blocks? run_passes_build_leaf(eff_target, plan.disable_optimization, pool, sidx, pol, ts, prog, scratch, @mutable st, link);
     |lr_hlp|::report_stream_pass_stats(pool, sidx, @st, true);
     match !ok {
         true -> |lr_hlp|::report_stream_fail_error(pool, "build", path, @st),
@@ -1193,7 +1184,8 @@ public machine os_handle_stream_cmd(
     pol: @mutable |lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    scratch: @mutable |lr_hlp|::CompilerScratch
+    scratch: @mutable |lr_hlp|::CompilerScratch,
+    link: @mutable |pl_pool|::StreamLinkView
 ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -1207,10 +1199,10 @@ public machine os_handle_stream_cmd(
     };
     let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
     transition {
-        is_build && !is_scan && multi_tgt -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, scratch, 1),
+        is_build && !is_scan && multi_tgt -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, scratch, link, 1),
         is_build && !is_scan && eff_target >= 1 && eff_target <= 6 ->
-            blocks? os_handle_stream_build_target(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog, scratch),
-        _ -> blocks? os_handle_stream_nonbuild(plan, path, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog, scratch)
+            blocks? os_handle_stream_build_target(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog, scratch, link),
+        _ -> blocks? os_handle_stream_nonbuild(plan, path, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog, scratch, link)
     }
 
     machine os_handle_stream_build_target(
@@ -1223,7 +1215,8 @@ public machine os_handle_stream_cmd(
         pol: @mutable |lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        scratch: @mutable |lr_hlp|::CompilerScratch
+        scratch: @mutable |lr_hlp|::CompilerScratch,
+        link: @mutable |pl_pool|::StreamLinkView
     ) -> i32
         requires tgt >= 1, tgt <= 6
         blocks?
@@ -1245,7 +1238,7 @@ public machine os_handle_stream_cmd(
                 pool.entry_name_start = |lr_hlp|::target_entry_name_start_for(pool, tgt);
                 pool.entry_name_len = |lr_hlp|::target_entry_name_len_for(pool, tgt);
                 pol.prov.active_target = tgt;
-                let rc: i32 = blocks? os_handle_stream_build(plan, tgt, path, out_path, pool, sidx, pol, ts, prog, scratch);
+                let rc: i32 = blocks? os_handle_stream_build(plan, tgt, path, out_path, pool, sidx, pol, ts, prog, scratch, link);
                 pol.prov.active_target = orig_at;
                 pool.entry_fid = orig_fid;
                 pool.entry_name_start = orig_ns;
@@ -1265,6 +1258,7 @@ public machine os_handle_stream_cmd(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         scratch: @mutable |lr_hlp|::CompilerScratch,
+        link: @mutable |pl_pool|::StreamLinkView,
         tgt: u8
     ) -> i32
         blocks?
@@ -1272,7 +1266,7 @@ public machine os_handle_stream_cmd(
         terminates?
     {
         transition tgt >= 1 && tgt <= 6 {
-            true -> blocks? step_mt(av, plan, path, pool, sidx, pol, ts, prog, scratch, tgt),
+            true -> blocks? step_mt(av, plan, path, pool, sidx, pol, ts, prog, scratch, link, tgt),
             _ -> 0
         }
         machine step_mt(
@@ -1285,6 +1279,7 @@ public machine os_handle_stream_cmd(
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena,
             scratch: @mutable |lr_hlp|::CompilerScratch,
+            link: @mutable |pl_pool|::StreamLinkView,
             tgt: u8
         ) -> i32
             requires tgt >= 1, tgt <= 6
@@ -1294,8 +1289,8 @@ public machine os_handle_stream_cmd(
         {
             let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
             transition want {
-                true -> blocks? emit_mt(av, plan, path, pool, sidx, pol, ts, prog, scratch, tgt),
-                _ -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, scratch, tgt + 1)
+                true -> blocks? emit_mt(av, plan, path, pool, sidx, pol, ts, prog, scratch, link, tgt),
+                _ -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, scratch, link, tgt + 1)
             }
         }
         machine emit_mt(
@@ -1308,6 +1303,7 @@ public machine os_handle_stream_cmd(
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena,
             scratch: @mutable |lr_hlp|::CompilerScratch,
+            link: @mutable |pl_pool|::StreamLinkView,
             tgt: u8
         ) -> i32
             requires tgt >= 1, tgt <= 6
@@ -1323,11 +1319,11 @@ public machine os_handle_stream_cmd(
                 _ -> 0
             };
             let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= |cli_spec|::ARG_BYTES {
-                true -> blocks? emit_mt_dir(@av.buf[bd_s..bd_e], fname, plan, tgt, path, pool, sidx, pol, ts, prog, scratch),
-                _ -> blocks? os_handle_stream_build_target(plan, tgt, path, fname, pool, sidx, pol, ts, prog, scratch)
+                true -> blocks? emit_mt_dir(@av.buf[bd_s..bd_e], fname, plan, tgt, path, pool, sidx, pol, ts, prog, scratch, link),
+                _ -> blocks? os_handle_stream_build_target(plan, tgt, path, fname, pool, sidx, pol, ts, prog, scratch, link)
             };
             transition rc == 0 {
-                true -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, scratch, tgt + 1),
+                true -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, scratch, link, tgt + 1),
                 _ -> rc
             }
         }
@@ -1342,7 +1338,8 @@ public machine os_handle_stream_cmd(
             pol: @mutable |lr_hlp|::BuildPolicyState,
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena,
-            scratch: @mutable |lr_hlp|::CompilerScratch
+            scratch: @mutable |lr_hlp|::CompilerScratch,
+            link: @mutable |pl_pool|::StreamLinkView
         ) -> i32
             requires tgt >= 1, tgt <= 6
             blocks?
@@ -1352,7 +1349,7 @@ public machine os_handle_stream_cmd(
             mutable out_buf: [u8; 512];
             let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
             transition olen > 0 && olen <= 512 {
-                true -> blocks? os_handle_stream_build_target(plan, tgt, path, @out_buf[0..olen], pool, sidx, pol, ts, prog, scratch),
+                true -> blocks? os_handle_stream_build_target(plan, tgt, path, @out_buf[0..olen], pool, sidx, pol, ts, prog, scratch, link),
                 _ -> {
                     |lr_hlp|::report_err_simple("build", build_dir, "--build-dir path too long");
                     64
@@ -1396,7 +1393,8 @@ machine batch_check_one_project(
                 @mutable project.tables.declarations,
                 @mutable project.tokens,
                 @mutable project.tables.program,
-                @mutable project.scratch
+                @mutable project.scratch,
+                @mutable project.link
             ),
         _ -> {
             match loaded && !admitted {
@@ -1416,7 +1414,8 @@ machine batch_check_one_project(
         sidx: @mutable |pops|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        scratch: @mutable |lr_hlp|::CompilerScratch
+        scratch: @mutable |lr_hlp|::CompilerScratch,
+        link: @mutable |pl_pool|::StreamLinkView
     ) -> bool
         requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
         blocks?
@@ -1457,7 +1456,7 @@ machine batch_check_one_project(
                 emit_batch_line("FAIL", "build", code, path);
                 false
             },
-            pool.streaming_mode -> blocks? check_stream_leaf(path, pool, sidx, @pol, ts, prog, scratch),
+            pool.streaming_mode -> blocks? check_stream_leaf(path, pool, sidx, @pol, ts, prog, scratch, link),
             _ -> check_direct_leaf(path, @pool.buf[0..plen], pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog, scratch)
         }
     }
@@ -1495,12 +1494,7 @@ machine batch_check_one_project(
         terminates?
     {
         |cli|::reset_excl_facts(@mutable scratch.excl_facts);
-        scratch.ir.ok = true;
-        scratch.ir.err_kind = 0;
-        scratch.ir.err_pos = 0;
-        scratch.cs.ok = true;
-        scratch.cs.err_kind = 0;
-        scratch.cs.err_pos = 0;
+        |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
         let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl_entry(
             src,
             entry_fid,
@@ -1567,15 +1561,15 @@ machine batch_check_one_project(
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        scratch: @mutable |lr_hlp|::CompilerScratch
+        scratch: @mutable |lr_hlp|::CompilerScratch,
+        link: @mutable |pl_pool|::StreamLinkView
     ) -> bool
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         mutable st: |pl_pool|::StreamPassStats;
-        mutable link: |pl_pool|::StreamLinkView;
-        |loader|::stream_link_disabled(@mutable link);
+        |loader|::stream_link_disabled(link);
 
         let ok: bool = blocks? |stream_project|::compile(
             pool,
@@ -1588,7 +1582,7 @@ machine batch_check_one_project(
             prog,
             scratch,
             @mutable st,
-            @mutable link
+            link
         );
         transition ok {
             true -> {

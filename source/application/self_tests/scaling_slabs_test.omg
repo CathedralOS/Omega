@@ -2195,7 +2195,47 @@ machine m20_g9_zero_stack_policy_and_workspace_scratch(
 
     let scratch_bytes: u64 = size_of::<|lr_hlp|::CompilerScratch>();
     let workspace_bytes: u64 = size_of::<|lr_stm|::ProjectWorkspace>();
-    let layout_ok: bool = scratch_bytes > size_of::<|psi|::TerminalMachine>() + 589824 && workspace_bytes > scratch_bytes;
+    let pub_bytes: u64 = size_of::<|cli|::PsiPublication>();
+    let layout_ok: bool = pub_bytes > size_of::<|pw_cod|::PsiBuffer>() + 200000 && scratch_bytes > size_of::<|psi|::TerminalMachine>() + size_of::<|pw_cod|::PsiModule>() + size_of::<|cli|::PsiPublication>() + size_of::<|pw_cod|::PsiExecState>() + 589824
+        && workspace_bytes > size_of::<|lr_hlp|::CompilerScratch>() + size_of::<|pl_pool|::StreamLinkView>();
+    let pass_reset_ok: bool = check_reset_pass_state();
+    let exec_reset_ok: bool = check_reset_exec_state();
 
-    |fix|::require_true(pos_ok && neg_ok && layout_ok);
+    |fix|::require_true(pos_ok && neg_ok && layout_ok && pass_reset_ok && exec_reset_ok);
+
+    machine check_reset_pass_state(
+    ) -> bool {
+        mutable ir: |psi|::TerminalMachine;
+        mutable cs: |cst|::CheckState;
+        ir.ok = false;
+        ir.err_kind = 17;
+        ir.err_pos = 99;
+        ir.err_diag = 123;
+        ir.decl_id = 42;
+        cs.ok = false;
+        cs.err_kind = 19;
+        cs.err_pos = 88;
+        cs.err_inst = 77;
+        cs.floor_only_mode = 1u8;
+        |lr_hlp|::reset_compile_pass_state(@mutable ir, @mutable cs);
+        ir.ok && ir.err_kind == 0 && ir.err_pos == 0 && ir.err_diag == 0 && ir.decl_id == 0 && cs.ok && cs.err_kind == 0 && cs.err_pos == 0 && cs.err_inst == 0
+            && cs.floor_only_mode == 0u8
+    }
+
+    machine check_reset_exec_state(
+    ) -> bool {
+        mutable st: |pw_cod|::PsiExecState;
+        st.frame_depth = 3;
+        st.result_width = 8;
+        st.task_count = 2;
+        st.work_budget = 500;
+        st.steps = 77;
+        st.pending_native_provider_step = 4;
+        st.retained_provider_home_count = 2;
+        st.act_pool.count = 3;
+        st.act_pool.state [1] = 2u8;
+        |lr_hlp|::reset_compile_exec_state(@mutable st);
+        st.frame_depth == 0 && st.result_width == 0 && st.task_count == 0 && st.work_budget == 0 && st.steps == 0 && st.pending_native_provider_step == 0
+            && st.retained_provider_home_count == 0 && st.act_pool.count == 0 && st.act_pool.state [1] == 0u8
+    }
 }
