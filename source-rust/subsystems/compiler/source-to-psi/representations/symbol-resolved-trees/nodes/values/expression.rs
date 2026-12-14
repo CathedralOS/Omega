@@ -1150,6 +1150,14 @@ pub struct ResolvedSignatureFreeRequirement {
     pub requirement: SymbolHandle,
 }
 
+/// A reference row binds an existing machine only at the projected operand.
+/// The entry symbol alone cannot distinguish two routes to the same machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub struct ProjectedRequirement {
+    pub conformance: SymbolHandle,
+    pub requirement: SymbolHandle,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StaticMachineArgument {
     /// Exact ledger occurrence attached when resolution mints this input.
@@ -1162,6 +1170,7 @@ pub struct StaticMachineArgument {
     pub const_literal: Option<numeric_literals::IntegerLiteral>,
     pub evidence_projection: Option<Box<EvidenceProjection>>,
     pub symbol: SymbolHandle,
+    pub projected_requirement: Option<Box<ProjectedRequirement>>,
     /// Resolution records the whole qualified operand's requirement lookup.
     /// A refusal is retained too: typing must not retry with a call signature.
     pub signature_free_requirement:
@@ -1173,7 +1182,7 @@ impl record_storage::Record for StaticMachineArgument {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        b"ARGSEL2".write(output)?;
+        b"ARGSEL3".write(output)?;
         self.authored_selection.write(output)?;
         self.authored_selection_target.write(output)?;
         self.type_reference.write(output)?;
@@ -1182,13 +1191,14 @@ impl record_storage::Record for StaticMachineArgument {
         self.const_literal.write(output)?;
         self.evidence_projection.write(output)?;
         self.symbol.write(output)?;
+        self.projected_requirement.write(output)?;
         self.signature_free_requirement.write(output)
     }
 
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
-        if <[u8; 7]>::read(input)? != *b"ARGSEL2" {
+        if <[u8; 7]>::read(input)? != *b"ARGSEL3" {
             return Err(input.error("static input selection storage has another version"));
         }
         Ok(Self {
@@ -1200,6 +1210,7 @@ impl record_storage::Record for StaticMachineArgument {
             const_literal: Option::read(input)?,
             evidence_projection: Option::read(input)?,
             symbol: SymbolHandle::read(input)?,
+            projected_requirement: Option::read(input)?,
             signature_free_requirement: Option::read(input)?,
         })
     }

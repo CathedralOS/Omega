@@ -21,6 +21,12 @@ fn exact_static_input_attachment_round_trips_and_refuses_the_old_marker() {
         authored_selection: Some(occurrence),
         authored_selection_target: Some(selected),
         symbol: selected,
+        projected_requirement: Some(Box::new(
+            crate::source_resolved::expression::ProjectedRequirement {
+                conformance: SymbolHandle::from_parts(7, 5),
+                requirement: SymbolHandle::from_parts(8, 5),
+            },
+        )),
         signature_free_requirement: Some(Ok(
             crate::source_resolved::expression::ResolvedSignatureFreeRequirement {
                 trait_definition: SymbolHandle::from_parts(4, 5),
@@ -35,6 +41,7 @@ fn exact_static_input_attachment_round_trips_and_refuses_the_old_marker() {
         decode::<StaticMachineArgument>(&bytes, RecordLimits::default()).unwrap(),
         argument
     );
-    bytes[8] ^= 1;
+    let previous_marker = encode(b"ARGSEL2", RecordLimits::default()).unwrap();
+    bytes[..previous_marker.len()].copy_from_slice(&previous_marker);
     assert!(decode::<StaticMachineArgument>(&bytes, RecordLimits::default()).is_err());
 }

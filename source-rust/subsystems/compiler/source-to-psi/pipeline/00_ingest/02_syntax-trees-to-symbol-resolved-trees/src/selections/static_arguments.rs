@@ -4,7 +4,9 @@
 */
 
 use crate::source_resolved::SymbolResolvedTrees;
-use crate::source_resolved::expression::{ExpressionNode, ExpressionTable, StaticMachineArgument};
+use crate::source_resolved::expression::{
+    ExpressionNode, ExpressionTable, ProjectedRequirement, StaticMachineArgument,
+};
 use crate::source_resolved::statement::Statement;
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::{JoinedPath, SymbolLookup, SymbolTable};
@@ -16,6 +18,7 @@ use symbols::{SymbolHandle, SymbolKind};
 struct Member {
     machine: SymbolHandle,
     entry: SymbolHandle,
+    projection: Option<ProjectedRequirement>,
     complete: bool,
 }
 
@@ -71,6 +74,14 @@ impl Members {
                     slot: MemberSlot::Unique(Member {
                         machine: row.realization_machine,
                         entry: row.realization_state,
+                        // Applied implementation operands retain their own substitutions.
+                        projection: (!row.source.owns_realization()
+                            && implementation.type_parameters.is_empty()
+                            && implementation.lifetime_parameters.is_empty())
+                        .then_some(ProjectedRequirement {
+                            conformance: implementation.symbol,
+                            requirement: row.requirement,
+                        }),
                         complete,
                     }),
                 });
@@ -625,6 +636,7 @@ fn bind_argument(
             ));
         }
         argument.symbol = member.entry;
+        argument.projected_requirement = member.projection.map(Box::new);
         if argument.path.iter().any(|name| name.is_source_backed()) {
             resolved.push(ResolvedStaticOperand {
                 source: at,

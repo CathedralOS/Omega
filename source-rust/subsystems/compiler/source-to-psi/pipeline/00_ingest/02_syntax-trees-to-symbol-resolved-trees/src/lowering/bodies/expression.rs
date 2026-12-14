@@ -741,6 +741,7 @@ fn lower_nonbinary_expression_node_into_table(
                     const_literal: None,
                     evidence_projection: None,
                     symbol: SymbolHandle::invalid(),
+                    projected_requirement: None,
                     signature_free_requirement: None,
                 };
                 expression_table(lowerer).insert_static_member(selection)
@@ -1017,6 +1018,7 @@ pub(crate) fn lower_static_machine_argument(
             })
         }),
         symbol: SymbolHandle::invalid(),
+        projected_requirement: None,
         signature_free_requirement: None,
     })
 }

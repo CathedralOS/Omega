@@ -556,6 +556,60 @@ fn an_indexed_generic_borrow_can_end_before_the_next_suffix() {
 }
 
 #[test]
+fn projected_static_callback_keeps_only_the_selected_requirement() {
+    let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
+    let source = r#"
+        trait Ops { machine op(value: u64) -> u64; }
+        trait Other { machine op(value: u64) -> u64; }
+        machine compute(value: u64) -> u64 { value }
+        FastOps satisfies Ops { Ops::op = compute; }
+        OtherOps satisfies Other { Other::op = compute; }
+        machine apply<const Action: Ops::op>(value: u64) -> u64 { Action(value) }
+        machine main() { let result: u64 = apply::<FastOps::op>(42); }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("the projected selection carries the Ops requirement");
+
+    for (candidate, reason) in [
+        ("compute", "must satisfy the exact requirement of `Action`"),
+        ("OtherOps::op", "is bound to `Other::op`"),
+    ] {
+        let (files, root) = captured(package, &source.replace("FastOps::op", candidate));
+        let errors = compile(product(files, root, package, &[]).unwrap(), None)
+            .expect_err("sharing the realization does not grant a requirement binding");
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn projected_static_callback_retains_the_trait_application() {
+    let package = PackageKeyIdentity::from_digest([0x75; 32]).unwrap();
+    let source = r#"
+        trait Step<Element> { machine op(value: u64) -> u64; }
+        machine compute(value: u64) -> u64 { value }
+        First satisfies Step<u32> { Step::op = compute; }
+        Second satisfies Step<u64> { Step::op = compute; }
+        machine apply<const Action: Step<u32>::op>(value: u64) -> u64 { Action(value) }
+        machine main() { let result: u64 = apply::<First::op>(42); }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("the selected row carries Step<u32>");
+
+    let (files, root) = captured(package, &source.replace("First::op", "Second::op"));
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("a different application of Step cannot supply the callback");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("is bound to")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_nested_machine_inherits_its_enclosing_nominal_callback_contract() {
     let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
     let client = r#"
