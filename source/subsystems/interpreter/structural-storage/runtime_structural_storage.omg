@@ -38,7 +38,7 @@ public machine path_is_prefix(
     f_seg0: u64,
     f_seg1: u64
 ) -> bool {
-    transition (prefix_len > full_len) {
+    transition (prefix_len > 2u64 || full_len > 2u64 || prefix_len > full_len) {
         true -> false,
         false -> {
             transition (prefix_len == 0u64) {

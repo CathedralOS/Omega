@@ -91,18 +91,15 @@ public machine copy_bytes_loop(
     terminates by count - idx
 {
     transition (idx >= count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition (src_start > U64_MAX_VALUE - idx || dst_start > U64_MAX_VALUE - idx) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let sp: u64 = src_start + idx;
                     let dp: u64 = dst_start + idx;
                     transition (sp >= src.length || dp >= dst.length) {
-                        true -> {
-                        },
+                        true -> {},
                         false -> {
                             dst[dp] = src[sp];
                             copy_bytes_loop(src, src_start, dst, dst_start, count, idx + 1u64)
@@ -212,20 +209,18 @@ public machine storage_replace_into(
                     }
                 },
                 false -> {
-                    copy_bytes_loop(replacement, 0u64, buf, 0u64, replacement_len, 0u64);
                     let freed: u64 = current_len - replacement_len;
                     let shrunk: BudgetOpResult = budget_shrink(ledger, freed);
                     transition (shrunk.status != BS_OK) {
-                        true -> StorageCopyResult {
-                                status: shrunk.status,
-                                new_len: replacement_len,
-                                ledger: ledger
-                            },
-                        false -> StorageCopyResult {
+                        true -> StorageCopyResult { status: shrunk.status, new_len: current_len, ledger: ledger },
+                        false -> {
+                            copy_bytes_loop(replacement, 0u64, buf, 0u64, replacement_len, 0u64);
+                            StorageCopyResult {
                                 status: BS_OK,
                                 new_len: replacement_len,
                                 ledger: shrunk.ledger
                             }
+                        }
                     }
                 }
             }

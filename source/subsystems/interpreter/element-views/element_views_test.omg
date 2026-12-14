@@ -17,8 +17,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -126,8 +125,11 @@ machine test_representation_views_windows_and_leaves()
 
     assert_true(|rv|::find_leaf_at_offset_loop(leaves, 2u64, 0u64, 2u64) == 0u64);
     assert_true(|rv|::find_leaf_at_offset_loop(leaves, 2u64, 0u64, 4u64) == 1u64);
-    assert_true(|rv|::whole_rep_view_length(true, 4u64, 8u64, 2u64) == 16u64);
-    assert_true(|rv|::whole_rep_view_length(false, 4u64, 8u64, 2u64) == |rv|::U64_MAX_REP);
+    let wlen_ok: |rv|::CheckedMulRep = |rv|::whole_rep_view_length(true, 4u64, 8u64, 2u64);
+    assert_true(wlen_ok.ok && wlen_ok.value == 16u64);
+    let wlen_max: |rv|::CheckedMulRep = |rv|::whole_rep_view_length(true, |rv|::U64_MAX_REP, 1u64, 1u64);
+    assert_true(wlen_max.ok && wlen_max.value == |rv|::U64_MAX_REP);
+    assert_true(!|rv|::whole_rep_view_length(false, 4u64, 8u64, 2u64).ok);
 }
 
 machine test_element_view_subslice_custody_and_relocation()
@@ -177,4 +179,12 @@ machine test_element_view_subslice_custody_and_relocation()
 
     assert_true(|ev|::owned_multiplicity(base, false, |ev|::MULT_UNRESTRICTED) == |ev|::MULT_AFFINE);
     assert_true(|ev|::owned_multiplicity(sub.view, false, |ev|::MULT_UNRESTRICTED) == |ev|::MULT_UNRESTRICTED);
+
+    // ACCESS_OWNED and unknown access tags fail closed in access_admits_referent.
+    assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_OWNED, |ev|::ACCESS_OWNED));
+    assert_true(!|ev|::access_admits_referent(99u8, 99u8));
+    // Unknown declared_owned_mult fails closed to MULT_NONE.
+    mutable imm_view: |ev|::ElementViewMeta = sub.view;
+    imm_view.backing_kind = |ev|::BACKING_IMMUTABLE_SEQUENCE;
+    assert_true(|ev|::owned_multiplicity(imm_view, true, 99u8) == |ev|::MULT_NONE);
 }

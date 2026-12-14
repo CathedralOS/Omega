@@ -163,23 +163,28 @@ public machine byte_sequence_predicates_holding_mask(
     bytes: @[u8],
     byte_length: u64
 ) -> u8 {
-    let non_empty_bit: u8 = match bytes_are_non_empty(byte_length) {
-        true -> MASK_NON_EMPTY,
-        false -> 0u8
-    };
-    let encoding_bits: u8 = match bytes_are_ascii_only(bytes, byte_length) {
-        true -> MASK_ASCII_ONLY | MASK_VALID_UTF8,
-        false ->
-            match bytes_are_valid_utf8(bytes, byte_length) {
-                true -> MASK_VALID_UTF8,
+    match byte_length > bytes.length {
+        true -> 0u8,
+        false -> {
+            let non_empty_bit: u8 = match bytes_are_non_empty(byte_length) {
+                true -> MASK_NON_EMPTY,
                 false -> 0u8
-            }
-    };
-    let no_nul_bit: u8 = match bytes_have_no_nul(bytes, byte_length) {
-        true -> MASK_NO_NUL,
-        false -> 0u8
-    };
-    non_empty_bit | encoding_bits | no_nul_bit
+            };
+            let encoding_bits: u8 = match bytes_are_ascii_only(bytes, byte_length) {
+                true -> MASK_ASCII_ONLY | MASK_VALID_UTF8,
+                false ->
+                    match bytes_are_valid_utf8(bytes, byte_length) {
+                        true -> MASK_VALID_UTF8,
+                        false -> 0u8
+                    }
+            };
+            let no_nul_bit: u8 = match bytes_have_no_nul(bytes, byte_length) {
+                true -> MASK_NO_NUL,
+                false -> 0u8
+            };
+            non_empty_bit | encoding_bits | no_nul_bit
+        }
+    }
 }
 
 public machine byte_sequence_predicate_implies(

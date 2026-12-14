@@ -122,10 +122,14 @@ public machine verify_copied_referents_shared(
     root_segment: u64,
     require_exact_referent: bool
 ) -> LeafCopyCheckResult {
-    let clamped: u64 = min_u64(table.len, MAX_REFERENTS);
-    let raw_start: u64 = lower_bound_identity(table.rows, 0u64, clamped, identity);
-    let start: u64 = min_u64(raw_start, MAX_REFERENTS);
-    scan_referents_loop(table.rows, start, clamped, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
+    transition (table.len > MAX_REFERENTS) {
+        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
+        false -> {
+            let raw_start: u64 = lower_bound_identity(table.rows, 0u64, table.len, identity);
+            let start: u64 = min_u64(raw_start, MAX_REFERENTS);
+            scan_referents_loop(table.rows, start, table.len, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
+        }
+    }
 }
 
 machine scan_referents_loop(

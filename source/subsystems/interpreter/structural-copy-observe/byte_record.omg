@@ -161,7 +161,8 @@ machine decode_fields_loop(
                         values: vals
                     },
                 false -> {
-                    transition (leaf.byte_width == 0u64 || leaf.byte_width > 8u64 || leaf.offset > MAX_RECORD_BYTES) {
+                    transition (leaf.byte_width == 0u64 || leaf.byte_width > 8u64 || leaf.offset > MAX_RECORD_BYTES || leaf.offset > layout.total_size
+                            || leaf.byte_width > layout.total_size - leaf.offset) {
                         true -> DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0u64, values: vals },
                         false -> {
                             let base: u64 = start_index + leaf.offset;

@@ -45,24 +45,31 @@ public machine resolve_package_owner_member(
     public_type: u64,
     public_field: u64
 ) -> OwnerRemapResult {
-    transition (owner_count == 0u64) {
-        true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-        false -> walk_owner_ancestors(owners, identity, path_depth, public_type, public_field)
+    transition (owner_count > MAX_OWNERS) {
+        true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
+        false -> {
+            transition (owner_count == 0u64) {
+                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
+                false -> walk_owner_ancestors(owners, owner_count, identity, path_depth, public_type, public_field)
+            }
+        }
     }
 }
 
 machine find_owner_at_depth(
     owners: [OwnerStorageRow; 4],
+    owner_count: u64,
     pos: u64,
     identity: u64,
     depth: u64,
     public_type: u64,
     public_field: u64
 ) -> OwnerRemapResult
-    requires pos <= MAX_OWNERS
-    terminates by MAX_OWNERS - pos
+    requires owner_count <= MAX_OWNERS
+    requires pos <= owner_count
+    terminates by owner_count - pos
 {
-    transition (pos >= MAX_OWNERS) {
+    transition (pos >= owner_count) {
         true -> OwnerRemapResult { status: OBS_OUT_OF_BOUNDS, field_id: public_field },
         false -> {
             let row: OwnerStorageRow = owners[pos];
@@ -78,7 +85,7 @@ machine find_owner_at_depth(
                         }
                     }
                 },
-                false -> find_owner_at_depth(owners, pos + 1u64, identity, depth, public_type, public_field)
+                false -> find_owner_at_depth(owners, owner_count, pos + 1u64, identity, depth, public_type, public_field)
             }
         }
     }
@@ -86,20 +93,22 @@ machine find_owner_at_depth(
 
 machine walk_owner_ancestors(
     owners: [OwnerStorageRow; 4],
+    owner_count: u64,
     identity: u64,
     depth: u64,
     public_type: u64,
     public_field: u64
 ) -> OwnerRemapResult
+    requires owner_count <= MAX_OWNERS
     terminates by depth
 {
-    let hit: OwnerRemapResult = find_owner_at_depth(owners, 0u64, identity, depth, public_type, public_field);
+    let hit: OwnerRemapResult = find_owner_at_depth(owners, owner_count, 0u64, identity, depth, public_type, public_field);
     transition (hit.status != OBS_OUT_OF_BOUNDS) {
         true -> hit,
         false -> {
             transition (depth == 0u64) {
                 true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                false -> walk_owner_ancestors(owners, identity, depth - 1u64, public_type, public_field)
+                false -> walk_owner_ancestors(owners, owner_count, identity, depth - 1u64, public_type, public_field)
             }
         }
     }

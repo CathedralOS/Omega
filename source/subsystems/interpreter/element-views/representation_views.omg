@@ -51,7 +51,7 @@ public data ScalarPositionResult [copy] {
     leaf_idx: u64;
 }
 
-data CheckedMulRep [copy] {
+public data CheckedMulRep [copy] {
     ok: bool;
     value: u64;
 }
@@ -379,16 +379,12 @@ public machine whole_rep_view_length(
     source_len: u64,
     source_size: u64,
     target_size: u64
-) -> u64 {
+) -> CheckedMulRep {
     transition (!is_shared_borrow || source_size == 0u64 || target_size == 0u64 || source_size % target_size != 0u64) {
-        true -> U64_MAX_REP,
+        true -> CheckedMulRep { ok: false, value: 0u64 },
         false -> {
             let ratio: u64 = source_size / target_size;
-            let mul_res: CheckedMulRep = checked_mul_rep_loop(source_len, ratio, 0u64);
-            transition (!mul_res.ok) {
-                true -> U64_MAX_REP,
-                false -> mul_res.value
-            }
+            checked_mul_rep_loop(source_len, ratio, 0u64)
         }
     }
 }

@@ -79,7 +79,7 @@ machine proj_matches_seg(
     transition (proj.kind == PROJ_EXACT) {
         true -> seg_eq(proj.seg, actual),
         false -> {
-            actual.kind == SEG_FIXED_INDEX
+            proj.kind == PROJ_ELEMENT && actual.kind == SEG_FIXED_INDEX
         }
     }
 }
@@ -168,24 +168,29 @@ public machine region_selected_suffix(
                                     transition (region.kind == REGION_PROJECTION) {
                                         true -> match_projection_step(region.proj, region.proj_len, 0u64, place.segments, place.len, region.root.len),
                                         false -> {
-                                            // REGION_ELEMENTS: first suffix segment must be FixedIndex in [window_start, window_end).
-                                            transition (region.root.len >= place.len || region.root.len >= 8u64) {
+                                            transition (region.kind != REGION_ELEMENTS) {
                                                 true -> no_match,
                                                 false -> {
-                                                    let first_seg: PathSegment = place.segments[region.root.len];
-                                                    let in_win: bool = first_seg.kind == SEG_FIXED_INDEX && first_seg.value >= region.window_start
-                                                        && first_seg.value < region.window_end;
-                                                    transition (!in_win) {
+                                                    // REGION_ELEMENTS: first suffix segment must be FixedIndex in [window_start, window_end).
+                                                    transition (region.root.len >= place.len || region.root.len >= 8u64) {
                                                         true -> no_match,
-                                                        false ->
-                                                            match_projection_step(
-                                                                region.proj,
-                                                                region.proj_len,
-                                                                0u64,
-                                                                place.segments,
-                                                                place.len,
-                                                                region.root.len + 1u64
-                                                            )
+                                                        false -> {
+                                                            let first_seg: PathSegment = place.segments[region.root.len];
+                                                            let in_win: bool = first_seg.kind == SEG_FIXED_INDEX && first_seg.value >= region.window_start
+                                                                && first_seg.value < region.window_end;
+                                                            transition (!in_win) {
+                                                                true -> no_match,
+                                                                false ->
+                                                                    match_projection_step(
+                                                                        region.proj,
+                                                                        region.proj_len,
+                                                                        0u64,
+                                                                        place.segments,
+                                                                        place.len,
+                                                                        region.root.len + 1u64
+                                                                    )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

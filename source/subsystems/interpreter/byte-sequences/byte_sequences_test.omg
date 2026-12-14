@@ -295,4 +295,17 @@ machine test_field_index_store_equality_and_predicates()
     assert_true(|pred|::byte_sequence_predicate_implies(|pred|::MASK_ASCII_ONLY, |pred|::MASK_VALID_UTF8));
     assert_true(!|pred|::byte_sequence_predicate_implies(|pred|::MASK_VALID_UTF8, |pred|::MASK_ASCII_ONLY));
     assert_true(|pred|::byte_sequence_predicate_subslice_mask(ascii_mask) == (|pred|::MASK_NO_NUL | |pred|::MASK_ASCII_ONLY));
+
+    // OOB byte_length returns 0u8 instead of setting MASK_NON_EMPTY.
+    assert_true(|pred|::byte_sequence_predicates_holding_mask(@seq_a[..], 4u64) == 0u8);
+    // Unknown storage mode and carrier/root access tags fail closed.
+    assert_true(!|wr|::mutable_storage_eligible(99u64, false, false, false, true, true));
+    assert_true(!|fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
+    assert_true(!|fs|::byte_field_access_policy(99u64, false, true, false, false, false));
+    // Transactional shrink failure leaves buf unchanged and reports current_len.
+    let low_ledger: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 1u64, peak_bytes: 5u64, limit_bytes: 8u64 };
+    mutable keep_buf: [u8; 4] = [11u8, 22u8, 33u8, 44u8];
+    let rep_one: [u8; 1] = [99u8];
+    let shrink_fail: |st|::StorageCopyResult = |st|::storage_replace_into(low_ledger, 4u64, @rep_one[..], 1u64, @mutable keep_buf[..]);
+    assert_true(shrink_fail.status != |st|::BS_OK && shrink_fail.new_len == 4u64 && keep_buf[0u64] == 11u8);
 }
