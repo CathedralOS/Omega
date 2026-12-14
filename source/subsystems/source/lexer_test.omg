@@ -456,6 +456,36 @@ machine lex_neg_bad_int_literals(
     require_true(test_lex_neg_bad_int_literals(ts));
 }
 
+machine lex_numeric_boundaries(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    require_true(!|lex|::lex_slice("a 0b2", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_pos == 2 && ts.err_len == 2);
+    require_true(!|lex|::lex_slice("0O_9", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == 3);
+    require_true(!|lex|::lex_slice("0x_u8", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == 5);
+    require_true(|lex|::lex_slice("0B0_2i8", ts) && ts.count == 2 && ts.tokens[1].len == 4 && ts.tokens[2].start == 4 && ts.tokens[2].len == 3);
+    require_true(|lex|::lex_slice("0o179", ts) && ts.count == 2 && ts.tokens[1].len == 4 && ts.tokens[2].len == 1);
+    require_true(|lex|::lex_slice("0xDEAD.5", ts) && ts.count == 2 && ts.tokens[1].kind == |lex|::TOK_INT && ts.tokens[2].kind == |lex|::TOK_FLOAT
+        && ts.tokens[2].start == 6 && ts.tokens[2].len == 2);
+    require_true(|lex|::lex_slice("1..2 1..=2", ts) && ts.count == 6 && ts.tokens[2].kind == |lex|::TOK_DOT2 && ts.tokens[5].kind == |lex|::TOK_DOT2EQ);
+    require_true(|lex|::lex_slice("1.field 1.0f32.foo 1e2..3", ts) && ts.count == 9 && ts.tokens[1].kind == |lex|::TOK_INT && ts.tokens[2].kind == |lex|::TOK_DOT
+        && ts.tokens[4].kind == |lex|::TOK_FLOAT && ts.tokens[5].kind == |lex|::TOK_DOT && ts.tokens[8].kind == |lex|::TOK_DOT2);
+    require_true(|lex|::lex_slice("1.0.0", ts) && ts.count == 2 && ts.tokens[1].len == 3 && ts.tokens[2].kind == |lex|::TOK_FLOAT && ts.tokens[2].len == 2);
+    require_true(!|lex|::lex_slice("1.0e+_", ts) && ts.err_kind == |lex|::ERR_FLOAT && ts.err_len == 6);
+    require_true(!|lex|::lex_slice("1.0real-1", ts) && ts.err_kind == |lex|::ERR_RETIRED_REAL && ts.err_len == 7);
+    require_true(!|lex|::lex_slice(".1f16.2", ts) && ts.err_kind == |lex|::ERR_FLOAT_SUFFIX && ts.err_len == 5);
+    require_true(|lex|::lex_slice(".5f32 1. .25e+1f32 2.", ts) && ts.count == 4 && ts.tokens[1].kind == |lex|::TOK_FLOAT && ts.tokens[2].len == 2
+        && ts.tokens[3].kind == |lex|::TOK_FLOAT && ts.tokens[4].kind == |lex|::TOK_FLOAT);
+    let half: |lex|::ParsedFloat = |lex|::parse_float_span(".5f32", 0, 5, false);
+    let one: |lex|::ParsedFloat = |lex|::parse_float_span("1.", 0, 2, true);
+    let scaled: |lex|::ParsedFloat = |lex|::parse_float_span(".25e+1f32", 0, 9, false);
+    let dot: |lex|::ParsedFloat = |lex|::parse_float_span(".", 0, 1, true);
+    require_true(half.ok && half.bits == 1056964608 && one.ok && one.bits == 4607182418800017408);
+    require_true(scaled.ok && scaled.bits == 1075838976 && !dot.ok);
+}
+
 machine lex_use_digit_components(
     ts: @mutable |lex|::TokenStream
 )
