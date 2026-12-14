@@ -159,9 +159,11 @@ runs once. Its output and store flow into the next statement. Reassigned
 integers and aggregate parameters keep their own storage. A call or state
 transfer can forward an immutable integer value directly.
 [Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/forwarded_arguments.epsilon)
-A total scalar literal in a binary operator or transition binds only its
-integer. Its continuation uses the incoming store and output directly. A
-literal on the right therefore keeps any effects of the left operand.
+
+In a stored binary operator or scalar transition, the compiler emits a total
+scalar literal directly wherever the continuation reads the integer. A literal
+on the right keeps the store and output produced by the left operand. A
+computed operand still runs once, even when several guards read its value.
 When a binary operator or a scalar transition reads an immutable scalar binding,
 `stepB` checks its integer tag and passes the current store and output
 to `NextI`. Other shapes stop at the read coordinate. Reassigned integers

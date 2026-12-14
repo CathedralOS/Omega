@@ -367,6 +367,8 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         b'\0' + struct.pack('<i', 1) + bytes([65, 7, 1, 9]),
         b'\0' + struct.pack('<i', 2) + bytes([65, 1, 0, 1, 65, 1]),
         b'\x01\x09T',  # a missed literal arm preserves output before the transition
+        b'\0' + struct.pack('<i', 2) + bytes([65, 1, 42, 1, 65, 1]),
+        b'\x01\x07T',  # the selected right literal still needs its Boolean check
     ]):
         argument = bytes([mode])
         native = observe(executable, argument)
