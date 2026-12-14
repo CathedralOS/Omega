@@ -138,10 +138,12 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
     ];
     let entries: [|pr|::BindingSubjectEntry; 2] = [
         |pr|::BindingSubjectEntry {
+            member_id: 0u32,
             name: |cm|::TokenSpan { start: 0u32, end: 1u32 },
             subject: left
         },
         |pr|::BindingSubjectEntry {
+            member_id: 0u32,
             name: |cm|::TokenSpan { start: 2u32, end: 3u32 },
             subject: right
         }
@@ -342,18 +344,22 @@ public machine test_binding_subjects_compare_full_spellings()
     let source: @[u8] = "nameX nameY nameX name";
     mutable entries: [|pr|::BindingSubjectEntry; 2];
     let first: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        member_id: 0u32,
         name: |cm|::TokenSpan { start: 0u32, end: 5u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
     };
     let second: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        member_id: 0u32,
         name: |cm|::TokenSpan { start: 6u32, end: 11u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
     };
     let repeated: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        member_id: 0u32,
         name: |cm|::TokenSpan { start: 12u32, end: 17u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 }
     };
     let prefix: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        member_id: 0u32,
         name: |cm|::TokenSpan { start: 18u32, end: 22u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 4u32 }
     };
@@ -462,14 +468,17 @@ public machine test_tuple_destructure_cross_subject_validation()
     let source: @[u8] = "aa ab aa";
     let entries: [|pr|::BindingSubjectEntry; 3] = [
         |pr|::BindingSubjectEntry {
+            member_id: 0u32,
             name: |cm|::TokenSpan { start: 0u32, end: 2u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
         },
         |pr|::BindingSubjectEntry {
+            member_id: 0u32,
             name: |cm|::TokenSpan { start: 3u32, end: 5u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
         },
         |pr|::BindingSubjectEntry {
+            member_id: 0u32,
             name: |cm|::TokenSpan { start: 6u32, end: 8u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
         }
