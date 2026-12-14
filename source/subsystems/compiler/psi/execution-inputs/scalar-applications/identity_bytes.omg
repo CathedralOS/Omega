@@ -40,34 +40,43 @@ public machine encode_integer_type_key(
     off: u64,
     key: IntegerTypeKey
 ) -> EncodeIdentityResult {
-    let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, key.sign);
-    match !w0.ok {
-        true -> EncodeIdentityResult { ok: false, next_offset: off },
-        _ ->
-            match key.width_kind == INT_WIDTH_UNBOUNDED {
+    match key.sign == INT_SIGN_SIGNED || key.sign == INT_SIGN_UNSIGNED {
+        false -> EncodeIdentityResult { ok: false, next_offset: off },
+        true ->
+            match key.width_kind == INT_WIDTH_UNBOUNDED || key.width_kind == INT_WIDTH_FIXED || key.width_kind == INT_WIDTH_PARAMETER {
+                false -> EncodeIdentityResult { ok: false, next_offset: off },
                 true -> {
-                    let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 0u8);
-                    EncodeIdentityResult { ok: w1.ok, next_offset: w1.next_pos }
-                },
-                _ ->
-                    match key.width_kind == INT_WIDTH_FIXED {
-                        true -> {
-                            let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 1u8);
-                            let w2: |cb|::WriteResult = match w1.ok {
-                                true -> |cb|::write_u16(buf, w1.next_pos, key.width_bits),
-                                _ -> w1
-                            };
-                            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
-                        },
-                        _ -> {
-                            let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 2u8);
-                            let w2: |cb|::WriteResult = match w1.ok {
-                                true -> |cb|::write_u32(buf, w1.next_pos, key.param_id),
-                                _ -> w1
-                            };
-                            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
-                        }
+                    let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, key.sign);
+                    match !w0.ok {
+                        true -> EncodeIdentityResult { ok: false, next_offset: off },
+                        _ ->
+                            match key.width_kind == INT_WIDTH_UNBOUNDED {
+                                true -> {
+                                    let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 0u8);
+                                    EncodeIdentityResult { ok: w1.ok, next_offset: w1.next_pos }
+                                },
+                                _ ->
+                                    match key.width_kind == INT_WIDTH_FIXED {
+                                        true -> {
+                                            let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 1u8);
+                                            let w2: |cb|::WriteResult = match w1.ok {
+                                                true -> |cb|::write_u16(buf, w1.next_pos, key.width_bits),
+                                                _ -> w1
+                                            };
+                                            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+                                        },
+                                        _ -> {
+                                            let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 2u8);
+                                            let w2: |cb|::WriteResult = match w1.ok {
+                                                true -> |cb|::write_u32(buf, w1.next_pos, key.param_id),
+                                                _ -> w1
+                                            };
+                                            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+                                        }
+                                    }
+                            }
                     }
+                }
             }
     }
 }
@@ -195,16 +204,21 @@ public machine encode_undetermined_nan_observation(
     application_id: u64,
     format: u8
 ) -> EncodeIdentityResult {
-    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
-    let w1: |cb|::WriteResult = match w0.ok {
-        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_UNDETERMINED_NAN),
-        _ -> w0
-    };
-    let w2: |cb|::WriteResult = match w1.ok {
-        true -> |cb|::write_byte(buf, w1.next_pos, format),
-        _ -> w1
-    };
-    EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+    match format == FLOAT_FORMAT_BINARY32 || format == FLOAT_FORMAT_BINARY64 {
+        false -> EncodeIdentityResult { ok: false, next_offset: off },
+        true -> {
+            let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+            let w1: |cb|::WriteResult = match w0.ok {
+                true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_UNDETERMINED_NAN),
+                _ -> w0
+            };
+            let w2: |cb|::WriteResult = match w1.ok {
+                true -> |cb|::write_byte(buf, w1.next_pos, format),
+                _ -> w1
+            };
+            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+        }
+    }
 }
 
 public machine encode_wide_integer_observation(

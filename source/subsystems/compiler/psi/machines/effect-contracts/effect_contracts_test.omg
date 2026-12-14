@@ -1078,6 +1078,59 @@ machine test_template_contract_commitment_and_validation(
         @bufs.text_pool[..]
     );
     require_true(r_bad_wf_scope.status == |cm|::COMMIT_ERR_OUT_OF_TELESCOPE);
+
+    // Reject unknown mapping kind and unknown target kind instead of aliasing valid variants.
+    bufs.pwm[2u64] = |cm|::PortableWriteFrameMapping {
+        kind: 99u8,
+        binder: 0u32,
+        callee_formal: 0u32,
+        target: |cm|::PortableWriteFrameTarget { kind: |cm|::PWT_OPAQUE, entry: empty_entry }
+    };
+    let r_bad_map_kind: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        absent,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[2u64..3u64],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_bad_map_kind.status == |cm|::COMMIT_ERR_INVALID_SPAN);
+
+    bufs.pwm[3u64] = |cm|::PortableWriteFrameMapping {
+        kind: |cm|::PWM_FORMAL,
+        binder: 0u32,
+        callee_formal: 0u32,
+        target: |cm|::PortableWriteFrameTarget { kind: 99u8, entry: empty_entry }
+    };
+    let r_bad_tgt_kind: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        absent,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[3u64..4u64],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_bad_tgt_kind.status == |cm|::COMMIT_ERR_INVALID_SPAN);
 }
 
 // Test 5: Published write-frame commitment distinguishes empty, opaque, structural fields, and native address.
@@ -1186,6 +1239,23 @@ machine test_commit_published_write_frame_and_set_dep_join(
     require_true(!digests_equal(r_empty.digest, r_one.digest));
     require_true(!digests_equal(r_one.digest, r_two.digest));
     require_true(!digests_equal(r_one.digest, r_native.digest));
+
+    bufs.pwe[3u64] = |cm|::PortableWriteEntry {
+        kind: 99u8,
+        authored_parameter: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    let r_bad_pwe: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        true,
+        @bufs.pwe[3u64..4u64],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_bad_pwe.status == |cm|::COMMIT_ERR_INVALID_SPAN);
 
     // Also exercise bool_dep_insert_parameter (head, interior, ascending tail, duplicate head/interior/tail) and set_dep_join
     bufs.p1[0u64] = 2u32;

@@ -17,6 +17,11 @@ public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;
 
 const DOMAIN_OPAQUE_REP_APP: [u8; 42] = "omega.opaque-representation-application.v1";
 
+public data OpaqueCommitmentResult [copy] {
+    ok: bool;
+    commitment: [u8; 32];
+}
+
 // Exact BLAKE3 commitment matching `opaque_representations::selected_application_commitment` bit-for-bit.
 public machine selected_application_commitment(
     enc: @mutable |dde|::DomainDigestEncoder,
@@ -24,12 +29,22 @@ public machine selected_application_commitment(
     lifecycle: u8,
     copy_disposition: u8,
     origin: u8
-) -> [u8; 32] {
-    |dde|::dde_init(enc, @DOMAIN_OPAQUE_REP_APP[..]);
-    |dde|::dde_u16(enc, OPAQUE_REP_SCHEMA_VERSION);
-    |dde|::dde_byte(enc, origin);
-    |dde|::dde_byte(enc, lifecycle);
-    |dde|::dde_byte(enc, copy_disposition);
-    |dde|::dde_raw(enc, @conformance_commitment[..]);
-    |dde|::dde_finish(enc)
+) -> OpaqueCommitmentResult {
+    let valid_tags: bool = origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && lifecycle == OPAQUE_LIFECYCLE_INERT && (copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY
+        || copy_disposition == OPAQUE_COPY_CHECKED_SEMANTIC);
+    match valid_tags {
+        false -> {
+            mutable zero: [u8; 32];
+            OpaqueCommitmentResult { ok: false, commitment: zero }
+        },
+        true -> {
+            |dde|::dde_init(enc, @DOMAIN_OPAQUE_REP_APP[..]);
+            |dde|::dde_u16(enc, OPAQUE_REP_SCHEMA_VERSION);
+            |dde|::dde_byte(enc, origin);
+            |dde|::dde_byte(enc, lifecycle);
+            |dde|::dde_byte(enc, copy_disposition);
+            |dde|::dde_raw(enc, @conformance_commitment[..]);
+            OpaqueCommitmentResult { ok: true, commitment: |dde|::dde_finish(enc) }
+        }
+    }
 }
