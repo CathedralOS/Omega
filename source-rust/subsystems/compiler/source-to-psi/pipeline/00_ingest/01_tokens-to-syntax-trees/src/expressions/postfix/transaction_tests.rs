@@ -1,6 +1,45 @@
 use crate::expressions::postfix::*;
 
 #[test]
+fn evidence_terms_require_a_complete_argument_lane() {
+    for (source, expected) in [
+        (")", &[][..]),
+        (";proof)", &["proof"]),
+        (";proof,)", &["proof"]),
+        (";proof,verified,)", &["proof", "verified"]),
+        (
+            ";proof, /* gap */ verified, ready)",
+            &["proof", "verified", "ready"],
+        ),
+    ] {
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let ((terms, closing), rest) = finish_argument_lanes(input).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(&source[closing.span.start..closing.span.end], ")");
+        assert!(
+            terms
+                .iter()
+                .map(|term| term.as_str(&syntax))
+                .eq(expected.iter().copied())
+        );
+    }
+    for source in [";)", ";proof,", ";proof,verified", ";proof,,verified)"] {
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        assert!(finish_argument_lanes(input).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn call_receivers_and_test_facet_owners_share_the_callee_path() {
     for (source, prefix_count, projection) in [
         ("run()", 0, false),

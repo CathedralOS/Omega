@@ -35,17 +35,19 @@ public machine finish_argument_lanes(
     }
 }
 
+// Write into the unpublished tail. A malformed lane or a full page leaves
+// the existing span intact without requiring an outer expression rewind.
 machine evidence_terms(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    base: u32,
+    slot: u32,
     table: @mutable |values|::ExpressionTable,
     remaining: u64
 ) -> Lanes
     terminates by remaining
 {
-    let slot: u32 = table.evidence_count;
+    let base: u32 = table.evidence_count;
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Lanes::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -53,7 +55,6 @@ machine evidence_terms(
                 false -> Lanes::Full,
                 true -> {
                     table.evidence[slot as u64] = member;
-                    table.evidence_count = slot + 1u32;
                     let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
                     let next: |input|::ParserCursor = match comma {
                         true -> |input|::cursor_advance(stream, rest),
@@ -63,14 +64,17 @@ machine evidence_terms(
                         |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN -> {
                             let count: u64 = ((slot + 1u32) - base) as u64;
                             transition count <= 4294967295u64 - (base as u64) {
-                                true -> Lanes::Closed {
+                                true -> {
+                                    table.evidence_count = slot + 1u32;
+                                    Lanes::Closed {
                                         evidence: |values|::appended_span(base, generation, count),
                                         closing: next
-                                    },
+                                    }
+                                },
                                 false -> Lanes::Full
                             }
                         },
-                        comma -> evidence_terms(stream, next, generation, base, table, remaining - 1),
+                        comma -> evidence_terms(stream, next, generation, slot + 1u32, table, remaining - 1),
                         _ -> Lanes::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: next }
                     }
                 }
