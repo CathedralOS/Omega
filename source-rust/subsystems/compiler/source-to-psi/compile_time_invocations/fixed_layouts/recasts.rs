@@ -5,10 +5,11 @@ use crate::source_state::TypedTrees;
 use crate::source_state::data::DataMember;
 use crate::source_state::layout_storage::LayoutStorageArguments;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use symbols::SymbolHandle;
 
 #[derive(Default)]
 pub(super) struct RecastStorageScratch {
-    pending: Vec<TypeReferenceHandle>,
+    pending: Vec<(TypeReferenceHandle, Option<SymbolHandle>)>,
     visited_entries: Vec<(u32, u32)>,
     visited_slots: Vec<Option<usize>>,
 }
@@ -78,13 +79,14 @@ pub(super) fn for_each_storage(
     typed: &TypedTrees,
     reference: TypeReferenceHandle,
     scratch: &mut RecastStorageScratch,
-    mut on_storage: impl FnMut(LayoutStorageArguments),
+    mut on_storage: impl FnMut(LayoutStorageArguments, Option<SymbolHandle>),
 ) {
     scratch.reset();
-    let mut current = Some(reference);
+    let mut current = Some((reference, None));
     let mut inline_visited = [(0u32, 0u32); INLINE_VISITED_CAP];
     let mut inline_len = 0usize;
-    while let Some(reference) = current.take().or_else(|| scratch.pending.pop()) {
+    while let Some((reference, containing_data)) = current.take().or_else(|| scratch.pending.pop())
+    {
         let reference = typed
             .type_reference_table
             .unconstrained_type_reference(reference);
@@ -104,20 +106,25 @@ pub(super) fn for_each_storage(
         }
         if let Some(storage) = typed.layout_storage_arguments(reference) {
             if super::storage_can_be_planned(typed, storage) {
-                on_storage(storage);
-                current = Some(storage.semantic_type);
+                on_storage(storage, containing_data);
+                current = Some((storage.semantic_type, None));
             }
             continue;
         }
         match typed.type_reference_table.type_reference(reference) {
-            TypeReferenceNode::FixedArray { element_type, .. } => current = Some(*element_type),
+            TypeReferenceNode::FixedArray { element_type, .. } => {
+                current = Some((*element_type, containing_data))
+            }
             TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
                 if let Some(data) = typed.closed_data_definition(reference) {
+                    let data_holder = Some(data.symbol);
                     let mut last_member = None;
                     for member in typed.data_members(data) {
                         match member {
                             DataMember::Field(field) if !field.relevance.is_erased() => {
-                                if let Some(prev) = last_member.replace(field.type_reference) {
+                                if let Some(prev) =
+                                    last_member.replace((field.type_reference, data_holder))
+                                {
                                     scratch.pending.push(prev);
                                 }
                             }
@@ -125,7 +132,7 @@ pub(super) fn for_each_storage(
                                 for field in typed.data_payload_fields(case) {
                                     if !field.relevance.is_erased()
                                         && let Some(prev) =
-                                            last_member.replace(field.type_reference)
+                                            last_member.replace((field.type_reference, data_holder))
                                     {
                                         scratch.pending.push(prev);
                                     }

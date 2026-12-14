@@ -267,7 +267,12 @@ impl FlowAdapter<'_> {
     fn read_only_owner_input(&self, operation: &Operation, root: PlaceId, ordinal: usize) -> bool {
         if !self.graph.private_storage.typed_memory
             || !self.graph.private_storage.no_native_write_reach
-            || operation.result.as_structural().is_some()
+        {
+            return false;
+        }
+        let types = self.zeroed_cases.types();
+        if let Some(result) = operation.result.as_structural()
+            && !plain_owned_shape_indexed(types, result.structural_type)
         {
             return false;
         }
@@ -280,6 +285,21 @@ impl FlowAdapter<'_> {
         let Some(&carrier) = self.graph.place_types.get(&root) else {
             return false;
         };
+        if call.structural_arguments.iter().any(|other| {
+            matches!(
+                other.access,
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+            ) && !self
+                .graph
+                .place_types
+                .get(&other.place)
+                .and_then(|place_type| {
+                    crate::runtime_structural_path_tip(types, *place_type, &other.path)
+                })
+                .is_some_and(|tip| plain_owned_shape_indexed(types, tip.id))
+        }) {
+            return false;
+        }
         // Direct calls enumerate structural storage uses in argument
         // order. Each occurrence must qualify independently. Observing
         // even one writable use permanently removes the home.
@@ -289,7 +309,6 @@ impl FlowAdapter<'_> {
         let Some(formal) = callee.structural_parameters.get(ordinal) else {
             return false;
         };
-        let types = self.zeroed_cases.types();
         argument.place == root
             && argument.path.is_empty()
             && argument.access == StructuralAccess::SharedBorrow

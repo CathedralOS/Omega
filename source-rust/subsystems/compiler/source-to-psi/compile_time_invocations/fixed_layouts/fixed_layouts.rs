@@ -496,6 +496,7 @@ impl<'scope> Layouts<'scope> {
         // because the template itself checks view geometry.
         let mut checked_storage = Vec::new();
         let mut reached_invariant_recasts = Vec::new();
+        let mut nested_holders = Vec::new();
         let mut recast_scratch = recasts::RecastStorageScratch::default();
         for occurrence in recasts {
             let owner = typed.refusal_declaration(occurrence.lexical_owner);
@@ -505,9 +506,12 @@ impl<'scope> Layouts<'scope> {
                     typed,
                     occurrence.reference,
                     &mut recast_scratch,
-                    |storage| {
+                    |storage, containing_data| {
                         let identity = typed.normalized_type_identity(storage.application);
                         checked_storage.push((occurrence, owner, identity, storage));
+                        if let Some(containing) = containing_data {
+                            nested_holders.push((identity, typed.refusal_declaration(containing)));
+                        }
                     },
                 );
             } else if in_selection {
@@ -515,29 +519,60 @@ impl<'scope> Layouts<'scope> {
                     typed,
                     occurrence.reference,
                     &mut recast_scratch,
-                    |storage| {
+                    |storage, containing_data| {
                         if !storage_is_closed(typed, storage) {
                             let identity = typed.normalized_type_identity(storage.application);
                             reached_invariant_recasts.push((occurrence, owner, identity, storage));
+                            if let Some(containing) = containing_data {
+                                nested_holders
+                                    .push((identity, typed.refusal_declaration(containing)));
+                            }
                         }
                     },
                 );
             }
         }
-        // A checked declaration outside all deployment closures that names a
-        // placed access view (`LayoutStorage<T, L> in AccessDomain`) also
-        // needs its evaluated FixedLayout plan to build that view carrier.
-        for &(occurrence, owner, identity, storage) in &written_storage {
-            if has_access_policy_domain(typed, occurrence.reference)
+        // Any demanded `LayoutStorage<T, L>` — whether reached by a deployment
+        // closure or named by a checked placed access view outside deployment
+        // closures — also needs every nested `LayoutStorage` field plan inside
+        // `T` to finish before `T`'s containing schema is evaluated.
+        let mut expanded_reached_storage = Vec::new();
+        for &(occurrence, owner, _identity, storage) in &written_storage {
+            if selections.iter().any(|scope| scope.contains(owner)) {
+                recasts::for_each_storage(
+                    typed,
+                    storage.application,
+                    &mut recast_scratch,
+                    |nested, containing_data| {
+                        let nested_identity = typed.normalized_type_identity(nested.application);
+                        expanded_reached_storage.push((occurrence, owner, nested_identity, nested));
+                        if let Some(containing) = containing_data {
+                            nested_holders
+                                .push((nested_identity, typed.refusal_declaration(containing)));
+                        }
+                    },
+                );
+            } else if has_access_policy_domain(typed, occurrence.reference)
                 && checked.contains(owner)
-                && !selections.iter().any(|scope| scope.contains(owner))
             {
-                checked_storage.push((occurrence, owner, identity, storage));
+                recasts::for_each_storage(
+                    typed,
+                    occurrence.reference,
+                    &mut recast_scratch,
+                    |nested, containing_data| {
+                        let nested_identity = typed.normalized_type_identity(nested.application);
+                        checked_storage.push((occurrence, owner, nested_identity, nested));
+                        if let Some(containing) = containing_data {
+                            nested_holders
+                                .push((nested_identity, typed.refusal_declaration(containing)));
+                        }
+                    },
+                );
             }
         }
         let mut requests = Vec::new();
         for (scope_index, (scope, selection)) in scopes.iter().zip(&selections).enumerate() {
-            let reached = written_storage
+            let reached = expanded_reached_storage
                 .iter()
                 .chain(&reached_invariant_recasts)
                 .filter(|(_, owner, _, _)| selection.contains(*owner));
@@ -555,15 +590,21 @@ impl<'scope> Layouts<'scope> {
         // plan, whichever deployment selects it.
         let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
         let mut written = Vec::with_capacity(
-            written_storage.len() + reached_invariant_recasts.len() + checked_storage.len(),
+            written_storage.len()
+                + expanded_reached_storage.len()
+                + reached_invariant_recasts.len()
+                + checked_storage.len()
+                + nested_holders.len(),
         );
         for &(_, owner, identity, _) in written_storage
             .iter()
+            .chain(&expanded_reached_storage)
             .chain(&reached_invariant_recasts)
             .chain(&checked_storage)
         {
             written.push((identity, owner));
         }
+        written.extend(nested_holders);
         written.sort_unstable_by_key(|(identity, holder)| (*identity, key(*holder)));
         written.dedup();
         demanded.demands = requests

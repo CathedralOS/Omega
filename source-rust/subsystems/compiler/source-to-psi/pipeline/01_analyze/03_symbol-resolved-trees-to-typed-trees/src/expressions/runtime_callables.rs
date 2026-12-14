@@ -8,7 +8,18 @@ use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 
-pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Result<(), Diagnostic> {
+pub(crate) struct PendingContractSignature<'a> {
+    handle: typed::callable_values::RuntimeCallableContractHandle,
+    signature: &'a resolved::signature::StateSignature,
+    lexical_owner: symbols::SymbolHandle,
+}
+
+/// Reserve runtime callable contract handles before declarations reference them.
+/// Signatures are lowered after cohort domain definitions are registered so
+/// parameter domain membership contracts match across package cohorts.
+pub(crate) fn reserve_contracts<'a>(
+    lowerer: &mut crate::lowerer::Lowerer<'a>,
+) -> Result<Vec<PendingContractSignature<'a>>, Diagnostic> {
     let mut pending = Vec::new();
     let tables = &mut lowerer.typed_trees.tables;
     tables
@@ -61,16 +72,27 @@ pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Resu
             .map_err(|reason| {
                 Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             })?;
-        pending.push((handle, &row.signature, row.lexical_owner));
+        pending.push(PendingContractSignature {
+            handle,
+            signature: &row.signature,
+            lexical_owner: row.lexical_owner,
+        });
     }
-    for (handle, signature, lexical_owner) in pending {
-        let signature = lowerer.with_source_owner(lexical_owner, |lowerer| {
-            crate::signatures::callable_signature::lower_state_signature(lowerer, signature)
+    Ok(pending)
+}
+
+pub(crate) fn finish_contract_signatures<'a>(
+    lowerer: &mut crate::lowerer::Lowerer<'a>,
+    pending: Vec<PendingContractSignature<'a>>,
+) -> Result<(), Diagnostic> {
+    for entry in pending {
+        let signature = lowerer.with_source_owner(entry.lexical_owner, |lowerer| {
+            crate::signatures::callable_signature::lower_state_signature(lowerer, entry.signature)
         })?;
         lowerer
             .typed_trees
             .runtime_callable_contracts
-            .get_mut(handle)
+            .get_mut(entry.handle)
             .signature = signature;
     }
     Ok(())
