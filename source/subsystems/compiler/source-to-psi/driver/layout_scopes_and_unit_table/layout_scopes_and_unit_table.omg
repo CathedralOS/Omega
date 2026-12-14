@@ -1,257 +1,343 @@
-// Target profile collection and entry deduplication mirror
-// source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/layout_scopes.rs.
+// Resolved inputs to compile_product/policy/layout_scopes.rs. Target IDs
+// are one-based handles into the target catalogue, independent of ABI codes.
+// The Build passes a zero target for a choice that applies to every profile.
+public data RootBinding [copy] {
+    target_id: u64;
+    implementation_symbol: u64;
+    schema_symbol: u64;
+}
 
-machine contains_u64(
+public data NativeBindingSelection [copy] {
+    target_id: u64;
+    subject: u64;
+    requirement: u64;
+}
+
+// A selection ID identifies the complete ProviderSelection. For a chosen
+// default, target_id names the choosing target, independent of the selection.
+public data LayoutProvider [copy] {
+    target_id: u64;
+    selection_id: u64;
+}
+
+public data LayoutStatus [copy] {
+    case InsufficientStorage;
+    case UnknownTargetProfile;
+    case Complete;
+}
+
+// Only a complete result publishes a prefix of the caller's scratch.
+public data LayoutList [copy] {
+    status: LayoutStatus;
+    count: u64;
+}
+
+machine empty_list(
+) -> LayoutList
+    reaches none
+    ensures result.count == 0
+{
+    LayoutList { status: LayoutStatus::Complete, .. }
+}
+
+machine contains(
     values: @[u64],
-    value_count: u64,
-    target_value: u64
+    value: u64,
+    index: u64
 ) -> bool
     reaches none
-    requires value_count <= values.length
+    requires index <= values.length
+    terminates by values.length - index
 {
-    walk(values, value_count, target_value, 0u64)
-
-    machine walk(
-        values: @[u64],
-        value_count: u64,
-        target_value: u64,
-        item_index: u64
-    ) -> bool
-        reaches none
-        requires value_count <= values.length
-        requires item_index <= value_count
-        terminates by value_count - item_index
-    {
-        transition item_index < value_count {
-            false -> false,
-            true ->
-                match values[item_index] == target_value {
-                    true -> true,
-                    _ -> walk(values, value_count, target_value, item_index + 1u64)
-                }
-        }
+    transition index < values.length {
+        false -> false,
+        true ->
+            match values[index] == value {
+                true -> true,
+                false -> contains (values, value, index + 1)
+            }
     }
 }
 
-public machine include_unique_id(
-    output_ids: @mutable [u64],
-    current_count: u64,
-    candidate_id: u64
-) -> u64
+machine append(
+    output: @mutable [u64],
+    list: LayoutList,
+    value: u64,
+    unique: bool
+) -> LayoutList
     reaches none
-    requires current_count <= output_ids.length
-    ensures result <= output_ids.length
+    requires list.count <= output.length
+    ensures result.count <= output.length
 {
-    match contains_u64(@output_ids[..], current_count, candidate_id) {
-        true -> current_count,
-        _ ->
-            match current_count < output_ids.length {
+    match !(list.status in LayoutStatus::Complete) || (unique && contains (@output[0..list.count], value, 0)) {
+        true -> list,
+        false ->
+            match list.count < output.length {
+                false -> LayoutList { .. },
                 true -> {
-                    output_ids[current_count] = candidate_id;
-                    current_count + 1u64
-                },
-                _ -> current_count
+                    output[list.count] = value;
+                    LayoutList { status: LayoutStatus::Complete, count: list.count + 1 }
+                }
             }
     }
 }
 
-machine append_unique_ids(
-    output_ids: @mutable [u64],
-    current_count: u64,
-    incoming_ids: @[u64]
-) -> u64
+machine include_profile(
+    profiles: @mutable [u64],
+    list: LayoutList,
+    target_id: u64,
+    target_count: u64
+) -> LayoutList
     reaches none
-    requires current_count <= output_ids.length
-    ensures result <= output_ids.length
+    requires list.count <= profiles.length
+    ensures result.count <= profiles.length
 {
-    walk(output_ids, current_count, incoming_ids, 0u64)
-
-    machine walk(
-        output_ids: @mutable [u64],
-        current_count: u64,
-        incoming_ids: @[u64],
-        incoming_index: u64
-    ) -> u64
-        reaches none
-        requires current_count <= output_ids.length
-        requires incoming_index <= incoming_ids.length
-        ensures result <= output_ids.length
-        terminates by incoming_ids.length - incoming_index
-    {
-        transition incoming_index < incoming_ids.length {
-            false -> current_count,
-            true -> {
-                let next_count: u64 = include_unique_id(output_ids, current_count, incoming_ids[incoming_index]);
-                walk(output_ids, next_count, incoming_ids, incoming_index + 1u64)
-            }
-        }
+    match target_id > 0 && target_id <= target_count {
+        true -> append(profiles, list, target_id, true),
+        false -> LayoutList { status: LayoutStatus::UnknownTargetProfile, .. }
     }
 }
 
-// Collect the ordered, deduplicated list of target profiles that demand layout
-// preparation (1:1 port of lines 30-63 in `layout_scopes.rs`).
-public machine collect_layout_target_profiles(
-    binding_targets: @[u64],
-    provider_targets: @[u64],
-    chosen_default_targets: @[u64],
-    claimed_native_targets: @[u64],
-    all_targets: @[u64],
-    all_target_has_layout: @[bool],
-    checked_targets: @[u64],
-    output_profiles: @mutable [u64]
-) -> u64
+// Resolve profiles in first-demand order. A checked target is added after
+// layout-bearing fallback targets, so checking alone cannot suppress fallback.
+public machine layout_target_scopes(
+    bindings: @[RootBinding],
+    providers: @[LayoutProvider],
+    chosen_defaults: @[LayoutProvider],
+    claimed: @[NativeBindingSelection],
+    has_layout: @[bool],
+    checked: @[u64],
+    profiles: @mutable [u64]
+) -> LayoutList
     reaches none
-    requires all_targets.length == all_target_has_layout.length
-    ensures result <= output_profiles.length
+    ensures result.count <= profiles.length
 {
-    let after_bindings: u64 = append_unique_ids(output_profiles, 0u64, binding_targets);
-    let after_providers: u64 = append_unique_ids(output_profiles, after_bindings, provider_targets);
-    let after_defaults: u64 = append_unique_ids(output_profiles, after_providers, chosen_default_targets);
-    let after_claimed: u64 = append_unique_ids(output_profiles, after_defaults, claimed_native_targets);
-    let after_fallback: u64 = match after_claimed == 0u64 {
-        true -> append_layout_bearing_targets(output_profiles, 0u64, all_targets, all_target_has_layout, 0u64),
-        _ -> after_claimed
+    let bound: LayoutList = binding_profiles(bindings, 0, has_layout.length, profiles, empty_list());
+    let supplied: LayoutList = provider_profiles(providers, 0, has_layout.length, profiles, bound, true);
+    let chosen: LayoutList = provider_profiles(chosen_defaults, 0, has_layout.length, profiles, supplied, false);
+    let explicit: LayoutList = claimed_profiles(claimed, 0, has_layout.length, profiles, chosen);
+    let demanded: LayoutList = match explicit.count == 0 {
+        true -> fallback_profiles(has_layout, 0, profiles, explicit),
+        false -> explicit
     };
-    append_unique_ids(output_profiles, after_fallback, checked_targets)
+    checked_profiles(checked, 0, has_layout.length, profiles, demanded)
 
-    machine append_layout_bearing_targets(
-        output_profiles: @mutable [u64],
-        current_count: u64,
-        all_targets: @[u64],
-        all_target_has_layout: @[bool],
-        target_index: u64
-    ) -> u64
-        reaches none
-        requires all_targets.length == all_target_has_layout.length
-        requires current_count <= output_profiles.length
-        requires target_index <= all_targets.length
-        ensures result <= output_profiles.length
-        terminates by all_targets.length - target_index
+    machine binding_profiles(
+        rows: @[RootBinding],
+        index: u64,
+        target_count: u64,
+        profiles: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= rows.length, list.count <= profiles.length
+        ensures result.count <= profiles.length
+        terminates by rows.length - index
     {
-        transition target_index < all_targets.length {
-            false -> current_count,
+        transition index < rows.length && list.status in LayoutStatus::Complete {
+            false -> list,
             true -> {
-                let next_count: u64 = match all_target_has_layout[target_index] {
-                    true -> include_unique_id(output_profiles, current_count, all_targets[target_index]),
-                    _ -> current_count
+                let next: LayoutList = include_profile(profiles, list, rows[index].target_id, target_count);
+                binding_profiles(rows, index + 1, target_count, profiles, next)
+            }
+        }
+    }
+
+    machine provider_profiles(
+        rows: @[LayoutProvider],
+        index: u64,
+        target_count: u64,
+        profiles: @mutable [u64],
+        list: LayoutList,
+        allow_untargeted: bool
+    ) -> LayoutList
+        requires index <= rows.length, list.count <= profiles.length
+        ensures result.count <= profiles.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length && list.status in LayoutStatus::Complete {
+            false -> list,
+            true -> {
+                let next: LayoutList = match allow_untargeted && rows[index].target_id == 0 {
+                    true -> list,
+                    false -> include_profile(profiles, list, rows[index].target_id, target_count)
                 };
-                append_layout_bearing_targets(output_profiles, next_count, all_targets, all_target_has_layout, target_index + 1u64)
+                provider_profiles(rows, index + 1, target_count, profiles, next, allow_untargeted)
+            }
+        }
+    }
+
+    machine claimed_profiles(
+        rows: @[NativeBindingSelection],
+        index: u64,
+        target_count: u64,
+        profiles: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= rows.length, list.count <= profiles.length
+        ensures result.count <= profiles.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length && list.status in LayoutStatus::Complete {
+            false -> list,
+            true -> {
+                let next: LayoutList = include_profile(profiles, list, rows[index].target_id, target_count);
+                claimed_profiles(rows, index + 1, target_count, profiles, next)
+            }
+        }
+    }
+
+    machine fallback_profiles(
+        rows: @[bool],
+        index: u64,
+        profiles: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= rows.length, list.count <= profiles.length
+        ensures result.count <= profiles.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length && list.status in LayoutStatus::Complete {
+            false -> list,
+            true -> {
+                let next: LayoutList = match rows[index] {
+                    true -> append(profiles, list, index + 1, false),
+                    false -> list
+                };
+                fallback_profiles(rows, index + 1, profiles, next)
+            }
+        }
+    }
+
+    machine checked_profiles(
+        rows: @[u64],
+        index: u64,
+        target_count: u64,
+        profiles: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= rows.length, list.count <= profiles.length
+        ensures result.count <= profiles.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length && list.status in LayoutStatus::Complete {
+            false -> list,
+            true -> {
+                let next: LayoutList = include_profile(profiles, list, rows[index], target_count);
+                checked_profiles(rows, index + 1, target_count, profiles, next)
             }
         }
     }
 }
 
-// Collect unique entry declarations and claimed native symbols for one target
-// profile (1:1 port of lines 65-102 in `layout_scopes.rs`).
 public machine collect_profile_entry_declarations(
-    profile_target_id: u64,
+    profile: u64,
     checks_subject: bool,
-    binding_targets: @[u64],
-    binding_symbols: @[u64],
-    binding_has_schema: @[bool],
-    binding_schema_symbols: @[u64],
-    claimed_targets: @[u64],
-    claimed_subjects: @[u64],
-    claimed_requirements: @[u64],
-    output_symbols: @mutable [u64]
-) -> u64
+    bindings: @[RootBinding],
+    claimed: @[NativeBindingSelection],
+    entries: @mutable [u64]
+) -> LayoutList
     reaches none
-    requires binding_targets.length == binding_symbols.length
-    requires binding_targets.length == binding_has_schema.length
-    requires binding_targets.length == binding_schema_symbols.length
-    requires claimed_targets.length == claimed_subjects.length
-    requires claimed_targets.length == claimed_requirements.length
-    ensures result <= output_symbols.length
+    requires profile > 0
+    ensures result.count <= entries.length
 {
-    let after_bindings: u64 = walk_bindings(
-        profile_target_id,
-        checks_subject,
-        binding_targets,
-        binding_symbols,
-        binding_has_schema,
-        binding_schema_symbols,
-        output_symbols,
-        0u64,
-        0u64
-    );
-    walk_claimed(profile_target_id, claimed_targets, claimed_subjects, claimed_requirements, output_symbols, after_bindings, 0u64)
+    let bound: LayoutList = binding_entries(profile, checks_subject, bindings, 0, entries, empty_list());
+    claimed_entries(profile, claimed, 0, entries, bound)
 
-    machine walk_bindings(
-        profile_target_id: u64,
+    machine binding_entries(
+        profile: u64,
         checks_subject: bool,
-        binding_targets: @[u64],
-        binding_symbols: @[u64],
-        binding_has_schema: @[bool],
-        binding_schema_symbols: @[u64],
-        output_symbols: @mutable [u64],
-        current_count: u64,
-        binding_index: u64
-    ) -> u64
-        reaches none
-        requires binding_targets.length == binding_symbols.length
-        requires binding_targets.length == binding_has_schema.length
-        requires binding_targets.length == binding_schema_symbols.length
-        requires current_count <= output_symbols.length
-        requires binding_index <= binding_targets.length
-        ensures result <= output_symbols.length
-        terminates by binding_targets.length - binding_index
+        bindings: @[RootBinding],
+        index: u64,
+        entries: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= bindings.length, list.count <= entries.length
+        ensures result.count <= entries.length
+        terminates by bindings.length - index
     {
-        transition binding_index < binding_targets.length {
-            false -> current_count,
+        transition index < bindings.length && list.status in LayoutStatus::Complete {
+            false -> list,
             true -> {
-                let next_count: u64 = match binding_targets[binding_index] == profile_target_id {
-                    false -> current_count,
-                    _ -> {
-                        let with_impl: u64 = include_unique_id(output_symbols, current_count, binding_symbols[binding_index]);
-                        match checks_subject && binding_has_schema[binding_index] {
-                            true -> include_unique_id(output_symbols, with_impl, binding_schema_symbols[binding_index]),
-                            _ -> with_impl
+                let binding: RootBinding = bindings[index];
+                let next: LayoutList = match binding.target_id == profile {
+                    false -> list,
+                    true -> {
+                        let implementation: LayoutList = append(entries, list, binding.implementation_symbol, true);
+                        match checks_subject && binding.schema_symbol != 0 {
+                            true -> append(entries, implementation, binding.schema_symbol, true),
+                            false -> implementation
                         }
                     }
                 };
-                walk_bindings(
-                    profile_target_id,
-                    checks_subject,
-                    binding_targets,
-                    binding_symbols,
-                    binding_has_schema,
-                    binding_schema_symbols,
-                    output_symbols,
-                    next_count,
-                    binding_index + 1u64
-                )
+                binding_entries(profile, checks_subject, bindings, index + 1, entries, next)
             }
         }
     }
 
-    machine walk_claimed(
-        profile_target_id: u64,
-        claimed_targets: @[u64],
-        claimed_subjects: @[u64],
-        claimed_requirements: @[u64],
-        output_symbols: @mutable [u64],
-        current_count: u64,
-        claim_index: u64
-    ) -> u64
-        reaches none
-        requires claimed_targets.length == claimed_subjects.length
-        requires claimed_targets.length == claimed_requirements.length
-        requires current_count <= output_symbols.length
-        requires claim_index <= claimed_targets.length
-        ensures result <= output_symbols.length
-        terminates by claimed_targets.length - claim_index
+    machine claimed_entries(
+        profile: u64,
+        claimed: @[NativeBindingSelection],
+        index: u64,
+        entries: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= claimed.length, list.count <= entries.length
+        ensures result.count <= entries.length
+        terminates by claimed.length - index
     {
-        transition claim_index < claimed_targets.length {
-            false -> current_count,
+        transition index < claimed.length && list.status in LayoutStatus::Complete {
+            false -> list,
             true -> {
-                let next_count: u64 = match claimed_targets[claim_index] == profile_target_id {
-                    false -> current_count,
-                    _ -> {
-                        let with_subject: u64 = include_unique_id(output_symbols, current_count, claimed_subjects[claim_index]);
-                        include_unique_id(output_symbols, with_subject, claimed_requirements[claim_index])
+                let selection: NativeBindingSelection = claimed[index];
+                let next: LayoutList = match selection.target_id == profile {
+                    false -> list,
+                    true -> {
+                        let subject: LayoutList = append(entries, list, selection.subject, true);
+                        append(entries, subject, selection.requirement, true)
                     }
                 };
-                walk_claimed(profile_target_id, claimed_targets, claimed_subjects, claimed_requirements, output_symbols, next_count, claim_index + 1u64)
+                claimed_entries(profile, claimed, index + 1, entries, next)
+            }
+        }
+    }
+}
+
+// Preserve Build order, including repeated choices. Append each distinct
+// chosen default only when its choosing target matches this profile.
+public machine collect_profile_provider_declarations(
+    profile: u64,
+    providers: @[LayoutProvider],
+    chosen_defaults: @[LayoutProvider],
+    declarations: @mutable [u64]
+) -> LayoutList
+    reaches none
+    requires profile > 0
+    ensures result.count <= declarations.length
+{
+    let supplied: LayoutList = collect(profile, providers, false, 0, declarations, empty_list());
+    collect(profile, chosen_defaults, true, 0, declarations, supplied)
+
+    machine collect(
+        profile: u64,
+        rows: @[LayoutProvider],
+        chosen: bool,
+        index: u64,
+        declarations: @mutable [u64],
+        list: LayoutList
+    ) -> LayoutList
+        requires index <= rows.length, list.count <= declarations.length
+        ensures result.count <= declarations.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length && list.status in LayoutStatus::Complete {
+            false -> list,
+            true -> {
+                let row: LayoutProvider = rows[index];
+                let next: LayoutList = match row.target_id == profile || (!chosen && row.target_id == 0) {
+                    true -> append(declarations, list, row.selection_id, chosen),
+                    false -> list
+                };
+                collect(profile, rows, chosen, index + 1, declarations, next)
             }
         }
     }

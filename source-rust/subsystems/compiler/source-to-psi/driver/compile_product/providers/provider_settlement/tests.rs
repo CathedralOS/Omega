@@ -187,3 +187,83 @@ fn a_target_keyed_default_is_predicted_only_on_its_target() {
         ]
     );
 }
+
+#[test]
+fn layout_scopes_keep_build_order_and_only_chosen_defaults_for_each_target() {
+    use crate::compile_product::{
+        layout_scopes::layout_target_scopes, source_targets::SourceTarget,
+    };
+    use semantic_vocabulary::{
+        ProgramEntrySchema, ProgramEntrySourceContract, source_selections::ProductTarget,
+    };
+
+    let fixture = typed(&format!("{PROVIDERS}{DEFAULTS}"), REACHES);
+    let mut targets = TARGETS.map(|name| SourceTarget {
+        name,
+        entry: ProgramEntrySourceContract {
+            owner: name,
+            slot_name: "ProgramEntry",
+            schema: ProgramEntrySchema::HostedApplication,
+            semantic_arrival_requirement: "core::ProgramEntry::run",
+            visible_parameters: &[],
+        },
+        boundary_schema: None,
+        alternate_entries: Vec::new(),
+        entry_contract: None,
+        layout: None,
+        address_model: None,
+        cpu_feature_policies: None,
+        numeric_support: language_core::float_operations::NumericTargetCapabilities {
+            target: name,
+            operations: Vec::new(),
+        },
+    });
+    targets[0].layout = Some(Default::default());
+    let mut global = default_named(&fixture, "Native").clone();
+    global.target = None;
+    let mut windows = default_named(&fixture, "NativeHost").clone();
+    windows.target = Some(ProductTarget::WindowsX86_64);
+    let checked = [TARGETS[1]];
+    let fallback = layout_target_scopes(
+        &fixture.typed,
+        &[],
+        std::slice::from_ref(&global),
+        &[],
+        &[],
+        &targets,
+        &checked,
+    )
+    .unwrap();
+    assert_eq!(fallback.len(), 2);
+    for (scope, target) in fallback.iter().zip(TARGETS) {
+        assert_eq!(scope.target, target);
+        assert_eq!(scope.checks_subject, target == TARGETS[1]);
+        assert_eq!(scope.provider_declarations, std::slice::from_ref(&global));
+    }
+
+    let chosen = |selection: &ProviderSelection| ChosenDefaultLayout {
+        target: TARGETS[0].to_owned(),
+        selection: selection.clone(),
+    };
+    let spare = default_named(&fixture, "SpareHost");
+    let defaults = [chosen(&global), chosen(spare), chosen(spare)];
+    let build = [global.clone(), windows, global.clone()];
+    let scopes = layout_target_scopes(
+        &fixture.typed,
+        &[],
+        &build,
+        &defaults,
+        &[],
+        &targets,
+        &checked,
+    )
+    .unwrap();
+    assert_eq!(scopes.len(), 2);
+    assert_eq!(scopes[0].target, TARGETS[1]);
+    assert_eq!(scopes[0].provider_declarations, build);
+    assert_eq!(scopes[1].target, TARGETS[0]);
+    assert_eq!(
+        scopes[1].provider_declarations,
+        [global.clone(), global, spare.clone()]
+    );
+}
