@@ -5401,7 +5401,7 @@ machine check_nested_array_and_tag(
     let zeros: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [0, 0, 0, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
     require_true(compile_and_check_mono(zeros, tokens, program, mono, ir, state) && state.ok);
     let repeat: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [0; 4], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
-    require_true(!compile_and_check_mono(repeat, tokens, program, mono, ir, state) && ir.err_diag == 186);
+    require_true(!|index|::scan_file(repeat, tokens, program) && program.err_parse == |ptab|::PARSE_IDENTIFIER && program.err_pos == 88);
     let short: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, 0 - 2, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
     require_true(!compile_and_check_mono(short, tokens, program, mono, ir, state));
     let long: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, 0 - 2, 0, 0, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
@@ -5409,7 +5409,7 @@ machine check_nested_array_and_tag(
     let wrong_element: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, false, 0, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
     require_true(!compile_and_check_mono(wrong_element, tokens, program, mono, ir, state));
     let wrong_count: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [0; 3], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
-    require_true(!compile_and_check_mono(wrong_count, tokens, program, mono, ir, state) && ir.err_diag == 186);
+    require_true(!|index|::scan_file(wrong_count, tokens, program) && program.err_parse == |ptab|::PARSE_IDENTIFIER && program.err_pos == 88);
     let equal: @[u8] = "data PacketVerdict { case Invalid; case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict == PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
     require_true(compile_and_check_mono(equal, tokens, program, mono, ir, state) && state.ok);
     let different: @[u8] = "data PacketVerdict { case Invalid; case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict != PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
@@ -5972,6 +5972,29 @@ machine check_large_borrowed_array(
     let past: @[u8] = "machine get(buf: @[u8; 1703936]) -> u8 { buf[1703936] }";
     require_true(!compile_and_check_mono(past, tokens, program, mono, ir, state));
     require_true(|mcor|::fixed_array_shape(|psi|::TY_U8, 16777215) != 0 && |mcor|::fixed_array_shape(|psi|::TY_U8, 16777216) == 0);
+}
+
+machine check_record_array_literals(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let returned: @[u8] = "data Item [copy] { value:u64; tag:u64; } machine pair(x:Item, y:Item) -> [Item; 2] { [x,y] }";
+    require_true(compile_and_check_mono(returned, tokens, program, mono, ir, state));
+    let assigned: @[u8] = "data Item [copy] { value:u8; } machine swap(x:Item, y:Item) -> [Item; 2] { mutable a:[Item; 2]=[x,y]; a=[y,x]; a }";
+    require_true(compile_and_check_mono(assigned, tokens, program, mono, ir, state));
+    let wrong_return: @[u8] = "data Item [copy] { value:u8; } data Other [copy] { value:u8; } machine pair(x:Item, y:Other) -> [Item; 2] { [x,y] }";
+    require_true(!compile_and_check_mono(wrong_return, tokens, program, mono, ir, state));
+    let wrong_assign: @[u8] = "data Item [copy] { value:u8; } data Other [copy] { value:u8; } machine swap(x:Item, y:Other) -> [Item; 2] { mutable a:[Item; 2]=[x,x]; a=[y,x]; a }";
+    require_true(!compile_and_check_mono(wrong_assign, tokens, program, mono, ir, state));
+    let short: @[u8] = "data Item [copy] { value:u8; } machine pair(x:Item) -> [Item; 2] { [x] }";
+    require_true(!compile_and_check_mono(short, tokens, program, mono, ir, state));
 }
 
 machine check_array_call_results(
