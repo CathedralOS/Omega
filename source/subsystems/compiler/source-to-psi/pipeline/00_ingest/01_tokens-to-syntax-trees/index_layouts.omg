@@ -2991,9 +2991,32 @@ public machine resolve_one_decl_ref(
         let afid: u64 = prog.decls[i].file_id;
         let tdid: u64 = |ityp|::lookup_or_synth_core_trait(src, prog, afid, sp.name_s, sp.name_l);
         transition {
+            stream_mode && tdid > 0 && afid > 0 && afid < |arena|::MAX_FILES && prog.mods.file_pkg_id[afid] != |arena|::PKG_OMEGA && needs_import(src, prog, prog.decls[i].first_member, prog.decls[i].member_count) ->
+                true,
             tdid > 0 -> write_sat(prog, i, tdid, sp.args_s, sp.args_l),
             stream_mode -> true,
             _ -> |arena|::fail_program(prog, s)
+        }
+    }
+    // Keep the whole requirement path until both sides can be resolved.
+    // Even a local trait can select an implementation from a later file.
+    machine needs_import(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition count > 0 && first > 0 && first <= prog.sat_row_count && first < |arena|::MAX_SAT_ROWS {
+            true -> {
+                let row: |ptab|::SatisfiesRow = prog.sat_rows[first];
+                transition row.row_kind == |arena|::SAT_ROW_SELECT && |arena|::split_file_qual_span(src, row.sel_name_start, row.sel_name_len).is_qual {
+                    true -> true,
+                    _ -> needs_import(src, prog, first + 1, count - 1)
+                }
+            },
+            _ -> false
         }
     }
     machine write_sat(
@@ -5750,6 +5773,13 @@ public machine resolve_m16_decls_in_scope(
 
 // --- M17 Pass 1 checks: reject `carry(...)` / `Carry::` (suspension.md) & Content<Owner, A> owner uniqueness ---
 
+data StreamBinding [copy] {
+    file: u64;
+    slot: u64;
+    name_start: u64;
+    name_len: u64;
+}
+
 public machine validate_stream_sat_sidx(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -5932,6 +5962,93 @@ public machine validate_stream_sat_sidx(
         }
     }
 
+    // Resolve both sides in the conformance's file. A qualified name must
+    // never fall back to a declaration from a different module.
+    machine stream_binding(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        file: u64,
+        start: u64,
+        len: u64,
+        kind: u8
+    ) -> StreamBinding {
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
+        let pkg: u16 = match file > 0 && file < |arena|::MAX_FILES {
+            true -> prog.mods.file_pkg_id[file],
+            _ -> |arena|::PKG_INVALID
+        };
+        let imp: u64 = match qn.is_qual && file > 0 && file < |arena|::MAX_FILES {
+            true -> |arena|::find_file_import(src, prog, file, qn.alias_s, qn.alias_l),
+            _ -> 0
+        };
+        mutable binding: StreamBinding;
+        transition {
+            !qn.is_qual && kind != |arena|::DECL_MACHINE && len > 0 -> {
+                binding.name_start = start;
+                binding.name_len = len;
+                binding.file = file;
+                binding.slot = find_binding(sidx, pkg, pkg, sidx.cur_file_hash, |arena|::fnv1a_span(src, start, len), kind);
+                binding
+            },
+            qn.is_qual && qn.name_l > 0 && imp > 0 && imp < |arena|::MAX_IMPORTS -> {
+                let target: u16 = |arena|::stream_import_package(src, prog, pkg, imp);
+                let relative: bool = prog.mods.imp_rel_len[imp] > 0;
+                let path: u64 = match relative {
+                    true -> prog.mods.imp_rel_start[imp],
+                    _ -> prog.imports[imp].path_start
+                };
+                let length: u64 = match relative {
+                    true -> prog.mods.imp_rel_len[imp],
+                    _ -> prog.imports[imp].path_len
+                };
+                let hash: u32 = match length > 0 && path <= src.length && length <= src.length - path {
+                    true -> |arena|::fnv1a_span32(src, path, length),
+                    _ -> 0
+                };
+                let name: u64 = |arena|::fnv1a_span(src, qn.name_s, qn.name_l);
+                let slot: u64 = match hash != 0 {
+                    true -> find_binding(sidx, pkg, target, hash, name, kind),
+                    _ -> 0
+                };
+                let alternate: u32 = match slot == 0 && hash != 0 && pkg == |arena|::PKG_OMEGA && prog.mods.imp_root_len[imp] == 0 {
+                    true -> |arena|::stream_import_file_hash(src, prog, file, pkg, imp),
+                    _ -> 0
+                };
+                binding.slot = match alternate != 0 && alternate != hash {
+                    true -> find_binding(sidx, pkg, target, alternate, name, kind),
+                    _ -> slot
+                };
+                binding.name_start = qn.name_s;
+                binding.name_len = qn.name_l;
+                binding.file = match binding.slot > 0 {
+                    true -> |arena|::ensure_stub_file(src, prog, target, path, length),
+                    _ -> 0
+                };
+                binding
+            },
+            _ -> binding
+        }
+    }
+
+    machine find_binding(
+        sidx: @|pops|::StreamDeclIndex,
+        current: u16,
+        target: u16,
+        path: u32,
+        name: u64,
+        kind: u8
+    ) -> u64 {
+        let slot: u64 = match target != |arena|::PKG_INVALID && name != 0 {
+            true -> |arena|::stream_decl_lookup(sidx, target, path, name, kind, target != current),
+            _ -> 0
+        };
+        match slot == 0 && kind == |arena|::DECL_TRAIT && target != |arena|::PKG_INVALID && name != 0 {
+            true -> |arena|::stream_decl_lookup(sidx, target, path, name, |arena|::DECL_BOUNDARY, target != current),
+            _ -> slot
+        }
+    }
+
     machine chk_one(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -5954,87 +6071,12 @@ public machine validate_stream_sat_sidx(
                 }
         };
         let sp: |icor|::NameArgsSpan = target.owner;
-        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, sp.name_s, sp.name_l);
-        let cur_pkg: u16 = match sd.file_id > 0 && sd.file_id < |arena|::MAX_FILES {
-            true -> prog.mods.file_pkg_id[sd.file_id],
-            _ -> 0
-        };
-        let imp: u64 = match qn.is_qual && sd.file_id > 0 && sd.file_id < |arena|::MAX_FILES {
-            true -> |arena|::find_file_import(src, prog, sd.file_id, qn.alias_s, qn.alias_l),
-            _ -> 0
-        };
-        let tgt_pkg: u16 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
-            true -> {
-                let rs: u64 = prog.mods.imp_root_start[imp];
-                let rl: u64 = prog.mods.imp_root_len[imp];
-                match rl > 0 {
-                    true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl),
-                    _ -> cur_pkg
-                }
-            },
-            _ -> cur_pkg
-        };
-        let rel_s_chk: u64 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
-            true ->
-                match prog.mods.imp_rel_len[imp] > 0 {
-                    true -> prog.mods.imp_rel_start[imp],
-                    _ -> prog.imports[imp].path_start
-                },
-            _ -> 0
-        };
-        let rel_l_chk: u64 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
-            true ->
-                match prog.mods.imp_rel_len[imp] > 0 {
-                    true -> prog.mods.imp_rel_len[imp],
-                    _ -> prog.imports[imp].path_len
-                },
-            _ -> 0
-        };
-        let fhash: u32 = match imp > 0 && imp < |arena|::MAX_IMPORTS && rel_l_chk > 0 && rel_s_chk <= src.length && rel_l_chk <= src.length - rel_s_chk {
-            true -> |arena|::fnv1a_span32(src, rel_s_chk, rel_l_chk),
-            _ -> 0
-        };
-        let fhash2: u32 = match imp > 0 && imp < |arena|::MAX_IMPORTS && prog.mods.imp_root_len[imp] == 0 && cur_pkg == |arena|::PKG_OMEGA {
-            true -> |arena|::omega_rel_fhash32(src, prog, sd.file_id, rel_s_chk, rel_l_chk),
-            _ -> 0
-        };
-        let ns: u64 = match qn.is_qual && qn.name_l > 0 {
-            true -> qn.name_s,
-            _ -> sp.name_s
-        };
-        let nl: u64 = match qn.is_qual && qn.name_l > 0 {
-            true -> qn.name_l,
-            _ -> sp.name_l
-        };
-        let nh: u64 = match nl > 0 {
-            true -> |arena|::fnv1a_span(src, ns, nl),
-            _ -> 0
-        };
-        let alias_ok: bool = !qn.is_qual || (imp > 0 && fhash != 0);
-        let t_eslot0: u64 = match alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_TRAIT, tgt_pkg != cur_pkg),
-            _ -> 0
-        };
-        let t_eslot: u64 = match t_eslot0 == 0 && fhash2 != 0 && alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_TRAIT, tgt_pkg != cur_pkg),
-            _ -> t_eslot0
-        };
-        let b_eslot0: u64 = match alias_ok && t_eslot == 0 && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
-            _ -> t_eslot
-        };
-        let eslot: u64 = match b_eslot0 == 0 && fhash2 != 0 && alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
-            _ -> b_eslot0
-        };
+        let binding: StreamBinding = stream_binding(src, prog, sidx, sd.file_id, sp.name_s, sp.name_l, |arena|::DECL_TRAIT);
+        let eslot: u64 = binding.slot;
         transition eslot > 0 && eslot < |arena|::MAX_STREAM_DECLS && (!edge || target.op_len > 0) {
             true -> {
-                let file: u64 = match qn.is_qual {
-                    true -> |arena|::ensure_stub_file(src, prog, tgt_pkg, rel_s_chk, rel_l_chk),
-                    _ -> sd.file_id
-                };
                 let entry: |ptab|::StreamDeclSummary = sidx.entries[eslot];
-                let owner: u64 = restore_owner(src, prog, entry, file, ns, nl);
+                let owner: u64 = restore_owner(src, prog, entry, binding.file, binding.name_start, binding.name_len);
                 transition owner > 0 && owner < |arena|::MAX_DECLS {
                     true -> chk_entry(src, prog, sidx, sat_did, eslot, owner, target),
                     _ -> |arena|::fail_program(prog, sd.name_start)
@@ -6149,7 +6191,8 @@ public machine validate_stream_sat_sidx(
                 transition member > 0 && member < |arena|::MAX_DECLS {
                     true -> {
                         prog.decls[impl].const_val = member;
-                        chk_sigs(src, prog, sidx, impl, op, is_gen, target.owner.args_s, target.owner.args_l)
+                        let file: u64 = prog.decls[impl].file_id;
+                        chk_sigs(src, prog, sidx, impl, 0, file, op, is_gen, target.owner.args_s, target.owner.args_l)
                     },
                     _ -> |arena|::fail_program(prog, pos)
                 }
@@ -6225,14 +6268,29 @@ public machine validate_stream_sat_sidx(
         requires rslot < |arena|::MAX_SAT_ROWS
     {
         let row: |ptab|::SatisfiesRow = prog.sat_rows[rslot];
-        let impl_did: u64 = row.impl_decl;
+        let file: u64 = match row.sat_decl > 0 && row.sat_decl < |arena|::MAX_DECLS {
+            true -> prog.decls[row.sat_decl].file_id,
+            _ -> 0
+        };
+        mutable target: StreamBinding;
+        match row.impl_decl == 0 && row.row_kind == |arena|::SAT_ROW_SELECT {
+            true -> {
+                target = stream_binding(src, prog, sidx, file, row.sel_name_start, row.sel_name_len, |arena|::DECL_MACHINE);
+            },
+            _ -> {}
+        };
+        let impl_did: u64 = match target.slot > 0 && target.slot < |arena|::MAX_STREAM_DECLS {
+            true -> |arena|::restore_stream_machine(src, prog, sidx, target.file, sidx.entries[target.slot], target.name_start, target.name_len),
+            _ -> row.impl_decl
+        };
         let owner: u64 = match row.sat_decl > 0 && row.sat_decl < |arena|::MAX_DECLS {
             true -> prog.decls[row.sat_decl].const_val,
             _ -> 0
         };
         transition {
-            impl_did == 0 -> true,
-            impl_did < |arena|::MAX_DECLS && owner > 0 && owner < |arena|::MAX_DECLS && chk_sigs(src, prog, sidx, impl_did, op, is_gen, t_as, t_al) -> {
+            impl_did == 0 -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_MISSING_OP, row.sel_name_start),
+            impl_did < |arena|::MAX_DECLS && owner > 0 && owner < |arena|::MAX_DECLS && chk_sigs(src, prog, sidx, impl_did, target.slot, file, op, is_gen, t_as, t_al) -> {
+                prog.sat_rows[rslot].impl_decl = impl_did;
                 let member: u64 = |arena|::restore_stream_operation(src, prog, sidx, owner, op, row.op_name_start, row.op_name_len);
                 transition member > 0 && member < |arena|::MAX_DECLS {
                     true -> {
@@ -6251,6 +6309,8 @@ public machine validate_stream_sat_sidx(
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
         impl_did: u64,
+        imported: u64,
+        cur_fid: u64,
         op: |ptab|::StreamOperation,
         is_gen: bool,
         t_as: u64,
@@ -6259,7 +6319,6 @@ public machine validate_stream_sat_sidx(
         requires impl_did < |arena|::MAX_DECLS
     {
         let id: |ptab|::Decl = prog.decls[impl_did];
-        let cur_fid: u64 = id.file_id;
         let cur_pkg: u16 = match cur_fid > 0 && cur_fid < |arena|::MAX_FILES {
             true -> prog.mods.file_pkg_id[cur_fid],
             _ -> sidx.cur_pkg_id
@@ -6274,24 +6333,20 @@ public machine validate_stream_sat_sidx(
             },
             _ -> sidx.cur_file_hash
         };
-        mutable impl_op_gps: [u64; 16];
-        let impl_op_gcnt: u64 = |arena|::collect_nl_gparam_hashes(src, prog, id.first_gparam, id.gparam_count, @mutable impl_op_gps);
-        mutable empty_gps: [u64; 16];
-        let impl_rty: u16 = |arena|::resolve_stream_scalar_ty(src, id.ret_type_start, id.ret_type_len);
-        let impl_rth: u64 = |arena|::canon_hash_type_span(
-            src,
-            prog,
-            cur_fid,
-            cur_pkg,
-            cur_fhash,
-            id.ret_type_start,
-            id.ret_type_len,
-            @empty_gps,
-            0,
-            @impl_op_gps,
-            impl_op_gcnt
-        );
-        let impl_pth: u64 = |arena|::canon_hash_decl_param_types(src, prog, id, cur_fid, cur_pkg, cur_fhash, @empty_gps, 0, @impl_op_gps, impl_op_gcnt);
+        // The implementation is canonicalized where it was declared.
+        // The trait arguments, however, belong to the selecting module.
+        let signature: |ptab|::StreamMachineSignature = match imported > 0 && imported < |arena|::MAX_STREAM_DECLS {
+            true -> sidx.entries[imported].signature,
+            _ -> |arena|::canonical_machine_signature(src, prog, impl_did, cur_pkg, cur_fhash)
+        };
+        let impl_rty: u16 = match imported > 0 && imported < |arena|::MAX_STREAM_DECLS {
+            true ->
+                match sidx.entries[imported].ret_ty == 100 {
+                    true -> 0,
+                    _ -> sidx.entries[imported].ret_ty
+                },
+            _ -> |arena|::resolve_stream_scalar_ty(src, id.ret_type_start, id.ret_type_len)
+        };
         let subst_r: |icor|::SubstHashRes = match is_gen && op.signature_valid {
             true -> hash_canon_template_subst(sidx, op.return_start, op.return_length, src, prog, cur_fid, cur_pkg, cur_fhash, t_as, t_al),
             _ -> |icor|::SubstHashRes { ok: false, hash: 0 }
@@ -6301,14 +6356,15 @@ public machine validate_stream_sat_sidx(
             _ -> |icor|::SubstHashRes { ok: false, hash: 0 }
         };
         let rty_ok: bool = match is_gen {
-            true -> subst_r.ok && subst_r.hash == impl_rth && (op.return_length != 0 || impl_rty == 1),
-            _ -> impl_rty == op.return_type && impl_rth == op.return_hash
+            true -> subst_r.ok && subst_r.hash == signature.return_hash && (op.return_length != 0 || impl_rty == 1),
+            _ -> impl_rty == op.return_type && signature.return_hash == op.return_hash
         };
         let pty_ok: bool = match is_gen {
-            true -> subst_p.ok && subst_p.hash == impl_pth,
-            _ -> impl_pth == op.parameter_hash
+            true -> subst_p.ok && subst_p.hash == signature.parameter_hash,
+            _ -> signature.parameter_hash == op.parameter_hash
         };
-        let sig_ok: bool = op.signature_valid && id.param_count == op.param_count && impl_op_gcnt == op.generic_count && rty_ok && pty_ok;
+        let sig_ok: bool = signature.valid && op.signature_valid && id.param_count == op.param_count && signature.generic_count as u64 == op.generic_count
+            && rty_ok && pty_ok;
         transition sig_ok {
             true -> true,
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, id.name_start)
@@ -6342,7 +6398,12 @@ public machine validate_stream_sat_sidx(
                         true -> |arena|::fnv1a_span(src, r.op_name_start, r.op_name_len),
                         _ -> 0
                     };
-                    let hit: bool = k_ok && rnh == op_nh;
+                    let hit: bool = k_ok && rnh == op_nh && sat_did < |arena|::MAX_DECLS && |icor|::row_matches_owner(
+                        src,
+                        prog,
+                        r,
+                        prog.decls[sat_did].const_val
+                    );
                     let nf: u64 = match hit && first_r == 0 {
                         true -> r_idx,
                         _ -> first_r

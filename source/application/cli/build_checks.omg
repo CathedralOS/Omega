@@ -1474,8 +1474,7 @@ public machine pol_resolve_all_nat(
             row_kind: |arena|::SAT_ROW_INLINE,
             op_name_start: req.name_start,
             op_name_len: req.name_len,
-            sel_name_start: 0,
-            sel_name_len: 0
+            ..
         };
         let _ok: bool = |arena|::push_sat_row(prog, row, req.name_start);
     }

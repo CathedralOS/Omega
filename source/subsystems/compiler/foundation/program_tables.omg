@@ -1141,7 +1141,9 @@ public data SatisfiesRow [copy] {
     row_kind: u8; // SAT_ROW_*
     op_name_start: u64; // Requirement op name span in src
     op_name_len: u64;
-    sel_name_start: u64; // Selection target machine name span (SAT_ROW_SELECT only)
+    owner_start: u64; // Declaring trait path of an explicit selection.
+    owner_len: u64;
+    sel_name_start: u64; // Selection target path, including its import qualifier.
     sel_name_len: u64;
 }
 
@@ -2357,6 +2359,20 @@ public data StreamOperation [copy] {
     signature_valid: bool;
 }
 
+// Source type spans expire when the stream advances. Keep canonical type
+// identities from the declaring module together with the normalized bounds
+// and effects that participate in operation refinement.
+public data StreamMachineSignature [copy] {
+    return_hash: u64;
+    parameter_hash: u64;
+    first_req: u16;
+    req_count: u16;
+    generic_count: u8;
+    flags: u8;
+    crashes_mask: u8;
+    valid: bool;
+}
+
 // On a machine summary FLAG_HAS_BODY records an ordinary source body.
 // A restored declaration has no local body span and retains only proof evidence.
 public data StreamDeclSummary [copy] {
@@ -2377,6 +2393,7 @@ public data StreamDeclSummary [copy] {
     trait_parameter_count: u8; // Non-lifetime generic parameters of a trait or boundary.
     ret_valid: u8; // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
     ret_le_mask: u8; // Bitmask of params where result <= param_k.
+    signature: StreamMachineSignature;
 }
 
 public data StreamFieldSummary [copy] {

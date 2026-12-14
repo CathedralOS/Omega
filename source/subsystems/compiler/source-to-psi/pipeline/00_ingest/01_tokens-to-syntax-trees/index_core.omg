@@ -3064,7 +3064,11 @@ public machine resolve_one_select_row(
     ) -> bool
         requires i < |arena|::MAX_SAT_ROWS
     {
-        let mdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, s, l);
+        let sat: u64 = prog.sat_rows[i].sat_decl;
+        let mdid: u64 = match sat > 0 && sat <= prog.decl_count && sat < |arena|::MAX_DECLS {
+            true -> lookup_decl_qual_or_scoped(src, prog, prog.decls[sat].file_id, |arena|::DECL_MACHINE, s, l),
+            _ -> 0
+        };
         transition {
             mdid > 0 -> {
                 prog.sat_rows[i].impl_decl = mdid;
@@ -3081,18 +3085,37 @@ public data RowMatchRes [copy] {
     first_row: u64;
 }
 
+// Only an explicit selection can specify the requirement owner. Resolve it
+// in the conformance's file, including when the signature was restored.
+public machine row_matches_owner(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    row: |ptab|::SatisfiesRow,
+    owner: u64
+) -> bool {
+    let sat: u64 = row.sat_decl;
+    transition {
+        row.owner_len == 0 -> true,
+        owner > 0 && sat > 0 && sat <= prog.decl_count && sat < |arena|::MAX_DECLS ->
+            lookup_trait_or_boundary_in_file(src, prog, prog.decls[sat].file_id, row.owner_start, row.owner_len) == owner,
+        _ -> false
+    }
+}
+
 public machine find_sat_rows_for_op(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     sat_did: u64,
+    owner: u64,
     ns: u64,
     nl: u64
 ) -> RowMatchRes {
-    walk_r(src, prog, sat_did, ns, nl, 1, 0, 0)
+    walk_r(src, prog, sat_did, owner, ns, nl, 1, 0, 0)
     machine walk_r(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         sat_did: u64,
+        owner: u64,
         ns: u64,
         nl: u64,
         i: u64,
@@ -3105,11 +3128,11 @@ public machine find_sat_rows_for_op(
         transition i <= prog.sat_row_count && i < |arena|::MAX_SAT_ROWS {
             true -> {
                 let r: |ptab|::SatisfiesRow = prog.sat_rows[i];
-                let hit: bool = r.sat_decl == sat_did && spans_eq(src, r.op_name_start, r.op_name_len, ns, nl);
+                let hit: bool = r.sat_decl == sat_did && spans_eq(src, r.op_name_start, r.op_name_len, ns, nl) && row_matches_owner(src, prog, r, owner);
                 transition {
-                    hit && cnt < |arena|::MAX_SAT_ROWS && first == 0 -> walk_r(src, prog, sat_did, ns, nl, i + 1, cnt + 1, i),
-                    hit && cnt < |arena|::MAX_SAT_ROWS -> walk_r(src, prog, sat_did, ns, nl, i + 1, cnt + 1, first),
-                    _ -> walk_r(src, prog, sat_did, ns, nl, i + 1, cnt, first)
+                    hit && cnt < |arena|::MAX_SAT_ROWS && first == 0 -> walk_r(src, prog, sat_did, owner, ns, nl, i + 1, cnt + 1, i),
+                    hit && cnt < |arena|::MAX_SAT_ROWS -> walk_r(src, prog, sat_did, owner, ns, nl, i + 1, cnt + 1, first),
+                    _ -> walk_r(src, prog, sat_did, owner, ns, nl, i + 1, cnt, first)
                 }
             },
             _ -> RowMatchRes { count: cnt, first_row: first }
