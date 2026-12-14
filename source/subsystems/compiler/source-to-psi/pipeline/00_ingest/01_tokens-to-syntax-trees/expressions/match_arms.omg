@@ -1,0 +1,137 @@
+// expressions/parse.rs::MatchFrame. A nested match finishes before its
+// parent. Only complete arms are copied into the syntax page.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+
+public data Phase [copy] {
+    case Subject;
+    case Condition;
+    case Guard;
+    case Value;
+}
+
+public data Frame [copy] {
+    phase: Phase;
+    start: u64;
+    arm_base: u64;
+    arm_start: u64;
+    subjects: |rel|::PageHandleSpan;
+    pattern: |rel|::PageHandle;
+    guard: |rel|::PageHandle;
+}
+
+public data Pending {
+    arms: [|values|::TableMatchArm; 128];
+    used: u64;
+}
+
+public machine capture(
+    table: @mutable |values|::ExpressionTable,
+    subject: |rel|::PageHandle
+) -> |rel|::PageHandleSpan {
+    let slot: u32 = table.subject_count;
+    transition slot < 4294967295u32 && (slot as u64) < table.subjects.length {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            table.subjects[slot as u64] = |values|::MatchSubjectCapture {
+                purpose: |values|::SubjectCapturePurpose::Match,
+                subject: subject
+            };
+            table.subject_count = slot + 1u32;
+            |values|::appended_span(slot, subject.generation, 1)
+        }
+    }
+}
+
+// A wildcard covers the entire row and contributes no pattern. For a
+// subjectless match the condition is stored as the guard instead.
+public machine push(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    frame: Frame,
+    value: |rel|::PageHandle,
+    rest: |input|::ParserCursor
+) -> bool {
+    let next: u64 = pending.used;
+    let slot: u32 = table.pattern_count;
+    let has_pattern: bool = frame.pattern.arena_index != 0u32;
+    transition {
+        next >= pending.arms.length -> false,
+        has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
+        _ -> {
+            mutable patterns: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+            match has_pattern && (slot as u64) < table.patterns.length && slot < 4294967295u32 {
+                true -> {
+                    table.patterns[slot as u64] = |values|::MatchPattern::Value { value: frame.pattern };
+                    table.pattern_count = slot + 1u32;
+                    patterns = |values|::appended_span(slot, value.generation, 1);
+                },
+                false -> {}
+            };
+            pending.arms[next] = |values|::TableMatchArm {
+                patterns: patterns,
+                guard: frame.guard,
+                value: value,
+                source_span: |rel|::SyntaxSourceSpan {
+                    source_id: rest.source_id as u64,
+                    span: |rel|::SyntaxSpan { start: frame.arm_start, end: arm_end(stream, rest.pos) }
+                }
+            };
+            pending.used = next + 1;
+            true
+        }
+    }
+}
+
+machine arm_end(
+    stream: @|tokens|::CompactTokenStream,
+    end: u64
+) -> u64
+    terminates by end
+{
+    transition {
+        end == 0 || end > stream.kinds.length -> 0,
+        |tokens|::compact_is_trivia(stream.kinds[end - 1]) -> arm_end(stream, end - 1),
+        _ -> |tokens|::stream_span(stream, end - 1).end as u64
+    }
+}
+
+public machine publish(
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    base: u64,
+    generation: u32
+) -> |rel|::PageHandleSpan {
+    let end: u64 = pending.used;
+    let used: u64 = table.arm_count as u64;
+    transition base < end && end <= pending.arms.length && used <= table.arms.length && end - base <= table.arms.length - used && end - base <= 4294967295u64 - used {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            append(@mutable table.arms[used..], @pending.arms[base..end], 0);
+            let result_span: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);
+            table.arm_count = (used + (end - base)) as u32;
+            pending.used = base;
+            result_span
+        }
+    }
+
+    machine append(
+        output: @mutable [|values|::TableMatchArm],
+        arms: @[|values|::TableMatchArm],
+        index: u64
+    )
+        requires index <= arms.length, arms.length <= output.length
+        terminates by arms.length - index
+    {
+        transition index < arms.length {
+            true -> {
+                output[index] = arms[index];
+                append(output, arms, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
