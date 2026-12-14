@@ -253,6 +253,20 @@ pub enum AcceptedObligationOwner {
     Terminator(semantic_vocabulary::BlockId),
 }
 
+impl AcceptedObligationOwner {
+    pub const fn sealed_site_owner(self) -> operation_evidence::fact_transport::SealedSiteOwner {
+        match self {
+            Self::Operation(operation) => {
+                operation_evidence::fact_transport::SealedSiteOwner::Operation(operation)
+            }
+            Self::Edge(edge) => operation_evidence::fact_transport::SealedSiteOwner::Edge(edge),
+            Self::Terminator(block) => {
+                operation_evidence::fact_transport::SealedSiteOwner::Terminator(block)
+            }
+        }
+    }
+}
+
 impl From<terminal_psi::ExecutionSite> for AcceptedObligationOwner {
     fn from(site: terminal_psi::ExecutionSite) -> Self {
         match site {

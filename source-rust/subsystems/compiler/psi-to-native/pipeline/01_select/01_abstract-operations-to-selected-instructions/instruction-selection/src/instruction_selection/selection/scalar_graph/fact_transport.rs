@@ -1,0 +1,2775 @@
+/*
+  Stage-05 semantic fact transport projection for `instruction-selection`.
+
+  Projects converged `ScopedValueRanges` into flat dense `SelectedValueRanges`
+  after all post-selection passes have finished:
+  - strictly canonical finalized single-definition virtual registers only
+    (excluding raw, pre-normalization, pre-trap-check, and intermediate
+    `ValueSequence` scratch registers),
+  - transitive fixed-point `requires_entry_integer_normalization` taint across
+    instructions, terminators, and edge bindings so raw narrow/Boolean external
+    ABI inputs never receive pre-extension ranges,
+  - fail-closed CFG predecessor and origin verification for per-block
+    refinements (rejecting duplicated `Source` blocks, promoted `EdgeTransfer`
+    blocks, and altered-predecessor edges).
+*/
+
+use std::sync::Arc;
+
+use legalized_operations::{LegalizedScalarFunction, LegalizedScalarTerminator};
+use operation_evidence::value_ranges::{ProvedValueRanges, ValueRange};
+use selected_instructions::{
+    SelectedBlockId, SelectedBlockOrigin, SelectedCasePayloadTransport, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind, SelectedSuccessorRole,
+    SelectedValueRanges, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+};
+use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, ScalarType, ValueId};
+
+use super::ValueDefinitionTable;
+use super::arithmetic::scoped_ranges::ScopedValueRanges;
+
+#[derive(Default)]
+pub(crate) struct FunctionSelectionTransport {
+    pub(crate) selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+}
+
+pub(crate) struct SelectedFunctionBundle {
+    pub(crate) function: SelectedFunction,
+    pub(crate) transport: FunctionSelectionTransport,
+}
+
+/// Tracks canonical finalized semantic virtual registers, disqualified
+/// block-refinement origins, and folded terminator source blocks across
+/// Stage-05 post-selection passes.
+#[derive(Default)]
+pub(crate) struct SelectionFactTracking {
+    pub(crate) canonical_registers: Vec<bool>,
+    pub(crate) disqualified_refinement_blocks: Vec<BlockId>,
+    pub(crate) folded_terminator_sources: Vec<(BlockId, BlockId)>,
+}
+
+impl SelectionFactTracking {
+    pub(crate) fn from_builder(
+        definitions: &ValueDefinitionTable<(
+            ValueId,
+            VirtualRegisterId,
+            operation_evidence::provenance::ValueDefinitionSite,
+            semantic_vocabulary::ClosedScalarType,
+        )>,
+        selected: &SelectedFunction,
+    ) -> Self {
+        let register_count = selected.virtual_registers.len();
+        let mut canonical_registers = vec![false; register_count];
+        for (value_id, register_id, _, _) in definitions.iter() {
+            let slot = register_id.0 as usize;
+            if let Some(register) = selected.virtual_registers.get(slot)
+                && register.id == register_id
+                && register_semantic_source_value(register) == Some(value_id)
+            {
+                canonical_registers[slot] = true;
+            }
+        }
+        // EntryParameter registers are canonical when entry normalization is
+        // not required (or for 64-bit scalars); narrow/Boolean external ABI
+        // entry parameters are filtered out transitively by the normalization
+        // taint analysis in `project_function_selection_transport`.
+        for (slot, register) in selected.virtual_registers.iter().enumerate() {
+            if matches!(
+                register.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+            ) {
+                canonical_registers[slot] = true;
+            }
+        }
+        Self {
+            canonical_registers,
+            disqualified_refinement_blocks: Vec::new(),
+            folded_terminator_sources: Vec::new(),
+        }
+    }
+
+    pub(crate) fn disqualify_refinement_block(&mut self, block_id: BlockId) {
+        if !self.disqualified_refinement_blocks.contains(&block_id) {
+            self.disqualified_refinement_blocks.push(block_id);
+        }
+    }
+
+    pub(crate) fn record_folded_terminator_source(
+        &mut self,
+        host_source_block: BlockId,
+        folded_source_block: BlockId,
+    ) {
+        let resolved_terminator_source = self.resolve_terminator_source(folded_source_block);
+        if let Some((_, existing_target)) = self
+            .folded_terminator_sources
+            .iter_mut()
+            .find(|(candidate_host, _)| *candidate_host == host_source_block)
+        {
+            *existing_target = resolved_terminator_source;
+        } else {
+            self.folded_terminator_sources
+                .push((host_source_block, resolved_terminator_source));
+        }
+    }
+
+    pub(crate) fn resolve_terminator_source(&self, block_id: BlockId) -> BlockId {
+        self.folded_terminator_sources
+            .iter()
+            .find_map(|&(candidate_host, folded_target)| {
+                (candidate_host == block_id).then_some(folded_target)
+            })
+            .unwrap_or(block_id)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct RegisterDefinitionSummary {
+    entry_defined: bool,
+    instruction_def_count: u32,
+    defining_instruction: Option<SelectedInstructionId>,
+    edge_target_block: Option<SelectedBlockId>,
+    multiple_edge_targets: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SelectedIncomingEdge {
+    predecessor: SelectedBlockId,
+    psi_edge: Option<EdgeId>,
+    role: SelectedSuccessorRole,
+    source_target: BlockId,
+}
+
+pub(crate) fn project_function_selection_transport(
+    selected: &SelectedFunction,
+    source: &LegalizedScalarFunction,
+    scoped_ranges: &ScopedValueRanges,
+    _proved_value_ranges: &ProvedValueRanges,
+    normalize_entry_integers: bool,
+    tracking: &SelectionFactTracking,
+) -> FunctionSelectionTransport {
+    let register_count = selected.virtual_registers.len();
+    let mut definition_summaries = vec![RegisterDefinitionSummary::default(); register_count];
+    let mut pre_trap_check_registers = vec![false; register_count];
+
+    for register in &selected.virtual_registers {
+        let slot = register.id.0 as usize;
+        if slot >= register_count {
+            continue;
+        }
+        definition_summaries[slot].entry_defined =
+            register.origin.is_entry_defined() || register.entry_fixed_view.is_some();
+    }
+
+    for block in &selected.blocks {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            for operand in &instruction.operands {
+                if !operand.access.writes() {
+                    continue;
+                }
+                let slot = operand.virtual_register.0 as usize;
+                if slot < register_count {
+                    definition_summaries[slot].instruction_def_count = definition_summaries[slot]
+                        .instruction_def_count
+                        .saturating_add(1);
+                    definition_summaries[slot].defining_instruction = Some(instruction.id);
+
+                    if let Some(register) = selected.virtual_register(operand.virtual_register)
+                        && let VirtualRegisterOrigin::InstructionResult {
+                            instruction: origin_instruction,
+                            source_value,
+                        } = register.origin
+                        && origin_instruction == instruction.id
+                        && register_precedes_same_value_trapping_check(
+                            &block.instructions[(instruction_index + 1)..],
+                            register.id,
+                            source_value,
+                        )
+                    {
+                        pre_trap_check_registers[slot] = true;
+                    }
+                }
+            }
+        }
+        let terminator = terminator_instruction(&block.terminator);
+        for operand in &terminator.operands {
+            if !operand.access.writes() {
+                continue;
+            }
+            let slot = operand.virtual_register.0 as usize;
+            if slot < register_count {
+                definition_summaries[slot].instruction_def_count = definition_summaries[slot]
+                    .instruction_def_count
+                    .saturating_add(1);
+                definition_summaries[slot].defining_instruction = Some(terminator.id);
+            }
+        }
+        for successor in terminator_successors(&block.terminator) {
+            let target_block = successor.block;
+            let mut record_edge_write = |parameter: VirtualRegisterId| {
+                let slot = parameter.0 as usize;
+                if slot < register_count {
+                    let summary = &mut definition_summaries[slot];
+                    match summary.edge_target_block {
+                        None => summary.edge_target_block = Some(target_block),
+                        Some(existing) if existing != target_block => {
+                            summary.multiple_edge_targets = true;
+                        }
+                        Some(_) => {}
+                    }
+                }
+            };
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                    record_edge_write(parameter);
+                }
+            }
+            if let Some(structural_case) = &successor.structural_case {
+                for payload in &structural_case.payloads {
+                    match payload.transport {
+                        SelectedCasePayloadTransport::Registers { parameter, .. }
+                        | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                            record_edge_write(parameter);
+                        }
+                        SelectedCasePayloadTransport::Unused => {}
+                    }
+                }
+            }
+        }
+    }
+
+    let unnormalized_registers =
+        compute_unnormalized_entry_taint(selected, normalize_entry_integers);
+
+    let canonical_registers = propagate_canonical_registers(
+        selected,
+        &definition_summaries,
+        &tracking.canonical_registers,
+        &pre_trap_check_registers,
+    );
+
+    let mut single_def_registers: Vec<(VirtualRegisterId, ValueId)> = Vec::new();
+    let mut register_ranges: Vec<(VirtualRegisterId, ValueRange)> = Vec::new();
+
+    for register in &selected.virtual_registers {
+        let slot = register.id.0 as usize;
+        if slot >= register_count {
+            continue;
+        }
+        if !canonical_registers[slot] || pre_trap_check_registers[slot] {
+            continue;
+        }
+        if normalize_entry_integers && unnormalized_registers[slot] {
+            continue;
+        }
+        let summary = definition_summaries[slot];
+        let Some(source_value) = verified_single_def_source_value(register, summary) else {
+            continue;
+        };
+        single_def_registers.push((register.id, source_value));
+
+        if !is_ranged_selected_scalar(register.scalar_type) {
+            continue;
+        }
+        if let Some(proved_range) = scoped_ranges.def_range(source_value)
+            && proved_range.min <= proved_range.max
+        {
+            register_ranges.push((register.id, proved_range));
+        }
+    }
+
+    let selected_value_ranges = build_selected_value_ranges(
+        selected,
+        source,
+        scoped_ranges,
+        register_ranges,
+        &single_def_registers,
+        &tracking.disqualified_refinement_blocks,
+    );
+
+    FunctionSelectionTransport {
+        selected_value_ranges,
+    }
+}
+
+fn register_semantic_source_value(register: &VirtualRegister) -> Option<ValueId> {
+    match register.origin {
+        VirtualRegisterOrigin::EntryParameter { source_value, .. }
+        | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+        | VirtualRegisterOrigin::InstructionResult { source_value, .. } => Some(source_value),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. } => None,
+    }
+}
+
+fn register_precedes_same_value_trapping_check(
+    following_instructions: &[SelectedInstruction],
+    candidate_register: VirtualRegisterId,
+    source_value: ValueId,
+) -> bool {
+    following_instructions.iter().any(|later| {
+        matches!(later.kind, SelectedInstructionKind::TrappingInteger { .. })
+            && later.operands.iter().any(|operand| {
+                operand.access.reads() && operand.virtual_register == candidate_register
+            })
+            && later.provenance.as_data().values.contains(&source_value)
+    })
+}
+
+fn compute_unnormalized_entry_taint(
+    selected: &SelectedFunction,
+    normalize_entry_integers: bool,
+) -> Vec<bool> {
+    let register_count = selected.virtual_registers.len();
+    let mut unnormalized = vec![false; register_count];
+    if !normalize_entry_integers {
+        return unnormalized;
+    }
+
+    let mut has_tainted_seed = false;
+    for register in &selected.virtual_registers {
+        let slot = register.id.0 as usize;
+        if slot < register_count
+            && matches!(
+                register.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+            )
+            && is_narrow_or_boolean_entry_scalar(register.scalar_type)
+        {
+            unnormalized[slot] = true;
+            has_tainted_seed = true;
+        }
+    }
+    if !has_tainted_seed {
+        return unnormalized;
+    }
+
+    loop {
+        let mut changed = false;
+        for block in &selected.blocks {
+            let terminator = terminator_instruction(&block.terminator);
+            for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
+                let reads_tainted = instruction.operands.iter().any(|operand| {
+                    operand.access.reads()
+                        && unnormalized
+                            .get(operand.virtual_register.0 as usize)
+                            .copied()
+                            .unwrap_or(false)
+                });
+                if !reads_tainted {
+                    continue;
+                }
+                if instruction_strictly_normalizes_narrow_scalar(instruction, selected) {
+                    continue;
+                }
+                for operand in &instruction.operands {
+                    if operand.access.writes() {
+                        let slot = operand.virtual_register.0 as usize;
+                        if slot < register_count && !unnormalized[slot] {
+                            unnormalized[slot] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            for successor in terminator_successors(&block.terminator) {
+                for binding in &successor.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        let argument_tainted = unnormalized
+                            .get(argument.0 as usize)
+                            .copied()
+                            .unwrap_or(false);
+                        let parameter_slot = parameter.0 as usize;
+                        if argument_tainted
+                            && parameter_slot < register_count
+                            && !unnormalized[parameter_slot]
+                        {
+                            unnormalized[parameter_slot] = true;
+                            changed = true;
+                        }
+                    }
+                }
+                if let Some(structural_case) = &successor.structural_case {
+                    for payload in &structural_case.payloads {
+                        if let SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } = payload.transport
+                        {
+                            let argument_tainted = unnormalized
+                                .get(argument.0 as usize)
+                                .copied()
+                                .unwrap_or(false);
+                            let parameter_slot = parameter.0 as usize;
+                            if argument_tainted
+                                && parameter_slot < register_count
+                                && !unnormalized[parameter_slot]
+                            {
+                                unnormalized[parameter_slot] = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    unnormalized
+}
+
+fn propagate_canonical_registers(
+    selected: &SelectedFunction,
+    definition_summaries: &[RegisterDefinitionSummary],
+    seeded_canonical: &[bool],
+    pre_trap_check_registers: &[bool],
+) -> Vec<bool> {
+    let register_count = selected.virtual_registers.len();
+    let mut canonical = vec![false; register_count];
+    for (slot, &is_canonical) in seeded_canonical.iter().enumerate().take(register_count) {
+        if is_canonical && !pre_trap_check_registers[slot] {
+            canonical[slot] = true;
+        }
+    }
+
+    // Collect incoming edge arguments for BlockParameter registers that are not
+    // yet canonical so we can verify whether every incoming argument is
+    // canonical for the exact same semantic `source_value`.
+    let has_non_canonical_block_parameter = selected.virtual_registers.iter().any(|register| {
+        let slot = register.id.0 as usize;
+        slot < register_count
+            && !canonical[slot]
+            && matches!(
+                register.origin,
+                VirtualRegisterOrigin::BlockParameter { .. }
+            )
+    });
+    let mut block_parameter_incoming: Vec<Vec<VirtualRegisterId>> =
+        if has_non_canonical_block_parameter {
+            vec![Vec::new(); register_count]
+        } else {
+            Vec::new()
+        };
+    if has_non_canonical_block_parameter {
+        for block in &selected.blocks {
+            for successor in terminator_successors(&block.terminator) {
+                for binding in &successor.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        let slot = parameter.0 as usize;
+                        if slot < register_count {
+                            block_parameter_incoming[slot].push(argument);
+                        }
+                    }
+                }
+                if let Some(structural_case) = &successor.structural_case {
+                    for payload in &structural_case.payloads {
+                        if let SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } = payload.transport
+                        {
+                            let slot = parameter.0 as usize;
+                            if slot < register_count {
+                                block_parameter_incoming[slot].push(argument);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for block in &selected.blocks {
+            for instruction in &block.instructions {
+                if instruction.kind != SelectedInstructionKind::CopyI64 {
+                    continue;
+                }
+                let [read, write] = &instruction.operands[..] else {
+                    continue;
+                };
+                if !read.access.reads()
+                    || read.access.writes()
+                    || !write.access.writes()
+                    || write.access.reads()
+                    || read.class != write.class
+                {
+                    continue;
+                }
+                let source_slot = read.virtual_register.0 as usize;
+                let destination_slot = write.virtual_register.0 as usize;
+                if source_slot >= register_count
+                    || destination_slot >= register_count
+                    || !canonical[source_slot]
+                    || canonical[destination_slot]
+                    || pre_trap_check_registers[destination_slot]
+                {
+                    continue;
+                }
+                let Some(source_register) = selected.virtual_register(read.virtual_register) else {
+                    continue;
+                };
+                let Some(destination_register) = selected.virtual_register(write.virtual_register)
+                else {
+                    continue;
+                };
+                if source_register.class != destination_register.class
+                    || source_register.scalar_type != destination_register.scalar_type
+                {
+                    continue;
+                }
+                let Some(destination_value) = verified_single_def_source_value(
+                    destination_register,
+                    definition_summaries[destination_slot],
+                ) else {
+                    continue;
+                };
+                if register_semantic_source_value(source_register) == Some(destination_value) {
+                    canonical[destination_slot] = true;
+                    changed = true;
+                }
+            }
+        }
+
+        if has_non_canonical_block_parameter {
+            for register in &selected.virtual_registers {
+                let slot = register.id.0 as usize;
+                if slot >= register_count || canonical[slot] {
+                    continue;
+                }
+                let VirtualRegisterOrigin::BlockParameter { source_value, .. } = register.origin
+                else {
+                    continue;
+                };
+                if verified_single_def_source_value(register, definition_summaries[slot]).is_none()
+                {
+                    continue;
+                }
+                let incoming = &block_parameter_incoming[slot];
+                if incoming.is_empty() {
+                    continue;
+                }
+                let all_incoming_canonical = incoming.iter().all(|&argument| {
+                    let argument_slot = argument.0 as usize;
+                    argument_slot < register_count
+                        && canonical[argument_slot]
+                        && selected
+                            .virtual_register(argument)
+                            .is_some_and(|argument_register| {
+                                argument_register.scalar_type == register.scalar_type
+                                    && register_semantic_source_value(argument_register)
+                                        == Some(source_value)
+                            })
+                });
+                if all_incoming_canonical {
+                    canonical[slot] = true;
+                    changed = true;
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    canonical
+}
+
+fn is_narrow_or_boolean_entry_scalar(scalar_type: ScalarType) -> bool {
+    match scalar_type {
+        ScalarType::Integer(integer_type) => !matches!(integer_type.bits(), Some(64)),
+        ScalarType::Boolean => true,
+        _ => true,
+    }
+}
+
+fn is_ranged_selected_scalar(scalar_type: ScalarType) -> bool {
+    match scalar_type {
+        ScalarType::Boolean => true,
+        ScalarType::Integer(integer_type) => integer_type.bits().is_some_and(|bits| bits <= 64),
+        _ => false,
+    }
+}
+
+fn instruction_strictly_normalizes_narrow_scalar(
+    instruction: &SelectedInstruction,
+    selected: &SelectedFunction,
+) -> bool {
+    let [read, write] = &instruction.operands[..] else {
+        return false;
+    };
+    if !read.access.reads()
+        || read.access.writes()
+        || !write.access.writes()
+        || write.access.reads()
+        || read.class != write.class
+    {
+        return false;
+    }
+    let Some(source_register) = selected.virtual_register(read.virtual_register) else {
+        return false;
+    };
+    let Some(destination_register) = selected.virtual_register(write.virtual_register) else {
+        return false;
+    };
+    if source_register.class != destination_register.class
+        || source_register.scalar_type != destination_register.scalar_type
+    {
+        return false;
+    }
+    instruction_normalizes_narrow_scalar(instruction, source_register.scalar_type)
+}
+
+fn instruction_normalizes_narrow_scalar(
+    instruction: &SelectedInstruction,
+    source_scalar_type: ScalarType,
+) -> bool {
+    match (source_scalar_type, &instruction.kind) {
+        (ScalarType::Boolean, SelectedInstructionKind::ZeroExtendU8) => true,
+        (ScalarType::Boolean, SelectedInstructionKind::ExtendIntegerWord(extension)) => {
+            !extension.is_signed() && extension.bits() == 8
+        }
+        (ScalarType::Integer(integer_type), kind) => {
+            match (integer_type.sign(), integer_type.bits(), kind) {
+                (IntegerSign::Signed, Some(8), SelectedInstructionKind::SignExtendI8)
+                | (IntegerSign::Signed, Some(16), SelectedInstructionKind::SignExtendI16)
+                | (IntegerSign::Signed, Some(32), SelectedInstructionKind::SignExtendI32)
+                | (IntegerSign::Unsigned, Some(8), SelectedInstructionKind::ZeroExtendU8)
+                | (IntegerSign::Unsigned, Some(16), SelectedInstructionKind::ZeroExtendU16)
+                | (IntegerSign::Unsigned, Some(32), SelectedInstructionKind::ZeroExtendU32) => true,
+                (sign, Some(bits), SelectedInstructionKind::ExtendIntegerWord(extension)) => {
+                    extension.is_signed() == (sign == IntegerSign::Signed)
+                        && u16::from(extension.bits()) == bits
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn verified_single_def_source_value(
+    register: &VirtualRegister,
+    summary: RegisterDefinitionSummary,
+) -> Option<ValueId> {
+    match register.origin {
+        VirtualRegisterOrigin::EntryParameter { source_value, .. } => {
+            if !summary.entry_defined
+                || summary.instruction_def_count != 0
+                || summary.edge_target_block.is_some()
+            {
+                return None;
+            }
+            Some(source_value)
+        }
+        VirtualRegisterOrigin::BlockParameter {
+            source_value,
+            block,
+            ..
+        } => {
+            if summary.entry_defined
+                || summary.instruction_def_count != 0
+                || summary.multiple_edge_targets
+                || summary.edge_target_block != Some(block)
+            {
+                return None;
+            }
+            Some(source_value)
+        }
+        VirtualRegisterOrigin::InstructionResult {
+            instruction,
+            source_value,
+        } => {
+            if summary.entry_defined
+                || summary.instruction_def_count != 1
+                || summary.defining_instruction != Some(instruction)
+                || summary.edge_target_block.is_some()
+            {
+                return None;
+            }
+            Some(source_value)
+        }
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. } => None,
+    }
+}
+
+fn collect_sorted_source_edges(
+    source: &LegalizedScalarFunction,
+) -> Vec<(BlockId, EdgeId, BlockId)> {
+    let mut edges = Vec::new();
+    for block in &source.blocks {
+        match &block.terminator {
+            LegalizedScalarTerminator::Jump { successor, .. } => {
+                edges.push((block.id, successor.edge, successor.target));
+            }
+            LegalizedScalarTerminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                edges.push((block.id, when_true.edge, when_true.target));
+                edges.push((block.id, when_false.edge, when_false.target));
+            }
+            LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    edges.push((block.id, case.edge, case.target));
+                }
+            }
+            LegalizedScalarTerminator::EliminateEmpty { .. }
+            | LegalizedScalarTerminator::InvokeNoNormal { .. }
+            | LegalizedScalarTerminator::ExternalCompletion { .. }
+            | LegalizedScalarTerminator::Crash { .. }
+            | LegalizedScalarTerminator::PrivilegeExit { .. }
+            | LegalizedScalarTerminator::Return(_)
+            | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
+        }
+    }
+    if edges.len() > 1 {
+        edges.sort_unstable();
+        edges.dedup();
+    }
+    edges
+}
+
+fn source_block_is_unique_and_undisqualified(
+    source_block_id: BlockId,
+    source_block_counts: &[(BlockId, u32)],
+    disqualified_blocks: &[BlockId],
+) -> bool {
+    if disqualified_blocks.binary_search(&source_block_id).is_ok() {
+        return false;
+    }
+    source_block_counts
+        .binary_search_by_key(&source_block_id, |(candidate, _)| *candidate)
+        .ok()
+        .is_some_and(|position| source_block_counts[position].1 == 1)
+}
+
+fn block_refinement_cfg_is_sound(
+    selected: &SelectedFunction,
+    source: &LegalizedScalarFunction,
+    block_id: SelectedBlockId,
+    source_block_id: BlockId,
+    source_block_counts: &[(BlockId, u32)],
+    disqualified_blocks: &[BlockId],
+    source_edges: &[(BlockId, EdgeId, BlockId)],
+    selected_predecessors: &[Vec<SelectedIncomingEdge>],
+) -> bool {
+    if !source_block_is_unique_and_undisqualified(
+        source_block_id,
+        source_block_counts,
+        disqualified_blocks,
+    ) {
+        return false;
+    }
+    let is_selected_entry = block_id == selected.entry_block;
+    let is_source_entry = source_block_id == source.entry_block;
+    if is_selected_entry != is_source_entry {
+        return false;
+    }
+    let Some(incoming_edges) = selected_predecessors.get(block_id.0 as usize) else {
+        return false;
+    };
+    if !is_selected_entry && incoming_edges.is_empty() {
+        return false;
+    }
+    for &incoming in incoming_edges {
+        if incoming.source_target != source_block_id {
+            return false;
+        }
+        let Some(predecessor_block) = selected.blocks.get(incoming.predecessor.0 as usize) else {
+            return false;
+        };
+        match predecessor_block.origin {
+            SelectedBlockOrigin::Source(predecessor_source_block) => {
+                if incoming.role != SelectedSuccessorRole::Semantic {
+                    return false;
+                }
+                if !source_block_is_unique_and_undisqualified(
+                    predecessor_source_block,
+                    source_block_counts,
+                    disqualified_blocks,
+                ) {
+                    return false;
+                }
+                let Some(edge_id) = incoming.psi_edge else {
+                    return false;
+                };
+                if source_edges
+                    .binary_search(&(predecessor_source_block, edge_id, source_block_id))
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+            SelectedBlockOrigin::EdgeTransfer { edge, target } => {
+                if target != source_block_id
+                    || incoming.role != SelectedSuccessorRole::EdgeTransferContinuation
+                {
+                    return false;
+                }
+                let Some(transfer_predecessors) =
+                    selected_predecessors.get(predecessor_block.id.0 as usize)
+                else {
+                    return false;
+                };
+                let [grandparent_incoming] = transfer_predecessors.as_slice() else {
+                    return false;
+                };
+                if grandparent_incoming.role != SelectedSuccessorRole::Semantic
+                    || grandparent_incoming.source_target != source_block_id
+                    || grandparent_incoming.psi_edge != Some(edge)
+                {
+                    return false;
+                }
+                let Some(grandparent_block) = selected
+                    .blocks
+                    .get(grandparent_incoming.predecessor.0 as usize)
+                else {
+                    return false;
+                };
+                let SelectedBlockOrigin::Source(grandparent_source_block) =
+                    grandparent_block.origin
+                else {
+                    return false;
+                };
+                if !source_block_is_unique_and_undisqualified(
+                    grandparent_source_block,
+                    source_block_counts,
+                    disqualified_blocks,
+                ) {
+                    return false;
+                }
+                if source_edges
+                    .binary_search(&(grandparent_source_block, edge, source_block_id))
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+            SelectedBlockOrigin::Operation { .. } | SelectedBlockOrigin::CaseDispatch { .. } => {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn build_selected_value_ranges(
+    selected: &SelectedFunction,
+    source: &LegalizedScalarFunction,
+    scoped_ranges: &ScopedValueRanges,
+    register_ranges: Vec<(VirtualRegisterId, ValueRange)>,
+    single_def_registers: &[(VirtualRegisterId, ValueId)],
+    disqualified_refinement_blocks: &[BlockId],
+) -> Option<Arc<SelectedValueRanges>> {
+    let mut block_offsets = Vec::new();
+    let mut block_entries = Vec::new();
+
+    if scoped_ranges.has_block_refinements() && !single_def_registers.is_empty() {
+        let mut source_block_counts: Vec<(BlockId, u32)> = Vec::new();
+        for block in &selected.blocks {
+            if let SelectedBlockOrigin::Source(source_block_id) = block.origin {
+                match source_block_counts
+                    .binary_search_by_key(&source_block_id, |(candidate, _)| *candidate)
+                {
+                    Ok(position) => {
+                        source_block_counts[position].1 =
+                            source_block_counts[position].1.saturating_add(1);
+                    }
+                    Err(insert_at) => {
+                        source_block_counts.insert(insert_at, (source_block_id, 1));
+                    }
+                }
+            }
+        }
+
+        let mut disqualified_blocks = disqualified_refinement_blocks.to_vec();
+        if disqualified_blocks.len() > 1 {
+            disqualified_blocks.sort_unstable();
+            disqualified_blocks.dedup();
+        }
+        let source_edges = collect_sorted_source_edges(source);
+        let mut selected_predecessors: Vec<Vec<SelectedIncomingEdge>> =
+            vec![Vec::new(); selected.blocks.len()];
+        for block in &selected.blocks {
+            for successor in terminator_successors(&block.terminator) {
+                if let Some(target_predecessors) =
+                    selected_predecessors.get_mut(successor.block.0 as usize)
+                {
+                    target_predecessors.push(SelectedIncomingEdge {
+                        predecessor: block.id,
+                        psi_edge: successor.psi_edge,
+                        role: successor.role,
+                        source_target: successor.source_target,
+                    });
+                }
+            }
+        }
+
+        let mut registers_by_value: Vec<(ValueId, VirtualRegisterId)> = single_def_registers
+            .iter()
+            .filter_map(|&(register_id, source_value)| {
+                let register = selected.virtual_register(register_id)?;
+                is_ranged_selected_scalar(register.scalar_type)
+                    .then_some((source_value, register_id))
+            })
+            .collect();
+        registers_by_value.sort_unstable();
+
+        let mut offsets_scratch: Vec<u32> = Vec::with_capacity(selected.blocks.len() + 1);
+        let mut block_slice_scratch: Vec<(VirtualRegisterId, ValueRange)> = Vec::new();
+        let mut overflowed_offsets = false;
+
+        for block in &selected.blocks {
+            let Ok(start_offset) = u32::try_from(block_entries.len()) else {
+                overflowed_offsets = true;
+                break;
+            };
+            offsets_scratch.push(start_offset);
+            block_slice_scratch.clear();
+
+            if let SelectedBlockOrigin::Source(source_block_id) = block.origin
+                && block_refinement_cfg_is_sound(
+                    selected,
+                    source,
+                    block.id,
+                    source_block_id,
+                    &source_block_counts,
+                    &disqualified_blocks,
+                    &source_edges,
+                    &selected_predecessors,
+                )
+                && let Some(source_block_index) = source.block_index(source_block_id)
+            {
+                for &(source_value, refined_range) in
+                    scoped_ranges.block_refinements(source_block_index)
+                {
+                    if refined_range.min > refined_range.max {
+                        continue;
+                    }
+                    let start_index = registers_by_value
+                        .partition_point(|(candidate, _)| *candidate < source_value);
+                    for &(candidate_value, register_id) in &registers_by_value[start_index..] {
+                        if candidate_value != source_value {
+                            break;
+                        }
+                        let already_equal = register_ranges
+                            .binary_search_by_key(&register_id, |(candidate, _)| *candidate)
+                            .ok()
+                            .is_some_and(|position| register_ranges[position].1 == refined_range);
+                        if !already_equal {
+                            block_slice_scratch.push((register_id, refined_range));
+                        }
+                    }
+                }
+            }
+
+            if block_slice_scratch.len() > 1 {
+                block_slice_scratch.sort_unstable_by_key(|(register_id, _)| *register_id);
+                let mut write_index = 0usize;
+                for read_index in 0..block_slice_scratch.len() {
+                    let entry = block_slice_scratch[read_index];
+                    if write_index > 0 && block_slice_scratch[write_index - 1].0 == entry.0 {
+                        if let Some(intersected) =
+                            block_slice_scratch[write_index - 1].1.intersect(entry.1)
+                        {
+                            block_slice_scratch[write_index - 1].1 = intersected;
+                        }
+                    } else {
+                        block_slice_scratch[write_index] = entry;
+                        write_index += 1;
+                    }
+                }
+                block_slice_scratch.truncate(write_index);
+            }
+            block_entries.extend_from_slice(&block_slice_scratch);
+        }
+
+        if !overflowed_offsets && !block_entries.is_empty() {
+            if let Ok(end_offset) = u32::try_from(block_entries.len()) {
+                offsets_scratch.push(end_offset);
+                block_offsets = offsets_scratch;
+            } else {
+                block_entries.clear();
+            }
+        } else {
+            block_entries.clear();
+        }
+    }
+
+    if register_ranges.is_empty() && block_entries.is_empty() {
+        return None;
+    }
+
+    Some(Arc::new(SelectedValueRanges {
+        register_ranges: register_ranges.into(),
+        block_offsets: block_offsets.into(),
+        block_entries: block_entries.into(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarComparison, LegalizedScalarFunction,
+        LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
+        LegalizedScalarReturnValue, LegalizedScalarSuccessor, LegalizedScalarTerminator,
+        LegalizedValueDefinition,
+    };
+    use operation_evidence::fact_transport::{
+        EntryContractRangeProvenance, NativeFactTransportBuilder,
+    };
+    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+    use operation_evidence::value_ranges::MachineValueRanges;
+    use operation_operands::values::ValueBinding;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        SaturatingCarrier, SelectedBlock, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        SelectedOperand, SelectedSuccessor, SelectedTerminator, SelectedValueBinding, TrappingForm,
+        TrappingOperation, VirtualRegister, verify_selected_function_value_ranges,
+    };
+    use semantic_vocabulary::{
+        ClosedIntegerType, ClosedScalarType, ContractId, EdgeId, IntegerType, IntegerValue,
+        MachineId, ObligationId, OperationId,
+    };
+    use target_vocabulary::TerminalPsiProvenance;
+
+    fn narrow_u8_type() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap())
+    }
+
+    fn narrow_i8_type() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap())
+    }
+
+    fn wide_u64_type() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn closed_u8_integer() -> ClosedIntegerType {
+        ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap()
+    }
+
+    fn closed_u8_type() -> ClosedScalarType {
+        ClosedScalarType::Integer(closed_u8_integer())
+    }
+
+    fn closed_i8_integer() -> ClosedIntegerType {
+        ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap()
+    }
+
+    fn closed_i8_type() -> ClosedScalarType {
+        ClosedScalarType::Integer(closed_i8_integer())
+    }
+
+    fn closed_u64_integer() -> ClosedIntegerType {
+        ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+    }
+
+    fn closed_u64_type() -> ClosedScalarType {
+        ClosedScalarType::Integer(closed_u64_integer())
+    }
+
+    fn tracking_with_canonical(
+        register_count: usize,
+        canonical_ids: &[u32],
+    ) -> SelectionFactTracking {
+        let mut canonical_registers = vec![false; register_count];
+        for &register_id in canonical_ids {
+            canonical_registers[register_id as usize] = true;
+        }
+        SelectionFactTracking {
+            canonical_registers,
+            disqualified_refinement_blocks: Vec::new(),
+            folded_terminator_sources: Vec::new(),
+        }
+    }
+
+    fn minimal_legalized_source(
+        machine: MachineId,
+        parameter_value: ValueId,
+    ) -> LegalizedScalarFunction {
+        let parameter_shape =
+            calling_conventions::ValueShape::for_closed_integer(closed_u8_integer()).unwrap();
+        let call_plan = calling_conventions::evaluate_call_plan(
+            calling_conventions::CallingPolicy::SystemVAMD64,
+            &calling_conventions::CallSignature {
+                parameters: vec![parameter_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let parameter_placement = call_plan.parameters[0].clone();
+        LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            call_plan,
+            parameters: vec![legalized_operations::LegalizedScalarParameter {
+                value: parameter_value,
+                scalar_type: closed_u8_type(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: parameter_placement,
+            }],
+            structural: None,
+            entry_block: BlockId::new(1).unwrap(),
+            blocks: vec![LegalizedScalarBlock {
+                id: BlockId::new(1).unwrap(),
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: Vec::new(),
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: Vec::new(),
+                }),
+            }],
+        }
+    }
+
+    fn operand_use(operand: u16, register: VirtualRegisterId) -> SelectedOperand {
+        SelectedOperand {
+            operand,
+            virtual_register: register,
+            access: RegisterOperandAccess::Use,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn operand_def(operand: u16, register: VirtualRegisterId) -> SelectedOperand {
+        SelectedOperand {
+            operand,
+            virtual_register: register,
+            access: RegisterOperandAccess::Def,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn unit_return_instruction(id: u32) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: RegisterConstraintKey::instruction(2),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn build_selected_function(
+        machine: MachineId,
+        virtual_registers: Vec<VirtualRegister>,
+        blocks: Vec<SelectedBlock>,
+    ) -> SelectedFunction {
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(blocks),
+        }
+    }
+
+    fn build_narrow_entry_selected_function(
+        machine: MachineId,
+        parameter_value: ValueId,
+        extension_kind: SelectedInstructionKind,
+        fused_provenance: SelectedInstructionProvenance,
+    ) -> SelectedFunction {
+        let u8_scalar = narrow_u8_type();
+        let entry_register = VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: u8_scalar,
+            class: RegisterClassId(0),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: parameter_value,
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let derived_register = VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: u8_scalar,
+            class: RegisterClassId(0),
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: parameter_value,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let conversion_instruction = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: extension_kind,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vec![
+                operand_use(0, VirtualRegisterId(0)),
+                operand_def(1, VirtualRegisterId(1)),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: fused_provenance,
+        };
+        build_selected_function(
+            machine,
+            vec![entry_register, derived_register],
+            vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![conversion_instruction],
+                terminator: SelectedTerminator::Return {
+                    instruction: unit_return_instruction(1),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }],
+        )
+    }
+
+    #[test]
+    fn narrow_external_entry_normalization_blocks_raw_and_copy_but_allows_zero_extend() {
+        let machine = MachineId::new(1).unwrap();
+        let parameter_value = ValueId::new(10).unwrap();
+        let source = minimal_legalized_source(machine, parameter_value);
+        let proved_interval = ValueRange::new(0, 63).unwrap();
+        let proved = ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(parameter_value, proved_interval)],
+                return_range: None,
+            },
+        )]);
+        let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+        let tracking = tracking_with_canonical(2, &[0, 1]);
+
+        // Positive twin (external ABI with ZeroExtendU8): raw register 0 gets NO range;
+        // normalized register 1 DOES get `[0, 63]`.
+        let normalized_function = build_narrow_entry_selected_function(
+            machine,
+            parameter_value,
+            SelectedInstructionKind::ZeroExtendU8,
+            SelectedInstructionProvenance::default(),
+        );
+        let normalized_transport = project_function_selection_transport(
+            &normalized_function,
+            &source,
+            &scoped,
+            &proved,
+            true,
+            &tracking,
+        );
+        let normalized_ranges = normalized_transport
+            .selected_value_ranges
+            .as_deref()
+            .unwrap();
+        assert_eq!(
+            verify_selected_function_value_ranges(&normalized_function, normalized_ranges),
+            Ok(())
+        );
+        assert_eq!(normalized_ranges.register_range(VirtualRegisterId(0)), None);
+        assert_eq!(
+            normalized_ranges.register_range(VirtualRegisterId(1)),
+            Some(proved_interval)
+        );
+
+        // Negative twin (`bad-raw` pattern: external ABI with CopyI64 instead of ZeroExtendU8):
+        // NEITHER raw register 0 NOR copied register 1 may receive the narrow range.
+        let bad_raw_function = build_narrow_entry_selected_function(
+            machine,
+            parameter_value,
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionProvenance::default(),
+        );
+        let bad_raw_transport = project_function_selection_transport(
+            &bad_raw_function,
+            &source,
+            &scoped,
+            &proved,
+            true,
+            &tracking,
+        );
+        assert!(bad_raw_transport.selected_value_ranges.is_none());
+
+        // Direct internal caller (`normalize_entry_integers == false`): both registers
+        // may carry the proved interval.
+        let direct_transport = project_function_selection_transport(
+            &bad_raw_function,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &tracking,
+        );
+        let direct_ranges = direct_transport.selected_value_ranges.as_deref().unwrap();
+        assert_eq!(
+            direct_ranges.register_range(VirtualRegisterId(0)),
+            Some(proved_interval)
+        );
+        assert_eq!(
+            direct_ranges.register_range(VirtualRegisterId(1)),
+            Some(proved_interval)
+        );
+    }
+
+    #[test]
+    fn unnormalized_entry_taint_blocks_two_hop_copy_block_parameter_and_mismatched_extend() {
+        let machine = MachineId::new(1).unwrap();
+        let parameter_value = ValueId::new(10).unwrap();
+        let block_param_value = ValueId::new(11).unwrap();
+        let block_one = BlockId::new(1).unwrap();
+        let block_two = BlockId::new(2).unwrap();
+        let edge_one = EdgeId::new(1).unwrap();
+        let edge_two = EdgeId::new(2).unwrap();
+
+        let parameter_shape =
+            calling_conventions::ValueShape::for_closed_integer(closed_u8_integer()).unwrap();
+        let call_plan = calling_conventions::evaluate_call_plan(
+            calling_conventions::CallingPolicy::SystemVAMD64,
+            &calling_conventions::CallSignature {
+                parameters: vec![parameter_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let parameter_placement = call_plan.parameters[0].clone();
+        let source = LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            call_plan,
+            parameters: vec![legalized_operations::LegalizedScalarParameter {
+                value: parameter_value,
+                scalar_type: closed_u8_type(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: parameter_placement,
+            }],
+            structural: None,
+            entry_block: block_one,
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: block_one,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: Vec::new(),
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: LegalizedScalarSuccessor {
+                            edge: edge_one,
+                            target: block_two,
+                            bindings: vec![ValueBinding {
+                                parameter: block_param_value,
+                                argument: parameter_value,
+                                scalar_type: narrow_u8_type(),
+                            }],
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                            work: Vec::new(),
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: block_two,
+                    parameters: vec![LegalizedValueDefinition {
+                        value: block_param_value,
+                        scalar_type: closed_u8_type(),
+                        definition_site: ValueDefinitionSite::BlockParameter {
+                            block: block_two,
+                            position: 0,
+                        },
+                    }],
+                    structural_parameters: Arc::from([]),
+                    instructions: Vec::new(),
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: edge_two,
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                },
+            ],
+        };
+
+        let proved_interval = ValueRange::new(0, 63).unwrap();
+        let mut proved = ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(parameter_value, proved_interval)],
+                return_range: None,
+            },
+        )]);
+        let mut upstream_builder = NativeFactTransportBuilder::default();
+        upstream_builder.push_entry_range_provenance(
+            EntryContractRangeProvenance::for_declared_carrier(
+                machine,
+                ContractId::new(1).unwrap(),
+                parameter_value,
+                ValueRange::new(0, 255).unwrap(),
+            ),
+        );
+        proved.set_fact_transport(upstream_builder.build());
+        let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+
+        // 1. 2-hop CopyI64 -> CopyI64 AND mismatched SignExtendI8 on u8 AND EntryParameter -> BlockParameter forwarding.
+        let u8_scalar = narrow_u8_type();
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: parameter_value,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: parameter_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: parameter_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: parameter_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(4),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: block_param_value,
+                    block: SelectedBlockId(1),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let hop_one = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vec![
+                operand_use(0, VirtualRegisterId(0)),
+                operand_def(1, VirtualRegisterId(1)),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let hop_two = SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vec![
+                operand_use(0, VirtualRegisterId(1)),
+                operand_def(1, VirtualRegisterId(2)),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mismatched_extend = SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::SignExtendI8,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vec![
+                operand_use(0, VirtualRegisterId(0)),
+                operand_def(1, VirtualRegisterId(3)),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let jump_instruction = SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::Jump,
+            constraint: RegisterConstraintKey::instruction(3),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let selected_function = build_selected_function(
+            machine,
+            registers,
+            vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(block_one),
+                    instructions: vec![hop_one, hop_two, mismatched_extend],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: jump_instruction,
+                        successor: SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            source_target: block_two,
+                            psi_edge: Some(edge_one),
+                            role: SelectedSuccessorRole::Semantic,
+                            bindings: vec![SelectedValueBinding {
+                                semantic: ValueBinding {
+                                    parameter: block_param_value,
+                                    argument: parameter_value,
+                                    scalar_type: narrow_u8_type(),
+                                },
+                                transport: SelectedValueTransport::Registers {
+                                    argument: VirtualRegisterId(0),
+                                    parameter: VirtualRegisterId(4),
+                                },
+                            }],
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(block_two),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: unit_return_instruction(4),
+                        psi_return_edge: edge_two,
+                    },
+                },
+            ],
+        );
+
+        let tracking = tracking_with_canonical(5, &[0, 1, 2, 3, 4]);
+        let transport = project_function_selection_transport(
+            &selected_function,
+            &source,
+            &scoped,
+            &proved,
+            true,
+            &tracking,
+        );
+        // Every tainted register (raw 0, 1-hop copy 1, 2-hop copy 2, mismatched SignExtendI8 3,
+        // and edge-forwarded BlockParameter 4) MUST be excluded from BOTH SelectedValueRanges
+        // and VirtualRegister carrier provenance.
+        assert!(transport.selected_value_ranges.is_none());
+    }
+
+    #[test]
+    fn canonical_filter_excludes_raw_wrapping_bitwise_not_signed_load_and_pre_trap_registers() {
+        let machine = MachineId::new(1).unwrap();
+        let param_u8 = ValueId::new(10).unwrap();
+        let wrap_value = ValueId::new(11).unwrap();
+        let not_value = ValueId::new(12).unwrap();
+        let signed_load_value = ValueId::new(13).unwrap();
+        let trap_value = ValueId::new(14).unwrap();
+        let const_value = ValueId::new(15).unwrap();
+        let block_one = BlockId::new(1).unwrap();
+        let edge_one = EdgeId::new(1).unwrap();
+
+        let parameter_shape =
+            calling_conventions::ValueShape::for_closed_integer(closed_u8_integer()).unwrap();
+        let call_plan = calling_conventions::evaluate_call_plan(
+            calling_conventions::CallingPolicy::SystemVAMD64,
+            &calling_conventions::CallSignature {
+                parameters: vec![parameter_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let parameter_placement = call_plan.parameters[0].clone();
+        let source = LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            call_plan,
+            parameters: vec![legalized_operations::LegalizedScalarParameter {
+                value: param_u8,
+                scalar_type: closed_u8_type(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: parameter_placement,
+            }],
+            structural: None,
+            entry_block: block_one,
+            blocks: vec![LegalizedScalarBlock {
+                id: block_one,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(1).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: const_value,
+                            scalar_type: closed_u8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 0,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(100)),
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(2).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: wrap_value,
+                            scalar_type: closed_u8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 1,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::WrappingAdd {
+                            left: param_u8,
+                            right: const_value,
+                        },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(3).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: not_value,
+                            scalar_type: closed_u8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 2,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::BitwiseNot { operand: param_u8 },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(4).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: signed_load_value,
+                            scalar_type: closed_i8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 3,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-1)),
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(5).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: trap_value,
+                            scalar_type: closed_u8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 4,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::TrappingBinary {
+                            form: legalized_operations::TrappingForm {
+                                operation: legalized_operations::TrappingOperation::Add,
+                                carrier: legalized_operations::SaturatingCarrier::U64,
+                            },
+                            left: param_u8,
+                            right: const_value,
+                        },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: edge_one,
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: Vec::new(),
+                }),
+            }],
+        };
+
+        let proved = ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(param_u8, ValueRange::new(0, 255).unwrap())],
+                return_range: None,
+            },
+        )]);
+        let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+
+        let u8_scalar = narrow_u8_type();
+        let i8_scalar = narrow_i8_type();
+        let u64_scalar = wide_u64_type();
+        let registers = vec![
+            // v0: entry param_u8
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: param_u8,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v1: raw WrappingAddI64 (NOT canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: wrap_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v2: normalized ZeroExtendU8 for wrap_value (canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: wrap_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v3: raw BitwiseNotI64 (NOT canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: not_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v4: normalized ZeroExtendU8 for not_value (canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(4),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: not_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v5: raw Load8 for signed i8 (NOT canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(5),
+                scalar_type: i8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: signed_load_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v6: SignExtendI8 for signed_load_value (canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(6),
+                scalar_type: i8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(5),
+                    source_value: signed_load_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v7: pre-trap-check raw TrappingInteger output (tested even if marked canonical!)
+            VirtualRegister {
+                id: VirtualRegisterId(7),
+                scalar_type: u64_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(6),
+                    source_value: trap_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v8: scratch for range check
+            VirtualRegister {
+                id: VirtualRegisterId(8),
+                scalar_type: u64_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(7),
+                    operand: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            // v9: post-trap-check final copy for trap_value (canonical)
+            VirtualRegister {
+                id: VirtualRegisterId(9),
+                scalar_type: u8_scalar,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(8),
+                    source_value: trap_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let trap_provenance =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![OperationId::new(5).unwrap()],
+                values: vec![trap_value],
+                edges: Vec::new(),
+                obligations: Vec::new(),
+                work: Vec::new(),
+            });
+        let instructions = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(0)),
+                    operand_use(1, VirtualRegisterId(0)),
+                    operand_def(2, VirtualRegisterId(1)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::ZeroExtendU8,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(1)),
+                    operand_def(1, VirtualRegisterId(2)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::BitwiseNotI64,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(0)),
+                    operand_def(1, VirtualRegisterId(3)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::ZeroExtendU8,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(3)),
+                    operand_def(1, VirtualRegisterId(4)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::Load8 { byte_offset: 0 },
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(0)),
+                    operand_def(1, VirtualRegisterId(5)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(5),
+                kind: SelectedInstructionKind::SignExtendI8,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(5)),
+                    operand_def(1, VirtualRegisterId(6)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(6),
+                kind: SelectedInstructionKind::TrappingInteger {
+                    form: TrappingForm {
+                        operation: TrappingOperation::Add,
+                        carrier: SaturatingCarrier::U64,
+                    },
+                },
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(0)),
+                    operand_use(1, VirtualRegisterId(0)),
+                    operand_def(2, VirtualRegisterId(7)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: trap_provenance.clone(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(7),
+                kind: SelectedInstructionKind::TrappingInteger {
+                    form: TrappingForm {
+                        operation: TrappingOperation::Add,
+                        carrier: SaturatingCarrier::U64,
+                    },
+                },
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(7)),
+                    operand_use(1, VirtualRegisterId(0)),
+                    operand_def(2, VirtualRegisterId(8)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: trap_provenance,
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(8),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(7)),
+                    operand_def(1, VirtualRegisterId(9)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let selected_function = build_selected_function(
+            machine,
+            registers,
+            vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block_one),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: unit_return_instruction(9),
+                    psi_return_edge: edge_one,
+                },
+            }],
+        );
+
+        // Even if pre-trap-check v7 were accidentally marked canonical, the same-block
+        // post-def trapping range check guard MUST reject v7 while allowing post-check v9.
+        let tracking = tracking_with_canonical(10, &[0, 2, 4, 6, 7, 9]);
+        let transport = project_function_selection_transport(
+            &selected_function,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &tracking,
+        );
+        let ranges = transport.selected_value_ranges.as_deref().unwrap();
+        assert_eq!(
+            verify_selected_function_value_ranges(&selected_function, ranges),
+            Ok(())
+        );
+        // Raw intermediate registers MUST be excluded:
+        assert_eq!(ranges.register_range(VirtualRegisterId(1)), None);
+        assert_eq!(ranges.register_range(VirtualRegisterId(3)), None);
+        assert_eq!(ranges.register_range(VirtualRegisterId(5)), None);
+        assert_eq!(ranges.register_range(VirtualRegisterId(7)), None);
+        // Finalized canonical outputs MUST be included:
+        assert_eq!(
+            ranges.register_range(VirtualRegisterId(2)),
+            Some(ValueRange::new(0, 255).unwrap())
+        );
+        assert_eq!(
+            ranges.register_range(VirtualRegisterId(4)),
+            Some(ValueRange::new(0, 255).unwrap())
+        );
+        assert_eq!(
+            ranges.register_range(VirtualRegisterId(6)),
+            Some(ValueRange::new(-1, -1).unwrap())
+        );
+        assert_eq!(
+            ranges.register_range(VirtualRegisterId(9)),
+            Some(ValueRange::new(0, 255).unwrap())
+        );
+    }
+
+    #[test]
+    fn block_refinements_include_valid_guarded_branch_and_exclude_duplicated_or_altered_blocks() {
+        let machine = MachineId::new(1).unwrap();
+        let param_value = ValueId::new(10).unwrap();
+        let limit_value = ValueId::new(11).unwrap();
+        let cond_value = ValueId::new(12).unwrap();
+        let entry_block = BlockId::new(1).unwrap();
+        let then_block = BlockId::new(2).unwrap();
+        let else_block = BlockId::new(3).unwrap();
+        let true_edge = EdgeId::new(1).unwrap();
+        let false_edge = EdgeId::new(2).unwrap();
+        let return_true_edge = EdgeId::new(3).unwrap();
+        let return_false_edge = EdgeId::new(4).unwrap();
+
+        let parameter_shape =
+            calling_conventions::ValueShape::for_closed_integer(closed_u64_integer()).unwrap();
+        let call_plan = calling_conventions::evaluate_call_plan(
+            calling_conventions::CallingPolicy::SystemVAMD64,
+            &calling_conventions::CallSignature {
+                parameters: vec![parameter_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let parameter_placement = call_plan.parameters[0].clone();
+        let source = LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            call_plan,
+            parameters: vec![legalized_operations::LegalizedScalarParameter {
+                value: param_value,
+                scalar_type: closed_u64_type(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: parameter_placement,
+            }],
+            structural: None,
+            entry_block,
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: entry_block,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: vec![
+                        LegalizedScalarInstruction {
+                            operation: OperationId::new(1).unwrap(),
+                            result: Some(LegalizedValueDefinition {
+                                value: limit_value,
+                                scalar_type: closed_u64_type(),
+                                definition_site: ValueDefinitionSite::Node {
+                                    block: entry_block,
+                                    node: 0,
+                                },
+                            }),
+                            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
+                                10,
+                            )),
+                            work: Vec::new(),
+                            effect: EffectLink {
+                                input: 0,
+                                output: 0,
+                            },
+                            ownership: Vec::new(),
+                        },
+                        LegalizedScalarInstruction {
+                            operation: OperationId::new(2).unwrap(),
+                            result: Some(LegalizedValueDefinition {
+                                value: cond_value,
+                                scalar_type: ClosedScalarType::Boolean,
+                                definition_site: ValueDefinitionSite::Node {
+                                    block: entry_block,
+                                    node: 1,
+                                },
+                            }),
+                            kind: LegalizedScalarInstructionKind::Compare {
+                                predicate: LegalizedScalarComparison::LessThan,
+                                operand_type: closed_u64_type(),
+                                right_operand_type: closed_u64_type(),
+                                left: param_value,
+                                right: limit_value,
+                            },
+                            work: Vec::new(),
+                            effect: EffectLink {
+                                input: 0,
+                                output: 0,
+                            },
+                            ownership: Vec::new(),
+                        },
+                    ],
+                    terminator: LegalizedScalarTerminator::Conditional {
+                        condition: cond_value,
+                        when_true: LegalizedScalarSuccessor {
+                            edge: true_edge,
+                            target: then_block,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                            work: Vec::new(),
+                        },
+                        when_false: LegalizedScalarSuccessor {
+                            edge: false_edge,
+                            target: else_block,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                            work: Vec::new(),
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: then_block,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: Vec::new(),
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: return_true_edge,
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                },
+                LegalizedScalarBlock {
+                    id: else_block,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: Vec::new(),
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: return_false_edge,
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                },
+            ],
+        };
+
+        let base_range = ValueRange::new(0, 100).unwrap();
+        let proved = ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(param_value, base_range)],
+                return_range: None,
+            },
+        )]);
+        let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+        assert!(scoped.has_block_refinements());
+
+        let param_register = VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: wide_u64_type(),
+            class: RegisterClassId(0),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: param_value,
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let branch_instruction = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // Positive case: genuine guarded branch `entry -> (true_edge -> then_block, false_edge -> else_block)`.
+        let valid_selected = build_selected_function(
+            machine,
+            vec![param_register.clone()],
+            vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(entry_block),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: branch_instruction.clone(),
+                        when_less: SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            source_target: then_block,
+                            psi_edge: Some(true_edge),
+                            role: SelectedSuccessorRole::Semantic,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                        when_not_less: SelectedSuccessor {
+                            block: SelectedBlockId(2),
+                            source_target: else_block,
+                            psi_edge: Some(false_edge),
+                            role: SelectedSuccessorRole::Semantic,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(then_block),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: unit_return_instruction(1),
+                        psi_return_edge: return_true_edge,
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(else_block),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: unit_return_instruction(2),
+                        psi_return_edge: return_false_edge,
+                    },
+                },
+            ],
+        );
+        let tracking = tracking_with_canonical(1, &[0]);
+        let valid_transport = project_function_selection_transport(
+            &valid_selected,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &tracking,
+        );
+        let valid_ranges = valid_transport.selected_value_ranges.as_deref().unwrap();
+        assert_eq!(
+            verify_selected_function_value_ranges(&valid_selected, valid_ranges),
+            Ok(())
+        );
+        assert_eq!(
+            valid_ranges.block_refinements(SelectedBlockId(1)),
+            &[(VirtualRegisterId(0), ValueRange::new(0, 9).unwrap())]
+        );
+        assert_eq!(
+            valid_ranges.range_at_block(VirtualRegisterId(0), SelectedBlockId(1)),
+            Some(ValueRange::new(0, 9).unwrap())
+        );
+        assert_eq!(
+            valid_ranges.range_at_block(VirtualRegisterId(0), SelectedBlockId(2)),
+            Some(ValueRange::new(10, 100).unwrap())
+        );
+
+        // Negative case 1: duplicated `SelectedBlockOrigin::Source(then_block)` MUST be excluded.
+        let mut duplicated_selected = valid_selected.clone();
+        duplicated_selected.blocks[2].origin = SelectedBlockOrigin::Source(then_block);
+        let duplicated_transport = project_function_selection_transport(
+            &duplicated_selected,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &tracking,
+        );
+        let duplicated_ranges = duplicated_transport
+            .selected_value_ranges
+            .as_deref()
+            .unwrap();
+        assert!(
+            duplicated_ranges
+                .block_refinements(SelectedBlockId(1))
+                .is_empty()
+        );
+        assert!(
+            duplicated_ranges
+                .block_refinements(SelectedBlockId(2))
+                .is_empty()
+        );
+
+        // Negative case 2: promoted EdgeTransfer (disqualified block) MUST be excluded.
+        let mut promoted_tracking = tracking_with_canonical(1, &[0]);
+        promoted_tracking.disqualify_refinement_block(then_block);
+        let promoted_transport = project_function_selection_transport(
+            &valid_selected,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &promoted_tracking,
+        );
+        let promoted_ranges = promoted_transport.selected_value_ranges.as_deref().unwrap();
+        assert!(
+            promoted_ranges
+                .block_refinements(SelectedBlockId(1))
+                .is_empty()
+        );
+        assert_eq!(
+            promoted_ranges.range_at_block(VirtualRegisterId(0), SelectedBlockId(2)),
+            Some(ValueRange::new(10, 100).unwrap())
+        );
+
+        // Negative case 3: altered predecessor edge (`false_edge` retargeted to `then_block`) MUST fail closed.
+        let mut altered_selected = valid_selected;
+        if let SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. } =
+            &mut altered_selected.blocks[0].terminator
+        {
+            when_not_less.block = SelectedBlockId(1);
+            when_not_less.source_target = then_block;
+        }
+        let altered_transport = project_function_selection_transport(
+            &altered_selected,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &tracking,
+        );
+        let altered_ranges = altered_transport.selected_value_ranges.as_deref().unwrap();
+        assert!(
+            altered_ranges
+                .block_refinements(SelectedBlockId(1))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn multi_def_virtual_register_is_excluded_from_selected_value_ranges() {
+        let machine = MachineId::new(1).unwrap();
+        let parameter_value = ValueId::new(10).unwrap();
+        let source = minimal_legalized_source(machine, parameter_value);
+        let proved_interval = ValueRange::new(0, 63).unwrap();
+        let proved = ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(parameter_value, proved_interval)],
+                return_range: None,
+            },
+        )]);
+        let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+
+        let mut function = build_narrow_entry_selected_function(
+            machine,
+            parameter_value,
+            SelectedInstructionKind::ZeroExtendU8,
+            SelectedInstructionProvenance::default(),
+        );
+        // Add a second write to register 1 so it becomes multi-def and MUST be excluded.
+        let second_write = SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: RegisterConstraintKey::instruction(3),
+            operands: vec![
+                operand_use(0, VirtualRegisterId(1)),
+                operand_def(1, VirtualRegisterId(1)),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        function.blocks[0].instructions.push(second_write);
+
+        let tracking = tracking_with_canonical(2, &[0, 1]);
+        let transport = project_function_selection_transport(
+            &function, &source, &scoped, &proved, true, &tracking,
+        );
+        assert!(transport.selected_value_ranges.is_none());
+    }
+
+    #[test]
+    fn dead_canonical_output_and_value_sequence_intermediates_never_receive_ranges_or_provenance() {
+        let machine = MachineId::new(1).unwrap();
+        let parameter_value = ValueId::new(10).unwrap();
+        let saturating_value = ValueId::new(11).unwrap();
+        let compare_value = ValueId::new(12).unwrap();
+        let constant_value = ValueId::new(13).unwrap();
+        let block_one = BlockId::new(1).unwrap();
+        let edge_one = EdgeId::new(1).unwrap();
+        let saturating_operation = OperationId::new(20).unwrap();
+        let saturating_obligation = ObligationId::new(20).unwrap();
+
+        let parameter_shape =
+            calling_conventions::ValueShape::for_closed_integer(closed_u8_integer()).unwrap();
+        let call_plan = calling_conventions::evaluate_call_plan(
+            calling_conventions::CallingPolicy::SystemVAMD64,
+            &calling_conventions::CallSignature {
+                parameters: vec![parameter_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let parameter_placement = call_plan.parameters[0].clone();
+        let source = LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            call_plan,
+            parameters: vec![legalized_operations::LegalizedScalarParameter {
+                value: parameter_value,
+                scalar_type: closed_u8_type(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: parameter_placement,
+            }],
+            structural: None,
+            entry_block: block_one,
+            blocks: vec![LegalizedScalarBlock {
+                id: block_one,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(1).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: constant_value,
+                            scalar_type: closed_u8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 0,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(200)),
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: saturating_operation,
+                        result: Some(LegalizedValueDefinition {
+                            value: saturating_value,
+                            scalar_type: closed_u8_type(),
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 1,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::WrappingAdd {
+                            left: parameter_value,
+                            right: constant_value,
+                        },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(21).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: compare_value,
+                            scalar_type: ClosedScalarType::Boolean,
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_one,
+                                node: 2,
+                            },
+                        }),
+                        kind: LegalizedScalarInstructionKind::Compare {
+                            predicate: LegalizedScalarComparison::LessThan,
+                            operand_type: closed_u8_type(),
+                            right_operand_type: closed_u8_type(),
+                            left: parameter_value,
+                            right: constant_value,
+                        },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: edge_one,
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: Vec::new(),
+                }),
+            }],
+        };
+
+        let proved = ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(parameter_value, ValueRange::new(0, 255).unwrap())],
+                return_range: None,
+            },
+        )]);
+        let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+
+        // Simulate:
+        // - v0: canonical entry parameter
+        // - v1: sole surviving raw intermediate for `saturating_value` (its final canonical
+        //   output was DCE'd, so v1 is the ONLY register carrying `saturating_value`, yet is
+        //   NOT canonical!)
+        // - v2: ValueSequence intermediate for `compare_value` (arbitrary 64-bit integer
+        //   tagged with Boolean `compare_value`, NOT canonical)
+        // - v3: final canonical Boolean output for `compare_value`
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: narrow_u8_type(),
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: parameter_value,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: narrow_u8_type(),
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: saturating_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: wide_u64_type(),
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: compare_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: ScalarType::Boolean,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: compare_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let instructions = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(0)),
+                    operand_use(1, VirtualRegisterId(0)),
+                    operand_def(2, VirtualRegisterId(1)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::from_data(
+                    SelectedInstructionProvenanceData {
+                        operations: vec![saturating_operation],
+                        values: vec![saturating_value],
+                        edges: Vec::new(),
+                        obligations: vec![saturating_obligation],
+                        work: Vec::new(),
+                    },
+                ),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(0)),
+                    operand_def(1, VirtualRegisterId(2)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::ZeroExtendU8,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: vec![
+                    operand_use(0, VirtualRegisterId(2)),
+                    operand_def(1, VirtualRegisterId(3)),
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+        let selected_function = build_selected_function(
+            machine,
+            registers,
+            vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block_one),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: unit_return_instruction(3),
+                    psi_return_edge: edge_one,
+                },
+            }],
+        );
+        // Only v0 (entry param) and v3 (final canonical compare output) are canonical.
+        let tracking = tracking_with_canonical(4, &[0, 3]);
+        let transport = project_function_selection_transport(
+            &selected_function,
+            &source,
+            &scoped,
+            &proved,
+            false,
+            &tracking,
+        );
+        let ranges = transport.selected_value_ranges.as_deref().unwrap();
+        assert_eq!(
+            verify_selected_function_value_ranges(&selected_function, ranges),
+            Ok(())
+        );
+        // Neither sole-surviving raw v1 nor ValueSequence intermediate v2 receives a range!
+        assert_eq!(ranges.register_range(VirtualRegisterId(1)), None);
+        assert_eq!(ranges.register_range(VirtualRegisterId(2)), None);
+        // Final canonical outputs v0 and v3 DO receive their ranges.
+        assert_eq!(
+            ranges.register_range(VirtualRegisterId(0)),
+            Some(ValueRange::new(0, 255).unwrap())
+        );
+        assert_eq!(
+            ranges.register_range(VirtualRegisterId(3)),
+            Some(ValueRange::new(0, 1).unwrap())
+        );
+    }
+}

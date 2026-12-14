@@ -20,6 +20,7 @@ pub struct SelectedProgramContracts {
     execution: Option<target_vocabulary::NativeExecutionFacts>,
     allow_opportunistic_vector_registers: bool,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
+    selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>,
     // Reuse selection's closed-world entry census in later rewrites.
     // Absent execution facts require normalization on every entry.
     external_entries: Option<ExternalEntries>,
@@ -117,6 +118,7 @@ impl SelectedProgramContracts {
             execution,
             allow_opportunistic_vector_registers: true,
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
+            selected_value_ranges: None,
             external_entries: None,
             metadata_identity: digest.finish(),
         })
@@ -128,6 +130,40 @@ impl SelectedProgramContracts {
     ) -> Self {
         self.proved_value_ranges = proved_value_ranges;
         self
+    }
+
+    pub fn with_selected_value_ranges(
+        mut self,
+        mut entries: Vec<(MachineId, Arc<crate::SelectedValueRanges>)>,
+    ) -> Self {
+        entries.retain(|(_, ranges)| !ranges.is_empty());
+        if entries.is_empty() {
+            self.selected_value_ranges = None;
+        } else {
+            if !entries.is_sorted_by_key(|(machine, _)| *machine) {
+                entries.sort_unstable_by_key(|(machine, _)| *machine);
+            }
+            entries.dedup_by_key(|(machine, _)| *machine);
+            self.selected_value_ranges = Some(entries.into());
+        }
+        self
+    }
+
+    /// Drops `SelectedValueRanges` for every machine in `changed_machines`
+    /// after an X->X pass rewrites or prunes its virtual registers without
+    /// remapping ranges.
+    pub fn without_selected_value_ranges_for(&self, changed_machines: &[MachineId]) -> Self {
+        let mut updated = self.clone();
+        let Some(existing) = &self.selected_value_ranges else {
+            return updated;
+        };
+        let retained: Vec<_> = existing
+            .iter()
+            .filter(|(machine, _)| changed_machines.binary_search(machine).is_err())
+            .cloned()
+            .collect();
+        updated.selected_value_ranges = (!retained.is_empty()).then(|| retained.into());
+        updated
     }
 
     /// Add selection-specific exclusions to the mandatory external roots.
@@ -187,6 +223,17 @@ impl SelectedProgramContracts {
         &self,
     ) -> &operation_evidence::value_ranges::ProvedValueRanges {
         &self.proved_value_ranges
+    }
+
+    pub fn selected_value_ranges(&self, machine: MachineId) -> Option<&crate::SelectedValueRanges> {
+        let rows = self.selected_value_ranges.as_deref()?;
+        rows.binary_search_by_key(&machine, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| rows[position].1.as_ref())
+    }
+
+    pub fn all_selected_value_ranges(&self) -> &[(MachineId, Arc<crate::SelectedValueRanges>)] {
+        self.selected_value_ranges.as_deref().unwrap_or(&[])
     }
 
     pub const fn with_opportunistic_vector_registers(mut self, allowed: bool) -> Self {

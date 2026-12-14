@@ -56,7 +56,7 @@ pub mod test_support;
 
 pub use analysis::{compaction, constraints, invariants, live_ranges, liveness, scratch};
 pub use operations::{calls, instructions, values};
-pub use program::{control_flow, identity, provenance, structural_case};
+pub use program::{control_flow, identity, provenance, structural_case, value_ranges};
 
 pub use calls::inline_path::InlineCallPath;
 pub use calls::normalized_foreign::SelectedNormalizedForeignCall;
@@ -106,8 +106,9 @@ pub use instructions::{
 };
 pub use invariants::{
     SelectedFunctionInvariantError, SelectedInvariantScratch, verify_selected_function_invariants,
-    verify_selected_function_invariants_with_scratch, verify_selected_plan_invariants,
-    verify_selected_plan_invariants_delta, verify_selected_plan_invariants_with_scratch,
+    verify_selected_function_invariants_with_scratch, verify_selected_function_value_ranges,
+    verify_selected_plan_invariants, verify_selected_plan_invariants_delta,
+    verify_selected_plan_invariants_with_scratch,
 };
 pub use live_ranges::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
@@ -125,6 +126,7 @@ pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
 pub use program::functions::SelectedFunctions;
 pub use program::program_contracts::SelectedProgramContracts;
+pub use program::value_ranges::SelectedValueRanges;
 pub use provenance::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
 pub use structural_case::{
     SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,

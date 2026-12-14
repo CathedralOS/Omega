@@ -194,6 +194,10 @@ impl<'a> ImmediateConstants<'a> {
         &self.scoped_ranges.boolean_guards
     }
 
+    pub(crate) fn scoped_ranges(&self) -> &super::scoped_ranges::ScopedValueRanges {
+        &self.scoped_ranges
+    }
+
     #[cfg(test)]
     pub(crate) fn analyze(
         source: &'a legalized_operations::LegalizedScalarFunction,

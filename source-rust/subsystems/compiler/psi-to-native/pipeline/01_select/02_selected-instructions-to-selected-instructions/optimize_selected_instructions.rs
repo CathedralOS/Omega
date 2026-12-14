@@ -65,6 +65,7 @@ pub fn optimize_selected_instructions(
     } = selected.into_parts();
     #[cfg(feature = "dag-bytes")]
     let census = aegraph::byte_sites::Stage::begin(&program.plan);
+    let initial_plan = std::sync::Arc::clone(&program.plan);
     crate::selected_rewrites::call_inlining::normalize_baseline_simd(
         &mut program,
         &register_environment,
@@ -86,6 +87,32 @@ pub fn optimize_selected_instructions(
             selected_instructions::SelectedInstructionPlanHandle::of(&plan),
         );
         program.plan = plan;
+    }
+    if !program
+        .plan
+        .contracts
+        .all_selected_value_ranges()
+        .is_empty()
+    {
+        let mut changed_machines = Vec::new();
+        let _ = program.plan.functions.try_for_each_changed_since(
+            &initial_plan.functions,
+            |function| -> Result<(), ()> {
+                changed_machines.push(function.machine);
+                Ok(())
+            },
+        );
+        if !changed_machines.is_empty() {
+            changed_machines.sort_unstable();
+            changed_machines.dedup();
+            let updated_contracts = std::sync::Arc::new(
+                program
+                    .plan
+                    .contracts
+                    .without_selected_value_ranges_for(&changed_machines),
+            );
+            std::sync::Arc::make_mut(&mut program.plan).contracts = updated_contracts;
+        }
     }
     selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;

@@ -29,78 +29,48 @@ pub(crate) fn build_plan(
         legalized.callable_invocations(),
     )?;
     let external_entries = collect_external_entry_machines(legalized);
-    let contracts = std::sync::Arc::new(
-        selected_instructions::SelectedProgramContracts::new(
-            target.borrowed_storage_layouts.clone(),
-            target.profile,
-            std::sync::Arc::clone(&target.function_abis),
-            target.publication.clone(),
-            target.execution.clone(),
-        )
-        .map_err(SelectedInstructionError::custody_because)?
-        .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
-        .with_proved_value_ranges(target.proved_value_ranges.clone())
-        .with_entry_exclusions(external_entries, legalized.callable_invocations()),
-    );
-    let mut functions =
-        if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            target
-                .scalar_functions
-                .par_iter()
-                .enumerate()
-                .map_init(
-                    || {
-                        crate::instruction_selection::native_geometry::NativeGeometries::new(
-                            target
-                                .scalar_functions
-                                .iter()
-                                .map(|source| source.native_layout_inputs()),
-                            target.target,
-                        )
-                        .expect("native geometries already validated")
-                    },
-                    |geometries, (index, source)| {
-                        let backings =
-                            super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-                                std::sync::Arc::clone(&backings_index),
-                                geometries,
-                            );
-                        let (declarations, inputs) = source.native_layout_inputs();
-                        let normalize_entry_integers =
-                            contracts.requires_entry_integer_normalization(source.machine);
-                        scalar_graph::build_with_environment(
-                            index,
-                            source,
-                            geometries
-                                .get(declarations, inputs)
-                                .ok_or_else(SelectedInstructionError::custody)?,
-                            constraints,
-                            environment,
-                            &backings,
-                            legalized,
-                            normalize_entry_integers,
-                        )
-                    },
-                )
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-                backings_index,
-                &native_geometry,
-            );
-            target
-                .scalar_functions
-                .iter()
-                .enumerate()
-                .map(|(index, source)| {
+    let base_contracts = selected_instructions::SelectedProgramContracts::new(
+        target.borrowed_storage_layouts.clone(),
+        target.profile,
+        std::sync::Arc::clone(&target.function_abis),
+        target.publication.clone(),
+        target.execution.clone(),
+    )
+    .map_err(SelectedInstructionError::custody_because)?
+    .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
+    .with_proved_value_ranges(target.proved_value_ranges.clone())
+    .with_entry_exclusions(external_entries, legalized.callable_invocations());
+    let mut bundles = if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2
+    {
+        use worker_budget::prelude::*;
+        target
+            .scalar_functions
+            .par_iter()
+            .enumerate()
+            .map_init(
+                || {
+                    crate::instruction_selection::native_geometry::NativeGeometries::new(
+                        target
+                            .scalar_functions
+                            .iter()
+                            .map(|source| source.native_layout_inputs()),
+                        target.target,
+                    )
+                    .expect("native geometries already validated")
+                },
+                |geometries, (index, source)| {
+                    let backings =
+                        super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+                            std::sync::Arc::clone(&backings_index),
+                            geometries,
+                        );
                     let (declarations, inputs) = source.native_layout_inputs();
                     let normalize_entry_integers =
-                        contracts.requires_entry_integer_normalization(source.machine);
+                        base_contracts.requires_entry_integer_normalization(source.machine);
                     scalar_graph::build_with_environment(
                         index,
                         source,
-                        native_geometry
+                        geometries
                             .get(declarations, inputs)
                             .ok_or_else(SelectedInstructionError::custody)?,
                         constraints,
@@ -109,10 +79,48 @@ pub(crate) fn build_plan(
                         legalized,
                         normalize_entry_integers,
                     )
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
-    functions.sort_unstable_by_key(|function| function.machine);
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+            backings_index,
+            &native_geometry,
+        );
+        target
+            .scalar_functions
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let (declarations, inputs) = source.native_layout_inputs();
+                let normalize_entry_integers =
+                    base_contracts.requires_entry_integer_normalization(source.machine);
+                scalar_graph::build_with_environment(
+                    index,
+                    source,
+                    native_geometry
+                        .get(declarations, inputs)
+                        .ok_or_else(SelectedInstructionError::custody)?,
+                    constraints,
+                    environment,
+                    &backings,
+                    legalized,
+                    normalize_entry_integers,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
+    let mut selected_value_ranges = Vec::new();
+    let mut functions = Vec::with_capacity(bundles.len());
+    for bundle in bundles {
+        if let Some(ranges) = bundle.transport.selected_value_ranges {
+            selected_value_ranges.push((bundle.function.machine, ranges));
+        }
+        functions.push(bundle.function);
+    }
+    let contracts =
+        std::sync::Arc::new(base_contracts.with_selected_value_ranges(selected_value_ranges));
     Ok(SelectedInstructionPlan {
         contracts,
         psi: target.psi,

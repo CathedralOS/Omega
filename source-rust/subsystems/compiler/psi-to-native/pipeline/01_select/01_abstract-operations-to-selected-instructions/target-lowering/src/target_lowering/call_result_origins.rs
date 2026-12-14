@@ -14,11 +14,14 @@ use terminal_semantics::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind,
 };
 
-pub(crate) fn retain<'a>(
+pub(crate) fn retain(
     source: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     selected: &selected_boundary_calls::SelectedCallsByCall,
-    candidates: impl IntoIterator<Item = &'a AbstractFunction>,
+    functions_by_machine: &crate::target_lowering::dense_id_map::DenseIdMap<
+        MachineId,
+        &AbstractFunction,
+    >,
     target: &mut TargetOperationPlan,
 ) -> Result<(), LoweringError> {
     let pending = target.functions.iter().find_map(|function| {
@@ -50,11 +53,6 @@ pub(crate) fn retain<'a>(
         result,
         reason,
     };
-    // Only selected boundary callees need this lookup. Reuse the coordinator's
-    // selected family instead of allocating another whole-program index.
-    let mut candidates = candidates.into_iter().collect::<Vec<_>>();
-    candidates.sort_unstable_by_key(|candidate| candidate.machine);
-    candidates.dedup_by_key(|candidate| candidate.machine);
     let graph = optimization_unit_semantics::descriptor_results::optimized_catalog_graph(
         unit.functions.iter(),
         &source.boundary_machines,
@@ -72,10 +70,7 @@ pub(crate) fn retain<'a>(
                 return crate::target_lowering::control_flow::selected_boundary_calls::resolve(
                     &node.operation,
                     call,
-                    candidates
-                        .binary_search_by_key(&call.callee, |candidate| candidate.machine)
-                        .ok()
-                        .map(|position| candidates[position]),
+                    functions_by_machine.get(&call.callee).copied(),
                 )
                 .ok()
                 .map(|(operation, _)| Cow::Owned(operation));

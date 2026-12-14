@@ -158,11 +158,18 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             );
         }
     })?;
+    if plan.functions.len() != unit.functions.len() {
+        return Err(LoweringError::FunctionContract {
+            machine: plan.entry,
+            reason: "function metadata roster differs",
+        });
+    }
     let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog(
         &functions_by_machine,
         &structural_types,
     );
     let stored_reference_effects = super::control_flow::references::stored_effect_catalog(
+        unit,
         &functions_by_machine,
         &plan.boundary_machines,
         &structural_types,
@@ -170,12 +177,6 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         &installed_by_call,
         &settlements_by_boundary,
     );
-    if plan.functions.len() != unit.functions.len() {
-        return Err(LoweringError::FunctionContract {
-            machine: plan.entry,
-            reason: "function metadata roster differs",
-        });
-    }
     let lower_one = |types: &StructuralTypeLookup<'_>,
                      (function, optimized): (
         &abstract_operations::AbstractFunction,
@@ -291,9 +292,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         plan,
         unit,
         &installed_by_call,
-        installed_by_call
-            .values()
-            .filter_map(|call| functions_by_machine.get(&call.callee).copied()),
+        &functions_by_machine,
         &mut target_plan,
     )?;
     Ok(target_plan)

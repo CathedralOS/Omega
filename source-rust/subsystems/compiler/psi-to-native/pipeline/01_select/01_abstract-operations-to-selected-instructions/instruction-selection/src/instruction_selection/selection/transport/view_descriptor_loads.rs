@@ -139,17 +139,32 @@ fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
 
 #[cfg(test)]
 pub(crate) fn cleanup(function: &mut SelectedFunction) {
-    cleanup_inner(function, 0, false);
+    cleanup_inner(function, 0, false, None);
 }
 
+#[cfg(test)]
 pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target::NativeTarget) {
-    cleanup_inner(function, callee_saved_fp_registers(target), true);
+    cleanup_inner(function, callee_saved_fp_registers(target), true, None);
+}
+
+pub(crate) fn cleanup_for_target_with_register_flags(
+    function: &mut SelectedFunction,
+    target: target::NativeTarget,
+    register_flags: &mut Vec<bool>,
+) {
+    cleanup_inner(
+        function,
+        callee_saved_fp_registers(target),
+        true,
+        Some(register_flags),
+    );
 }
 
 fn cleanup_inner(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
     enable_loop_float_hoist: bool,
+    register_flags: Option<&mut Vec<bool>>,
 ) {
     if function.blocks.is_empty() {
         return;
@@ -368,7 +383,11 @@ fn cleanup_inner(
         return;
     }
 
-    selected_instructions::compaction::prune_dead_metadata(function);
+    if let Some(flags) = register_flags {
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
+    } else {
+        selected_instructions::compaction::prune_dead_metadata(function);
+    }
     selected_instructions::compaction::renumber_function(function);
 }
 

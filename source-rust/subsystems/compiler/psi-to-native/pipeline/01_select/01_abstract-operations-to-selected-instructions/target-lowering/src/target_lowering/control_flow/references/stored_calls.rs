@@ -276,6 +276,7 @@ fn function_reference_demand(
 }
 
 pub(crate) fn catalog(
+    unit: &optimization_unit::PsiOptimizationUnit,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     types: &StructuralTypeLookup<'_>,
@@ -395,8 +396,8 @@ pub(crate) fn catalog(
         }
     }
     let Some(graph) =
-    optimization_unit_semantics::descriptor_results::abstract_reference_catalog_graph_with_boundary_preservation(
-        functions.values().copied(),
+    optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation(
+        unit.functions.iter(),
         boundaries,
         types.catalog(),
         callables,

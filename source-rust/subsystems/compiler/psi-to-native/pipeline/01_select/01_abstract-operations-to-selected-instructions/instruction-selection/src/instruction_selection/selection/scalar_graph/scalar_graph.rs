@@ -165,6 +165,7 @@ pub(crate) mod aggregates;
 pub(crate) mod arithmetic;
 pub(crate) mod calls;
 pub(crate) mod control_flow;
+pub(crate) mod fact_transport;
 pub(crate) mod memory;
 #[path = "wide_integer/wide_integer.rs"]
 pub(crate) mod wide_integer;
@@ -209,7 +210,7 @@ pub(crate) fn build_with_environment(
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
     normalize_entry_integers: bool,
-) -> Result<SelectedFunction, SelectedInstructionError> {
+) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
     select_function(
@@ -235,7 +236,7 @@ pub(crate) fn select_function(
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
     normalize_entry_integers: bool,
-) -> Result<SelectedFunction, SelectedInstructionError> {
+) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let order = crate::instruction_selection::selection::block_order::derive(source)?;
     let mut selected_positions = vec![0; order.len()];
@@ -1262,6 +1263,8 @@ pub(crate) fn select_function(
         entry_block: SelectedBlockId(0),
         blocks: blocks.into(),
     };
+    let mut fact_tracking =
+        fact_transport::SelectionFactTracking::from_builder(&builder.definitions, &selected);
     let dissolved = crate::instruction_selection::selection::shared_parameters::share(
         function,
         &mut selected,
@@ -1279,43 +1282,56 @@ pub(crate) fn select_function(
         builder.edge_work,
         builder.allow_vector128_copy,
     )?;
-    crate::instruction_selection::selection::shared_parameters::drop_copies(
+    crate::instruction_selection::selection::shared_parameters::drop_copies_with_register_flags(
         &mut selected,
         dissolved,
+        &mut fact_tracking.canonical_registers,
     );
-    crate::instruction_selection::selection::jump_contraction::contract(
+    crate::instruction_selection::selection::jump_contraction::contract_with_tracking(
         &mut selected,
         constraints,
         catalog,
+        &mut fact_tracking,
     )?;
-    tail_call::promote(&mut selected, source, hardware_entry, environment)?;
-    crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target(
+    tail_call::promote_with_register_flags(
+        &mut selected,
+        source,
+        hardware_entry,
+        environment,
+        &mut fact_tracking.canonical_registers,
+    )?;
+    crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_register_flags(
         &mut selected,
         environment.target(),
+        &mut fact_tracking.canonical_registers,
     );
-    crate::instruction_selection::selection::jump_contraction::forward_fixed_views(
+    crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_register_flags(
         &mut selected,
         environment.physical(),
+        &mut fact_tracking.canonical_registers,
     );
     crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
         &mut selected,
         constraints,
         catalog,
     )?;
-    crate::instruction_selection::selection::jump_contraction::fuse_multiply_add(
+    crate::instruction_selection::selection::jump_contraction::fuse_multiply_add_with_register_flags(
         &mut selected,
         constraints,
         catalog,
+        &mut fact_tracking.canonical_registers,
     )?;
-    crate::instruction_selection::selection::jump_contraction::fuse_rotate_right(
+    crate::instruction_selection::selection::jump_contraction::fuse_rotate_right_with_register_flags(
         &mut selected,
         constraints,
         catalog,
+        &mut fact_tracking.canonical_registers,
     )?;
-    crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu(
+    crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu_with_register_flags(
         &mut selected,
         constraints,
         catalog,
+        &mut fact_tracking.canonical_registers,
     )?;
     // Selection's x86 packed memory forms emit VEX, which the hosted
     // x86 baseline does not promise. Hosted AArch64 profiles guarantee NEON.
@@ -1343,7 +1359,27 @@ pub(crate) fn select_function(
             "selected block or virtual register ID differs from its position",
         ));
     }
-    Ok(selected)
+    let transport = fact_transport::project_function_selection_transport(
+        &selected,
+        source,
+        immediate_constants.scoped_ranges(),
+        proved_ranges,
+        normalize_entry_integers,
+        &fact_tracking,
+    );
+    #[cfg(debug_assertions)]
+    if let Some(selected_ranges) = transport.selected_value_ranges.as_deref() {
+        selected_instructions::verify_selected_function_value_ranges(&selected, selected_ranges)
+            .map_err(|_| {
+                SelectedInstructionError::custody_because(
+                    "projected selected value ranges violated function invariants",
+                )
+            })?;
+    }
+    Ok(fact_transport::SelectedFunctionBundle {
+        function: selected,
+        transport,
+    })
 }
 
 pub(crate) fn next_index(len: usize) -> Result<u32, SelectedInstructionError> {
@@ -1466,6 +1502,11 @@ impl<T: KeyedByValueId> ValueDefinitionTable<T> {
     #[inline]
     pub(crate) fn get(&self, value: ValueId) -> Option<T> {
         self.by_value.get(value.get() as usize).copied().flatten()
+    }
+
+    #[inline]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        self.by_value.iter().copied().flatten()
     }
 }
 

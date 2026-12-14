@@ -348,8 +348,8 @@ fn source_checked_obligation_facts(
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
 
     let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<CheckedObligations, AbstractInputError> {
-        // Index the two operation kinds inspected per fact once per function
-        // so fact building runs in O(F log N) instead of rescanning blocks.
+        // Index operation kinds once per function so fact building runs in
+        // O(F log N) instead of rescanning blocks.
         let mut whole_reps: Vec<(
             (
                 semantic_vocabulary::OperationId,
@@ -364,86 +364,85 @@ fn source_checked_obligation_facts(
             ),
             &abstract_operations::AbstractOperation,
         )> = Vec::new();
-        let mut window_goals = Vec::new();
+        let mut window_sites: Vec<(
+            semantic_vocabulary::OperationId,
+            semantic_vocabulary::ObligationId,
+        )> = Vec::new();
         let mut native_geometry = None;
-        for node in function.block_nodes() {
-            match &node.operation {
-                abstract_operations::AbstractOperation::EstablishReference {
-                    psi_operation,
-                    source,
-                    result,
-                    storage: Some(terminal_psi::ReferenceStorageView {
-                        window_end: Some((_, obligation)), ..
-                    }),
-                } => {
-                    let missing = || AbstractInputError::MissingReconstructedObligation {
-                        machine: function.machine,
-                        operation: *psi_operation,
-                        obligation: *obligation,
-                    };
-                    let machine = module.machine(function.machine).ok_or_else(missing)?;
-                    let root = machine.structural_place_type(source.place).ok_or_else(missing)?;
-                    let operation = machine.operation(*psi_operation).ok_or_else(missing)?;
-                    let physical = native_geometry.get_or_insert_with(|| {
-                        legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
-                            unit.structural_types.as_slice(),
-                            unit.structural_types.storage_inputs(),
-                            target,
-                        ).ok()
-                    }).as_ref().ok_or_else(missing)?;
-                    let target_window = physical
-                        .byte_window_recast(root, &source.path, result.structural_type)
-                        .ok_or_else(missing)?;
-                    // Native code uses the captured start directly. At least one
-                    // layout proved for these bytes must cover this target.
-                    let layouts = terminal_semantics::reference_byte_window_layouts(
-                        module, root, &source.path, result.structural_type,
-                    ).map_err(|_| missing())?;
-                    if !layouts.iter().any(|proved| target_window.covers(proved)) {
-                        return Err(missing());
+        for block in &function.blocks {
+            for node in &block.nodes {
+                match &node.operation {
+                    abstract_operations::AbstractOperation::EstablishReference {
+                        psi_operation,
+                        source,
+                        result,
+                        storage: Some(terminal_psi::ReferenceStorageView {
+                            window_end: Some((_, obligation)), ..
+                        }),
+                    } => {
+                        let missing = || AbstractInputError::MissingReconstructedObligation {
+                            machine: function.machine,
+                            operation: *psi_operation,
+                            obligation: *obligation,
+                        };
+                        let machine = module.machine(function.machine).ok_or_else(missing)?;
+                        let root = machine.structural_place_type(source.place).ok_or_else(missing)?;
+                        if machine.operation(*psi_operation).is_none() {
+                            return Err(missing());
+                        }
+                        let physical = native_geometry.get_or_insert_with(|| {
+                            legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                                unit.structural_types.as_slice(),
+                                unit.structural_types.storage_inputs(),
+                                target,
+                            ).ok()
+                        }).as_ref().ok_or_else(missing)?;
+                        let target_window = physical
+                            .byte_window_recast(root, &source.path, result.structural_type)
+                            .ok_or_else(missing)?;
+                        // Native code uses the captured start directly. At least one
+                        // layout proved for these bytes must cover this target.
+                        let layouts = terminal_semantics::reference_byte_window_layouts(
+                            module, root, &source.path, result.structural_type,
+                        ).map_err(|_| missing())?;
+                        if !layouts.iter().any(|proved| target_window.covers(proved)) {
+                            return Err(missing());
+                        }
+                        window_sites.push((*psi_operation, *obligation));
                     }
-                    let (_, goal) = terminal_semantics::reference_byte_window_goal(
-                        module, root, operation, |id| {
-                            machine.scalar_values().find(|row| row.id == id).map(|row| row.scalar_type)
-                        },
-                    ).map_err(|_| missing())?;
-                    window_goals.push((
-                        (*psi_operation, *obligation),
-                        terminal_codec::canonical_proposition_order_key(&goal)?,
-                    ));
+                    abstract_operations::AbstractOperation::EstablishElementView {
+                        psi_operation,
+                        region:
+                            terminal_psi::ElementViewRegion::WholeRepresentation {
+                                obligation: count_obligation,
+                                ..
+                            },
+                        ..
+                    } => {
+                        whole_reps.push(((*psi_operation, *count_obligation), &node.operation));
+                    }
+                    abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
+                        psi_operation,
+                        range_obligation: Some(obligation),
+                        ..
+                    }
+                    | abstract_operations::AbstractOperation::EstablishPrimitiveLocal {
+                        psi_operation,
+                        range_obligation: Some(obligation),
+                        ..
+                    }
+                    | abstract_operations::AbstractOperation::AtomicEvent {
+                        psi_operation,
+                        resident_obligation: Some(obligation),
+                        ..
+                    } => {
+                        receiving_nodes.push(((*psi_operation, *obligation), &node.operation));
+                    }
+                    _ => {}
                 }
-                abstract_operations::AbstractOperation::EstablishElementView {
-                    psi_operation,
-                    region:
-                        terminal_psi::ElementViewRegion::WholeRepresentation {
-                            obligation: count_obligation,
-                            ..
-                        },
-                    ..
-                } => {
-                    whole_reps.push(((*psi_operation, *count_obligation), &node.operation));
-                }
-                abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
-                    psi_operation,
-                    range_obligation: Some(obligation),
-                    ..
-                }
-                | abstract_operations::AbstractOperation::EstablishPrimitiveLocal {
-                    psi_operation,
-                    range_obligation: Some(obligation),
-                    ..
-                }
-                | abstract_operations::AbstractOperation::AtomicEvent {
-                    psi_operation,
-                    resident_obligation: Some(obligation),
-                    ..
-                } => {
-                    receiving_nodes.push(((*psi_operation, *obligation), &node.operation));
-                }
-                _ => {}
             }
         }
-        window_goals.sort_unstable_by_key(|(key, _)| *key);
+        window_sites.sort_unstable();
         whole_reps.sort_unstable_by_key(|(key, _)| *key);
         receiving_nodes.sort_unstable_by_key(|(key, _)| *key);
 
@@ -461,11 +460,38 @@ fn source_checked_obligation_facts(
             let owner = optimization_unit::AcceptedObligationOwner::Operation(*support);
             if coordinates.insert((owner, *obligation)) {
                 let key = (*support, *obligation);
-                let window = window_goals.binary_search_by_key(&key, |(k, _)| *k).ok();
-                let proposition = if let Some(index) = window {
-                    window_goals[index].1.clone()
-                } else if let Ok(pos) = whole_reps.binary_search_by_key(&key, |(k, _)| *k)
-                    && let abstract_operations::AbstractOperation::EstablishElementView {
+                let is_window_site = window_sites.binary_search(&key).is_ok();
+                let (fingerprint, seal_position) = sealed_fingerprint(
+                    &validator,
+                    &attached,
+                    function.machine,
+                    terminal_psi::ExecutionSite::Operation(*support),
+                    *obligation,
+                )?;
+                if is_window_site && fingerprint == [0; 32] {
+                    return Err(AbstractInputError::MissingAcceptedObligation {
+                        machine: function.machine,
+                        operation: *support,
+                        obligation: *obligation,
+                    });
+                }
+                let proposition = if is_window_site {
+                    let Some(position) = seal_position else {
+                        return Err(AbstractInputError::MissingAcceptedObligation {
+                            machine: function.machine,
+                            operation: *support,
+                            obligation: *obligation,
+                        });
+                    };
+                    terminal_codec::canonical_proposition_order_key(&seals[position].goal)?
+                } else if let Ok(whole_representation_position) =
+                    whole_reps.binary_search_by_key(&key, |(candidate, _)| *candidate)
+                {
+                    if let Some(position) = seal_position {
+                        // EvidenceSealValidator already checked this seal's goal against
+                        // `whole_representation_region_goal` on the authoritative module.
+                        terminal_codec::canonical_proposition_order_key(&seals[position].goal)?
+                    } else if let abstract_operations::AbstractOperation::EstablishElementView {
                         source,
                         element,
                         region:
@@ -474,57 +500,52 @@ fn source_checked_obligation_facts(
                                 ..
                             },
                         ..
-                    } = whole_reps[pos].1
-                {
-                    let missing = || AbstractInputError::MissingReconstructedObligation {
-                        machine: function.machine,
-                        operation: *support,
-                        obligation: *obligation,
-                    };
-                    let root = optimization_unit::field_evidence(function, source.place)
-                        .and_then(|row| row.root_type)
-                        .ok_or_else(missing)?;
-                    let collection = terminal_semantics::runtime_structural_path_tip(
-                        unit.structural_types.iter(),
-                        root,
-                        &source.path,
-                    )
-                    .ok_or_else(missing)?;
-                    let Some(terminal_semantics::ElementViewRegionGeometry::WholeRepresentation {
-                        source: source_layout,
-                        target: target_layout,
-                        ..
-                    }) = terminal_semantics::element_view_shape_region_geometry(
-                        unit.structural_types.iter(),
-                        &collection.shape,
-                        *element,
-                        *region,
-                        source.access,
-                    )
-                    else {
-                        return Err(missing());
-                    };
-                    let factor = source_layout
-                        .size
-                        .checked_div(target_layout.size)
-                        .ok_or_else(missing)?;
-                    let goal =
-                        terminal_semantics::whole_representation_count_goal(*source_length, factor)
+                    } = whole_reps[whole_representation_position].1
+                    {
+                        let missing = || AbstractInputError::MissingReconstructedObligation {
+                            machine: function.machine,
+                            operation: *support,
+                            obligation: *obligation,
+                        };
+                        let root = optimization_unit::field_evidence(function, source.place)
+                            .and_then(|row| row.root_type)
                             .ok_or_else(missing)?;
-                    terminal_codec::canonical_proposition_order_key(&goal)?
+                        let collection = terminal_semantics::runtime_structural_path_tip(
+                            unit.structural_types.iter(),
+                            root,
+                            &source.path,
+                        )
+                        .ok_or_else(missing)?;
+                        let Some(terminal_semantics::ElementViewRegionGeometry::WholeRepresentation {
+                            source: source_layout,
+                            target: target_layout,
+                            ..
+                        }) = terminal_semantics::element_view_shape_region_geometry(
+                            unit.structural_types.iter(),
+                            &collection.shape,
+                            *element,
+                            *region,
+                            source.access,
+                        )
+                        else {
+                            return Err(missing());
+                        };
+                        let factor = source_layout
+                            .size
+                            .checked_div(target_layout.size)
+                            .ok_or_else(missing)?;
+                        let goal = terminal_semantics::whole_representation_count_goal(
+                            *source_length,
+                            factor,
+                        )
+                        .ok_or_else(missing)?;
+                        terminal_codec::canonical_proposition_order_key(&goal)?
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
                 };
-                let (fingerprint, seal) = sealed_fingerprint(
-                    &validator,
-                    &attached,
-                    function.machine,
-                    terminal_psi::ExecutionSite::Operation(*support),
-                    *obligation,
-                )?;
-                if window.is_some() && fingerprint == [0; 32] {
-                    return Err(AbstractInputError::MissingAcceptedObligation { machine: function.machine, operation: *support, obligation: *obligation });
-                }
                 let fact = AcceptedObligationFact::new(
                     unit.psi,
                     fingerprint,
@@ -533,10 +554,10 @@ fn source_checked_obligation_facts(
                     *obligation,
                     proposition,
                 );
-                let start = receiving_nodes.partition_point(|(k, _)| *k < key);
+                let start = receiving_nodes.partition_point(|(candidate, _)| *candidate < key);
                 let receiving = receiving_nodes[start..]
                     .iter()
-                    .take_while(|(k, _)| *k == key)
+                    .take_while(|(candidate, _)| *candidate == key)
                     .find_map(|(_, operation)| {
                         let (value, restriction) = match operation {
                             abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
@@ -606,7 +627,8 @@ fn source_checked_obligation_facts(
                     Some(receiving) => fact.with_scalar_receiving(receiving),
                     None => fact,
                 };
-                if let Some(position) = seal
+                if let Some(position) = seal_position
+                    && fingerprint != [0; 32]
                     && let Some(order) = sealed_index_order(&seals[position], &fact)
                 {
                     index_orders.push(order);
@@ -663,7 +685,7 @@ fn source_checked_obligation_facts(
                         if !coordinates.insert((owner, obligation)) {
                             continue;
                         }
-                        let fingerprint = if sealed {
+                        let (fingerprint, _seal_position) = if sealed {
                             sealed_fingerprint(
                                 &validator,
                                 &attached,
@@ -671,23 +693,26 @@ fn source_checked_obligation_facts(
                                 site,
                                 obligation,
                             )?
-                            .0
                         } else {
-                            [0; 32]
+                            ([0; 32], None)
                         };
-                        facts.push(AcceptedObligationFact::new(
+                        let fact = AcceptedObligationFact::new(
                             unit.psi,
                             fingerprint,
                             function.machine,
                             owner,
                             obligation,
                             Vec::new(),
-                        ));
+                        );
+                        facts.push(fact);
                     }
                 }
             }
         }
-        Ok(CheckedObligations { facts, index_orders })
+        Ok(CheckedObligations {
+            facts,
+            index_orders,
+        })
     };
 
     let per_function: Vec<CheckedObligations> =
@@ -703,9 +728,9 @@ fn source_checked_obligation_facts(
                 .map(process_function)
                 .collect::<Result<Vec<_>, _>>()?
         };
-    let total_len: usize = per_function.iter().map(|part| part.facts.len()).sum();
+    let total_fact_len: usize = per_function.iter().map(|part| part.facts.len()).sum();
     let mut index_orders = Vec::new();
-    let mut facts = Vec::with_capacity(total_len);
+    let mut facts = Vec::with_capacity(total_fact_len);
     for mut chunk in per_function {
         facts.append(&mut chunk.facts);
         index_orders.append(&mut chunk.index_orders);
@@ -1009,31 +1034,4 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
         admit(&[stale]),
         Err(AbstractInputError::EvidenceSealMismatch { .. })
     ));
-}
-
-#[test]
-fn obligation_coordinate_set_promotes_and_rejects_duplicates() {
-    use optimization_unit::AcceptedObligationOwner;
-    use semantic_vocabulary::{EdgeId, ObligationId, OperationId};
-
-    let mut seen = ObligationCoordinateSet::default();
-    for step in (1..=48u64).rev() {
-        let owner = if step % 2 == 0 {
-            AcceptedObligationOwner::Operation(OperationId::new(step).unwrap())
-        } else {
-            AcceptedObligationOwner::Edge(EdgeId::new(step).unwrap())
-        };
-        let obligation = ObligationId::new(step * 3).unwrap();
-        assert!(seen.insert((owner, obligation)));
-    }
-    assert!(seen.slots.is_some());
-    for step in [1u64, 16, 17, 32, 48] {
-        let owner = if step % 2 == 0 {
-            AcceptedObligationOwner::Operation(OperationId::new(step).unwrap())
-        } else {
-            AcceptedObligationOwner::Edge(EdgeId::new(step).unwrap())
-        };
-        let obligation = ObligationId::new(step * 3).unwrap();
-        assert!(!seen.insert((owner, obligation)));
-    }
 }

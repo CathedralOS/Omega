@@ -132,9 +132,26 @@ fn vreg_overlaps_view(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn forward_fixed_views(
     function: &mut SelectedFunction,
     physical: &ValidatedPhysicalRegisterModel,
+) {
+    forward_fixed_views_inner(function, physical, None);
+}
+
+pub(crate) fn forward_fixed_views_with_register_flags(
+    function: &mut SelectedFunction,
+    physical: &ValidatedPhysicalRegisterModel,
+    register_flags: &mut Vec<bool>,
+) {
+    forward_fixed_views_inner(function, physical, Some(register_flags));
+}
+
+fn forward_fixed_views_inner(
+    function: &mut SelectedFunction,
+    physical: &ValidatedPhysicalRegisterModel,
+    register_flags: Option<&mut Vec<bool>>,
 ) {
     let vreg_count = function.virtual_registers.len();
     if function.blocks.is_empty() || vreg_count == 0 {
@@ -728,6 +745,10 @@ pub(crate) fn forward_fixed_views(
             }
         }
     }
-    selected_instructions::compaction::prune_dead_metadata(function);
+    if let Some(flags) = register_flags {
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
+    } else {
+        selected_instructions::compaction::prune_dead_metadata(function);
+    }
     selected_instructions::compaction::renumber_function(function);
 }

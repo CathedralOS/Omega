@@ -205,7 +205,24 @@ pub(crate) struct Dissolved {
 
 /// Removes the self-copies of dissolved copies and dead entry instructions of
 /// promoted `Address` parameters, then prunes unused registers and renumbers.
+#[cfg(test)]
 pub(crate) fn drop_copies(function: &mut SelectedFunction, dissolved: Dissolved) {
+    drop_copies_inner(function, dissolved, None);
+}
+
+pub(crate) fn drop_copies_with_register_flags(
+    function: &mut SelectedFunction,
+    dissolved: Dissolved,
+    register_flags: &mut Vec<bool>,
+) {
+    drop_copies_inner(function, dissolved, Some(register_flags));
+}
+
+fn drop_copies_inner(
+    function: &mut SelectedFunction,
+    dissolved: Dissolved,
+    register_flags: Option<&mut Vec<bool>>,
+) {
     if dissolved.instructions.is_empty() && dissolved.promoted_instructions.is_empty() {
         return;
     }
@@ -234,7 +251,11 @@ pub(crate) fn drop_copies(function: &mut SelectedFunction, dissolved: Dissolved)
             .instructions
             .retain(|instruction| !gone(instruction.id));
     }
-    selected_instructions::compaction::prune_dead_metadata(function);
+    if let Some(flags) = register_flags {
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
+    } else {
+        selected_instructions::compaction::prune_dead_metadata(function);
+    }
     selected_instructions::compaction::renumber_function(function);
 }
 
