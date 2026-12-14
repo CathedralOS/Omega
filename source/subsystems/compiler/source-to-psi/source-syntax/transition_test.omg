@@ -376,6 +376,8 @@ public machine test_match_block_keeps_pending_transition_subjects_separate()
     check(middle == (file.roots.tables.expressions.subjects[4].subject.arena_index as u64));
     check(middle > 0 && middle <= file.roots.tables.expressions.nodes.length && (file.roots.tables.expressions.nodes[middle - 1] in |values|::ExpressionNode::Match));
     check(file.roots.tables.statements.dispatches.arms[1].guard in |flow|::TransitionGuardNode::When);
+    check(|syntax|::parse_text("machine f() { transition (match x { _ -> { y } } extra) { _ -> {} } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.block_count == 0 && file.roots.tables.expressions.subject_count == 0);
     check(|syntax|::parse_text("machine f() { transition (match x { _ -> { Box { value: x } } }) { _ -> {} } }", @mutable file) in |syntax|::ParseResult::Complete);
 }
 

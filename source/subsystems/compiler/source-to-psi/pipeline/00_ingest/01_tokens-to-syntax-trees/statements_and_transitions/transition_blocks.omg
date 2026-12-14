@@ -239,7 +239,7 @@ machine subjects_step(
             transition {
                 count == 0 -> next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, dispatch),
                 count > 4294967295u64 - (used as u64) || count > 4294967295u64 - (offset as u64) -> Result::Incomplete,
-                !copy_subjects(@tables.expressions.subjects[..], used as u64, @mutable tables.statements.dispatches.subjects[..], offset as u64, count) ->
+                !|construction|::copy_subjects(@tables.expressions.subjects[..], used as u64, @mutable tables.statements.dispatches.subjects[..], offset as u64, count) ->
                     Result::Incomplete,
                 _ -> {
                     tables.expressions.subject_count = used + captures.count;
@@ -251,25 +251,6 @@ machine subjects_step(
                     next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, ready)
                 }
             }
-        }
-    }
-}
-
-machine copy_subjects(
-    input_values: @[|values|::MatchSubjectCapture],
-    first: u64,
-    page: @mutable [|spans|::PageHandle],
-    base: u64,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        first >= input_values.length || count > input_values.length - first || base >= page.length || count > page.length - base -> false,
-        _ -> {
-            page[base] = input_values[first].subject;
-            copy_subjects(input_values, first + 1, page, base + 1, count - 1)
         }
     }
 }
@@ -324,7 +305,7 @@ machine close_dispatch(
         end < frame.first || (end as u64) > pending.arms.length || start == 4294967295u32 -> Result::Incomplete,
         _ -> {
             let n: u32 = end - frame.first;
-            transition n <= 4294967295u32 - start && copy_arms(
+            transition n <= 4294967295u32 - start && |construction|::copy_arms(
                     @pending.arms[frame.first as u64..end as u64],
                     @mutable table.dispatches.arms[..],
                     start as u64,
@@ -347,24 +328,6 @@ machine close_dispatch(
                     publish(table, dispatch, generation, rest)
                 }
             }
-        }
-    }
-}
-
-machine copy_arms(
-    source: @[|flow|::DispatchArm],
-    slots: @mutable [|flow|::DispatchArm],
-    base: u64,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        count > source.length || base >= slots.length || count > slots.length - base -> false,
-        _ -> {
-            slots[base] = source[0];
-            copy_arms(@source[1..], slots, base + 1, count - 1)
         }
     }
 }
@@ -844,58 +807,6 @@ machine components(
     }
 }
 
-// transitions/targets.rs. Classify the complete value, not just its head.
-// A bare call can be a successor. A call used in arithmetic yields a value.
-public machine target_node(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    table: @|values|::ExpressionTable,
-    expression: |spans|::PageHandle
-) -> |flow|::TransitionTargetNode {
-    let id: u64 = expression.arena_index as u64;
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    let value: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: expression };
-    transition id > 0 && id <= table.nodes.length && cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-        false -> value,
-        true -> {
-            transition table.nodes[id - 1] {
-                |values|::ExpressionNode::Call { value as call } -> {
-                    let named: bool = |tokens|::compact_is_identifier_for_parser(code) && code != |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-                        && code != |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
-                    let kind: u8 = |construction|::classify_transition_arm_target(
-                        @stream.kinds[cursor.pos..cursor.end],
-                        named,
-                        call.target_is_static && call.machine_arguments.count == 0,
-                        empty_receiver(table, call.receiver)
-                    );
-                    transition kind == |construction|::ARM_TARGET_NAMED_MACHINE {
-                        true -> |flow|::TransitionTargetNode::Named { expression: expression },
-                        false -> value
-                    }
-                },
-                _ -> value
-            }
-        }
-    }
-}
-
-machine empty_receiver(
-    table: @|values|::ExpressionTable,
-    receiver: |spans|::PageHandle
-) -> bool {
-    let index: u64 = receiver.arena_index as u64;
-    transition {
-        index == 0 -> true,
-        index > table.nodes.length -> false,
-        _ -> {
-            transition table.nodes[index - 1] {
-                |values|::ExpressionNode::Name { members, application,.. } -> members.count == 0 && !|values|::has_application(application),
-                _ -> false
-            }
-        }
-    }
-}
-
 machine finish_arm(
     source: @[u8],
     kinds: @[u8],
@@ -954,7 +865,12 @@ machine finish_arm(
                 },
                 |construction|::TransitionArmResult::Ready { arm } -> {
                     let n: u32 = arm.patterns.count;
-                    transition n <= 4294967295u32 - used && copy_patterns(@row.fields[..count], @mutable page.patterns[..], used as u64, n as u64) {
+                    transition n <= 4294967295u32 - used && |construction|::copy_patterns(
+                            @row.fields[..count],
+                            @mutable page.patterns[..],
+                            used as u64,
+                            n as u64
+                        ) {
                         false -> Result::Incomplete,
                         true -> {
                             page.used.patterns = used + n;
@@ -972,24 +888,6 @@ machine finish_arm(
                     }
                 }
             }
-        }
-    }
-}
-
-machine copy_patterns(
-    fields: @[|flow|::DispatchPattern],
-    page: @mutable [|flow|::DispatchPattern],
-    base: u64,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        count > fields.length || base >= page.length || count > page.length - base -> false,
-        _ -> {
-            page[base] = fields[0];
-            copy_patterns(@fields[1..], page, base + 1, count - 1)
         }
     }
 }

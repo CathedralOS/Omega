@@ -3,6 +3,7 @@
 use statements.omg as dispatch;
 use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use transition_blocks.omg as blocks;
+use transitions.omg as construction;
 use proof_outputs.omg;
 use pattern_fields.omg;
 use pattern_let.omg;
@@ -368,7 +369,7 @@ machine continue_operand(
                                 handle
                             )),
                         Assignment::Target { frame } -> {
-                            let node: |flow|::TransitionTargetNode = |blocks|::target_node(stream, operand.site, @table.expressions, handle);
+                            let node: |flow|::TransitionTargetNode = |construction|::target_node(stream, operand.site, @table.expressions, handle);
                             dispatch_step(|blocks|::resume_target(
                                 source,
                                 stream,
