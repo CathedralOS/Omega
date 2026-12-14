@@ -41,11 +41,18 @@ fn a_default_build_checks_registered_bodies_called_by_the_product() {
 
 #[test]
 fn default_builds_skip_test_roots_but_explicit_builds_check_them() {
-    for command in [&["build"][..], &[]] {
-        let (success, report) = project::status(&invoke(command));
-        assert!(success, "{report}");
-        assert!(!report.contains("test plan"), "{report}");
-    }
+    let (success, report) = project::status(&invoke(&["build"]));
+    assert!(success, "{report}");
+    assert!(!report.contains("test plan"), "{report}");
+
+    let (success, report) = project::status(&invoke(&[]));
+    assert!(!success, "{report}");
+    assert!(
+        report.contains("native source compilation requires `omega build <root.omg>`"),
+        "{report}"
+    );
+    assert!(!report.contains("test plan"), "{report}");
+
     let (success, report) = project::status(&invoke(&["build", "--tests"]));
     assert!(!success, "{report}");
     assert!(

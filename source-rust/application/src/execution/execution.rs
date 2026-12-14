@@ -118,30 +118,31 @@ fn prepare_program(
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
     input: compilation::ProjectInput,
     mut present_test: impl FnMut(&str),
-) -> Result<compilation::RunProduct, RunError> {
-    let prepared = compilation::compile(artifact, input).map_err(RunError::Compilation)?;
-    if let Some(plan) = prepared.tests {
-        for row in plan.rows() {
-            present_test(&row);
-        }
-        for verdict in plan.execute().map_err(RunError::Compilation)? {
-            present_test(&verdict);
+) -> Result<Option<compilation::RunProduct>, RunError> {
+    match compilation::compile(artifact, input).map_err(RunError::Compilation)? {
+        compilation::CompiledRun::Program(product) => Ok(Some(product)),
+        compilation::CompiledRun::Tests(plan) => {
+            for row in plan.rows() {
+                present_test(&row);
+            }
+            for verdict in plan.execute().map_err(RunError::Compilation)? {
+                present_test(&verdict);
+            }
+            Ok(None)
         }
     }
-    Ok(prepared.product)
 }
 
 pub struct PreparedProjectRun {
     _output_directory: RunScratchDirectory,
     build_dir: PathBuf,
-    report: compilation::RunProduct,
+    report: Option<compilation::RunProduct>,
     psi_work_budget: u64,
     run_directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     guest_arguments: Vec<String>,
     keep_artifacts: bool,
     stream_output: bool,
-    completed_tests: bool,
 }
 
 pub fn prepare_project(
@@ -172,9 +173,10 @@ pub fn prepare_project(
         },
         present_test,
     )?;
-    let completed_tests = request.test_selection.is_some();
-    if !completed_tests && request.keep_artifacts {
-        retained_artifacts::retain(&report, &build_dir)?;
+    if let Some(product) = &report
+        && request.keep_artifacts
+    {
+        retained_artifacts::retain(product, &build_dir)?;
     }
     Ok(PreparedProjectRun {
         _output_directory: output_directory,
@@ -186,7 +188,6 @@ pub fn prepare_project(
         guest_arguments: request.guest_arguments,
         keep_artifacts: request.keep_artifacts,
         stream_output: request.stream_output,
-        completed_tests,
     })
 }
 
@@ -201,9 +202,8 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         guest_arguments,
         keep_artifacts,
         stream_output,
-        completed_tests,
     } = prepared;
-    if completed_tests {
+    let Some(report) = report else {
         return Ok(RunOutcome {
             build_dir,
             execution: TerminalOutcome::Completed(terminal_runtime::TerminalRuntimeObservation {
@@ -222,7 +222,7 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
                 component_suspensions: 0,
             }),
         });
-    }
+    };
     let outcome = TerminalOutcome::from(psi::execute(
         &report,
         Some(Box::new(std::io::stdin())),

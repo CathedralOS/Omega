@@ -112,7 +112,8 @@ pub fn run_project_cases(
             test_selection: None,
         },
         present_test,
-    )?;
+    )?
+    .expect("case execution requests a program without selecting tests");
     if request.keep_artifacts {
         retained_artifacts::retain(&report, &build_dir)?;
     }
