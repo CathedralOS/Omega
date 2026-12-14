@@ -656,6 +656,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         vec_regs_needed: 0u16,
         ready: true,
         literal_reads: 0u8,
+        exact_penalty: 0u8,
         tie_rank: 0u8
     };
     let tree_costs: [|dp|::ClassCost; 4] = [
@@ -671,6 +672,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             vec_regs_needed: 0u16,
             ready: true,
             literal_reads: 0u8,
+            exact_penalty: 0u8,
             tie_rank: 0u8
         },
         |dp|::ClassCost {
@@ -684,6 +686,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             vec_regs_needed: 0u16,
             ready: true,
             literal_reads: 0u8,
+            exact_penalty: 0u8,
             tie_rank: 0u8
         },
         |dp|::ClassCost {
@@ -697,6 +700,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             vec_regs_needed: 0u16,
             ready: true,
             literal_reads: 0u8,
+            exact_penalty: 0u8,
             tie_rank: 0u8
         }
     ];
@@ -2407,4 +2411,90 @@ public machine test_dag_oracle_and_cost_calibrator(
         0u64
     );
     require_true(huge_op.quantized.latency == 32u32 && huge_op.quantized.recip_throughput_q4 == 32u16);
+}
+
+public machine test_exact_preference_beats_equal_cost_wrapping_alternative(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
+    let topo: [u32; 2] = [0u32, 1u32];
+    let classes: [|dp|::EClassSpan; 2] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 2u32 }
+    ];
+    let nodes: [|dp|::ENodeRecord; 3] = [
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        // Equal-cost wrapping AddImm(-1023) placed before exact-preserving alternative.
+        |dp|::ENodeRecord {
+            const_val: 0u64 -% 1023u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_ADD_IMM,
+            arity: 1u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 1023u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_ADD_IMM,
+            arity: 1u8
+        }
+    ];
+    let roots: [u32; 1] = [1u32];
+    let preserves_exact: [bool; 3] = [true, false, true];
+    mutable tree: [|dp|::ClassCost; 2];
+    mutable proposal: [|dp|::ClassCost; 2];
+    mutable marks: [|dp|::ForestClass; 2];
+    mutable shared: [u64; 2];
+
+    let chose_dag: bool = |dp|::solve_dp_roots_with_exact_preference(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        zen4,
+        @preserves_exact[..],
+        @mutable tree[..],
+        @mutable proposal[..],
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    let chosen: |dp|::ClassCost = match chose_dag {
+        true -> proposal[1],
+        _ -> tree[1]
+    };
+    require_true(chosen.ready);
+    require_true(chosen.best_node == 2u32);
+    require_true(chosen.exact_penalty == 0u8);
+
+    // Control twin: without exact preference, equal-cost tie keeps the earlier node (1).
+    let chose_dag_plain: bool = |dp|::solve_dp_roots(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        zen4,
+        @mutable tree[..],
+        @mutable proposal[..],
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    let chosen_plain: |dp|::ClassCost = match chose_dag_plain {
+        true -> proposal[1],
+        _ -> tree[1]
+    };
+    require_true(chosen_plain.ready);
+    require_true(chosen_plain.best_node == 1u32);
 }

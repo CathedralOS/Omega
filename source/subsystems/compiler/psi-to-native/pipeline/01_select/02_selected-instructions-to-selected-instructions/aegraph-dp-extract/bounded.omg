@@ -2954,6 +2954,7 @@ public machine solve_roots_for_bytes(
                                                                                 bytes: 0u64,
                                                                                 cycles: 0u64,
                                                                                 throughput: 0u64,
+                                                                                exact_losses: 0u64,
                                                                                 spill: 0u32
                                                                             }
                                                                     };
