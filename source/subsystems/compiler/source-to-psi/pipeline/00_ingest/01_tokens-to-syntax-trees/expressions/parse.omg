@@ -1,6 +1,10 @@
 // Stage 01 expression list storage, shared by calls and array literals.
 // The parser supplies the scratch slice and the current expression page.
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
 public data ExpressionLists [copy] {
@@ -44,4 +48,108 @@ public machine finish_values(
     lists.page_used = ((used as u64) + (end - value_base)) as u32;
     lists.pending_count = value_base;
     span
+}
+
+// One ExpressionLists cursor belongs to the field page, independent of
+// the cursor for call arguments and array elements.
+public data StructLiteralFrame [copy] {
+    constructor_name: |identifiers|::Identifier;
+    application_type: |rel|::PageHandle;
+    field_base: u64;
+}
+
+public data StructLiteralStep [copy] {
+    case Field;
+    case ExpectedField;
+    case InvalidOmission;
+    case AwaitingValue;
+    case PageFull;
+    case Closed(literal: |values|::TableStructLiteral, closing: u64);
+}
+
+// Reserve the name before descending into its initializer. Nested
+// constructors save the resulting pending_count as their own field_base.
+public machine begin_struct_field(
+    frame: StructLiteralFrame,
+    lists: @mutable ExpressionLists,
+    pending: @mutable [|values|::TableStructLiteralField],
+    qualifier: |identifiers|::Identifier,
+    name: |identifiers|::Identifier
+) -> bool {
+    let index: u64 = lists.pending_count;
+    transition frame.field_base <= index && index < pending.length && (index == frame.field_base || pending[index - 1u64].value.arena_index != 0u32) {
+        true -> {
+            pending[index] = |values|::TableStructLiteralField { qualifier: qualifier, name: name, .. };
+            lists.pending_count = index + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+// A completed nested literal has restored the parent field to the top.
+public machine finish_struct_field(
+    frame: StructLiteralFrame,
+    lists: ExpressionLists,
+    pending: @mutable [|values|::TableStructLiteralField],
+    value: |rel|::PageHandle
+) -> bool {
+    let end: u64 = lists.pending_count;
+    transition end > frame.field_base && end <= pending.length && value.arena_index != 0u32 && pending[end - 1u64].value.arena_index == 0u32 {
+        true -> {
+            pending[end - 1u64].value = value;
+            true
+        },
+        false -> false
+    }
+}
+
+// The cursor starts at the next field, the final .. marker or the closer.
+// A nested literal drains only its completed fields. The closing token
+// supplies the end of the expression span, excluding any trailing trivia.
+public machine struct_literal_fields(
+    frame: StructLiteralFrame,
+    kinds: @[u8],
+    lists: @mutable ExpressionLists,
+    pending: @[|values|::TableStructLiteralField],
+    page: @mutable [|values|::TableStructLiteralField],
+    generation: u32
+) -> StructLiteralStep
+    requires frame.field_base <= lists.pending_count, lists.pending_count <= pending.length
+{
+    let first: u64 = |tokens|::next_semantic(kinds, 0u64);
+    let omitted: bool = |tokens|::code_at(kinds, first) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
+    let closing: u64 = match omitted {
+        false -> first,
+        true -> {
+            let after_marker: u64 = |tokens|::following(kinds, first);
+            match |tokens|::code_at(kinds, after_marker) == |delimiters|::COMMA {
+                true -> |tokens|::following(kinds, after_marker),
+                false -> after_marker
+            }
+        }
+    };
+    let end: u64 = lists.pending_count;
+    let count: u64 = end - frame.field_base;
+    let used: u64 = lists.page_used as u64;
+    let code: u8 = |tokens|::code_at(kinds, closing);
+    transition {
+        end > frame.field_base && pending[end - 1u64].value.arena_index == 0u32 -> StructLiteralStep::AwaitingValue,
+        omitted && code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::InvalidOmission,
+        |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> StructLiteralStep::Field,
+        code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::ExpectedField,
+        used <= page.length && count <= page.length - used && count <= 4294967295u64 - used -> {
+            let fields: |rel|::PageHandleSpan = |values|::insert_struct_fields(page, lists.page_used, generation, @pending[frame.field_base..end]);
+            lists.page_used = (used + count) as u32;
+            lists.pending_count = frame.field_base;
+            let literal: |values|::TableStructLiteral = |values|::TableStructLiteral {
+                zero_omitted_fields: omitted,
+                application_type: frame.application_type,
+                constructor_name: frame.constructor_name,
+                fields: fields
+            };
+            StructLiteralStep::Closed { literal: literal, closing: closing }
+        },
+        _ -> StructLiteralStep::PageFull
+    }
 }

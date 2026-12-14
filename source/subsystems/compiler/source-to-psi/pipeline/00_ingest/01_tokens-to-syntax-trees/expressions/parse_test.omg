@@ -1,4 +1,9 @@
 use parse.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/punctuation.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
 public trait ExpressionListTests {
@@ -84,4 +89,102 @@ machine test_empty_list_preserves_the_parent_on_a_full_page()
     let empty: |rel|::PageHandleSpan = finish(@mutable lists, @pending[..], 1u64, @mutable page[..]);
     check(empty.start.arena_index == 0u32 && empty.start.generation == 0u32 && empty.count == 0u32);
     check(lists.pending_count == 1u64 && lists.page_used == 1u32 && page[0].arena_index == 1u32);
+}
+
+machine field_name(
+    start: u64
+) -> |identifiers|::Identifier
+    requires start < 100u64
+{
+    |identifiers|::ident_source_backed(3u32, |rel|::SyntaxSourceSpan { source_id: 23u64, span: |rel|::SyntaxSpan { start: start, end: start + 1u64 } })
+}
+
+machine fields(
+    frame: |parse|::StructLiteralFrame,
+    kinds: @[u8],
+    lists: @mutable |parse|::ExpressionLists,
+    pending: @[|values|::TableStructLiteralField],
+    page: @mutable [|values|::TableStructLiteralField]
+) -> |parse|::StructLiteralStep
+    crashes? Trap
+{
+    transition frame.field_base <= lists.pending_count && lists.pending_count <= pending.length {
+        true -> |parse|::struct_literal_fields(frame, kinds, lists, pending, page, 11u32),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_nested_literals_keep_fields_qualifiers_and_omissions_local()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    mutable lists: |parse|::ExpressionLists;
+    mutable pending: [|values|::TableStructLiteralField; 2];
+    mutable page: [|values|::TableStructLiteralField; 3];
+    let missing: |identifiers|::Identifier = |identifiers|::ident_missing();
+    let outer: |parse|::StructLiteralFrame = |parse|::StructLiteralFrame { constructor_name: field_name(0u64), .. };
+    let close: [u8; 1] = [|delimiters|::RIGHT_BRACE];
+    let marker: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
+    let omitted: [u8; 4] = [
+        marker,
+        |tokens|::KIND_COMMENT_BLOCK,
+        |delimiters|::COMMA,
+        |delimiters|::RIGHT_BRACE
+    ];
+    let name: [u8; 1] = [|tokens|::KIND_IDENTIFIER];
+    check(fields(outer, @name[..], @mutable lists, @pending[..], @mutable page[..]) in |parse|::StructLiteralStep::Field);
+    check(fields(outer, @name[..0u64], @mutable lists, @pending[..], @mutable page[..]) in |parse|::StructLiteralStep::ExpectedField);
+    check(|parse|::begin_struct_field(outer, @mutable lists, @mutable pending[..], missing, field_name(2u64)));
+    check(fields(outer, @close[..], @mutable lists, @pending[..], @mutable page[..]) in |parse|::StructLiteralStep::AwaitingValue);
+    check(!|parse|::begin_struct_field(outer, @mutable lists, @mutable pending[..], missing, field_name(4u64)));
+    let inner: |parse|::StructLiteralFrame = |parse|::StructLiteralFrame {
+        constructor_name: field_name(4u64),
+        application_type: value(8u32),
+        field_base: lists.pending_count
+    };
+    check(|parse|::begin_struct_field(inner, @mutable lists, @mutable pending[..], field_name(6u64), field_name(8u64)));
+    check(!|parse|::finish_struct_field(inner, lists, @mutable pending[..], |rel|::PageHandle { .. }));
+    check(|parse|::finish_struct_field(inner, lists, @mutable pending[..], value(1u32)));
+    check(!|parse|::finish_struct_field(inner, lists, @mutable pending[..], value(9u32)));
+    let operand: [u8; 2] = [marker, |tokens|::KIND_IDENTIFIER];
+    check(fields(inner, @operand[..], @mutable lists, @pending[..], @mutable page[..]) in |parse|::StructLiteralStep::InvalidOmission);
+    check(fields(inner, @omitted[..3u64], @mutable lists, @pending[..], @mutable page[..]) in |parse|::StructLiteralStep::InvalidOmission);
+    check(fields(inner, @omitted[..], @mutable lists, @pending[..], @mutable page[..0u64]) in |parse|::StructLiteralStep::PageFull);
+    check(lists.pending_count == 2u64 && lists.page_used == 0u32);
+    match fields(inner, @omitted[..], @mutable lists, @pending[..], @mutable page[..]) {
+        |parse|::StructLiteralStep::Closed { literal, closing } -> {
+            check(closing == 3u64 && literal.zero_omitted_fields);
+            check(literal.constructor_name.source_span.span.start == 4u64 && literal.application_type.arena_index == 8u32);
+            check(literal.fields.start.arena_index == 1u32 && literal.fields.start.generation == 11u32 && literal.fields.count == 1u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(lists.pending_count == 1u64 && page[0].qualifier.source_span.span.start == 6u64 && page[0].value.arena_index == 1u32);
+    check(|parse|::finish_struct_field(outer, lists, @mutable pending[..], value(2u32)));
+    check(|parse|::begin_struct_field(outer, @mutable lists, @mutable pending[..], missing, field_name(10u64)));
+    check(pending[1].value.arena_index == 0u32 && pending[1].qualifier.kind == |identifiers|::IDENT_KIND_MISSING);
+    check(|parse|::finish_struct_field(outer, lists, @mutable pending[..], value(3u32)));
+    match fields(outer, @close[..], @mutable lists, @pending[..], @mutable page[..]) {
+        |parse|::StructLiteralStep::Closed { literal, closing } -> {
+            check(closing == 0u64 && !literal.zero_omitted_fields);
+            check(literal.fields.start.arena_index == 2u32 && literal.fields.count == 2u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(lists.pending_count == 0u64 && lists.page_used == 3u32);
+    check(page[1].name.source_span.span.start == 2u64 && page[1].value.arena_index == 2u32);
+    check(page[2].name.source_span.span.start == 10u64 && page[2].value.arena_index == 3u32);
+    match fields(outer, @omitted[..], @mutable lists, @pending[..], @mutable page[..]) {
+        |parse|::StructLiteralStep::Closed { literal, closing } ->
+            check(closing == 3u64 && literal.zero_omitted_fields && literal.fields.count == 0u32 && literal.fields.start.arena_index == 0u32),
+        _ -> {
+            crash Trap;
+        }
+    };
 }
