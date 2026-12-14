@@ -152,6 +152,201 @@ machine test_observation_identity_deterministic_and_sensitive()
         @refusals[..]
     );
     require_true(!r_bad.ok);
+
+    // Unknown header activation root_role or build_execution_profile fails closed.
+    mutable bad_hdr: |obs|::BuildObservationHeader = hdr;
+    bad_hdr.activation.root_role = 5u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        bad_hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    bad_hdr = hdr;
+    bad_hdr.activation.build_execution_profile = 99u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        bad_hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    // Unknown attempt provider, result_kind, and handle_output tags fail closed.
+    mutable bad_att: [|obs|::FilesystemOperationAttemptRow; 1] = attempts;
+    bad_att[0u64].provider = 4u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @bad_att[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    bad_att = attempts;
+    bad_att[0u64].result_kind = 2u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @bad_att[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    bad_att = attempts;
+    bad_att[0u64].handle_output.kind = 3u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @bad_att[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    bad_att = attempts;
+    bad_att[0u64].handle_output.source_kind = 3u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @bad_att[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    // Unknown authorized-grant, handle-input, and grant-refusal tags fail closed.
+    mutable bad_auth: [|obs|::AuthorizedGrantEntryRow; 1] = auth;
+    bad_auth[0u64].access = 2u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @bad_auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    bad_auth = auth;
+    bad_auth[0u64].root = 3u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @bad_auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    mutable bad_hins: [|obs|::LogicalHandleInputRow; 1] = hins;
+    bad_hins[0u64].kind = 3u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @bad_hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    bad_hins = hins;
+    bad_hins[0u64].resolution = 3u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @bad_hins[..],
+        @retired[..],
+        @refusals[..]
+    ).ok);
+
+    mutable bad_refusals: [|obs|::GrantRefusalRow; 1] = refusals;
+    bad_refusals[0u64].access = 2u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @bad_refusals[..]
+    ).ok);
+
+    bad_refusals = refusals;
+    bad_refusals[0u64].reason = 4u8;
+    require_true(!|obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @bad_refusals[..]
+    ).ok);
 }
 
 machine test_completed_outputs_manifest_encoding()
