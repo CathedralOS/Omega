@@ -1,11 +1,14 @@
 //! Integration tests for Build-scope recheck settlement against package-manager inputs.
 
-use package_compilation::BuildExecutionInputs;
+use package_compilation::{BuildExecutionInputs, PackageCompilationInputs};
 use package_manager::operations::begin_local_project_preparation;
 use package_manager::resolution::source::ExecutedSourceResolution;
 use project_build::build_execution::BuildSubjectValidation;
 use project_build::build_recheck_test_support as recheck;
-use project_build::{PlannedProduct, PlanningRequest, PlanningSources, interpret, prepare};
+use project_build::{
+    DependencyCheck, PlannedProduct, PlanningRequest, PlanningSources, ReturnedPlanningStage,
+    interpret, prepare,
+};
 use target::TargetProfile;
 
 fn configure_library() {
@@ -18,7 +21,10 @@ fn configure_library() {
     });
 }
 
-fn open_unchecked_project(entry: &std::path::Path, dependency_activation: bool) -> PlannedProduct {
+fn return_build(
+    entry: &std::path::Path,
+    dependency_activation: bool,
+) -> (ReturnedPlanningStage, PackageCompilationInputs) {
     configure_library();
     let target = TargetProfile::LinuxX64;
     let project = begin_local_project_preparation(entry, &[target], true).unwrap();
@@ -46,6 +52,11 @@ fn open_unchecked_project(entry: &std::path::Path, dependency_activation: bool) 
     let inputs = graph
         .join_source_result(subject, &mut returned.source_result().unwrap())
         .unwrap();
+    (returned, inputs)
+}
+
+fn open_unchecked_project(entry: &std::path::Path, dependency_activation: bool) -> PlannedProduct {
+    let (returned, inputs) = return_build(entry, dependency_activation);
     recheck::complete_unchecked(returned, &inputs)
 }
 
@@ -142,17 +153,22 @@ machine build(builder: @mutable BuildPlan) {
     let mut with_invalid = std::fs::read_to_string(&entry).unwrap();
     with_invalid.push_str("machine unused_invalid() { let bad: u8 = true; }\n");
     std::fs::write(&entry, with_invalid).unwrap();
-    let mut invalid_product = open_unchecked_project(&entry, true);
-    recheck::set_subject_validation(
-        &mut invalid_product,
-        BuildSubjectValidation::NeedsOwnerCheck,
+    let (returned, inputs) = return_build(&entry, true);
+    let dependency = returned.settle_dependency(inputs.clone()).unwrap();
+    let demanded = dependency.open_product(inputs.clone()).unwrap();
+    assert_eq!(
+        recheck::subject_validation(&demanded),
+        BuildSubjectValidation::EntryOnly
     );
-    let (owed, _) =
-        recheck::owed_recheck(&invalid_product).expect("provisional owner owes recheck");
-    let failure = owed
-        .run()
-        .into_result()
-        .expect_err("Build-scope-only BuildRecheck must reject invalid Build subject");
+    // Opening the same settled dependency for full-package admission must
+    // still check the unused declaration once the entry snapshot is gone.
+    let Err(failure) = dependency
+        .open_pending(inputs, DependencyCheck::FullPackage)
+        .unwrap()
+        .settle()
+    else {
+        panic!("full-package recheck must reject the invalid Build subject");
+    };
     let messages = diagnostics::join_messages(&failure.into_diagnostics());
     assert!(
         messages.contains("unused_invalid")

@@ -545,6 +545,7 @@ impl ReturnedPlanningStage {
         let evaluated = self
             .evaluation
             .complete_with_sources(self.returned, Some(&inputs))?;
+        self.source.release_unused_build_frontends(&evaluated);
         Ok(SettledDependency {
             evaluated: retain_preparations(self.preparations, evaluated),
             source: Some(self.source),

@@ -715,6 +715,15 @@ fn deferred(assembled: AssembledSyntax) -> Result<DeferredProductSources, Compil
 }
 
 impl PlanningSource {
+    /// Release this owner's Build snapshots when no recheck is pending.
+    /// Other owners keep their pool. A later full-package check can use the
+    /// shared source catalogue and parsed files to type the Build again.
+    pub(crate) fn release_unused_build_frontends(&mut self, evaluated: &EvaluatedBuild) {
+        if !BuildRecheck::required(evaluated) {
+            self.preparation.frontends = Default::default();
+        }
+    }
+
     pub(crate) fn retain_build_files(&self, root: &Path, previous: &mut Vec<std::path::PathBuf>) {
         if let Some(authors) = &self.query_authors {
             for file in authors.selected_files().filter(|file| {
