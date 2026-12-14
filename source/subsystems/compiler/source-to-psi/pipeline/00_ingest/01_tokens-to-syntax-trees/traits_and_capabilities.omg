@@ -3,6 +3,9 @@
 // `capability` keyword. Refinements, parent lists, requires clauses,
 // and trait fields still require their own declaration forms.
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as heads;
+use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/machine_items.omg;
@@ -20,11 +23,6 @@ const PUNCT_LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
 const PUNCT_EQUAL: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
 const PUNCT_COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
 
-public data CapabilityDeclaration [copy] {
-    name: |ids|::Identifier;
-    span: |spans|::SyntaxSourceSpan;
-}
-
 public data TraitResult [copy] {
     case Parsed(declaration: |declarations|::TraitDefinition, rest: |input|::ParserCursor, next_member: u32);
     case Refused(error: |expected|::ParseError);
@@ -32,7 +30,7 @@ public data TraitResult [copy] {
 }
 
 public data CapabilityResult [copy] {
-    case Parsed(declaration: CapabilityDeclaration, rest: |input|::ParserCursor);
+    case Parsed(declaration: |decl|::CapabilityDefinition, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
 }
@@ -242,55 +240,153 @@ public machine parse_capability(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    generation: u32
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
 ) -> CapabilityResult
     crashes? Trap
 {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> CapabilityResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            let code: u8 = |input|::cursor_code(stream, rest);
-            transition code == |input|::PUNCT_LEFT_BRACE {
-                false -> CapabilityResult::Refused {
+            transition {
+                tables.capability_member_count > tables.capability_members.length -> CapabilityResult::Incomplete,
+                |input|::cursor_code(stream, rest) != |input|::PUNCT_LEFT_BRACE ->
+                    CapabilityResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                     },
+                _ ->
+                    capability_body(
+                        source,
+                        stream,
+                        cursor,
+                        |input|::cursor_advance(stream, rest),
+                        member,
+                        generation,
+                        tables.capability_member_count,
+                        tables.capability_member_count,
+                        tables
+                    )
+            }
+        }
+    }
+}
+
+// A field named entry is valid. Only the old entry declaration without
+// a colon is retired. Keep state signatures out of the field grammar.
+machine capability_body(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    name: |ids|::Identifier,
+    generation: u32,
+    first: u64,
+    slot: u64,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> CapabilityResult
+    requires slot <= tables.capability_members.length
+    terminates by tables.capability_members.length - slot
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        first > slot -> CapabilityResult::Incomplete,
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, next);
+            mutable declaration: |decl|::CapabilityDefinition = |decl|::CapabilityDefinition {
+                name: name,
+                span: |spans|::SyntaxSourceSpan {
+                    source_id: region.source_id as u64,
+                    span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+                },
+                ..
+            };
+            match first < slot {
                 true -> {
-                    let body: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    let body_code: u8 = |input|::cursor_code(stream, body);
-                    transition body_code == |input|::PUNCT_RIGHT_BRACE {
-                        true -> {
-                            let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, body);
-                            let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after_close);
-                            CapabilityResult::Parsed {
-                                declaration: CapabilityDeclaration {
-                                    name: member,
-                                    span: |spans|::SyntaxSourceSpan {
-                                        source_id: span.source_id as u64,
-                                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
-                                    }
-                                },
-                                rest: after_close
-                            }
-                        },
-                        false -> {
-                            transition body.pos < body.end && body_code == |tokens|::KIND_IDENTIFIER {
-                                false -> CapabilityResult::Incomplete,
-                                true -> {
-                                    let entry_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, body.pos);
-                                    let entry_word: @[u8] = |text|::spelling(source, entry_span);
-                                    let after_entry: |input|::ParserCursor = |input|::cursor_advance(stream, body);
-                                    transition |keywords|::lexeme_equals(entry_word, "entry") && |input|::cursor_code(stream, after_entry) != PUNCT_COLON {
-                                        true ->
-                                            CapabilityResult::Refused {
-                                                error: |expected|::retired_capability_entry(entry_span.start as u64, entry_span.end as u64)
-                                            },
-                                        false -> CapabilityResult::Incomplete
-                                    }
-                                }
-                            }
-                        }
+                    declaration.members = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
+                        count: (slot - first) as u32
+                    };
+                },
+                false -> {}
+            };
+            tables.capability_member_count = slot;
+            CapabilityResult::Parsed { declaration: declaration, rest: next }
+        },
+        slot >= tables.capability_members.length -> CapabilityResult::Incomplete,
+        _ -> {
+            transition parse_capability_member(source, stream, cursor, generation, tables) {
+                MemberResult::Incomplete -> CapabilityResult::Incomplete,
+                MemberResult::Refused { error } -> CapabilityResult::Refused { error: error },
+                MemberResult::Parsed { entry, rest } -> {
+                    tables.capability_members[slot] = entry;
+                    capability_body(source, stream, start, rest, name, generation, first, slot + 1, tables)
+                }
+            }
+        }
+    }
+}
+
+data MemberResult [copy] {
+    case Parsed(entry: |decl|::CapabilityMember, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+machine parse_capability_member(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> MemberResult {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let word: @[u8] = |text|::spelling(source, span);
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let kind: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
+        true -> |heads|::classify_capability_member_head(word, code, @stream.kinds[cursor.pos + 1..cursor.end]),
+        false -> |heads|::CAP_MEMBER_FIELD
+    };
+    transition {
+        kind == |heads|::CAP_MEMBER_STATE -> MemberResult::Incomplete,
+        kind == |heads|::CAP_MEMBER_ERR_REMOVED_ENTRY ->
+            MemberResult::Refused {
+                error: |expected|::retired_capability_entry(span.start as u64, span.end as u64)
+            },
+        _ -> {
+            transition |input|::take_identifier(stream, cursor, generation) {
+                |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    transition |input|::cursor_code(stream, rest) == PUNCT_COLON {
+                        false -> MemberResult::Refused { error: |expected|::token(stream, rest, PUNCT_COLON) },
+                        true -> parse_capability_field(source, stream, |input|::cursor_advance(stream, rest), generation, member, tables)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine parse_capability_field(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    name: |ids|::Identifier,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> MemberResult {
+    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables) {
+        |refs|::TypeResult::Incomplete -> MemberResult::Incomplete,
+        |refs|::TypeResult::Refused { error, site } -> MemberResult::Refused { error: |expected|::type_error(stream, site, error) },
+        |refs|::TypeResult::Parsed { handle, rest } -> {
+            let next: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            MemberResult::Parsed {
+                entry: |decl|::CapabilityMember::Field { name: name, type_reference: handle },
+                rest: next
             }
         }
     }

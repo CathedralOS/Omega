@@ -68,6 +68,16 @@ public data DataMember [copy] {
     case Variant(name: |ids|::Identifier);
 }
 
+public data CapabilityDefinition [copy] {
+    name: |ids|::Identifier;
+    span: |spans|::SyntaxSourceSpan;
+    members: |spans|::PageHandleSpan;
+}
+
+public data CapabilityMember [copy] {
+    case Field(name: |ids|::Identifier, type_reference: |spans|::PageHandle);
+}
+
 // item::ConstSyntax. An omitted annotation can leave the type for typing.
 public data ConstSyntax [copy] {
     scope: |ids|::Identifier;

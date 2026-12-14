@@ -25,7 +25,7 @@ public data Root [copy] {
     case Data(item: |records|::DataItem);
     case Constant(declaration: |declarations|::ConstSyntax);
     case Trait(declaration: |machine_declarations|::TraitDefinition);
-    case Capability(declaration: |tc|::CapabilityDeclaration);
+    case Capability(declaration: |declarations|::CapabilityDefinition);
     case Package(declaration: |declarations|::PackageDeclaration);
     case Machine(declaration: |machine_declarations|::Machine);
     case Use(index: u64);
@@ -189,8 +189,19 @@ machine parse_definition(
 ) -> DefinitionResult
     crashes? Trap
 {
-    transition word == |items|::ITEM_WORD_CONST {
-        true -> {
+    transition {
+        word == |items|::ITEM_WORD_CAPABILITY -> {
+            transition |tc|::parse_capability(source, stream, cursor, generation, tables) {
+                |tc|::CapabilityResult::Parsed { declaration, rest } ->
+                    DefinitionResult::Parsed {
+                        root: Root::Capability { declaration: declaration },
+                        rest: rest
+                    },
+                |tc|::CapabilityResult::Refused { error } -> DefinitionResult::Refused { error: error },
+                |tc|::CapabilityResult::Incomplete -> DefinitionResult::Incomplete
+            }
+        },
+        word == |items|::ITEM_WORD_CONST -> {
             transition |constants|::parse_const_definition(source, stream, cursor, generation, visible, tables) {
                 |constants|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed {
                         root: Root::Constant { declaration: declaration },
@@ -200,7 +211,7 @@ machine parse_definition(
                 |constants|::Result::Incomplete -> DefinitionResult::Incomplete
             }
         },
-        false -> {
+        _ -> {
             transition |records|::parse_data_definition(source, stream, cursor, generation, visible, tables) {
                 |records|::DataResult::Parsed { item, rest } -> DefinitionResult::Parsed { root: Root::Data { item: item }, rest: rest },
                 |records|::DataResult::Refused { error } -> DefinitionResult::Refused { error: error },
@@ -270,24 +281,18 @@ machine parse_input_items(
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST -> {
+                word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     let parsed: DefinitionResult = parse_definition(source, stream, after, generation, visible, word, @mutable roots.tables);
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
-                            transition |qualifiers|::close_declaration(
-                                    pending,
-                                    @roots.tables,
-                                    first,
-                                    owner,
-                                    owner,
-                                    |spans|::SyntaxSpan { .. },
-                                    |ids|::ident_missing()
-                                ) {
-                                false -> ParseResult::Incomplete,
-                                true -> {
+                            transition {
+                                visible && word == |items|::ITEM_WORD_CAPABILITY -> refuse_visibility(stream, rest),
+                                !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |ids|::ident_missing()) ->
+                                    ParseResult::Incomplete,
+                                _ -> {
                                     roots.items[slot] = root;
                                     roots.count = slot + 1;
                                     parse_input_items(source, stream, rest, generation, roots, pending)
@@ -377,23 +382,6 @@ machine parse_input_items(
                         },
                         |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
                         |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
-                    }
-                },
-                word == |items|::ITEM_WORD_CAPABILITY -> {
-                    transition |tc|::parse_capability(source, stream, after, generation) {
-                        |tc|::CapabilityResult::Parsed { declaration, rest } -> {
-                            transition {
-                                visible -> refuse_visibility(stream, rest),
-                                rest.pos > cursor.pos -> {
-                                    roots.items[slot] = Root::Capability { declaration: declaration };
-                                    roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots, pending)
-                                },
-                                _ -> ParseResult::Incomplete
-                            }
-                        },
-                        |tc|::CapabilityResult::Refused { error } -> ParseResult::Refused { error: error },
-                        |tc|::CapabilityResult::Incomplete -> ParseResult::Incomplete
                     }
                 },
                 word == |items|::ITEM_WORD_BOUNDARY -> refuse_retired_boundary(source, stream, after),
