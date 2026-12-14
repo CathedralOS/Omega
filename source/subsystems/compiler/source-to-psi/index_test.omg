@@ -3105,6 +3105,8 @@ machine index_qualified_alias_fields(
     };
     let wrong: @[u8] = "data Leaf [linear] { value:u64; } domain Leaf::Ready; data Storage = Leaf in Leaf::Ready; data Item [copy] { part:Storage; }";
     require_true(!|index|::scan_file(wrong, ts, prog));
+    let absent: @[u8] = "data Leaf [copy] { value:u64; } domain Leaf::Ready; data Storage = Leaf in Leaf::Ready; data View = Storage in Leaf::Missing; data Item [copy] { part:View; }";
+    require_true(!|index|::scan_file(absent, ts, prog));
 }
 
 machine index_forward_field_layout(

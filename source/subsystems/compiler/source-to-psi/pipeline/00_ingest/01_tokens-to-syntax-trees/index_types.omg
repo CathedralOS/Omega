@@ -3218,7 +3218,7 @@ public machine intern_qualified_type(
         true -> |psi|::resolve_mask_cleanup(prog, base_psi_type, dm),
         _ -> 0
     };
-    let qualified_psi_type: u16 = match dm != 0 {
+    let qualified_psi_type: u16 = match added != 0 && cln != |psi|::CLEANUP_CONFLICT {
         true -> |psi|::intern_qual_type(prog, base_psi_type, dm, cln),
         _ -> |psi|::TY_NONE
     };
@@ -3245,7 +3245,7 @@ public machine intern_qualified_type(
                     align: te.align
                 }
             ),
-        _ -> ety
+        _ -> 0
     }
 }
 
