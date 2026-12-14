@@ -7,6 +7,7 @@ public const ABI_IDENTITY_OK: u8 = 0u8;
 public const ABI_IDENTITY_MISSING_TEXT: u8 = 1u8;
 public const ABI_IDENTITY_UNORDERED_OPERANDS: u8 = 2u8;
 public const ABI_IDENTITY_COORDINATE_MISMATCH: u8 = 3u8;
+public const ABI_IDENTITY_INVALID_OPERAND_KIND: u8 = 4u8;
 
 public const OPERAND_KIND_TYPE: u8 = 1u8;
 public const OPERAND_KIND_CONST: u8 = 2u8;
@@ -79,13 +80,9 @@ public data CallingPolicyInstance [copy] {
     signatures_len: u64;
 }
 
-machine clamp_hash(
-    h: u64
-) -> u64 {
-    transition h <= 1u64 {
-        true -> 2u64,
-        false -> h
-    }
+public data CallingAbiCoordinateResult [copy] {
+    status: u8;
+    coordinate: u64;
 }
 
 machine mix_u64(
@@ -134,28 +131,32 @@ machine check_and_hash_operands_step(
     has_prev: bool,
     prev_ordinal: u32,
     hash: u64
-) -> u64
+) -> CallingAbiCoordinateResult
     requires operand_index <= end
     requires end <= operands.length
     requires id_len <= identities.length
     terminates by end - operand_index
 {
     transition operand_index == end {
-        true -> hash,
+        true -> CallingAbiCoordinateResult { status: ABI_IDENTITY_OK, coordinate: hash },
         false -> {
             let operand: CallingStaticOperand = operands[operand_index];
             let valid_order: bool = !has_prev || prev_ordinal < operand.ordinal;
             transition valid_order {
-                false -> 0u64,
+                false -> CallingAbiCoordinateResult { status: ABI_IDENTITY_UNORDERED_OPERANDS, coordinate: 0u64 },
                 true -> {
-                    transition lookup_nonempty_identity(identities, id_len, operand.identity) {
-                        false -> 1u64,
+                    transition operand.kind >= OPERAND_KIND_TYPE && operand.kind <= OPERAND_KIND_IMPLEMENTATION {
+                        false -> CallingAbiCoordinateResult { status: ABI_IDENTITY_INVALID_OPERAND_KIND, coordinate: 0u64 },
                         true -> {
-                            let h1: u64 = mix_u64(hash, operand.ordinal as u64);
-                            let h2: u64 = mix_u64(h1, operand.kind as u64);
-                            let h3: u64 = mix_u64(h2, identity_digest(identities, id_len, operand.identity));
-                            let safe_hash: u64 = clamp_hash(h3);
-                            check_and_hash_operands_step(operands, operand_index + 1u64, end, identities, id_len, true, operand.ordinal, safe_hash)
+                            transition lookup_nonempty_identity(identities, id_len, operand.identity) {
+                                false -> CallingAbiCoordinateResult { status: ABI_IDENTITY_MISSING_TEXT, coordinate: 0u64 },
+                                true -> {
+                                    let h1: u64 = mix_u64(hash, operand.ordinal as u64);
+                                    let h2: u64 = mix_u64(h1, operand.kind as u64);
+                                    let h3: u64 = mix_u64(h2, identity_digest(identities, id_len, operand.identity));
+                                    check_and_hash_operands_step(operands, operand_index + 1u64, end, identities, id_len, true, operand.ordinal, h3)
+                                }
+                            }
                         }
                     }
                 }
@@ -164,13 +165,13 @@ machine check_and_hash_operands_step(
     }
 }
 
-// Computes the compact coordinate from resolved portable identities (returns 0 on unordered, 1 on missing text).
+// Computes the compact coordinate from resolved portable identities without sentinel overloading.
 public machine compute_calling_abi_coordinate(
     decl: CallingAbiDeclaration,
     operands: @[CallingStaticOperand],
     identities: @[IdentityTextEntry],
     id_len: u64
-) -> u64
+) -> CallingAbiCoordinateResult
     requires decl.operands_start <= operands.length
     requires decl.operands_len <= operands.length - decl.operands_start
     requires id_len <= identities.length
@@ -178,13 +179,12 @@ public machine compute_calling_abi_coordinate(
     let req_ok: bool = lookup_nonempty_identity(identities, id_len, decl.requirement_identity);
     let app_ok: bool = lookup_nonempty_identity(identities, id_len, decl.declaring_application);
     transition req_ok && app_ok {
-        false -> 1u64,
+        false -> CallingAbiCoordinateResult { status: ABI_IDENTITY_MISSING_TEXT, coordinate: 0u64 },
         true -> {
             let h0: u64 = mix_u64(FNV1A_OFFSET_BASIS, identity_digest(identities, id_len, decl.requirement_identity));
             let h1: u64 = mix_u64(h0, identity_digest(identities, id_len, decl.declaring_application));
             let h2: u64 = mix_u64(h1, decl.operands_len);
-            let safe_h2: u64 = clamp_hash(h2);
-            check_and_hash_operands_step(operands, decl.operands_start, decl.operands_start + decl.operands_len, identities, id_len, false, 0u32, safe_h2)
+            check_and_hash_operands_step(operands, decl.operands_start, decl.operands_start + decl.operands_len, identities, id_len, false, 0u32, h2)
         }
     }
 }
@@ -200,18 +200,13 @@ public machine validate_calling_abi_identity(
     requires decl.operands_len <= operands.length - decl.operands_start
     requires id_len <= identities.length
 {
-    let computed: u64 = compute_calling_abi_coordinate(decl, operands, identities, id_len);
-    transition computed == 1u64 {
-        true -> ABI_IDENTITY_MISSING_TEXT,
+    let computed: CallingAbiCoordinateResult = compute_calling_abi_coordinate(decl, operands, identities, id_len);
+    transition computed.status != ABI_IDENTITY_OK {
+        true -> computed.status,
         false -> {
-            transition computed == 0u64 {
-                true -> ABI_IDENTITY_UNORDERED_OPERANDS,
-                false -> {
-                    transition computed == decl.id {
-                        true -> ABI_IDENTITY_OK,
-                        false -> ABI_IDENTITY_COORDINATE_MISMATCH
-                    }
-                }
+            transition computed.coordinate == decl.id {
+                true -> ABI_IDENTITY_OK,
+                false -> ABI_IDENTITY_COORDINATE_MISMATCH
             }
         }
     }

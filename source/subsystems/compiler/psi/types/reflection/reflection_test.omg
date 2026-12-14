@@ -234,4 +234,17 @@ public machine test_governed_fields_and_parameter_binders(
     let dup_prefs: [u32; 2] = [2u32, 2u32];
     bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @dup_prefs[..]);
     require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_DUP_PARAM);
+
+    // Out-of-bounds parameter owner span must fail closed with SCHEMA_ERR_BAD_PARAM_BINDER.
+    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @sorted_prefs[..]);
+    let saved_text_d: |n|::TextSpan = bufs.graph.nodes[2].text_d;
+    bufs.graph.nodes[2].text_d = |n|::TextSpan { start: 4000u32, len: 500u32, some: true };
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_PARAM_BINDER);
+    bufs.graph.nodes[2].text_d = saved_text_d;
+
+    // Oversized node_count > SCHEMA_MAX_NODES must fail closed with SCHEMA_ERR_BAD_ROOT.
+    let saved_node_count: u64 = bufs.graph.node_count;
+    bufs.graph.node_count = |n|::SCHEMA_MAX_NODES + 1u64;
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_ROOT);
+    bufs.graph.node_count = saved_node_count;
 }

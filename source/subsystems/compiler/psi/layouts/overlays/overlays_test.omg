@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -93,6 +92,12 @@ public machine bit_address_and_overlay_check_test(
 
     // Unknown value on shared bit -> ERR_UNPROVED!
     bufs.ov_values[1u64].known = false;
+    require_true(|ov|::overlay_check_group_values(@bufs.ov_fields[..], 2u64, @bufs.ov_values[..], 2u64) == |ov|::OVERLAY_ERR_UNPROVED);
+
+    // Field with bit_len > 16 must fail closed instead of silently clamping past bit 15.
+    bufs.ov_values[1u64].known = true;
+    bufs.ov_values[1u64].value = 1u64;
+    bufs.ov_fields[0u64].bit_len = 17u64;
     require_true(|ov|::overlay_check_group_values(@bufs.ov_fields[..], 2u64, @bufs.ov_values[..], 2u64) == |ov|::OVERLAY_ERR_UNPROVED);
 }
 

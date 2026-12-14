@@ -50,10 +50,21 @@ public machine possibilities_ceiling(
     out
 }
 
+public data PossibilitiesJoinResult [copy] {
+    ok: bool;
+    changed: bool;
+}
+
+data MergeSetResult [copy] {
+    ok: bool;
+    count: u64;
+    changed: bool;
+}
+
 public machine possibilities_is_resolved(
     p: CallableValuePossibilities
 ) -> bool {
-    p.descriptors_len > 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
+    p.descriptors_len > 0u64 && p.descriptors_len <= 16u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
 }
 
 public machine possibilities_is_bottom(
@@ -62,7 +73,7 @@ public machine possibilities_is_bottom(
     p.descriptors_len == 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
 }
 
-// Merge two strictly increasing u32 slices (cap 16) into a strictly increasing output.
+// Merge two strictly increasing u32 slices (cap 16) into a strictly increasing output, failing closed on overflow.
 machine merge_u32_step(
     left: [u32; 16],
     left_count: u64,
@@ -71,18 +82,24 @@ machine merge_u32_step(
     left_index: u64,
     right_index: u64,
     out: @mutable [u32; 16],
-    out_count: u64
-) -> u64
+    out_count: u64,
+    changed: bool
+) -> MergeSetResult
     requires left_count <= 16u64
     requires right_count <= 16u64
     requires left_index <= left_count
     requires right_index <= right_count
     requires out_count <= 16u64
-    ensures result <= 16u64
+    ensures result.count <= 16u64
     terminates by 16u64 - out_count
 {
     transition out_count == 16u64 {
-        true -> out_count,
+        true -> {
+            transition left_index < left_count || right_index < right_count {
+                true -> MergeSetResult { ok: false, count: 0u64, changed: false },
+                false -> MergeSetResult { ok: true, count: out_count, changed: changed }
+            }
+        },
         false -> {
             transition left_index < left_count && right_index < right_count {
                 true -> {
@@ -91,17 +108,17 @@ machine merge_u32_step(
                     transition left_value < right_value {
                         true -> {
                             out[out_count] = left_value;
-                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64)
+                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
                         },
                         false -> {
                             transition right_value < left_value {
                                 true -> {
                                     out[out_count] = right_value;
-                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64)
+                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
                                 },
                                 false -> {
                                     out[out_count] = left_value;
-                                    merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, out, out_count + 1u64)
+                                    merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, out, out_count + 1u64, changed)
                                 }
                             }
                         }
@@ -111,15 +128,15 @@ machine merge_u32_step(
                     transition left_index < left_count {
                         true -> {
                             out[out_count] = left[left_index];
-                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64)
+                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
                         },
                         false -> {
                             transition right_index < right_count {
                                 true -> {
                                     out[out_count] = right[right_index];
-                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64)
+                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
                                 },
-                                false -> out_count
+                                false -> MergeSetResult { ok: true, count: out_count, changed: changed }
                             }
                         }
                     }
@@ -129,7 +146,7 @@ machine merge_u32_step(
     }
 }
 
-// Merge two strictly increasing u64 slices (cap 16) into a strictly increasing output.
+// Merge two strictly increasing u64 slices (cap 16) into a strictly increasing output, failing closed on overflow.
 machine merge_u64_step(
     left: [u64; 16],
     left_count: u64,
@@ -138,18 +155,24 @@ machine merge_u64_step(
     left_index: u64,
     right_index: u64,
     out: @mutable [u64; 16],
-    out_count: u64
-) -> u64
+    out_count: u64,
+    changed: bool
+) -> MergeSetResult
     requires left_count <= 16u64
     requires right_count <= 16u64
     requires left_index <= left_count
     requires right_index <= right_count
     requires out_count <= 16u64
-    ensures result <= 16u64
+    ensures result.count <= 16u64
     terminates by 16u64 - out_count
 {
     transition out_count == 16u64 {
-        true -> out_count,
+        true -> {
+            transition left_index < left_count || right_index < right_count {
+                true -> MergeSetResult { ok: false, count: 0u64, changed: false },
+                false -> MergeSetResult { ok: true, count: out_count, changed: changed }
+            }
+        },
         false -> {
             transition left_index < left_count && right_index < right_count {
                 true -> {
@@ -158,17 +181,17 @@ machine merge_u64_step(
                     transition left_value < right_value {
                         true -> {
                             out[out_count] = left_value;
-                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64)
+                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
                         },
                         false -> {
                             transition right_value < left_value {
                                 true -> {
                                     out[out_count] = right_value;
-                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64)
+                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
                                 },
                                 false -> {
                                     out[out_count] = left_value;
-                                    merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, out, out_count + 1u64)
+                                    merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, out, out_count + 1u64, changed)
                                 }
                             }
                         }
@@ -178,15 +201,15 @@ machine merge_u64_step(
                     transition left_index < left_count {
                         true -> {
                             out[out_count] = left[left_index];
-                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64)
+                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
                         },
                         false -> {
                             transition right_index < right_count {
                                 true -> {
                                     out[out_count] = right[right_index];
-                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64)
+                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
                                 },
-                                false -> out_count
+                                false -> MergeSetResult { ok: true, count: out_count, changed: changed }
                             }
                         }
                     }
@@ -196,65 +219,81 @@ machine merge_u64_step(
     }
 }
 
-machine clamp16(
-    count: u64
-) -> u64
-    ensures result <= 16u64
-{
-    transition count <= 16u64 {
-        true -> count,
-        false -> 16u64
-    }
-}
-
 public machine possibilities_join(
     dst: @mutable CallableValuePossibilities,
     other: CallableValuePossibilities
-) -> bool {
-    transition possibilities_is_bottom(other) {
-        true -> false,
-        false -> {
-            let before_descriptors: u64 = clamp16(dst.descriptors_len);
-            let before_inputs: u64 = clamp16(dst.inputs_len);
-            let before_ceilings: u64 = clamp16(dst.unresolved_ceilings_len);
-            let other_descriptors: u64 = clamp16(other.descriptors_len);
-            let other_inputs: u64 = clamp16(other.inputs_len);
-            let other_ceilings: u64 = clamp16(other.unresolved_ceilings_len);
-
-            mutable merged_descriptors: [u32; 16];
-            let new_descriptors: u64 = merge_u32_step(
-                dst.descriptors,
-                before_descriptors,
-                other.descriptors,
-                other_descriptors,
-                0u64,
-                0u64,
-                @mutable merged_descriptors,
-                0u64
-            );
-            dst.descriptors = merged_descriptors;
-            dst.descriptors_len = new_descriptors;
-
-            mutable merged_inputs: [u64; 16];
-            let new_inputs: u64 = merge_u64_step(dst.inputs, before_inputs, other.inputs, other_inputs, 0u64, 0u64, @mutable merged_inputs, 0u64);
-            dst.inputs = merged_inputs;
-            dst.inputs_len = new_inputs;
-
-            mutable merged_ceilings: [u32; 16];
-            let new_ceilings: u64 = merge_u32_step(
-                dst.unresolved_ceilings,
-                before_ceilings,
-                other.unresolved_ceilings,
-                other_ceilings,
-                0u64,
-                0u64,
-                @mutable merged_ceilings,
-                0u64
-            );
-            dst.unresolved_ceilings = merged_ceilings;
-            dst.unresolved_ceilings_len = new_ceilings;
-
-            before_descriptors != new_descriptors || before_inputs != new_inputs || before_ceilings != new_ceilings
+) -> PossibilitiesJoinResult {
+    let valid_counts: bool = dst.descriptors_len <= 16u64 && dst.inputs_len <= 16u64 && dst.unresolved_ceilings_len <= 16u64 && other.descriptors_len <= 16u64
+        && other.inputs_len <= 16u64 && other.unresolved_ceilings_len <= 16u64;
+    transition valid_counts {
+        false -> PossibilitiesJoinResult { ok: false, changed: false },
+        true -> {
+            transition possibilities_is_bottom(other) {
+                true -> PossibilitiesJoinResult { ok: true, changed: false },
+                false -> {
+                    mutable merged_descriptors: [u32; 16];
+                    let desc_res: MergeSetResult = merge_u32_step(
+                        dst.descriptors,
+                        dst.descriptors_len,
+                        other.descriptors,
+                        other.descriptors_len,
+                        0u64,
+                        0u64,
+                        @mutable merged_descriptors,
+                        0u64,
+                        false
+                    );
+                    transition desc_res.ok {
+                        false -> PossibilitiesJoinResult { ok: false, changed: false },
+                        true -> {
+                            mutable merged_inputs: [u64; 16];
+                            let in_res: MergeSetResult = merge_u64_step(
+                                dst.inputs,
+                                dst.inputs_len,
+                                other.inputs,
+                                other.inputs_len,
+                                0u64,
+                                0u64,
+                                @mutable merged_inputs,
+                                0u64,
+                                false
+                            );
+                            transition in_res.ok {
+                                false -> PossibilitiesJoinResult { ok: false, changed: false },
+                                true -> {
+                                    mutable merged_ceilings: [u32; 16];
+                                    let ceil_res: MergeSetResult = merge_u32_step(
+                                        dst.unresolved_ceilings,
+                                        dst.unresolved_ceilings_len,
+                                        other.unresolved_ceilings,
+                                        other.unresolved_ceilings_len,
+                                        0u64,
+                                        0u64,
+                                        @mutable merged_ceilings,
+                                        0u64,
+                                        false
+                                    );
+                                    transition ceil_res.ok {
+                                        false -> PossibilitiesJoinResult { ok: false, changed: false },
+                                        true -> {
+                                            dst.descriptors = merged_descriptors;
+                                            dst.descriptors_len = desc_res.count;
+                                            dst.inputs = merged_inputs;
+                                            dst.inputs_len = in_res.count;
+                                            dst.unresolved_ceilings = merged_ceilings;
+                                            dst.unresolved_ceilings_len = ceil_res.count;
+                                            PossibilitiesJoinResult {
+                                                ok: true,
+                                                changed: desc_res.changed || in_res.changed || ceil_res.changed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

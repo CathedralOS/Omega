@@ -161,17 +161,6 @@ machine find_field_value_step(
     }
 }
 
-machine clamp16(
-    n: u64
-) -> u64
-    ensures result <= 16u64
-{
-    transition n <= 16u64 {
-        true -> n,
-        false -> 16u64
-    }
-}
-
 machine check_pair_inner_bits(
     f1: OverlayFieldSpec,
     v1: FieldValueEntry,
@@ -255,12 +244,17 @@ machine check_group_second_field(
         false -> {
             let f1: OverlayFieldSpec = fields[first_index];
             let f2: OverlayFieldSpec = fields[second_index];
-            let v1: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f1.field_id);
-            let v2: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f2.field_id);
-            let status: u8 = check_pair_bits_step(f1, v1, 0u64, clamp16(f1.bit_len), f2, v2, clamp16(f2.bit_len));
-            transition status != OVERLAY_OK {
-                true -> status,
-                false -> check_group_second_field(fields, first_index, second_index + 1u64, fields_len, values, values_len)
+            transition f1.bit_len > 16u64 || f2.bit_len > 16u64 {
+                true -> OVERLAY_ERR_UNPROVED,
+                false -> {
+                    let v1: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f1.field_id);
+                    let v2: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f2.field_id);
+                    let status: u8 = check_pair_bits_step(f1, v1, 0u64, f1.bit_len, f2, v2, f2.bit_len);
+                    transition status != OVERLAY_OK {
+                        true -> status,
+                        false -> check_group_second_field(fields, first_index, second_index + 1u64, fields_len, values, values_len)
+                    }
+                }
             }
         }
     }
