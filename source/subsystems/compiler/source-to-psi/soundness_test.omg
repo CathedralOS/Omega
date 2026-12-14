@@ -932,6 +932,55 @@ machine soundness_all_cases(
     require_zero(run_all_soundness_diag(ts, prog, ir, cs));
 }
 
+machine soundness_nested_match_ownership(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let record_ok: bool = |drv|::check_source(
+        "data Part [linear] { v:u64; } data Pair { a:Part; b:Part; } machine take(x:bool,y:bool)->Pair { match x { true -> Pair { a:Part { v:0 }, b:Part { v:1 } }, false -> match y { true -> Pair { a:Part { v:2 }, b:Part { v:3 } }, false -> Pair { a:Part { v:4 }, b:Part { v:5 } } } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let linear_ok: bool = |drv|::check_source(
+        "data Part [linear] { v:u64; } machine take(x:bool,y:bool,p:Part)->Part { match x { true -> p, false -> match y { true -> p, false -> p } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let unconsumed_ok: bool = !|drv|::check_source(
+        "data Part [linear] { v:u64; } machine take(x:bool,y:bool,p:Part)->Part { match x { true -> p, false -> match y { true -> p, false -> Part { v:0 } } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_LINEAR_JOIN_MISMATCH;
+    let copied_ok: bool = |drv|::check_source(
+        "data Part [copy] { v:u64; } machine take(x:bool,y:bool,p:Part)->Part { match x { true -> p, false -> match y { true -> p, false -> Part { v:0 } } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match {
+            !record_ok -> 1u64,
+            !linear_ok -> 2u64,
+            !unconsumed_ok -> 3u64,
+            !copied_ok -> 4u64,
+            _ -> 0u64
+        }
+    );
+}
+
 machine soundness_indexed_crash_guards(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
