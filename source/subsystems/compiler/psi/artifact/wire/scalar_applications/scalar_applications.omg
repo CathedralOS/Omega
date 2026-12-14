@@ -24,6 +24,7 @@ public const ERR_PENDING_TARGET_RANGE: u32 = 15u32;
 public const ERR_OPERATOR_DECL: u32 = 16u32;
 public const ERR_OPERATOR_DEMAND: u32 = 17u32;
 public const ERR_CAPACITY: u32 = 18u32;
+public const ERR_INVALID_KIND: u32 = 19u32;
 
 public const APP_MISSING: u32 = 0u32;
 public const APP_LAYOUT_OBS: u32 = 1u32;
@@ -193,9 +194,13 @@ public machine validate_scalar_application_catalog(
                                         }
                                 },
                             false ->
-                                match !a.entry_zero_args || !a.entry_result_matches {
-                                    true -> ERR_EVAL_SIGNATURE,
-                                    false -> walk(apps, idx + 1u64)
+                                match a.kind == APP_EVALUATE {
+                                    false -> ERR_INVALID_KIND,
+                                    true ->
+                                        match !a.entry_zero_args || !a.entry_result_matches {
+                                            true -> ERR_EVAL_SIGNATURE,
+                                            false -> walk(apps, idx + 1u64)
+                                        }
                                 }
                         }
                 }
@@ -227,9 +232,17 @@ public machine validate_subjects_and_observations(
             true -> ERR_OK,
             false -> {
                 let s: ConditionSubjectSpec = subjects[idx];
-                match s.kind != SUBJ_MODULE && !s.present {
-                    true -> ERR_SUBJECT_MISSING,
-                    false -> check_subjects(subjects, idx + 1u64)
+                match s.kind == SUBJ_MODULE {
+                    true -> check_subjects(subjects, idx + 1u64),
+                    false ->
+                        match s.kind == SUBJ_DECLARATION || s.kind == SUBJ_APPLICATION {
+                            false -> ERR_INVALID_KIND,
+                            true ->
+                                match !s.present {
+                                    true -> ERR_SUBJECT_MISSING,
+                                    false -> check_subjects(subjects, idx + 1u64)
+                                }
+                        }
                 }
             }
         }
@@ -260,24 +273,27 @@ public machine validate_subjects_and_observations(
                                             false -> check_obs(apps, obs, idx + 1u64)
                                         },
                                     false ->
-                                        // OBS_ENTRY_RESULT
-                                        match o.app_idx >= apps.length {
-                                            true -> ERR_OBS_ENTRY_EVAL,
-                                            false -> {
-                                                let a: ScalarAppSpec = apps[o.app_idx];
-                                                match a.kind != APP_EVALUATE || !a.entry_is_machine {
+                                        match o.kind == OBS_ENTRY_RESULT {
+                                            false -> ERR_INVALID_KIND,
+                                            true ->
+                                                match o.app_idx >= apps.length {
                                                     true -> ERR_OBS_ENTRY_EVAL,
-                                                    false ->
-                                                        match a.entry_machine_id != o.machine_id || !o.is_integer {
-                                                            true -> ERR_OBS_ENTRY_MISMATCH,
+                                                    false -> {
+                                                        let a: ScalarAppSpec = apps[o.app_idx];
+                                                        match a.kind != APP_EVALUATE || !a.entry_is_machine {
+                                                            true -> ERR_OBS_ENTRY_EVAL,
                                                             false ->
-                                                                match !o.occurrence_matches {
-                                                                    true -> ERR_OBS_ENTRY_OCCURRENCE,
-                                                                    false -> check_obs(apps, obs, idx + 1u64)
+                                                                match a.entry_machine_id != o.machine_id || !o.is_integer {
+                                                                    true -> ERR_OBS_ENTRY_MISMATCH,
+                                                                    false ->
+                                                                        match !o.occurrence_matches {
+                                                                            true -> ERR_OBS_ENTRY_OCCURRENCE,
+                                                                            false -> check_obs(apps, obs, idx + 1u64)
+                                                                        }
                                                                 }
                                                         }
+                                                    }
                                                 }
-                                            }
                                         }
                                 }
                         }
@@ -333,8 +349,7 @@ public machine validate_pending_conditions_and_ranges(
         terminates by src.length - idx
     {
         match idx >= src.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[idx] = src[idx];
                 copy_u64s(src, dst, idx + 1u64)
@@ -349,8 +364,7 @@ public machine validate_pending_conditions_and_ranges(
         requires len <= buf.length
     {
         match len <= 1u64 {
-            true -> {
-            },
+            true -> {},
             false -> outer(buf, len, 1u64)
         }
 
@@ -364,8 +378,7 @@ public machine validate_pending_conditions_and_ranges(
             terminates by len - i
         {
             match i >= len {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let key: u64 = buf[i];
                     shift_down(buf, key, i);

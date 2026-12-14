@@ -13,6 +13,7 @@ public const ERR_STRUCTURAL_READ_ROOT: u32 = 4u32;
 public const ERR_STRUCTURAL_READ_CARRIER: u32 = 5u32;
 public const ERR_SELECTOR_VALUE: u32 = 6u32;
 public const ERR_WORKSTACK_OVERFLOW: u32 = 7u32;
+public const ERR_INVALID_TERM_KIND: u32 = 8u32;
 
 public const ACCESS_OWNED: u32 = 0u32;
 public const ACCESS_SHARED_BORROW: u32 = 1u32;
@@ -345,8 +346,7 @@ public machine validate_observation_terms(
         terminates by 16u64 - idx
     {
         match idx < 16u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 visited[idx] = 0u64;
                 zero_visited(visited, idx + 1u64)
@@ -491,45 +491,90 @@ public machine validate_observation_terms(
                                                 visited[word_idx] = visited[word_idx] | bit_mask;
                                                 let next_rem: u64 = rem_unvisited - 1u64;
                                                 let n: ObsTermNode = nodes[item.node_idx];
-                                                let app_bad: bool = n.kind == TERM_APPLICATION && n.catalog_scalar_type_id != n.scalar_type_id;
-                                                match app_bad {
-                                                    true -> ERR_APP_CARRIER,
-                                                    false ->
-                                                        match n.kind == TERM_FIELD || n.kind == TERM_VIEW_EXTENT {
-                                                            true ->
-                                                                match !has_readable_root(s_params, n.root_place, override_place, override_type) {
-                                                                    true -> ERR_NO_READABLE_ROOT,
-                                                                    false -> {
-                                                                        let actual_ty: u32 = match n.kind == TERM_VIEW_EXTENT && n.is_closed_fixed_array_tip {
-                                                                            true -> SCALAR_U64,
-                                                                            false -> n.resolved_read_scalar_type_id
-                                                                        };
-                                                                        match actual_ty != n.scalar_type_id || actual_ty == 0u32 {
-                                                                            true -> ERR_FIELD_CARRIER,
-                                                                            false ->
-                                                                                walk(
-                                                                                    nodes,
-                                                                                    children,
-                                                                                    s_params,
-                                                                                    v_params,
-                                                                                    override_place,
-                                                                                    override_type,
-                                                                                    stack,
-                                                                                    next_sp,
-                                                                                    visited,
-                                                                                    next_rem
-                                                                                )
-                                                                        }
-                                                                    }
-                                                                },
+                                                match n.kind > TERM_BINARY {
+                                                    true -> ERR_INVALID_TERM_KIND,
+                                                    false -> {
+                                                        let app_bad: bool = n.kind == TERM_APPLICATION && n.catalog_scalar_type_id != n.scalar_type_id;
+                                                        match app_bad {
+                                                            true -> ERR_APP_CARRIER,
                                                             false ->
-                                                                match n.kind == TERM_STRUCTURAL_READ {
+                                                                match n.kind == TERM_FIELD || n.kind == TERM_VIEW_EXTENT {
                                                                     true ->
                                                                         match !has_readable_root(s_params, n.root_place, override_place, override_type) {
-                                                                            true -> ERR_STRUCTURAL_READ_ROOT,
+                                                                            true -> ERR_NO_READABLE_ROOT,
+                                                                            false -> {
+                                                                                let actual_ty: u32 = match n.kind == TERM_VIEW_EXTENT && n.is_closed_fixed_array_tip {
+                                                                                    true -> SCALAR_U64,
+                                                                                    false -> n.resolved_read_scalar_type_id
+                                                                                };
+                                                                                match actual_ty != n.scalar_type_id || actual_ty == 0u32 {
+                                                                                    true -> ERR_FIELD_CARRIER,
+                                                                                    false ->
+                                                                                        walk(
+                                                                                            nodes,
+                                                                                            children,
+                                                                                            s_params,
+                                                                                            v_params,
+                                                                                            override_place,
+                                                                                            override_type,
+                                                                                            stack,
+                                                                                            next_sp,
+                                                                                            visited,
+                                                                                            next_rem
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                    false ->
+                                                                        match n.kind == TERM_STRUCTURAL_READ {
+                                                                            true ->
+                                                                                match !has_readable_root(s_params, n.root_place, override_place, override_type) {
+                                                                                    true -> ERR_STRUCTURAL_READ_ROOT,
+                                                                                    false ->
+                                                                                        match n.resolved_read_scalar_type_id != n.scalar_type_id
+                                                                                                || n.resolved_read_scalar_type_id == 0u32 {
+                                                                                            true -> ERR_STRUCTURAL_READ_CARRIER,
+                                                                                            false ->
+                                                                                                match n.child_start > children.length || n.child_len > children.length - n.child_start {
+                                                                                                    true -> ERR_WORKSTACK_OVERFLOW,
+                                                                                                    false -> {
+                                                                                                        let pushed: u64 = push_children(
+                                                                                                            children,
+                                                                                                            n.child_start,
+                                                                                                            n.child_start + n.child_len,
+                                                                                                            true,
+                                                                                                            stack,
+                                                                                                            next_sp
+                                                                                                        );
+                                                                                                        match pushed > stack.length || pushed > 64u64
+                                                                                                                || !(65u64 * next_rem + pushed < 65u64 * rem_unvisited + sp) {
+                                                                                                            true -> ERR_WORKSTACK_OVERFLOW,
+                                                                                                            false ->
+                                                                                                                walk(
+                                                                                                                    nodes,
+                                                                                                                    children,
+                                                                                                                    s_params,
+                                                                                                                    v_params,
+                                                                                                                    override_place,
+                                                                                                                    override_type,
+                                                                                                                    stack,
+                                                                                                                    pushed,
+                                                                                                                    visited,
+                                                                                                                    next_rem
+                                                                                                                )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                        }
+                                                                                },
                                                                             false ->
-                                                                                match n.resolved_read_scalar_type_id != n.scalar_type_id || n.resolved_read_scalar_type_id == 0u32 {
-                                                                                    true -> ERR_STRUCTURAL_READ_CARRIER,
+                                                                                match item.selector && n.kind == TERM_VALUE && !value_type_matches(
+                                                                                        v_params,
+                                                                                        n.value_or_app_id,
+                                                                                        n.scalar_type_id,
+                                                                                        0u64
+                                                                                    ) {
+                                                                                    true -> ERR_SELECTOR_VALUE,
                                                                                     false ->
                                                                                         match n.child_start > children.length || n.child_len > children.length - n.child_start {
                                                                                             true -> ERR_WORKSTACK_OVERFLOW,
@@ -538,7 +583,7 @@ public machine validate_observation_terms(
                                                                                                     children,
                                                                                                     n.child_start,
                                                                                                     n.child_start + n.child_len,
-                                                                                                    true,
+                                                                                                    item.selector,
                                                                                                     stack,
                                                                                                     next_sp
                                                                                                 );
@@ -562,48 +607,10 @@ public machine validate_observation_terms(
                                                                                             }
                                                                                         }
                                                                                 }
-                                                                        },
-                                                                    false ->
-                                                                        match item.selector && n.kind == TERM_VALUE && !value_type_matches(
-                                                                                v_params,
-                                                                                n.value_or_app_id,
-                                                                                n.scalar_type_id,
-                                                                                0u64
-                                                                            ) {
-                                                                            true -> ERR_SELECTOR_VALUE,
-                                                                            false ->
-                                                                                match n.child_start > children.length || n.child_len > children.length - n.child_start {
-                                                                                    true -> ERR_WORKSTACK_OVERFLOW,
-                                                                                    false -> {
-                                                                                        let pushed: u64 = push_children(
-                                                                                            children,
-                                                                                            n.child_start,
-                                                                                            n.child_start + n.child_len,
-                                                                                            item.selector,
-                                                                                            stack,
-                                                                                            next_sp
-                                                                                        );
-                                                                                        match pushed > stack.length || pushed > 64u64 || !(65u64 * next_rem + pushed < 65u64 * rem_unvisited + sp) {
-                                                                                            true -> ERR_WORKSTACK_OVERFLOW,
-                                                                                            false ->
-                                                                                                walk(
-                                                                                                    nodes,
-                                                                                                    children,
-                                                                                                    s_params,
-                                                                                                    v_params,
-                                                                                                    override_place,
-                                                                                                    override_type,
-                                                                                                    stack,
-                                                                                                    pushed,
-                                                                                                    visited,
-                                                                                                    next_rem
-                                                                                                )
-                                                                                        }
-                                                                                    }
-                                                                                }
                                                                         }
                                                                 }
                                                         }
+                                                    }
                                                 }
                                             }
                                         }

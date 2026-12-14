@@ -12,6 +12,7 @@ public const ERR_CLEANUP_CALLEE: u32 = 3u32;
 public const ERR_BOUNDARY_DECL_OR_SITE: u32 = 4u32;
 public const ERR_UNKNOWN_SERVICE: u32 = 5u32;
 public const ERR_OMITTED_CONTRIBUTION: u32 = 6u32;
+public const ERR_INVALID_OP_OR_SITE: u32 = 7u32;
 
 public const OP_INVOCATION: u8 = 0u8;
 public const OP_NOMINAL_CLEANUP: u8 = 1u8;
@@ -169,47 +170,55 @@ machine validate_op(
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32 {
-    match op.kind == OP_INVOCATION {
-        true ->
-            match op.site_role == SITE_EXTERNAL_COMPLETION {
-                true -> ERR_INVOCATION_CALLEE_OR_SITE,
-                false ->
-                    match is_known_machine(known_machines, bodies, op.target_id) {
-                        false -> ERR_INVOCATION_CALLEE_OR_SITE,
-                        true -> OK
-                    }
-            },
+    match op.site_role > SITE_CLEANUP {
+        true -> ERR_INVALID_OP_OR_SITE,
         false ->
-            match op.kind == OP_NOMINAL_CLEANUP {
+            match op.kind == OP_INVOCATION {
                 true ->
-                    match is_known_machine(known_machines, bodies, op.target_id) {
-                        false -> ERR_CLEANUP_CALLEE,
-                        true -> OK
+                    match op.site_role == SITE_EXTERNAL_COMPLETION {
+                        true -> ERR_INVOCATION_CALLEE_OR_SITE,
+                        false ->
+                            match is_known_machine(known_machines, bodies, op.target_id) {
+                                false -> ERR_INVOCATION_CALLEE_OR_SITE,
+                                true -> OK
+                            }
                     },
                 false ->
-                    match op.kind == OP_BOUNDARY_INVOCATION {
-                        true -> {
-                            let bad_site: bool = match op.site_role == SITE_INVOKE_NO_NORMAL {
-                                true -> true,
-                                false -> op.site_role == SITE_CLEANUP
-                            };
-                            match bad_site {
-                                true -> ERR_BOUNDARY_DECL_OR_SITE,
-                                false ->
-                                    match contains_u64(known_boundaries, op.target_id, 0u64) {
-                                        false -> ERR_BOUNDARY_DECL_OR_SITE,
-                                        true -> OK
-                                    }
-                            }
-                        },
+                    match op.kind == OP_NOMINAL_CLEANUP {
+                        true ->
+                            match is_known_machine(known_machines, bodies, op.target_id) {
+                                false -> ERR_CLEANUP_CALLEE,
+                                true -> OK
+                            },
                         false ->
-                            match op.kind == OP_INSTRUCTION_SERVICE {
-                                true ->
-                                    match contains_u64(known_services, op.target_id, 0u64) {
-                                        false -> ERR_UNKNOWN_SERVICE,
-                                        true -> OK
-                                    },
-                                false -> OK
+                            match op.kind == OP_BOUNDARY_INVOCATION {
+                                true -> {
+                                    let bad_site: bool = match op.site_role == SITE_INVOKE_NO_NORMAL {
+                                        true -> true,
+                                        false -> op.site_role == SITE_CLEANUP
+                                    };
+                                    match bad_site {
+                                        true -> ERR_BOUNDARY_DECL_OR_SITE,
+                                        false ->
+                                            match contains_u64(known_boundaries, op.target_id, 0u64) {
+                                                false -> ERR_BOUNDARY_DECL_OR_SITE,
+                                                true -> OK
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match op.kind == OP_INSTRUCTION_SERVICE {
+                                        true ->
+                                            match contains_u64(known_services, op.target_id, 0u64) {
+                                                false -> ERR_UNKNOWN_SERVICE,
+                                                true -> OK
+                                            },
+                                        false ->
+                                            match op.kind == OP_CRASH {
+                                                true -> OK,
+                                                false -> ERR_INVALID_OP_OR_SITE
+                                            }
+                                    }
                             }
                     }
             }
