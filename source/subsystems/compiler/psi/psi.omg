@@ -1365,6 +1365,8 @@ public const OP_MOD_TRAP: u8 = 21; // dst = ValId, arg0 = lhs ValId, arg1 = rhs 
 public const OP_BIT_AND: u8 = 22; // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_BIT_OR: u8 = 23; // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_CAST: u8 = 24; // dst = ValId, arg0 = src ValId, type_id = target TypeId
+// OP_CAST immediate for the final conversion in indexed address_of.
+public const CAST_INDEX_ADDRESS: u64 = 1;
 public const OP_SELECT: u8 = 25; // dst = ValId, arg0 = cond ValId, arg1 = true ValId, imm = false ValId
 public const OP_SHL: u8 = 26; // dst = ValId, arg0 << arg1 (proves arg1_hi < carrier_bits)
 public const OP_SHR: u8 = 27; // dst = ValId, arg0 >> arg1 (proves arg1_hi < carrier_bits)

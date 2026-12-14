@@ -6364,6 +6364,39 @@ machine check_embedded_cast_refusals(
     require_true(!compile_and_check(changed, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_integer_address_casts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let roundtrip: @[u8] = "machine read(x:u64)->u64 { let p:address=x as address; p as u64 }";
+    let signed: @[u8] = "machine read(x:i64)->address requires x>=0i64 { x as address }";
+    let negative: @[u8] = "machine read(x:i64)->address { x as address }";
+    let zero: @[u8] = "machine read(x:u16)->u64 { let p:address=x as address; let bits:u64=p as u64; bits-1u64 }";
+    let small: @[u8] = "machine read(x:u32)->address { x as address }";
+    let fitted: @[u8] = "machine read(x:u64)->address requires x<=4294967295u64 { x as address }";
+    let high: @[u8] = "machine read(x:u64)->address requires x<=4294967296u64 { x as address }";
+    let wrapped: @[u8] = "machine read(x:address)->address { ((x as u64) +% 1u64) as address }";
+    |psi|::set_machine_address_bytes(ir, 8);
+    require_true(compile_and_check_mono(roundtrip, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(signed, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(negative, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    require_true(!compile_and_check_mono(zero, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    |psi|::set_machine_address_bytes(ir, 4);
+    require_true(compile_and_check_mono(small, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(fitted, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(roundtrip, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    require_true(!compile_and_check_mono(high, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    require_true(!compile_and_check_mono(wrapped, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    |psi|::set_machine_address_bytes(ir, 8);
+}
+
 machine check_address_integer_casts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
