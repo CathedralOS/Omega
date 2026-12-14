@@ -28,6 +28,20 @@ Additionally, Omega can serve as a native language, interpreted language, or emb
 **Pre-Alpha.** The Rust compiler is under active development. The language
 design is ahead of its implementation; native support is not finished. ([Contributing](#development))
 
+### Quick install
+
+Prebuilt experimental bundles include the compiler and bundled library — no Rust toolchain or external C linker required:
+
+```sh
+# macOS (Apple Silicon) and Linux (x64 / ARM64)
+brew install cathedralos/omega/omega
+
+# Windows x64 (or download the latest ZIP from GitHub Releases)
+winget install CathedralOS.Omega
+```
+
+Then verify with `omega --version` and follow the [installation and first native program guide](wiki/installation.md) (or grab an archive directly from [GitHub Releases](https://github.com/CathedralOS/Omega/releases)).
+
 <a id="language-overview"></a>
 <p align="center">
   <img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-dark.svg#gh-dark-mode-only" width="900"><img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-light.svg#gh-light-mode-only" width="900">
@@ -541,15 +555,13 @@ development hosts.
 ### Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Published experimental bundles do not require Rust or a native linker.
-On Apple Silicon macOS or Linux with Homebrew:
 
-```sh
-brew install cathedralos/omega/omega
-```
+- **macOS (Apple Silicon) and Linux (x64 / ARM64):** `brew install cathedralos/omega/omega`
+- **Windows x64 (WinGet):** `winget install CathedralOS.Omega`
+- **Direct archives (all four hosts):** [GitHub Releases](https://github.com/CathedralOS/Omega/releases)
 
-Windows and other archive installs: [download a prerelease](https://github.com/CathedralOS/Omega/releases).
 See [installation, a first native program, and upgrades](wiki/installation.md)
-for supported hosts and instructions. Initial releases are unsigned and experimental.
+for supported hosts, checksum verification, and a working native Hello World. Initial releases are unsigned and experimental.
 
 ### Building from source &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
@@ -588,7 +600,7 @@ Without these options, package inputs behave as before. They grant no
 extra host access and publish no companion outputs. A changed build policy
 still needs ordinary package acceptance.
 
-For a full application, start with the [CLI example](samples/cli/basics/cli_mvp/README.md).
+For a full application, start with the [CLI example](samples/programs/basics/cli_mvp/README.md).
 Its instructions separate the intended result from current compiler
 limitations. The [command-line contract](wiki/spec/build/command_line.md) defines
 subsystem routing, optional source rewriting and independent validator selection.
