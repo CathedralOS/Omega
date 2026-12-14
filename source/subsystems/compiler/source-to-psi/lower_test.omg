@@ -3970,6 +3970,53 @@ machine lower_large_byte_array_borrow(
     require_true(|index|::scan_file(past_end, ts, prog) && !lower_plain(past_end, prog, mono, 2, ts, ir));
 }
 
+machine lower_system_names_keep_requirements(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "public boundary trait Clock { machine ticks(n:u64) -> u64 reaches none; } machine read() -> u64 { Clock::ticks(7u64) } machine wrong() -> u64 { Clock::ticks(false) }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(!lower_plain(source, prog, mono, 3, ts, ir) && mono.err_code == |arena|::CHK_BOUNDARY_UNBOUND);
+    // The project checker may defer binding. The requirement and argument
+    // must survive so the entry's reachable calls can still be checked.
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 1);
+    providers.allow_unbound = true;
+    let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+    |mono|::reset_mono(mono);
+    require_true(|lower|::lower_machine_mono_prov(source, prog, mono, @providers, 3, @empty, 0, ts, ir) && ir.ok && mono.used_unbound_bnd);
+    require_true(has_call(ir, 1));
+    |mono|::reset_mono(mono);
+    require_true(!|lower|::lower_machine_mono_prov(source, prog, mono, @providers, 4, @empty, 0, ts, ir));
+    let local: @[u8] = "public boundary trait Filesystem { machine create(path:@[u8]) -> u64 reaches none; } machine probe(p:@[u8]) -> u64 { Filesystem::create(p) }";
+    require_true(|index|::scan_file(local, ts, prog));
+    require_true(!lower_plain(local, prog, mono, 3, ts, ir) && mono.err_code == |arena|::CHK_BOUNDARY_UNBOUND);
+
+    machine has_call(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let call: |psi|::Inst = ir.insts[i];
+                transition call.op == |psi|::OP_CALL {
+                    true -> call.arg0 == 2 && call.imm == 1 && call.arg1 > 0 && call.arg1 < |psi|::MAX_CALL_ARGS && ir.call_args[call.arg1] != 0,
+                    _ -> has_call(ir, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine lower_system_result_match(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
