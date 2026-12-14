@@ -161,15 +161,10 @@ public machine lifetimes_disjoint(
     left: @LocalLifetime,
     right: @LocalLifetime
 ) -> bool {
-    let left_count: u64 = match left.occupied_count <= MAX_LIFETIME_RANGES {
-        true -> left.occupied_count,
-        false -> MAX_LIFETIME_RANGES
-    };
-    let right_count: u64 = match right.occupied_count <= MAX_LIFETIME_RANGES {
-        true -> right.occupied_count,
-        false -> MAX_LIFETIME_RANGES
-    };
-    scan(left, left_count, right, right_count, 0u64, 0u64)
+    transition left.pinned || right.pinned || left.occupied_count > MAX_LIFETIME_RANGES || right.occupied_count > MAX_LIFETIME_RANGES {
+        true -> false,
+        false -> scan(left, left.occupied_count, right, right.occupied_count, 0u64, 0u64)
+    }
 
     machine scan(
         left: @LocalLifetime,
@@ -537,74 +532,101 @@ machine sort_occupied_ranges(
 }
 
 // Mirrors `local_lifetimes.rs::Lifetime::solve` using hoisted reusable scratch.
+// Fails closed by setting `lifetime.pinned = true` if any block, access,
+// predecessor, worklist, offset, or occupied-range bound is exceeded.
 public machine solve_local_lifetime(
     lifetime: @mutable LocalLifetime,
     graph: @PredecessorGraph,
     entry_block: u64,
     scratch: @mutable LifetimeSolveScratch
 ) {
-    let block_count: u64 = match graph.block_count <= MAX_LIFETIME_BLOCKS {
-        true -> graph.block_count,
-        false -> MAX_LIFETIME_BLOCKS
-    };
-    let access_count: u64 = match lifetime.access_count <= MAX_LIFETIME_ACCESSES {
-        true -> lifetime.access_count,
-        false -> MAX_LIFETIME_ACCESSES
-    };
-    transition lifetime.pinned || access_count == 0u64 || block_count == 0u64 || entry_block >= block_count {
+    transition lifetime.pinned {
         true -> {},
         false -> {
-            sort_accesses(@mutable lifetime.accesses, access_count);
-            let first_access: LocalAccess = lifetime.accesses[0u64];
-            let boundary_count: u64 = match has_uniform_byte_span(lifetime, access_count, first_access.byte_start, first_access.byte_end, 1u64) {
-                true ->
-                    match first_access.byte_start < first_access.byte_end {
-                        true -> {
-                            scratch.boundaries[0u64] = first_access.byte_start;
-                            scratch.boundaries[1u64] = first_access.byte_end;
-                            2u64
-                        },
-                        false -> {
-                            scratch.boundaries[0u64] = first_access.byte_start;
-                            1u64
-                        }
-                    },
+            transition graph.block_count > MAX_LIFETIME_BLOCKS || lifetime.access_count > MAX_LIFETIME_ACCESSES {
+                true -> {
+                    lifetime.pinned = true;
+                },
                 false -> {
-                    collect_boundaries(lifetime, access_count, scratch, 0u64);
-                    let raw_boundaries: u64 = access_count * 2u64;
-                    sort_boundaries_u32(@mutable scratch.boundaries, raw_boundaries);
-                    dedup_boundaries_u32(@mutable scratch.boundaries, raw_boundaries)
-                }
-            };
-            scratch.boundary_count = boundary_count;
-            transition boundary_count < 2u64 {
-                true -> {},
-                false -> {
-                    let segment_count: u64 = boundary_count - 1u64;
-                    let pinned_by_entry: bool = solve_segments(lifetime, access_count, graph, block_count, entry_block, scratch, 0u64, segment_count);
-                    transition pinned_by_entry {
-                        true -> {
-                            lifetime.pinned = true;
-                        },
+                    let block_count: u64 = graph.block_count;
+                    let access_count: u64 = lifetime.access_count;
+                    transition access_count == 0u64 {
+                        true -> {},
                         false -> {
-                            let occupied_count: u64 = match lifetime.occupied_count <= MAX_LIFETIME_RANGES {
-                                true -> lifetime.occupied_count,
-                                false -> MAX_LIFETIME_RANGES
-                            };
-                            transition occupied_count <= 1u64 {
+                            transition block_count == 0u64 || entry_block >= block_count {
                                 true -> {
-                                    lifetime.occupied_count = occupied_count;
+                                    lifetime.pinned = true;
                                 },
                                 false -> {
-                                    transition is_occupied_disjoint_ascending(lifetime, occupied_count, 1u64) {
-                                        true -> {
-                                            lifetime.occupied_count = occupied_count;
-                                        },
+                                    sort_accesses(@mutable lifetime.accesses, access_count);
+                                    let first_access: LocalAccess = lifetime.accesses[0u64];
+                                    let boundary_count: u64 = match has_uniform_byte_span(
+                                            lifetime,
+                                            access_count,
+                                            first_access.byte_start,
+                                            first_access.byte_end,
+                                            1u64
+                                        ) {
+                                        true ->
+                                            match first_access.byte_start < first_access.byte_end {
+                                                true -> {
+                                                    scratch.boundaries[0u64] = first_access.byte_start;
+                                                    scratch.boundaries[1u64] = first_access.byte_end;
+                                                    2u64
+                                                },
+                                                false -> {
+                                                    scratch.boundaries[0u64] = first_access.byte_start;
+                                                    1u64
+                                                }
+                                            },
                                         false -> {
-                                            sort_occupied_ranges(@mutable lifetime.occupied, occupied_count);
-                                            let merged_count: u64 = merge_occupied(lifetime, occupied_count, scratch, 0u64, 0u64);
-                                            copy_merged_back(lifetime, scratch, 0u64, merged_count);
-                                            lifetime.occupied_count = merged_count;
+                                            collect_boundaries(lifetime, access_count, scratch, 0u64);
+                                            let raw_boundaries: u64 = access_count * 2u64;
+                                            sort_boundaries_u32(@mutable scratch.boundaries, raw_boundaries);
+                                            dedup_boundaries_u32(@mutable scratch.boundaries, raw_boundaries)
+                                        }
+                                    };
+                                    scratch.boundary_count = boundary_count;
+                                    transition boundary_count < 2u64 {
+                                        true -> {},
+                                        false -> {
+                                            let segment_count: u64 = boundary_count - 1u64;
+                                            let must_pin: bool = solve_segments(
+                                                lifetime,
+                                                access_count,
+                                                graph,
+                                                block_count,
+                                                entry_block,
+                                                scratch,
+                                                0u64,
+                                                segment_count
+                                            );
+                                            transition must_pin || lifetime.occupied_count > MAX_LIFETIME_RANGES {
+                                                true -> {
+                                                    lifetime.pinned = true;
+                                                },
+                                                false -> {
+                                                    let occupied_count: u64 = lifetime.occupied_count;
+                                                    transition occupied_count <= 1u64 {
+                                                        true -> {
+                                                            lifetime.occupied_count = occupied_count;
+                                                        },
+                                                        false -> {
+                                                            transition is_occupied_disjoint_ascending(lifetime, occupied_count, 1u64) {
+                                                                true -> {
+                                                                    lifetime.occupied_count = occupied_count;
+                                                                },
+                                                                false -> {
+                                                                    sort_occupied_ranges(@mutable lifetime.occupied, occupied_count);
+                                                                    let merged_count: u64 = merge_occupied(lifetime, occupied_count, scratch, 0u64, 0u64);
+                                                                    copy_merged_back(lifetime, scratch, 0u64, merged_count);
+                                                                    lifetime.occupied_count = merged_count;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -711,42 +733,46 @@ public machine solve_local_lifetime(
         byte_pos: u32,
         scratch: @mutable LifetimeSolveScratch,
         access_index: u64
-    )
+    ) -> bool
         requires access_index <= access_count && access_count <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS
         terminates by access_count - access_index
     {
         transition access_index < access_count {
-            false -> {},
+            false -> false,
             true -> {
                 let acc: LocalAccess = lifetime.accesses[access_index];
-                match acc.block_index < block_count && acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
-                    true -> {
-                        match scratch.first_write[acc.block_index] == FIRST_WRITE_NONE {
+                match acc.block_index < block_count {
+                    false -> true,
+                    true ->
+                        match acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
                             true -> {
-                                match acc.is_write {
-                                    true -> {
-                                        scratch.first_write[acc.block_index] = FIRST_WRITE_WRITE;
-                                    },
-                                    false -> {
-                                        scratch.first_write[acc.block_index] = FIRST_WRITE_READ;
-                                        scratch.live_in[acc.block_index] = true;
-                                        let p_count: u64 = scratch.pending_count;
-                                        match p_count < MAX_LIFETIME_BLOCKS {
+                                match scratch.first_write[acc.block_index] == FIRST_WRITE_NONE {
+                                    true ->
+                                        match acc.is_write {
                                             true -> {
-                                                scratch.pending[p_count] = acc.block_index;
-                                                scratch.pending_count = p_count + 1u64;
+                                                scratch.first_write[acc.block_index] = FIRST_WRITE_WRITE;
+                                                seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, access_index + 1u64)
                                             },
-                                            false -> {}
-                                        };
-                                    }
-                                };
+                                            false -> {
+                                                scratch.first_write[acc.block_index] = FIRST_WRITE_READ;
+                                                scratch.live_in[acc.block_index] = true;
+                                                let p_count: u64 = scratch.pending_count;
+                                                match p_count < MAX_LIFETIME_BLOCKS {
+                                                    true -> {
+                                                        scratch.pending[p_count] = acc.block_index;
+                                                        scratch.pending_count = p_count + 1u64;
+                                                        seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, access_index + 1u64)
+                                                    },
+                                                    false -> true
+                                                }
+                                            }
+                                        },
+                                    false -> seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, access_index + 1u64)
+                                }
                             },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, access_index + 1u64)
+                            false -> seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, access_index + 1u64)
+                        }
+                }
             }
         }
     }
@@ -758,16 +784,17 @@ public machine solve_local_lifetime(
         pred_index: u64,
         pred_count: u64,
         scratch: @mutable LifetimeSolveScratch
-    )
+    ) -> bool
         requires target_block < MAX_LIFETIME_BLOCKS && block_count <= MAX_LIFETIME_BLOCKS
         requires pred_index <= pred_count && pred_count <= MAX_LIFETIME_PREDS_PER_BLOCK
         terminates by pred_count - pred_index
     {
         transition pred_index < pred_count {
-            false -> {},
+            false -> false,
             true -> {
                 let pred_block: u64 = graph.preds[target_block * MAX_LIFETIME_PREDS_PER_BLOCK + pred_index];
                 match pred_block < block_count {
+                    false -> true,
                     true -> {
                         scratch.live_out[pred_block] = true;
                         match !scratch.live_in[pred_block] && scratch.first_write[pred_block] == FIRST_WRITE_NONE {
@@ -778,16 +805,15 @@ public machine solve_local_lifetime(
                                     true -> {
                                         scratch.pending[p_count] = pred_block;
                                         scratch.pending_count = p_count + 1u64;
+                                        propagate_preds_for_block(graph, block_count, target_block, pred_index + 1u64, pred_count, scratch)
                                     },
-                                    false -> {}
-                                };
+                                    false -> true
+                                }
                             },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                propagate_preds_for_block(graph, block_count, target_block, pred_index + 1u64, pred_count, scratch)
+                            false -> propagate_preds_for_block(graph, block_count, target_block, pred_index + 1u64, pred_count, scratch)
+                        }
+                    }
+                }
             }
         }
     }
@@ -799,27 +825,37 @@ public machine solve_local_lifetime(
         block_count: u64,
         scratch: @mutable LifetimeSolveScratch,
         remaining_steps: u64
-    )
+    ) -> bool
         requires block_count <= MAX_LIFETIME_BLOCKS && remaining_steps <= MAX_LIFETIME_BLOCKS
         terminates by remaining_steps
     {
-        transition remaining_steps > 0u64 && scratch.pending_count > 0u64 && scratch.pending_count <= MAX_LIFETIME_BLOCKS {
-            false -> {},
-            true -> {
-                let next_count: u64 = scratch.pending_count - 1u64;
-                scratch.pending_count = next_count;
-                let popped_block: u64 = scratch.pending[next_count];
-                match popped_block < block_count {
-                    true -> {
-                        let raw_pred_count: u64 = graph.pred_counts[popped_block];
-                        match raw_pred_count <= MAX_LIFETIME_PREDS_PER_BLOCK {
-                            true -> propagate_preds_for_block(graph, block_count, popped_block, 0u64, raw_pred_count, scratch),
-                            false -> propagate_preds_for_block(graph, block_count, popped_block, 0u64, MAX_LIFETIME_PREDS_PER_BLOCK, scratch)
-                        };
-                    },
-                    false -> {}
-                };
-                drain_pending(graph, block_count, scratch, remaining_steps - 1u64)
+        transition scratch.pending_count == 0u64 {
+            true -> false,
+            false -> {
+                transition remaining_steps == 0u64 || scratch.pending_count > MAX_LIFETIME_BLOCKS {
+                    true -> true,
+                    false -> {
+                        let next_count: u64 = scratch.pending_count - 1u64;
+                        scratch.pending_count = next_count;
+                        let popped_block: u64 = scratch.pending[next_count];
+                        match popped_block < block_count {
+                            false -> true,
+                            true -> {
+                                let raw_pred_count: u64 = graph.pred_counts[popped_block];
+                                match raw_pred_count <= MAX_LIFETIME_PREDS_PER_BLOCK {
+                                    false -> true,
+                                    true -> {
+                                        let pred_failed: bool = propagate_preds_for_block(graph, block_count, popped_block, 0u64, raw_pred_count, scratch);
+                                        match pred_failed {
+                                            true -> true,
+                                            false -> drain_pending(graph, block_count, scratch, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -861,47 +897,54 @@ public machine solve_local_lifetime(
         byte_pos: u32,
         scratch: @mutable LifetimeSolveScratch,
         remaining: u64
-    )
+    ) -> bool
         requires remaining <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS
         terminates by remaining
     {
         transition remaining > 0u64 {
-            false -> {},
+            false -> false,
             true -> {
                 let access_index: u64 = remaining - 1u64;
                 let acc: LocalAccess = lifetime.accesses[access_index];
-                match acc.block_index < block_count && acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
-                    true -> {
-                        let base_off: u64 = graph.block_offsets[acc.block_index];
-                        match base_off <= 4611686018427387903u64 && acc.point <= 4611686018427387903u64 {
+                match acc.block_index < block_count {
+                    false -> true,
+                    true ->
+                        match acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
                             true -> {
-                                let point: u64 = base_off + acc.point;
-                                match acc.is_write {
+                                let base_off: u64 = graph.block_offsets[acc.block_index];
+                                match base_off <= 4611686018427387903u64 && acc.point <= 4611686018427387903u64 {
+                                    false -> true,
                                     true -> {
-                                        let end_point: u64 = match scratch.has_block_end[acc.block_index] {
-                                            true -> scratch.block_end[acc.block_index],
-                                            false -> point
-                                        };
-                                        scratch.has_block_end[acc.block_index] = false;
-                                        _ = local_lifetime_push_occupied(lifetime, point, end_point);
-                                    },
-                                    false -> {
-                                        match !scratch.has_block_end[acc.block_index] {
+                                        let point: u64 = base_off + acc.point;
+                                        match acc.is_write {
                                             true -> {
-                                                scratch.has_block_end[acc.block_index] = true;
-                                                scratch.block_end[acc.block_index] = point;
+                                                let end_point: u64 = match scratch.has_block_end[acc.block_index] {
+                                                    true -> scratch.block_end[acc.block_index],
+                                                    false -> point
+                                                };
+                                                scratch.has_block_end[acc.block_index] = false;
+                                                match local_lifetime_push_occupied(lifetime, point, end_point) {
+                                                    true -> emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_index),
+                                                    false -> true
+                                                }
                                             },
-                                            false -> {}
-                                        };
+                                            false -> {
+                                                match !scratch.has_block_end[acc.block_index] {
+                                                    true -> {
+                                                        scratch.has_block_end[acc.block_index] = true;
+                                                        scratch.block_end[acc.block_index] = point;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_index)
+                                            }
+                                        }
                                     }
-                                };
+                                }
                             },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_index)
+                            false -> emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_index)
+                        }
+                }
             }
         }
     }
@@ -912,21 +955,21 @@ public machine solve_local_lifetime(
         block_count: u64,
         scratch: @LifetimeSolveScratch,
         block_index: u64
-    )
+    ) -> bool
         requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {},
-            true -> {
+            false -> false,
+            true ->
                 match scratch.has_block_end[block_index] {
-                    true -> {
-                        _ = local_lifetime_push_occupied(lifetime, graph.block_offsets[block_index], scratch.block_end[block_index]);
-                    },
-                    false -> {}
-                };
-                emit_live_in_prefixes(lifetime, graph, block_count, scratch, block_index + 1u64)
-            }
+                    true ->
+                        match local_lifetime_push_occupied(lifetime, graph.block_offsets[block_index], scratch.block_end[block_index]) {
+                            true -> emit_live_in_prefixes(lifetime, graph, block_count, scratch, block_index + 1u64),
+                            false -> true
+                        },
+                    false -> emit_live_in_prefixes(lifetime, graph, block_count, scratch, block_index + 1u64)
+                }
         }
     }
 
@@ -950,15 +993,38 @@ public machine solve_local_lifetime(
                 let byte_pos: u32 = scratch.boundaries[segment_index];
                 scratch.pending_count = 0u64;
                 reset_segment_scratch(scratch, 0u64, block_count);
-                seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, 0u64);
-                drain_pending(graph, block_count, scratch, MAX_LIFETIME_BLOCKS);
-                transition scratch.live_in[entry_block] {
+                let seed_pin: bool = seed_segment_accesses(lifetime, access_count, block_count, byte_pos, scratch, 0u64);
+                transition seed_pin {
                     true -> true,
                     false -> {
-                        init_block_ends(graph, block_count, scratch, 0u64);
-                        emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_count);
-                        emit_live_in_prefixes(lifetime, graph, block_count, scratch, 0u64);
-                        solve_segments(lifetime, access_count, graph, block_count, entry_block, scratch, segment_index + 1u64, segment_count)
+                        let drain_pin: bool = drain_pending(graph, block_count, scratch, MAX_LIFETIME_BLOCKS);
+                        transition drain_pin || scratch.live_in[entry_block] {
+                            true -> true,
+                            false -> {
+                                init_block_ends(graph, block_count, scratch, 0u64);
+                                let rev_pin: bool = emit_reverse_accesses(lifetime, graph, block_count, byte_pos, scratch, access_count);
+                                transition rev_pin {
+                                    true -> true,
+                                    false -> {
+                                        let pref_pin: bool = emit_live_in_prefixes(lifetime, graph, block_count, scratch, 0u64);
+                                        transition pref_pin {
+                                            true -> true,
+                                            false ->
+                                                solve_segments(
+                                                    lifetime,
+                                                    access_count,
+                                                    graph,
+                                                    block_count,
+                                                    entry_block,
+                                                    scratch,
+                                                    segment_index + 1u64,
+                                                    segment_count
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

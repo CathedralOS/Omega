@@ -4,6 +4,7 @@ public const ERR_IMPLICIT_FOOTPRINT_MISMATCH: u64 = 2u64;
 public const ERR_SIZE_DECLARATION_MISMATCH: u64 = 3u64;
 public const ERR_COUNT_OVERFLOW: u64 = 4u64;
 public const ERR_ARTIFACT_MISMATCH: u64 = 5u64;
+public const ERR_UNKNOWN_STATE: u64 = 6u64;
 
 public const STATE_ENCODED: u64 = 1u64;
 public const STATE_DEFERRED_CONTROL: u64 = 2u64;
@@ -391,7 +392,7 @@ machine counts_of_loop(
                                 }
                             )
                     },
-                _ ->
+                5u64 ->
                     match acc.ordinary_image_address_fixups == MAX_U64 {
                         true -> overflow_counts(),
                         false ->
@@ -409,6 +410,17 @@ machine counts_of_loop(
                                     ordinary_image_address_fixups: acc.ordinary_image_address_fixups + 1u64
                                 }
                             )
+                    },
+                _ ->
+                    RowStateCounts {
+                        status: ERR_UNKNOWN_STATE,
+                        ordinary_encoded: 0u64,
+                        ordinary_deferred_control: 0u64,
+                        ordinary_encoded_call_templates: 0u64,
+                        ordinary_deferred_internal_control: 0u64,
+                        ordinary_internal_fixups: 0u64,
+                        ordinary_normalized_foreign_import_fixups: 0u64,
+                        ordinary_image_address_fixups: 0u64
                     }
             }
     }

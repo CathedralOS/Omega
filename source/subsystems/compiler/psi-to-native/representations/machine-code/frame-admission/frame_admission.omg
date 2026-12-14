@@ -92,6 +92,7 @@ data CatalogScanResult [copy] {
 }
 
 data ModifiedUnitsScanResult [copy] {
+    has_unknown: bool;
     unknown_unit: u16;
     modified_mask: u64;
 }
@@ -131,14 +132,13 @@ machine scan_modified_units_loop(
     requires idx <= mod_limit && mod_limit <= modified_units.length
     terminates by mod_limit - idx
 {
-    // Returns unknown_unit == 65535u16 when all modified units belong to the catalog.
     transition (idx < mod_limit) {
-        false -> ModifiedUnitsScanResult { unknown_unit: 65535u16, modified_mask: acc },
+        false -> ModifiedUnitsScanResult { has_unknown: false, unknown_unit: 0u16, modified_mask: acc },
         true -> {
             let u: u16 = modified_units[idx];
             let bit: u64 = unit_bit(u);
             match (catalog_mask & bit) == 0u64 {
-                true -> ModifiedUnitsScanResult { unknown_unit: u, modified_mask: 0u64 },
+                true -> ModifiedUnitsScanResult { has_unknown: true, unknown_unit: u, modified_mask: 0u64 },
                 false -> scan_modified_units_loop(modified_units, mod_limit, catalog_mask, idx + 1u64, acc | bit)
             }
         }
@@ -260,48 +260,52 @@ public machine reconstruct_callee_save_storage(
     mod_count: u64,
     slots_out: @mutable [CalleeSaveSlotOut]
 ) -> StorageLayoutResult {
-    let group_limit: u64 = match group_count <= groups.length {
-        true -> group_count,
-        false -> groups.length
-    };
-    let catalog: CatalogScanResult = catalog_disjoint_and_union_loop(groups, group_limit, 0u64, 0u64);
-    match !catalog.disjoint {
-        true ->
-            StorageLayoutResult {
-                status: FA_ERR_NON_CANONICAL_STORAGE,
+    match group_count > groups.length || mod_count > modified_units.length {
+        true -> StorageLayoutResult {
+                status: FA_ERR_CAPACITY,
                 slot_count: 0u64,
                 abstract_area_bytes: 0u64,
                 abstract_area_alignment: 0u64,
                 bad_unit: 0u16
             },
-        false ->
-            match mod_count == 0u64 {
-                true -> StorageLayoutResult {
-                        status: FA_OK,
+        false -> {
+            let catalog: CatalogScanResult = catalog_disjoint_and_union_loop(groups, group_count, 0u64, 0u64);
+            match !catalog.disjoint {
+                true ->
+                    StorageLayoutResult {
+                        status: FA_ERR_NON_CANONICAL_STORAGE,
                         slot_count: 0u64,
                         abstract_area_bytes: 0u64,
-                        abstract_area_alignment: 1u64,
+                        abstract_area_alignment: 0u64,
                         bad_unit: 0u16
                     },
-                false -> {
-                    let mod_limit: u64 = match mod_count <= modified_units.length {
-                        true -> mod_count,
-                        false -> modified_units.length
-                    };
-                    let mod_scan: ModifiedUnitsScanResult = scan_modified_units_loop(modified_units, mod_limit, catalog.union_mask, 0u64, 0u64);
-                    match mod_scan.unknown_unit != 65535u16 {
+                false ->
+                    match mod_count == 0u64 {
                         true ->
                             StorageLayoutResult {
-                                status: FA_ERR_UNKNOWN_UNIT,
+                                status: FA_OK,
                                 slot_count: 0u64,
                                 abstract_area_bytes: 0u64,
-                                abstract_area_alignment: 0u64,
-                                bad_unit: mod_scan.unknown_unit
+                                abstract_area_alignment: 1u64,
+                                bad_unit: 0u16
                             },
-                        false -> emit_storage_slots_loop(groups, group_limit, mod_scan.modified_mask, slots_out, 0u64, 0u64, 0u64, 1u64)
+                        false -> {
+                            let mod_scan: ModifiedUnitsScanResult = scan_modified_units_loop(modified_units, mod_count, catalog.union_mask, 0u64, 0u64);
+                            match mod_scan.has_unknown {
+                                true ->
+                                    StorageLayoutResult {
+                                        status: FA_ERR_UNKNOWN_UNIT,
+                                        slot_count: 0u64,
+                                        abstract_area_bytes: 0u64,
+                                        abstract_area_alignment: 0u64,
+                                        bad_unit: mod_scan.unknown_unit
+                                    },
+                                false -> emit_storage_slots_loop(groups, group_count, mod_scan.modified_mask, slots_out, 0u64, 0u64, 0u64, 1u64)
+                            }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -409,21 +413,21 @@ public machine committed_extent(
             let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
             match red_zone_resident_bytes == 0u64 {
                 true -> CommittedExtentResult { valid: true, committed_bytes: committed },
-                false -> {
-                    let limit: u64 = match local_slot_count <= local_slot_kinds.length {
-                        true -> local_slot_count,
-                        false -> local_slot_kinds.length
-                    };
-                    let ok: bool = red_zone_resident_bytes == frame_size_bytes && !contains_call && callee_save_count == 0u64 && all_locals_are_spills_loop(
-                        local_slot_kinds,
-                        limit,
-                        0u64
-                    );
-                    match ok {
-                        true -> CommittedExtentResult { valid: true, committed_bytes: committed },
-                        false -> CommittedExtentResult { valid: false, committed_bytes: 0u64 }
+                false ->
+                    match local_slot_count > local_slot_kinds.length {
+                        true -> CommittedExtentResult { valid: false, committed_bytes: 0u64 },
+                        false -> {
+                            let ok: bool = red_zone_resident_bytes == frame_size_bytes && !contains_call && callee_save_count == 0u64 && all_locals_are_spills_loop(
+                                local_slot_kinds,
+                                local_slot_count,
+                                0u64
+                            );
+                            match ok {
+                                true -> CommittedExtentResult { valid: true, committed_bytes: committed },
+                                false -> CommittedExtentResult { valid: false, committed_bytes: 0u64 }
+                            }
+                        }
                     }
-                }
             }
         }
     }

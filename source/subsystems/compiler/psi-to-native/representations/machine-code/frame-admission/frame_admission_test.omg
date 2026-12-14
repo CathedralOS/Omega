@@ -629,3 +629,32 @@ public machine test_outgoing_argument_disjointness_and_sorted_loan_membership()
     require_true(|fl|::loans_exist_in_local_slots_sorted(@ok_loans[..], 2u64, @locals[..], 3u64));
     require_true(!|fl|::loans_exist_in_local_slots_sorted(@bad_loans[..], 2u64, @locals[..], 3u64));
 }
+
+public machine test_frame_admission_sentinel_and_count_fail_closed()
+    satisfies FrameAdmissionTests::run
+    crashes? Trap
+{
+    let groups: [|fa|::StorageGroupSpec; 1] = [|fa|::StorageGroupSpec { group_id: 0u16, storage_view: 19u16, size_bytes: 8u64, alignment_bytes: 8u64, preserved_units_mask: |fa|::unit_bit(1u16) }];
+    mutable slots_out: [|fa|::CalleeSaveSlotOut; 2];
+
+    // Positive twin: known unit 1 produces 1 callee-save slot.
+    let ok_mods: [u16; 1] = [1u16];
+    let ok_res: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 1u64, @ok_mods[..], 1u64, @mutable slots_out[..]);
+    require_true(ok_res.status == |fa|::FA_OK && ok_res.slot_count == 1u64);
+
+    // Negative twin: u16::MAX (65535) must fail closed with FA_ERR_UNKNOWN_UNIT, never silently emit 0 slots.
+    let sentinel_mods: [u16; 1] = [65535u16];
+    let sentinel_res: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 1u64, @sentinel_mods[..], 1u64, @mutable slots_out[..]);
+    require_true(sentinel_res.status == |fa|::FA_ERR_UNKNOWN_UNIT && sentinel_res.bad_unit == 65535u16);
+
+    // Negative twin: oversized group_count or mod_count fails closed with FA_ERR_CAPACITY.
+    let bad_group_count: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 2u64, @ok_mods[..], 1u64, @mutable slots_out[..]);
+    require_true(bad_group_count.status == |fa|::FA_ERR_CAPACITY);
+    let bad_mod_count: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 1u64, @ok_mods[..], 2u64, @mutable slots_out[..]);
+    require_true(bad_mod_count.status == |fa|::FA_ERR_CAPACITY);
+
+    // Negative twin: red-zone committed_extent with local_slot_count > slice length fails closed.
+    let spill_kinds: [u8; 1] = [|fa|::LOCAL_SLOT_SPILL];
+    require_true(|fa|::committed_extent(64u64, 64u64, false, 0u64, @spill_kinds[..], 1u64).valid);
+    require_true(!|fa|::committed_extent(64u64, 64u64, false, 0u64, @spill_kinds[..], 2u64).valid);
+}

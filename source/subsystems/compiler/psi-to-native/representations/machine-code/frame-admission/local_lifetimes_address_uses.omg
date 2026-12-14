@@ -137,11 +137,10 @@ public machine is_pointer_overwritten(
     inst: @AddressInstructionSummary,
     pointer: AddressOperandFootprint
 ) -> bool {
-    let op_count: u64 = match inst.operand_count <= MAX_ADDR_OPERANDS_PER_INST {
-        true -> inst.operand_count,
-        false -> MAX_ADDR_OPERANDS_PER_INST
-    };
-    scan(inst, pointer, 0u64, op_count)
+    transition inst.operand_count > MAX_ADDR_OPERANDS_PER_INST {
+        true -> false,
+        false -> scan(inst, pointer, 0u64, inst.operand_count)
+    }
 
     machine scan(
         inst: @AddressInstructionSummary,
@@ -174,15 +173,9 @@ public machine is_direct_load_through_pointer(
     inst: @AddressInstructionSummary,
     pointer: AddressOperandFootprint
 ) -> bool {
-    transition inst.address_op_kind != ADDR_OP_LOAD_DIRECT {
+    transition inst.address_op_kind != ADDR_OP_LOAD_DIRECT || inst.operand_count > MAX_ADDR_OPERANDS_PER_INST {
         true -> false,
-        false -> {
-            let op_count: u64 = match inst.operand_count <= MAX_ADDR_OPERANDS_PER_INST {
-                true -> inst.operand_count,
-                false -> MAX_ADDR_OPERANDS_PER_INST
-            };
-            check_operands(inst, pointer, 0u64, op_count, false)
-        }
+        false -> check_operands(inst, pointer, 0u64, inst.operand_count, false)
     }
 
     machine check_operands(
@@ -244,23 +237,19 @@ public machine analyze_confined_address_reads(
     out_result.confined = false;
     out_result.read_count = 0u64;
     transition origin_block >= block_count || origin_block >= MAX_ADDR_BLOCKS {
-        true -> {
-        },
+        true -> {},
         false -> {
             let origin_inst_count: u64 = blocks[origin_block].instruction_count;
             transition origin_point >= origin_inst_count || origin_point >= MAX_ADDR_INSTS_PER_BLOCK {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let origin_inst: AddressInstructionSummary = blocks[origin_block].instructions[origin_point];
                     transition origin_inst.operand_count != 1u64 {
-                        true -> {
-                        },
+                        true -> {},
                         false -> {
                             let pointer: AddressOperandFootprint = origin_inst.operands[0u64];
                             transition pointer.storage_units_mask == 0u64 || pointer.write_units_mask != pointer.storage_units_mask {
-                                true -> {
-                                },
+                                true -> {},
                                 false -> {
                                     mutable pending_blocks: [u64; 17];
                                     mutable pending_starts: [u64; 17];
@@ -299,8 +288,7 @@ public machine analyze_confined_address_reads(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 visited[block_index] = false;
                 clear_visited(visited, block_index + 1u64, block_count)
@@ -498,62 +486,73 @@ public machine analyze_confined_address_reads(
                             true -> false,
                             false -> {
                                 let raw_inst_count: u64 = blocks[current_block].instruction_count;
-                                let inst_count: u64 = match raw_inst_count <= MAX_ADDR_INSTS_PER_BLOCK {
-                                    true -> raw_inst_count,
-                                    false -> MAX_ADDR_INSTS_PER_BLOCK
-                                };
-                                let scan_outcome: BlockScanOutcome = match start_point <= inst_count && inst_count <= MAX_ADDR_INSTS_PER_BLOCK {
-                                    true -> scan_block_instructions(@blocks[current_block], inst_count, start_point, start_point, pointer, budget, out_result),
-                                    false -> BlockScanOutcome { escaped: false, killed: false, remaining_budget: budget }
-                                };
-                                transition scan_outcome.escaped {
+                                transition raw_inst_count > MAX_ADDR_INSTS_PER_BLOCK || start_point > raw_inst_count {
                                     true -> false,
                                     false -> {
-                                        transition scan_outcome.killed || blocks[current_block].terminator_kind == TERM_RETURN_UNIT_OR_SCALAR {
-                                            true ->
-                                                walk_worklist(
-                                                    blocks,
-                                                    block_count,
-                                                    pointer,
-                                                    pending_blocks,
-                                                    pending_starts,
-                                                    next_pending,
-                                                    visited,
-                                                    scan_outcome.remaining_budget,
-                                                    remaining_pops - 1u64,
-                                                    out_result
-                                                ),
+                                        let scan_outcome: BlockScanOutcome = scan_block_instructions(
+                                            @blocks[current_block],
+                                            raw_inst_count,
+                                            start_point,
+                                            start_point,
+                                            pointer,
+                                            budget,
+                                            out_result
+                                        );
+                                        transition scan_outcome.escaped {
+                                            true -> false,
                                             false -> {
-                                                let raw_succ_count: u64 = blocks[current_block].successor_count;
-                                                transition raw_succ_count == 0u64 || raw_succ_count > MAX_ADDR_SUCCS_PER_BLOCK {
-                                                    true -> false,
-                                                    false -> {
-                                                        let enq: EnqueueOutcome = enqueue_successors(
-                                                            @blocks[current_block],
+                                                transition scan_outcome.killed || blocks[current_block].terminator_kind == TERM_RETURN_UNIT_OR_SCALAR {
+                                                    true ->
+                                                        walk_worklist(
+                                                            blocks,
                                                             block_count,
                                                             pointer,
-                                                            0u64,
-                                                            raw_succ_count,
                                                             pending_blocks,
                                                             pending_starts,
                                                             next_pending,
-                                                            visited
-                                                        );
-                                                        transition !enq.ok {
+                                                            visited,
+                                                            scan_outcome.remaining_budget,
+                                                            remaining_pops - 1u64,
+                                                            out_result
+                                                        ),
+                                                    false -> {
+                                                        transition blocks[current_block].terminator_kind != TERM_BRANCH_OR_JUMP {
                                                             true -> false,
-                                                            false ->
-                                                                walk_worklist(
-                                                                    blocks,
-                                                                    block_count,
-                                                                    pointer,
-                                                                    pending_blocks,
-                                                                    pending_starts,
-                                                                    enq.pending_count,
-                                                                    visited,
-                                                                    scan_outcome.remaining_budget,
-                                                                    remaining_pops - 1u64,
-                                                                    out_result
-                                                                )
+                                                            false -> {
+                                                                let raw_succ_count: u64 = blocks[current_block].successor_count;
+                                                                transition raw_succ_count == 0u64 || raw_succ_count > MAX_ADDR_SUCCS_PER_BLOCK {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let enq: EnqueueOutcome = enqueue_successors(
+                                                                            @blocks[current_block],
+                                                                            block_count,
+                                                                            pointer,
+                                                                            0u64,
+                                                                            raw_succ_count,
+                                                                            pending_blocks,
+                                                                            pending_starts,
+                                                                            next_pending,
+                                                                            visited
+                                                                        );
+                                                                        transition !enq.ok {
+                                                                            true -> false,
+                                                                            false ->
+                                                                                walk_worklist(
+                                                                                    blocks,
+                                                                                    block_count,
+                                                                                    pointer,
+                                                                                    pending_blocks,
+                                                                                    pending_starts,
+                                                                                    enq.pending_count,
+                                                                                    visited,
+                                                                                    scan_outcome.remaining_budget,
+                                                                                    remaining_pops - 1u64,
+                                                                                    out_result
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

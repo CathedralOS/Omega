@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -131,6 +130,10 @@ public machine test_row_state_counts_and_integrity_roots()
     assert_true(counts.status == |rv|::STATUS_OK && counts.ordinary_encoded == 2u64 && counts.ordinary_deferred_control == 1u64 && counts.ordinary_encoded_call_templates == 2u64
         && counts.ordinary_deferred_internal_control == 1u64 && counts.ordinary_internal_fixups == 1u64 && counts.ordinary_normalized_foreign_import_fixups == 1u64
         && counts.ordinary_image_address_fixups == 1u64);
+
+    // Negative twin: unrecognized row state fails closed with ERR_UNKNOWN_STATE instead of counting as image address.
+    let bad_states: [u64; 2] = [|rv|::STATE_ENCODED, 99u64];
+    assert_true(|rv|::counts_of(@bad_states[..]).status == |rv|::ERR_UNKNOWN_STATE);
 
     let roots_ok: |rv|::EncodedIntegrityRoots = |rv|::EncodedIntegrityRoots {
         checked_encoding_matches: true,

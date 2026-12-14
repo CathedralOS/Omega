@@ -40,8 +40,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -381,4 +380,115 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
     require_true(m0 == 3u64 && out_members[0u64] == 3u64 && out_members[1u64] == 0u64 && out_members[2u64] == 2u64);
     let m1: u64 = |ll|::collect_intrusive_overlay_group(1u64, @group_next_slot[..], @mutable out_members[..]);
     require_true(m1 == 1u64 && out_members[0u64] == 1u64);
+
+    // 3. Fail-closed lifetime pinning on capacity overflow, bad entry/block bounds, and predecessor truncation.
+    |ll|::predecessor_graph_init(@mutable bufs.graph, 2u64);
+    bufs.graph.block_offsets[0u64] = 0u64;
+    bufs.graph.block_offsets[1u64] = 10u64;
+    bufs.graph.block_offsets[2u64] = 20u64;
+
+    |ll|::local_lifetime_init(@mutable bufs.life_a);
+    require_true(|ll|::local_lifetime_push_access(
+        @mutable bufs.life_a,
+        |ll|::LocalAccess {
+            block_index: 0u64,
+            point: 1u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: true
+        }
+    ));
+    // Oversized block_count pins conservatively.
+    bufs.graph.block_count = |ll|::MAX_LIFETIME_BLOCKS + 1u64;
+    |ll|::solve_local_lifetime(@mutable bufs.life_a, @bufs.graph, 0u64, @mutable bufs.scratch);
+    require_true(bufs.life_a.pinned);
+    bufs.graph.block_count = 2u64;
+
+    // Entry block out of range pins conservatively when accesses exist.
+    |ll|::local_lifetime_init(@mutable bufs.life_a);
+    require_true(|ll|::local_lifetime_push_access(
+        @mutable bufs.life_a,
+        |ll|::LocalAccess {
+            block_index: 0u64,
+            point: 1u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: true
+        }
+    ));
+    |ll|::solve_local_lifetime(@mutable bufs.life_a, @bufs.graph, 5u64, @mutable bufs.scratch);
+    require_true(bufs.life_a.pinned);
+
+    // Predecessor count > MAX_LIFETIME_PREDS_PER_BLOCK pins instead of truncating liveness propagation.
+    |ll|::local_lifetime_init(@mutable bufs.life_a);
+    require_true(|ll|::local_lifetime_push_access(
+        @mutable bufs.life_a,
+        |ll|::LocalAccess {
+            block_index: 1u64,
+            point: 1u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: false
+        }
+    ));
+    bufs.graph.pred_counts[1u64] = |ll|::MAX_LIFETIME_PREDS_PER_BLOCK + 1u64;
+    |ll|::solve_local_lifetime(@mutable bufs.life_a, @bufs.graph, 0u64, @mutable bufs.scratch);
+    require_true(bufs.life_a.pinned);
+    bufs.graph.pred_counts[1u64] = 0u64;
+
+    // Occupied-range overflow pins conservatively, and lifetimes_disjoint fails closed on pinned/overflowed lifetimes.
+    |ll|::local_lifetime_init(@mutable bufs.life_a);
+    |ll|::local_lifetime_init(@mutable bufs.life_b);
+    bufs.life_a.occupied_count = |ll|::MAX_LIFETIME_RANGES;
+    require_true(|ll|::local_lifetime_push_access(
+        @mutable bufs.life_a,
+        |ll|::LocalAccess {
+            block_index: 0u64,
+            point: 1u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: true
+        }
+    ));
+    |ll|::solve_local_lifetime(@mutable bufs.life_a, @bufs.graph, 0u64, @mutable bufs.scratch);
+    require_true(bufs.life_a.pinned);
+    require_true(!|ll|::lifetimes_disjoint(@bufs.life_a, @bufs.life_b));
+    bufs.life_a.pinned = false;
+    bufs.life_a.occupied_count = |ll|::MAX_LIFETIME_RANGES + 1u64;
+    require_true(!|ll|::lifetimes_disjoint(@bufs.life_a, @bufs.life_b));
+
+    // 4. Address-use fail-closed twins: oversized operand_count, oversized instruction_count, and TERM_OTHER_OR_TRAP.
+    let ptr_fp: |au|::AddressOperandFootprint = |au|::AddressOperandFootprint {
+        operand_id: 0u16,
+        view_id: 7u32,
+        virtual_register: 11u32,
+        storage_units_mask: 4u64,
+        read_units_mask: 0u64,
+        write_units_mask: 4u64,
+        write_semantics: |au|::WRITE_SEMANTICS_EXACT_VIEW
+    };
+    mutable bad_op_inst: |au|::AddressInstructionSummary = |au|::empty_address_instruction();
+    bad_op_inst.operand_count = |au|::MAX_ADDR_OPERANDS_PER_INST + 1u64;
+    bad_op_inst.operands[0u64] = ptr_fp;
+    bad_op_inst.address_op_kind = |au|::ADDR_OP_LOAD_DIRECT;
+    bad_op_inst.load_base_operand_id = 0u16;
+    require_true(!|au|::is_pointer_overwritten(@bad_op_inst, ptr_fp));
+    require_true(!|au|::is_direct_load_through_pointer(@bad_op_inst, ptr_fp));
+
+    mutable addr_def: |au|::AddressInstructionSummary = |au|::empty_address_instruction();
+    addr_def.operand_count = 1u64;
+    addr_def.operands[0u64] = ptr_fp;
+    addr_def.unit_defs_mask = 4u64;
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_OTHER_OR_TRAP);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_def));
+    require_true(|au|::address_block_add_successor(@mutable bufs.addr_blocks[0u64], 1u64, false, 0u32));
+    |au|::address_block_init(@mutable bufs.addr_blocks[1u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(!bufs.confined_result.confined);
+
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_def));
+    bufs.addr_blocks[0u64].instruction_count = |au|::MAX_ADDR_INSTS_PER_BLOCK + 1u64;
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(!bufs.confined_result.confined);
 }
