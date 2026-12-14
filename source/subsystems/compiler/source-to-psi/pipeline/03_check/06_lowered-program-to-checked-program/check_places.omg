@@ -786,6 +786,54 @@ public machine check_move_inst(
     }
 }
 
+// Follow a case through whole-value copies, including the erased snapshots
+// used to check result contracts. Only a matching constructor in the same
+// straight-line code can identify the original argument.
+public machine constructed_payload(
+    ir: @|psi|::TerminalMachine,
+    before: u64,
+    pid: u64,
+    tag: u64,
+    field: u64
+) -> u64
+    terminates by before
+{
+    transition before > 1 && before <= |psi|::MAX_INSTS && pid > 0 && pid < |psi|::MAX_PLACES {
+        true -> {
+            let k: u64 = before - 1;
+            let inst: |psi|::Inst = ir.insts[k];
+            let op: u8 = inst.op;
+            transition {
+                op == |psi|::OP_MAKE_CASE && inst.dst == pid ->
+                    match inst.imm == tag && field < inst.arg1 && field < 64 && inst.arg0 > 0 && inst.arg0 < 512 && inst.arg0 + field < 512 {
+                        true -> ir.call_args[inst.arg0 + field],
+                        _ -> 0
+                    },
+                op == |psi|::OP_STORE && inst.dst == pid -> {
+                    let source: u64 = |psi|::defining_inst(ir, inst.arg0, k);
+                    transition source > 0 && source < k && source < |psi|::MAX_INSTS {
+                        true -> {
+                            let read: |psi|::Inst = ir.insts[source];
+                            let place: u64 = read.arg0;
+                            let whole: bool = read.op == |psi|::OP_READ || (read.op == |psi|::OP_MOVE && read.arg1 == |psi|::FIELD_WHOLE);
+                            match whole && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].type_id == ir.places[pid].type_id && read.type_id == ir.places[pid].type_id
+                                    && inst.type_id == read.type_id {
+                                true -> constructed_payload(ir, source, place, tag, field),
+                                _ -> 0
+                            }
+                        },
+                        _ -> 0
+                    }
+                },
+                op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD || op == |psi|::OP_MAKE_CASE || op == |psi|::OP_STORE || (op == |psi|::OP_FIELD_WRITE && inst.dst != pid) || op == |psi|::OP_MOVE || |psi|::observed_place_unchanged(ir, k, before) ->
+                    constructed_payload(ir, k, pid, tag, field),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 // Return the first source slot only while it still describes the aggregate value.
 public machine record_source_slot(
     program: @|pops|::ProgramArena,
@@ -826,6 +874,14 @@ public machine record_source_slot(
                             true -> find_source(program, body, operand, definition, observation, field_count),
                             _ -> 0
                         },
+                    inst.op == |psi|::OP_CASE_PAYLOAD && operand > 0 && operand < |psi|::MAX_PLACES -> {
+                        let field: u64 = |cown|::sum_var_field_idx_by_off(program, body.places[operand].type_id, inst.arg1, inst.imm);
+                        let arg: u64 = constructed_payload(body, definition, operand, inst.arg1, field);
+                        match arg > 0 && arg < |psi|::MAX_VALS && body.vals[arg].type_id == body.vals[value].type_id {
+                            true -> find_source(program, body, arg, definition, observation, field_count),
+                            _ -> 0
+                        }
+                    },
                     inst.op == |psi|::OP_CALL -> from_call_spill(body, value, definition, observation, field_count),
                     _ -> from_read(body, inst, definition, observation, field_count)
                 }

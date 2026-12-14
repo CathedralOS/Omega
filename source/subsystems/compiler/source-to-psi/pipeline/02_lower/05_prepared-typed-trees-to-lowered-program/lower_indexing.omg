@@ -11,6 +11,16 @@ use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg 
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_quotient.omg as quotient;
 
+// The selector is a field slot for a record and a tag for a sum.
+// Reuse an erased slice only for this exact extraction.
+data SliceProjection [copy] {
+    op: u8;
+    place: u64;
+    selector: u64;
+    offset: u64;
+    member: u64;
+}
+
 // Private to lowering. Resolve the declaration in the same target environment as
 // runtime constants before the machine reaches the checker.
 public const PENDING_LAYOUT_CONSTANT: u8 = 255;
@@ -1092,6 +1102,70 @@ machine lower_contract_plain_leaf(
             _ -> 0
         }
     }
+    machine projects_length(
+        src: @[u8],
+        ts: @|lex|::SmallTokenStream,
+        cur_i: u64,
+        base: u64
+    ) -> bool
+        terminates?
+    {
+        cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT && |lcor|::span_eq(
+            src,
+            |lcor|::ctok_abs_start(ts, cur_i + 3, base),
+            |lcor|::ctok_len(ts, cur_i + 3),
+            "length"
+        )
+    }
+    machine slice_field_access(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        after_f: u64,
+        field: SliceProjection,
+        is_len: bool,
+        exp_ty: u16,
+        pos: u64,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires after_f < 4094
+        terminates?
+    {
+        let ety: u16 = slice_member_elem(prog, field.member);
+        let prev_spid: u64 = match ir.erased_mode != 0 {
+            true -> find_existing_derived_spill(ir, field.op, field.place, field.selector, field.offset, |psi|::TY_SLICE),
+            _ -> 0
+        };
+        let sv: u64 = match prev_spid == 0 && ety != |psi|::TY_NONE {
+            true -> |lcor|::emit_val_inst_local(field.op, |psi|::TY_SLICE, field.place, field.selector, field.offset, pos, ir),
+            _ -> 0
+        };
+        let spid: u64 = match {
+            prev_spid > 0 -> prev_spid,
+            sv > 0 -> spill_erased_slice(sv, ety, pos, ir),
+            _ -> 0
+        };
+        transition {
+            ety == |psi|::TY_NONE || spid == 0 || spid >= |psi|::MAX_PLACES -> |lcor|::err_expr_d(ir, 112, pos),
+            is_len -> emit_sl_len(prog, after_f + 2, spid, exp_ty, pos, ir),
+            after_f < 4092 -> {
+                let raw: |lcor|::ExprResult = |llfp|::lower_contract_index(src, prog, ts, after_f + 1, base, owner, actuals, pos, ir);
+                let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
+                let vid: u64 = match idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, idx.next_tok) == |lex|::TOK_RBRACKET {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_READ, ety, spid, idx.val_id, 0, pos, ir),
+                    _ -> 0
+                };
+                match vid > 0 && vid < |psi|::MAX_VALS {
+                    true -> ret_res(prog, idx.next_tok + 1, vid, exp_ty, pos, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
     machine do_rec_field_chain(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -1148,8 +1222,7 @@ machine lower_contract_plain_leaf(
             let valid: bool = fi.found && fi.type_id != |psi|::TY_NONE && leaf_acc < 255 && fi.leaf_slot < 255 - leaf_acc && off_acc <= 10000000
                 && fi.byte_off <= 10000000 - off_acc;
             let is_sl_f: bool = valid && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_SLICE;
-            let has_length: bool = cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
-                && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, cur_i + 3, base), |lcor|::ctok_len(ts, cur_i + 3), "length");
+            let has_length: bool = projects_length(src, ts, cur_i, base);
             let is_sl_idx: bool = is_sl_f && cur_i < 4092 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET;
             transition {
                 valid && fi.type_id == |psi|::TY_ARRAY && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS && cur_i < 4092 ->
@@ -1170,44 +1243,20 @@ machine lower_contract_plain_leaf(
                     ),
                 valid && has_length && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_ARRAY ->
                     emit_array_member_length(prog, fi.member_slot, cur_i + 4, exp_ty, pos, ir),
-                is_sl_f && has_length ->
-                    slice_field_access(
-                        src,
-                        prog,
-                        ts,
-                        cur_i + 2,
-                        pid,
-                        next_leaf,
-                        off_acc + fi.byte_off,
-                        is_br,
-                        fi.member_slot,
-                        true,
-                        exp_ty,
-                        pos,
-                        base,
-                        owner,
-                        actuals,
-                        ir
-                    ),
-                is_sl_idx ->
-                    slice_field_access(
-                        src,
-                        prog,
-                        ts,
-                        cur_i + 2,
-                        pid,
-                        next_leaf,
-                        off_acc + fi.byte_off,
-                        is_br,
-                        fi.member_slot,
-                        false,
-                        exp_ty,
-                        pos,
-                        base,
-                        owner,
-                        actuals,
-                        ir
-                    ),
+                is_sl_f && (has_length || is_sl_idx) && cur_i < 4092 -> {
+                    let op: u8 = match is_br {
+                        true -> |psi|::OP_DEREF_FIELD_READ,
+                        _ -> |psi|::OP_FIELD_READ
+                    };
+                    let field: SliceProjection = SliceProjection {
+                        op: op,
+                        place: pid,
+                        selector: next_leaf,
+                        offset: off_acc + fi.byte_off,
+                        member: fi.member_slot
+                    };
+                    slice_field_access(src, prog, ts, cur_i + 2, field, has_length, exp_ty, pos, base, owner, actuals, ir)
+                },
                 valid ->
                     do_rec_field_chain(
                         src,
@@ -1226,67 +1275,6 @@ machine lower_contract_plain_leaf(
                         actuals,
                         ir
                     ),
-                _ -> |lcor|::err_expr_d(ir, 112, pos)
-            }
-        }
-        machine slice_field_access(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ts: @|lex|::SmallTokenStream,
-            after_f: u64,
-            pid: u64,
-            leaf: u64,
-            off: u64,
-            is_br: bool,
-            mslot: u64,
-            is_len: bool,
-            exp_ty: u16,
-            pos: u64,
-            base: u64,
-            owner: u64,
-            actuals: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            requires after_f < 4094
-            terminates?
-        {
-            let op: u8 = match is_br {
-                true -> |psi|::OP_DEREF_FIELD_READ,
-                _ -> |psi|::OP_FIELD_READ
-            };
-            let ety0: u16 = slice_member_elem(prog, mslot);
-            let ety: u16 = match ety0 != |psi|::TY_NONE {
-                true -> ety0,
-                _ -> |psi|::TY_U8
-            };
-            let prev_spid: u64 = match ir.erased_mode != 0 {
-                true -> find_existing_derived_spill(ir, op, pid, leaf, off, |psi|::TY_SLICE),
-                _ -> 0
-            };
-            let sv: u64 = match prev_spid == 0 {
-                true -> |lcor|::emit_val_inst_local(op, |psi|::TY_SLICE, pid, leaf, off, pos, ir),
-                _ -> 0
-            };
-            let spid: u64 = match {
-                prev_spid > 0 -> prev_spid,
-                sv > 0 -> spill_erased_slice(sv, ety, pos, ir),
-                _ -> 0
-            };
-            transition {
-                spid == 0 || spid >= |psi|::MAX_PLACES -> |lcor|::err_expr_d(ir, 112, pos),
-                is_len -> emit_sl_len(prog, after_f + 2, spid, exp_ty, pos, ir),
-                after_f < 4092 -> {
-                    let raw: |lcor|::ExprResult = |llfp|::lower_contract_index(src, prog, ts, after_f + 1, base, owner, actuals, pos, ir);
-                    let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
-                    let vid: u64 = match idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, idx.next_tok) == |lex|::TOK_RBRACKET {
-                        true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_READ, ety, spid, idx.val_id, 0, pos, ir),
-                        _ -> 0
-                    };
-                    match vid > 0 && vid < |psi|::MAX_VALS {
-                        true -> ret_res(prog, idx.next_tok + 1, vid, exp_ty, pos, ir),
-                        _ -> |lcor|::err_expr_d(ir, 112, pos)
-                    }
-                },
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
@@ -1758,9 +1746,9 @@ machine lower_contract_plain_leaf(
             {
                 let m: |ptab|::Member = prog.members[mslot];
                 let eq: bool = |lcor|::spans_equal(src, m.name_start, m.name_len, pos, len);
-                let pty: u16 = match m.type_id != |psi|::TY_NONE {
-                    true -> m.type_id,
-                    _ -> |llfp|::resolve_type_in_file(src, prog, 0, m.type_start, m.type_len)
+                let pty: u16 = match eq && data_did > 0 && data_did < |arena|::MAX_DECLS {
+                    true -> |llfp|::resolve_variant_member_ty(src, prog, prog.decls[data_did].file_id, m),
+                    _ -> |psi|::TY_NONE
                 };
                 let binder: u64 = match eq && pty != |psi|::TY_NONE && ir.contract_leaf_base == 0 && ir.contract_off_base == 0 {
                     true -> bound_payload_place(ir, pid, v.tag as u64, m.byte_offset, pty, ir.inst_count),
@@ -2465,72 +2453,25 @@ machine lower_contract_plain_leaf(
                 _ -> off_acc
             };
             let is_sl_f: bool = fi.found && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_SLICE;
-            let has_length: bool = cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
-                && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, cur_i + 3, base), |lcor|::ctok_len(ts, cur_i + 3), "length");
+            let has_length: bool = projects_length(src, ts, cur_i, base);
             let is_sl_idx: bool = is_sl_f && cur_i < 4092 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET;
             transition {
                 fi.found && has_length && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_ARRAY ->
                     emit_array_member_length(prog, fi.member_slot, cur_i + 4, exp_ty, pos, ir),
                 fi.found && carrier == |psi|::TY_ARRAY && cur_i < 4092 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS && off_acc <= 10000000 && fi.byte_off <= 10000000 - off_acc ->
                     read_contract_array_field(src, prog, ts, cur_i + 3, cur_pid, prog.members[fi.member_slot].type_id as u64, noff, exp_ty, pos, base, 0, 0, ir),
-                is_sl_f && has_length -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, true, exp_ty, pos, base, ir),
-                is_sl_idx -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, false, exp_ty, pos, base, ir),
+                is_sl_f && (has_length || is_sl_idx) && cur_i < 4092 -> {
+                    let field: SliceProjection = SliceProjection {
+                        op: |psi|::OP_FIELD_READ,
+                        place: cur_pid,
+                        selector: nl,
+                        offset: noff,
+                        member: fi.member_slot
+                    };
+                    slice_field_access(src, prog, ts, cur_i + 2, field, has_length, exp_ty, pos, base, 0, 0, ir)
+                },
                 sub_is_rec -> walk_rc(src, prog, ts, cur_i + 2, cur_pid, carrier, nl, noff, exp_ty, pos, base, ir),
                 fi.found -> emit_rec_f(src, prog, ts, cur_i, cur_pid, fi.type_id, nl, noff, has_more, exp_ty, pos, base, ir),
-                _ -> |lcor|::err_expr_d(ir, 112, pos)
-            }
-        }
-        machine rc_slice_access(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ts: @|lex|::SmallTokenStream,
-            after_f: u64,
-            cur_pid: u64,
-            nl: u64,
-            noff: u64,
-            mslot: u64,
-            is_len: bool,
-            exp_ty: u16,
-            pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            requires after_f < 4094
-            terminates?
-        {
-            let ety0: u16 = slice_member_elem(prog, mslot);
-            let ety: u16 = match ety0 != |psi|::TY_NONE {
-                true -> ety0,
-                _ -> |psi|::TY_U8
-            };
-            let prev_spid: u64 = match ir.erased_mode != 0 {
-                true -> find_existing_derived_spill(ir, |psi|::OP_FIELD_READ, cur_pid, nl, noff, |psi|::TY_SLICE),
-                _ -> 0
-            };
-            let sv: u64 = match prev_spid == 0 {
-                true -> |lcor|::emit_val_inst_local(|psi|::OP_FIELD_READ, |psi|::TY_SLICE, cur_pid, nl, noff, pos, ir),
-                _ -> 0
-            };
-            let spid: u64 = match {
-                prev_spid > 0 -> prev_spid,
-                sv > 0 -> spill_erased_slice(sv, ety, pos, ir),
-                _ -> 0
-            };
-            transition {
-                spid == 0 || spid >= |psi|::MAX_PLACES -> |lcor|::err_expr_d(ir, 112, pos),
-                is_len -> emit_sl_len(prog, after_f + 2, spid, exp_ty, pos, ir),
-                after_f < 4092 -> {
-                    let raw: |lcor|::ExprResult = |llfp|::lower_contract_index(src, prog, ts, after_f + 1, base, 0, 0, pos, ir);
-                    let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
-                    let vid: u64 = match idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, idx.next_tok) == |lex|::TOK_RBRACKET {
-                        true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_READ, ety, spid, idx.val_id, 0, pos, ir),
-                        _ -> 0
-                    };
-                    match vid > 0 && vid < |psi|::MAX_VALS {
-                        true -> ret_res(prog, idx.next_tok + 1, vid, exp_ty, pos, ir),
-                        _ -> |lcor|::err_expr_d(ir, 112, pos)
-                    }
-                },
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
@@ -2582,7 +2523,7 @@ machine lower_contract_plain_leaf(
                 true -> hint - 1,
                 _ -> 0
             };
-            find_vf(src, prog, ts, cur_i, cur_pid, d.first_member, d.member_count, fs, fl, exp_ty, pos, base, ir, start_vk)
+            find_vf(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir, start_vk)
         }
         machine find_vf(
             src: @[u8],
@@ -2590,8 +2531,7 @@ machine lower_contract_plain_leaf(
             ts: @|lex|::SmallTokenStream,
             cur_i: u64,
             cur_pid: u64,
-            fv: u64,
-            vc: u64,
+            did: u64,
             fs: u64,
             fl: u64,
             exp_ty: u16,
@@ -2600,11 +2540,12 @@ machine lower_contract_plain_leaf(
             ir: @mutable |psi|::TerminalMachine,
             vk: u64
         ) -> |lcor|::ExprResult
-            requires cur_i < 4093
+            requires cur_i < 4093, did < |arena|::MAX_DECLS
             terminates?
         {
-            transition vk < vc && fv <= |arena|::MAX_VARIANTS && vk < 64 && fv + vk < |arena|::MAX_VARIANTS {
-                true -> scan_vp(src, prog, ts, cur_i, cur_pid, fv, vc, fs, fl, exp_ty, pos, base, ir, vk, prog.variants[fv + vk], 0),
+            let fv: u64 = prog.decls[did].first_member;
+            transition vk < prog.decls[did].member_count && fv <= |arena|::MAX_VARIANTS && vk < 64 && fv + vk < |arena|::MAX_VARIANTS {
+                true -> scan_vp(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir, vk, prog.variants[fv + vk], 0),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
@@ -2614,8 +2555,7 @@ machine lower_contract_plain_leaf(
             ts: @|lex|::SmallTokenStream,
             cur_i: u64,
             cur_pid: u64,
-            fv: u64,
-            vc: u64,
+            did: u64,
             fs: u64,
             fl: u64,
             exp_ty: u16,
@@ -2626,12 +2566,12 @@ machine lower_contract_plain_leaf(
             v: |ptab|::Variant,
             pk: u64
         ) -> |lcor|::ExprResult
-            requires cur_i < 4093, vk < 64
+            requires cur_i < 4093, did < |arena|::MAX_DECLS, vk < 64
             terminates?
         {
             transition pk < v.field_count && v.first_field <= |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS - v.first_field {
-                true -> chk_vp(src, prog, ts, cur_i, cur_pid, fv, vc, fs, fl, exp_ty, pos, base, ir, vk, v, pk, v.first_field + pk),
-                _ -> find_vf(src, prog, ts, cur_i, cur_pid, fv, vc, fs, fl, exp_ty, pos, base, ir, vk + 1)
+                true -> chk_vp(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir, vk, v, pk, v.first_field + pk),
+                _ -> find_vf(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir, vk + 1)
             }
         }
         machine chk_vp(
@@ -2640,8 +2580,7 @@ machine lower_contract_plain_leaf(
             ts: @|lex|::SmallTokenStream,
             cur_i: u64,
             cur_pid: u64,
-            fv: u64,
-            vc: u64,
+            did: u64,
             fs: u64,
             fl: u64,
             exp_ty: u16,
@@ -2653,25 +2592,39 @@ machine lower_contract_plain_leaf(
             pk: u64,
             mslot: u64
         ) -> |lcor|::ExprResult
-            requires cur_i < 4093, vk < 64, pk < |arena|::MAX_MEMBERS, mslot < |arena|::MAX_MEMBERS
+            requires cur_i < 4093, did < |arena|::MAX_DECLS, vk < 64, pk < |arena|::MAX_MEMBERS, mslot < |arena|::MAX_MEMBERS
             terminates?
         {
             let m: |ptab|::Member = prog.members[mslot];
             let eq: bool = |lcor|::spans_equal(src, m.name_start, m.name_len, fs, fl);
-            let pty: u16 = match m.type_id != |psi|::TY_NONE {
-                true -> m.type_id,
-                _ -> |llfp|::resolve_type_in_file(src, prog, 0, m.type_start, m.type_len)
+            let pty: u16 = match eq {
+                true -> |llfp|::resolve_variant_member_ty(src, prog, prog.decls[did].file_id, m),
+                _ -> |psi|::TY_NONE
             };
-            let pvid: u64 = match eq && pty != |psi|::TY_NONE {
+            let carrier: u16 = |psi|::strip_domains(prog, pty);
+            let length: bool = projects_length(src, ts, cur_i, base);
+            let indexed: bool = cur_i < 4092 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET;
+            let slice: bool = carrier == |psi|::TY_SLICE && (length || indexed);
+            let pvid: u64 = match !slice && pty != |psi|::TY_NONE {
                 true -> |lcor|::emit_val_inst_local(|psi|::OP_CASE_PAYLOAD, pty, cur_pid, v.tag as u64, m.byte_offset, pos, ir),
                 _ -> 0
             };
-            let has_more: bool = eq && pvid > 0 && cur_i + 2 < 4093 && |psi|::is_data_type(pty) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT
+            let has_more: bool = eq && pvid > 0 && cur_i + 2 < 4093 && |psi|::is_data_type(carrier) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT
                 && |lex|::is_word_token(|lcor|::ctok_kind(ts, cur_i + 3));
             transition {
+                slice && cur_i < 4092 -> {
+                    let field: SliceProjection = SliceProjection {
+                        op: |psi|::OP_CASE_PAYLOAD,
+                        place: cur_pid,
+                        selector: v.tag as u64,
+                        offset: m.byte_offset,
+                        member: mslot
+                    };
+                    slice_field_access(src, prog, ts, cur_i + 2, field, length, exp_ty, pos, base, 0, 0, ir)
+                },
                 has_more -> spill_next(src, prog, ts, cur_i + 2, pvid, pty, exp_ty, pos, base, ir),
                 eq && pvid > 0 && pvid < 1024 -> ret_res(prog, cur_i + 2, pvid, exp_ty, pos, ir),
-                _ -> scan_vp(src, prog, ts, cur_i, cur_pid, fv, vc, fs, fl, exp_ty, pos, base, ir, vk, v, pk + 1)
+                _ -> scan_vp(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir, vk, v, pk + 1)
             }
         }
         machine spill_next(
