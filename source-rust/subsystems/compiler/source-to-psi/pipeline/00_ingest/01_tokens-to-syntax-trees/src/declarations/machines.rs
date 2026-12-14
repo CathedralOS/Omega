@@ -96,23 +96,19 @@ pub(crate) fn parse_machine<'tokens, 'source>(
         }
     };
     if let Some(uses) = input.file_qualifiers() {
+        let body_span = body
+            .as_ref()
+            .map(|_| body_start.source_span_until(input).span);
         uses.close_declaration(
             declaration_start.source_span_until(input).span,
             name.source_span().span,
-            body.as_ref()
-                .map(|_| body_start.source_span_until(input).span),
+            body_span,
         );
-    }
-    if body.is_some()
-        && (!type_parameters.is_empty() || !conformance_bounds.is_empty())
-        && let Some(uses) = input.file_qualifiers()
-    {
-        uses.record_build_binder(
-            syntax_trees,
-            body_start.source_span_until(input).span,
-            type_parameters,
-            &conformance_bounds,
-        );
+        if let Some(span) = body_span
+            && (!type_parameters.is_empty() || !conformance_bounds.is_empty())
+        {
+            uses.record_build_binder(syntax_trees, span, type_parameters, &conformance_bounds);
+        }
     }
     let bodyless = body.is_none();
     let body = body.unwrap_or_default();

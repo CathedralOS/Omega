@@ -1,23 +1,25 @@
-use {omega}/language/core/math/nat.omg;
+// Stage 01 file qualifier occurrences, sorted by opening bar offset.
+use {syntax_trees_text}/relocation.omg as rel;
 
-// Internal qualifier use kinds matching `QualifierUse` in `file_qualifiers.rs`.
-public const QUALIFIER_USE_HOST: u64 = 1u64;
-public const QUALIFIER_USE_PRODUCT: u64 = 2u64;
-public const QUALIFIER_USE_ROOT_OPERAND_UNBOUND: u64 = 3u64;
-public const QUALIFIER_USE_ROOT_OPERAND_SCHEMA: u64 = 4u64;
-public const QUALIFIER_USE_DESCRIPTION: u64 = 5u64;
-public const QUALIFIER_USE_SERVICE: u64 = 6u64;
+public data QualifierUse [copy] {
+    case Host;
+    case Product;
+    case RootOperand(schema: |rel|::PageHandle);
+    case Description(api: |rel|::SyntaxSpan);
+    case Service;
+}
 
-// Resolved public qualifier roles matching `FileQualifierRole`.
-public const QUALIFIER_ROLE_CODE: u64 = 1u64;
-public const QUALIFIER_ROLE_PRODUCT: u64 = 2u64;
-public const QUALIFIER_ROLE_DESCRIPTION: u64 = 3u64;
+public data FileQualifierRole [copy] {
+    case Code;
+    case Product;
+    case Description;
+}
 
-public data QualifierOccurrence [copy] {
-    byte_offset: u64;
-    use_kind: u64;
-    schema_or_api_hash: u64;
-    has_declaration_owner: bool;
+public data Occurrence [copy] {
+    offset: u64;
+    alias: |rel|::SyntaxSpan;
+    role: QualifierUse;
+    declaration: |rel|::SyntaxSpan;
     in_machine_body: bool;
 }
 
@@ -26,253 +28,264 @@ public data RootScanRequirements [copy] {
     needs_root_operand_traits: bool;
 }
 
-public data ClosedDeclarationSummary [copy] {
-    attributed_count: u64;
-    in_body_count: u64;
-}
-
-// Single-pass check for whether `occurrences()` must scan root items for
-// `reflect` imports (`Description`) or `Build` traits/conformances (`RootOperand`).
 public machine analyze_root_scan_requirements(
-    occurrences: [QualifierOccurrence; 12],
-    occurrence_count: u64
-) -> RootScanRequirements
-    requires occurrence_count <= 12u64
-{
-    scan_occurrences(occurrences, occurrence_count, 0u64, false, false)
+    uses: @[Occurrence]
+) -> RootScanRequirements {
+    scan(uses, 0, false, false)
 
-    machine scan_occurrences(
-        entries: [QualifierOccurrence; 12],
-        count: u64,
-        occurrence_index: u64,
-        needs_description: bool,
-        needs_root_operand: bool
+    machine scan(
+        uses: @[Occurrence],
+        index: u64,
+        descriptions: bool,
+        operands: bool
     ) -> RootScanRequirements
-        requires count <= 12u64
-        requires occurrence_index <= count
-        terminates by (count - occurrence_index) -> |nat|::Nat::Descending
+        requires index <= uses.length
+        terminates by uses.length - index
     {
-        transition occurrence_index == count || (needs_description && needs_root_operand) {
-            true -> {
-                RootScanRequirements {
-                    needs_description_apis: needs_description,
-                    needs_root_operand_traits: needs_root_operand
-                }
-            },
+        transition index == uses.length || (descriptions && operands) {
+            true -> RootScanRequirements {
+                    needs_description_apis: descriptions,
+                    needs_root_operand_traits: operands
+                },
             false -> {
-                let entry: QualifierOccurrence = entries[occurrence_index];
-                transition entry.use_kind {
-                    // QUALIFIER_USE_DESCRIPTION
-                    5u64 -> {
-                        scan_occurrences(entries, count, occurrence_index + 1u64, true, needs_root_operand)
-                    },
-                    // QUALIFIER_USE_ROOT_OPERAND_UNBOUND | QUALIFIER_USE_ROOT_OPERAND_SCHEMA
-                    3u64 -> {
-                        scan_occurrences(entries, count, occurrence_index + 1u64, needs_description, true)
-                    },
-                    4u64 -> {
-                        scan_occurrences(entries, count, occurrence_index + 1u64, needs_description, true)
-                    },
-                    _ -> {
-                        scan_occurrences(entries, count, occurrence_index + 1u64, needs_description, needs_root_operand)
-                    }
-                }
+                let role: QualifierUse = uses[index].role;
+                let needs_descriptions: bool = descriptions || role in QualifierUse::Description;
+                let needs_operands: bool = operands || role in QualifierUse::RootOperand;
+                scan(uses, index + 1, needs_descriptions, needs_operands)
             }
         }
     }
 }
 
-// Pre-check before scanning generic bounds/parameters in `record_build_binder`:
-// returns true only if at least one occurrence inside `[body_start, body_end)`
-// is an unresolved `RootOperand(None)`.
-public machine has_unresolved_root_operand_in_range(
-    occurrences: [QualifierOccurrence; 12],
-    occurrence_count: u64,
-    body_start: u64,
-    body_end: u64
+machine first_at_or_after(
+    uses: @[Occurrence],
+    offset: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high, high <= uses.length
+    ensures result <= uses.length
+    terminates by high - low
+{
+    transition low == high {
+        true -> low,
+        false -> {
+            let middle: u64 = low + (high - low) / 2;
+            let next: u64 = middle + 1;
+            transition {
+                high - next >= high - low || middle - low >= high - low -> uses.length,
+                uses[middle].offset < offset -> first_at_or_after(uses, offset, next, high),
+                _ -> first_at_or_after(uses, offset, low, middle)
+            }
+        }
+    }
+}
+
+// Each opening bar is recorded once. A repeated visit preserves the role
+// and owner already assigned, even when the scratch slice is full.
+public machine record(
+    uses: @mutable [Occurrence],
+    count: @mutable u64,
+    offset: u64,
+    alias: |rel|::SyntaxSpan
 ) -> bool
-    requires occurrence_count <= 12u64
+    requires alias.start < alias.end
 {
-    scan_range(occurrences, occurrence_count, body_start, body_end, 0u64)
+    let used: u64 = $count;
+    transition used <= uses.length {
+        false -> false,
+        true -> {
+            let slot: u64 = match used == 0 || uses[used - 1].offset < offset {
+                true -> used,
+                false -> first_at_or_after(uses, offset, 0, used)
+            };
+            transition {
+                slot < used && uses[slot].offset == offset -> true,
+                slot > used || used == uses.length -> false,
+                _ -> {
+                    shift(uses, slot, used);
+                    uses[slot] = Occurrence { offset: offset, alias: alias, role: QualifierUse::Host, .. };
+                    $count = used + 1;
+                    true
+                }
+            }
+        }
+    }
 
-    machine scan_range(
-        entries: [QualifierOccurrence; 12],
-        count: u64,
-        range_start: u64,
-        range_end: u64,
-        occurrence_index: u64
+    machine shift(
+        uses: @mutable [Occurrence],
+        slot: u64,
+        end: u64
+    )
+        requires slot <= end, end < uses.length
+        terminates by end - slot
+    {
+        transition slot < end {
+            true -> {
+                uses[end] = uses[end - 1];
+                shift(uses, slot, end - 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine alias_at(
+    uses: @[Occurrence],
+    offset: u64
+) -> |rel|::SyntaxSpan {
+    let slot: u64 = first_at_or_after(uses, offset, 0, uses.length);
+    match slot < uses.length && uses[slot].offset == offset {
+        true -> uses[slot].alias,
+        false -> |rel|::SyntaxSpan { .. }
+    }
+}
+
+public machine mark(
+    uses: @mutable [Occurrence],
+    offset: u64,
+    role: QualifierUse
+) {
+    let count: u64 = uses.length;
+    let slot: u64 = first_at_or_after(uses, offset, 0, count);
+    transition slot < count && uses[slot].offset == offset {
+        true -> {
+            uses[slot].role = role;
+        },
+        false -> {}
+    }
+}
+
+// Declarations close inside-out. An empty span has no owner. An empty
+// body describes a header-only declaration or a non-machine root.
+public machine close_declaration(
+    uses: @mutable [Occurrence],
+    region: |rel|::SyntaxSpan,
+    owner: |rel|::SyntaxSpan,
+    body: |rel|::SyntaxSpan
+)
+    requires owner.start < owner.end
+{
+    let count: u64 = uses.length;
+    let first: u64 = first_at_or_after(uses, region.start, 0, count);
+    assign(uses, first, region.end, owner, body)
+
+    machine assign(
+        uses: @mutable [Occurrence],
+        index: u64,
+        end: u64,
+        owner: |rel|::SyntaxSpan,
+        body: |rel|::SyntaxSpan
+    )
+        requires index <= uses.length
+        terminates by uses.length - index
+    {
+        transition index < uses.length && uses[index].offset < end {
+            true -> {
+                let usage: Occurrence = uses[index];
+                match usage.declaration.start >= usage.declaration.end {
+                    true -> {
+                        uses[index].declaration = owner;
+                        uses[index].in_machine_body = body.start <= usage.offset && usage.offset < body.end;
+                    },
+                    false -> {}
+                };
+                assign(uses, index + 1, end, owner, body)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine unresolved(
+    role: QualifierUse
+) -> bool {
+    match role {
+        QualifierUse::RootOperand { schema } -> schema.arena_index == 0,
+        _ -> false
+    }
+}
+
+// The caller can skip binder lookup when the body has no unbound operands.
+public machine has_unresolved_root_operand_in_range(
+    uses: @[Occurrence],
+    body: |rel|::SyntaxSpan
+) -> bool {
+    scan(uses, first_at_or_after(uses, body.start, 0, uses.length), body.end)
+
+    machine scan(
+        uses: @[Occurrence],
+        index: u64,
+        end: u64
     ) -> bool
-        requires count <= 12u64
-        requires occurrence_index <= count
-        terminates by (count - occurrence_index) -> |nat|::Nat::Descending
+        requires index <= uses.length
+        terminates by uses.length - index
     {
-        transition occurrence_index == count {
-            true -> {
-                false
-            },
-            false -> {
-                let entry: QualifierOccurrence = entries[occurrence_index];
-                transition entry.byte_offset >= range_end {
-                    true -> {
-                        false
-                    },
-                    false -> {
-                        transition entry.byte_offset >= range_start && entry.use_kind == QUALIFIER_USE_ROOT_OPERAND_UNBOUND {
-                            true -> {
-                                true
-                            },
-                            false -> {
-                                scan_range(entries, count, range_start, range_end, occurrence_index + 1u64)
-                            }
-                        }
-                    }
-                }
-            }
+        transition {
+            index == uses.length || uses[index].offset >= end -> false,
+            unresolved(uses[index].role) -> true,
+            _ -> scan(uses, index + 1, end)
         }
     }
 }
 
-// Count unowned occurrences inside `[declaration_start, declaration_end)` that
-// `close_declaration` attributes, plus how many lie inside `[body_start, body_end)`.
-public machine summarize_declaration_closure(
-    occurrences: [QualifierOccurrence; 12],
-    occurrence_count: u64,
-    declaration_start: u64,
-    declaration_end: u64,
-    has_body: bool,
-    body_start: u64,
-    body_end: u64
-) -> ClosedDeclarationSummary
-    requires occurrence_count <= 12u64
-{
-    scan_span(occurrences, occurrence_count, declaration_start, declaration_end, has_body, body_start, body_end, 0u64, 0u64, 0u64)
+public machine record_build_binder(
+    uses: @mutable [Occurrence],
+    body: |rel|::SyntaxSpan,
+    explicit: bool,
+    schema: |rel|::PageHandle
+) {
+    let role: QualifierUse = match explicit {
+        true -> QualifierUse::Host,
+        false -> QualifierUse::RootOperand { schema: schema }
+    };
+    let count: u64 = uses.length;
+    let first: u64 = first_at_or_after(uses, body.start, 0, count);
+    bind(uses, first, body.end, role)
 
-    machine scan_span(
-        entries: [QualifierOccurrence; 12],
-        count: u64,
-        span_start: u64,
-        span_end: u64,
-        with_body: bool,
-        inner_body_start: u64,
-        inner_body_end: u64,
-        occurrence_index: u64,
-        attributed_count: u64,
-        in_body_count: u64
-    ) -> ClosedDeclarationSummary
-        requires count <= 12u64
-        requires occurrence_index <= count
-        requires attributed_count <= occurrence_index
-        requires in_body_count <= attributed_count
-        terminates by (count - occurrence_index) -> |nat|::Nat::Descending
+    machine bind(
+        uses: @mutable [Occurrence],
+        index: u64,
+        end: u64,
+        role: QualifierUse
+    )
+        requires index <= uses.length
+        terminates by uses.length - index
     {
-        transition occurrence_index == count {
+        transition index < uses.length && uses[index].offset < end {
             true -> {
-                ClosedDeclarationSummary {
-                    attributed_count: attributed_count,
-                    in_body_count: in_body_count
-                }
-            },
-            false -> {
-                let entry: QualifierOccurrence = entries[occurrence_index];
-                transition entry.byte_offset >= span_end {
+                match unresolved(uses[index].role) {
                     true -> {
-                        ClosedDeclarationSummary {
-                            attributed_count: attributed_count,
-                            in_body_count: in_body_count
-                        }
+                        uses[index].role = role;
                     },
-                    false -> {
-                        let newly_owned: bool = entry.byte_offset >= span_start && !entry.has_declaration_owner;
-                        transition newly_owned {
-                            false -> {
-                                scan_span(
-                                    entries,
-                                    count,
-                                    span_start,
-                                    span_end,
-                                    with_body,
-                                    inner_body_start,
-                                    inner_body_end,
-                                    occurrence_index + 1u64,
-                                    attributed_count,
-                                    in_body_count
-                                )
-                            },
-                            true -> {
-                                let inside_body: bool = with_body && entry.byte_offset >= inner_body_start && entry.byte_offset < inner_body_end;
-                                transition inside_body {
-                                    true -> {
-                                        scan_span(
-                                            entries,
-                                            count,
-                                            span_start,
-                                            span_end,
-                                            with_body,
-                                            inner_body_start,
-                                            inner_body_end,
-                                            occurrence_index + 1u64,
-                                            attributed_count + 1u64,
-                                            in_body_count + 1u64
-                                        )
-                                    },
-                                    false -> {
-                                        scan_span(
-                                            entries,
-                                            count,
-                                            span_start,
-                                            span_end,
-                                            with_body,
-                                            inner_body_start,
-                                            inner_body_end,
-                                            occurrence_index + 1u64,
-                                            attributed_count + 1u64,
-                                            in_body_count
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                    false -> {}
+                };
+                bind(uses, index + 1, end, role)
+            },
+            false -> {}
         }
     }
 }
 
-// Resolve a recorded qualifier's public `FileQualifierRole` matching `FileQualifiers::occurrences`.
 public machine resolve_file_qualifier_role(
-    use_kind: u64,
+    role: QualifierUse,
     api_matches_reflect_import: bool,
     has_local_build_record: bool,
     schema_matches_local_trait: bool
-) -> u64 {
-    match use_kind {
-        // QUALIFIER_USE_PRODUCT
-        2u64 -> QUALIFIER_ROLE_PRODUCT,
-        // QUALIFIER_USE_HOST
-        1u64 -> QUALIFIER_ROLE_CODE,
-        // QUALIFIER_USE_SERVICE
-        6u64 -> QUALIFIER_ROLE_DESCRIPTION,
-        // QUALIFIER_USE_DESCRIPTION
-        5u64 -> {
+) -> FileQualifierRole {
+    match role {
+        QualifierUse::Product -> FileQualifierRole::Product,
+        QualifierUse::Host -> FileQualifierRole::Code,
+        QualifierUse::Service -> FileQualifierRole::Description,
+        QualifierUse::Description { .. } ->
             match api_matches_reflect_import {
-                true -> QUALIFIER_ROLE_DESCRIPTION,
-                false -> QUALIFIER_ROLE_CODE
+                true -> FileQualifierRole::Description,
+                false -> FileQualifierRole::Code
+            },
+        QualifierUse::RootOperand { schema } ->
+            match has_local_build_record || (schema.arena_index != 0 && schema_matches_local_trait) {
+                true -> FileQualifierRole::Code,
+                false -> FileQualifierRole::Product
             }
-        },
-        // QUALIFIER_USE_ROOT_OPERAND_UNBOUND | QUALIFIER_USE_ROOT_OPERAND_SCHEMA
-        3u64 -> {
-            match !has_local_build_record {
-                true -> QUALIFIER_ROLE_PRODUCT,
-                false -> QUALIFIER_ROLE_CODE
-            }
-        },
-        4u64 -> {
-            match !has_local_build_record && !schema_matches_local_trait {
-                true -> QUALIFIER_ROLE_PRODUCT,
-                false -> QUALIFIER_ROLE_CODE
-            }
-        },
-        _ -> QUALIFIER_ROLE_CODE
     }
 }
