@@ -4976,7 +4976,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     // Only array results consume a shape. A global state ID can exceed
     // the handle space between constant arrays and nested elements.
     machine result_slot(index: i32, kind: i32, array: i32, slot: i32) {
-        transition slot < 65536 {
+        transition slot < 16384 {
             true -> save_result_shape(index, kind, array, slot)
             _ -> unsupported(self.parser.machine_items[owner].start)
         }
