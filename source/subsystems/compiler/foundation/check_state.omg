@@ -387,7 +387,22 @@ public data CfgStates {
     math_app_active: [u32; 16]; // slot -> active bitmask of assumed math-app entries
     nonzero_active: [u32; 16]; // slot -> nonzero value identities valid on every incoming edge
     bobs_active: [u32; 16]; // slot -> active bitmask of proved byte-observation entries
-    ens_assert_count: [u8; 16]; // slot -> proved OP_ASSERT_ENS/OP_PROOF_ASSERT count along path
+    req_assert_since_call: [u8; 16]; // slot -> proved OP_ASSERT_REQ count since previous call
+    ens_assert_count: [u8; 16]; // slot -> proved OP_ASSERT_ENS count along path
+    proof_req_assert_since_call: [u8; 16]; // slot -> proved OP_PROOF_ASSERT req count since call
+    proof_ens_assert_count: [u8; 16]; // slot -> proved OP_PROOF_ASSERT postcondition count
+    req_slot_count: [u8; 16]; // slot -> count of proved req contract slots in req_slots
+    req_slots: [u32; 1024]; // slot * 64 + i -> proved req ContractSpan slot
+    ens_slot_count: [u8; 16]; // slot -> count of proved ens contract slots in ens_slots
+    ens_slots: [u32; 1024]; // slot * 64 + i -> proved ens ContractSpan slot
+    proof_req_slot_count: [u8; 16]; // slot -> count of proved proof_req contract slots
+    proof_req_slots: [u32; 1024]; // slot * 64 + i -> proved proof_req ContractSpan slot
+    proof_ens_slot_count: [u8; 16]; // slot -> count of proved proof_ens contract slots
+    proof_ens_slots: [u32; 1024]; // slot * 64 + i -> proved proof_ens ContractSpan slot
+    req_untagged_count: [u8; 16]; // slot -> count of proved untagged OP_ASSERT_REQ vals
+    req_untagged_vals: [u16; 256]; // slot * 16 + i -> val id of untagged OP_ASSERT_REQ
+    ens_untagged_count: [u8; 16]; // slot -> count of proved untagged OP_ASSERT_ENS vals
+    ens_untagged_vals: [u16; 256]; // slot * 16 + i -> val id of untagged OP_ASSERT_ENS
 }
 
 public data CheckAux {
@@ -668,7 +683,21 @@ public data CheckState {
     err_inst: u64; // Failing InstId (0 if header/setup failure).
     err_pos: u64; // Source byte offset from inst.src_tok.
     req_assert_since_call: u8; // Proved call-site OP_ASSERT_REQ count since previous call.
-    ens_assert_count: u8; // Proved OP_ASSERT_ENS / postcondition OP_PROOF_ASSERT count along path.
+    ens_assert_count: u8; // Proved OP_ASSERT_ENS count along path.
+    proof_req_assert_since_call: u8; // Proved call-site OP_PROOF_ASSERT req count since call.
+    proof_ens_assert_count: u8; // Proved OP_PROOF_ASSERT postcondition count along path.
+    req_slot_count: u8; // Count of proved call-site req contract slots since previous call.
+    req_slots: [u32; 64]; // Proved call-site req ContractSpan slots since previous call.
+    ens_slot_count: u8; // Count of proved OP_ASSERT_ENS contract slots along path.
+    ens_slots: [u32; 64]; // Proved OP_ASSERT_ENS ContractSpan slots along path.
+    proof_req_slot_count: u8; // Count of proved OP_PROOF_ASSERT req contract slots.
+    proof_req_slots: [u32; 64]; // Proved OP_PROOF_ASSERT req ContractSpan slots.
+    proof_ens_slot_count: u8; // Count of proved OP_PROOF_ASSERT ens contract slots.
+    proof_ens_slots: [u32; 64]; // Proved OP_PROOF_ASSERT ens ContractSpan slots.
+    req_untagged_count: u8; // Count of proved untagged OP_ASSERT_REQ values.
+    req_untagged_vals: [u16; 16]; // Arg0 value IDs of proved untagged OP_ASSERT_REQ insts.
+    ens_untagged_count: u8; // Count of proved untagged OP_ASSERT_ENS values.
+    ens_untagged_vals: [u16; 16]; // Arg0 value IDs of proved untagged OP_ASSERT_ENS insts.
 
     // Per-file verified scalar return-value bound summaries (top-level machines; 0 bytes in CfgStates):
     ret_sum_gen: u64;

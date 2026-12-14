@@ -508,7 +508,7 @@ machine load_and_index_queued_files(
             },
             is_bund_sys -> blocks? mark_bund_index_and_next(pool, cur, ts, prog),
             is_omega_skip -> blocks? mark_skip_and_next(pool, cur, ts, prog),
-            _ -> blocks? discover_uses(pool, cur, pkg_id, src_s, avail_l, ts, prog)
+            _ -> blocks? discover_uses(pool, cur, pkg_id, src_s, avail_l, total_l, ts, prog)
         }
     }
 
@@ -573,6 +573,7 @@ machine load_and_index_queued_files(
         pkg_id: u16,
         src_s: u64,
         avail_l: u64,
+        total_l: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -584,17 +585,31 @@ machine load_and_index_queued_files(
         pool.file_scanned[cur] = 3;
         mutable uses: |pl_pool|::ParsedUseList;
         uses.count = 0;
+        uses.overflowed = false;
+        let saved_pool_len: u64 = pool.len;
+        mutable final_pool_len: u64 = saved_pool_len;
         let end_pos: u64 = match src_s <= |pl_pool|::POOL_CAP && avail_l <= |pl_pool|::POOL_CAP - src_s {
             true -> src_s + avail_l,
             _ -> |pl_pool|::POOL_CAP
         };
-        let scan_ok: bool = match src_s < end_pos {
-            true -> scan_use_chunks(pool, src_s, end_pos, ts, @mutable uses),
-            _ -> true
+        let scan_ok: bool = match avail_l < total_l {
+            true -> blocks? stream_all_uses(pool, cur, pkg_id, ts, @mutable uses, @mutable final_pool_len),
+            _ ->
+                match src_s < end_pos {
+                    true -> scan_use_chunks(pool, src_s, end_pos, ts, @mutable uses),
+                    _ -> true
+                }
         };
-        transition scan_ok {
+        transition scan_ok && !uses.overflowed {
             true -> {
+                match final_pool_len > pool.len && final_pool_len <= |pl_pool|::POOL_CAP {
+                    true -> {
+                        pool.len = final_pool_len;
+                    },
+                    _ -> {}
+                };
                 let enq_ok: bool = enqueue_uses(pool, cur, pkg_id, @uses, 0, prog);
+                pool.len = saved_pool_len;
                 transition enq_ok {
                     true -> blocks? read_loop(pool, cur + 1, ts, prog),
                     _ -> false
@@ -603,6 +618,321 @@ machine load_and_index_queued_files(
             _ -> {
                 pool.err_file_idx = cur;
                 |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
+            }
+        }
+        machine stream_all_uses(
+            pool: @mutable |pl_pool|::ProjectPool,
+            cur: u64,
+            pkg_id: u16,
+            ts: @mutable |lex|::TokenStream,
+            uses: @mutable |pl_pool|::ParsedUseList,
+            out_pool_len: @mutable u64
+        ) -> bool
+            requires cur < |pl_pool|::MAX_LOADED_FILES
+            blocks?
+            reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let rel_s: u64 = pool.file_path_start[cur];
+            let rel_l: u64 = pool.file_path_len[cur];
+            mutable dpath: [u8; 512];
+            let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
+            transition dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP {
+                true -> blocks? open_and_stream(pool, @dpath[0..dlen], ts, uses, out_pool_len),
+                _ -> false
+            }
+            machine open_and_stream(
+                pool: @mutable |pl_pool|::ProjectPool,
+                dpath: @[u8],
+                ts: @mutable |lex|::TokenStream,
+                uses: @mutable |pl_pool|::ParsedUseList,
+                out_pool_len: @mutable u64
+            ) -> bool
+                blocks?
+                reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+                terminates?
+            {
+                transition |bytes|::no_nul(dpath) {
+                    true -> blocks? open_verified_and_stream(pool, dpath, ts, uses, out_pool_len),
+                    _ -> false
+                }
+                machine open_verified_and_stream(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    dpath: @[u8],
+                    ts: @mutable |lex|::TokenStream,
+                    uses: @mutable |pl_pool|::ParsedUseList,
+                    out_pool_len: @mutable u64
+                ) -> bool
+                    requires |bytes|::no_nul(dpath)
+                    blocks?
+                    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+                    terminates?
+                {
+                    let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(dpath as + |fshost|::Path);
+                    transition ores {
+                        |fs|::OpenResult::Ok { file } -> {
+                            mutable scratch_pos: u64 = |pl_pool|::STREAM_BASE + 131072;
+                            let ok: bool = blocks? stream_win_loop(pool, file, 0, false, @mutable scratch_pos, ts, uses);
+                            let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+                            $out_pool_len = scratch_pos;
+                            ok
+                        },
+                        _ -> false
+                    }
+                }
+            }
+            machine stream_win_loop(
+                pool: @mutable |pl_pool|::ProjectPool,
+                file: |fs|::File,
+                valid: u64,
+                eof_seen: bool,
+                scratch_pos: @mutable u64,
+                ts: @mutable |lex|::TokenStream,
+                uses: @mutable |pl_pool|::ParsedUseList
+            ) -> bool
+                requires valid <= 131072
+                blocks?
+                reaches |fsauth|::FilesystemContentRead
+                terminates?
+            {
+                transition !eof_seen && valid < 131072 {
+                    true -> blocks? fill_win(pool, file, valid, scratch_pos, ts, uses),
+                    _ -> blocks? process_win(pool, file, valid, eof_seen, scratch_pos, ts, uses)
+                }
+                machine fill_win(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    file: |fs|::File,
+                    valid: u64,
+                    scratch_pos: @mutable u64,
+                    ts: @mutable |lex|::TokenStream,
+                    uses: @mutable |pl_pool|::ParsedUseList
+                ) -> bool
+                    requires valid < 131072
+                    blocks?
+                    reaches |fsauth|::FilesystemContentRead
+                    terminates?
+                {
+                    let win_base: u64 = |pl_pool|::STREAM_BASE;
+                    let win_cap: u64 = 131072;
+                    let pos: u64 = win_base + valid;
+                    let end_w: u64 = win_base + win_cap;
+                    let want: u64 = win_cap - valid;
+                    let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[pos..end_w], want);
+                    transition rres {
+                        |fs|::IoResult::Ok { count } ->
+                            match count == 0 {
+                                true -> blocks? process_win(pool, file, valid, true, scratch_pos, ts, uses),
+                                _ ->
+                                    match count <= want {
+                                        true -> blocks? stream_win_loop(pool, file, valid + count, false, scratch_pos, ts, uses),
+                                        _ -> false
+                                    }
+                            },
+                        _ -> false
+                    }
+                }
+                machine process_win(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    file: |fs|::File,
+                    valid: u64,
+                    eof_now: bool,
+                    scratch_pos: @mutable u64,
+                    ts: @mutable |lex|::TokenStream,
+                    uses: @mutable |pl_pool|::ParsedUseList
+                ) -> bool
+                    requires valid <= 131072
+                    blocks?
+                    reaches |fsauth|::FilesystemContentRead
+                    terminates?
+                {
+                    transition valid == 0 {
+                        true -> true,
+                        _ -> blocks? scan_win(pool, file, valid, eof_now, scratch_pos, ts, uses)
+                    }
+                }
+                machine scan_win(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    file: |fs|::File,
+                    valid: u64,
+                    eof_now: bool,
+                    scratch_pos: @mutable u64,
+                    ts: @mutable |lex|::TokenStream,
+                    uses: @mutable |pl_pool|::ParsedUseList
+                ) -> bool
+                    requires valid > 0, valid <= 131072
+                    blocks?
+                    reaches |fsauth|::FilesystemContentRead
+                    terminates?
+                {
+                    let win_base: u64 = |pl_pool|::STREAM_BASE;
+                    let win_cap: u64 = 131072;
+                    let win_end: u64 = win_base + valid;
+                    |lex|::reset_tokens(ts);
+                    let lex_ok: bool = |lex|::lex_slice(@pool.buf[win_base..win_end], ts);
+                    let hit_cap: bool = !lex_ok && ts.count >= |lex|::TOK_LAST - 4;
+                    let toks_ok: bool = lex_ok || hit_cap;
+                    match toks_ok && ts.count > 0 {
+                        true -> {
+                            |pl_pool|::shift_toks(ts, win_base);
+                        },
+                        _ -> {}
+                    };
+                    let raw_cut: u64 = match eof_now && lex_ok {
+                        true -> win_end,
+                        _ -> {
+                            let last_top: u64 = find_last_top_end(ts, 1, 0, 0);
+                            match last_top > win_base && last_top <= win_end {
+                                true -> last_top,
+                                _ ->
+                                    match ts.count > 0 && ts.count < |lex|::TOK_CAP {
+                                        true -> {
+                                            let lt: |lex|::Token = ts.tokens[ts.count];
+                                            match lt.start > win_base && lt.start < win_end {
+                                                true -> lt.start,
+                                                _ ->
+                                                    match lt.start <= win_end && lt.len <= win_end - lt.start && lt.start <= |pl_pool|::POOL_CAP
+                                                            && lt.len <= |pl_pool|::POOL_CAP - lt.start {
+                                                        true -> {
+                                                            let lt_end: u64 = lt.start + lt.len;
+                                                            match lt_end > win_base {
+                                                                true -> lt_end,
+                                                                _ -> win_end
+                                                            }
+                                                        },
+                                                        _ -> win_end
+                                                    }
+                                            }
+                                        },
+                                        _ -> win_end
+                                    }
+                            }
+                        }
+                    };
+                    let cut_end: u64 = match raw_cut > win_base && raw_cut <= win_end {
+                        true -> raw_cut,
+                        _ -> win_end
+                    };
+                    ts.count = clamp_tok_count(ts, cut_end, ts.count);
+                    let old_cnt: u64 = uses.count;
+                    let append_ok: bool = match toks_ok {
+                        true -> |pl_pool|::append_uses_from_tokens(@pool.buf[..], ts, uses),
+                        _ -> false
+                    };
+                    |lex|::reset_tokens(ts);
+                    let copy_ok: bool = append_ok && !uses.overflowed && copy_uses_to_scratch(pool, uses, old_cnt, scratch_pos);
+                    let rem: u64 = match win_end >= cut_end {
+                        true -> win_end - cut_end,
+                        _ -> 0
+                    };
+                    match copy_ok && rem > 0 && cut_end <= win_end && rem <= win_cap && cut_end <= |pl_pool|::POOL_CAP && rem <= |pl_pool|::POOL_CAP - cut_end
+                            && win_base + rem <= |pl_pool|::POOL_CAP {
+                        true -> slide_tail(pool, cut_end, rem, 0),
+                        _ -> {}
+                    };
+                    transition {
+                        !copy_ok -> false,
+                        eof_now && rem == 0 -> true,
+                        _ -> blocks? stream_win_loop(pool, file, rem, eof_now, scratch_pos, ts, uses)
+                    }
+                }
+                machine clamp_tok_count(
+                    ts: @|lex|::TokenStream,
+                    cut_end: u64,
+                    cnt: u64
+                ) -> u64
+                    terminates?
+                {
+                    transition cnt > 0 && cnt < |lex|::TOK_CAP {
+                        true -> {
+                            let tok: |lex|::Token = ts.tokens[cnt];
+                            let fits: bool = tok.start <= |pl_pool|::POOL_CAP && tok.len <= |pl_pool|::POOL_CAP - tok.start;
+                            let over_cut: bool = match fits {
+                                true -> tok.start + tok.len > cut_end,
+                                _ -> true
+                            };
+                            transition over_cut {
+                                true -> clamp_tok_count(ts, cut_end, cnt - 1),
+                                _ -> cnt
+                            }
+                        },
+                        _ -> 0
+                    }
+                }
+                machine copy_uses_to_scratch(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    uses: @mutable |pl_pool|::ParsedUseList,
+                    idx: u64,
+                    scratch_pos: @mutable u64
+                ) -> bool
+                    terminates?
+                {
+                    transition idx < uses.count && idx < 256 {
+                        true -> {
+                            let rs: u64 = uses.root_s[idx];
+                            let rl: u64 = uses.root_l[idx];
+                            let rel_s: u64 = uses.rel_s[idx];
+                            let rel_l: u64 = uses.rel_l[idx];
+                            let cur_sp: u64 = $scratch_pos;
+                            let need_ok: bool = cur_sp >= |pl_pool|::STREAM_BASE + 131072 && cur_sp <= |pl_pool|::POOL_CAP && rl <= |pl_pool|::POOL_CAP - cur_sp
+                                && rel_l <= |pl_pool|::POOL_CAP - (cur_sp + rl) && (rl == 0 || (rs <= |pl_pool|::POOL_CAP && rl <= |pl_pool|::POOL_CAP - rs))
+                                && rel_s <= |pl_pool|::POOL_CAP && rel_l <= |pl_pool|::POOL_CAP - rel_s;
+                            transition need_ok {
+                                true -> {
+                                    let new_rs: u64 = match rl > 0 && rs <= |pl_pool|::POOL_CAP && rl <= |pl_pool|::POOL_CAP - rs {
+                                        true -> {
+                                            copy_bytes_pool(pool, rs, cur_sp, rl, 0);
+                                            cur_sp
+                                        },
+                                        _ -> 0
+                                    };
+                                    let next_sp: u64 = cur_sp + rl;
+                                    copy_bytes_pool(pool, rel_s, next_sp, rel_l, 0);
+                                    uses.root_s[idx] = new_rs;
+                                    uses.rel_s[idx] = next_sp;
+                                    $scratch_pos = next_sp + rel_l;
+                                    copy_uses_to_scratch(pool, uses, idx + 1, scratch_pos)
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> true
+                    }
+                }
+                machine copy_bytes_pool(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    src_p: u64,
+                    dst_p: u64,
+                    len: u64,
+                    k: u64
+                )
+                    requires src_p <= |pl_pool|::POOL_CAP, len <= |pl_pool|::POOL_CAP - src_p, dst_p <= |pl_pool|::POOL_CAP, len <= |pl_pool|::POOL_CAP - dst_p, k <= len
+                    terminates by len - k
+                {
+                    transition k < len {
+                        true -> {
+                            pool.buf[dst_p + k] = pool.buf[src_p + k];
+                            copy_bytes_pool(pool, src_p, dst_p, len, k + 1)
+                        },
+                        _ -> {}
+                    }
+                }
+                machine slide_tail(
+                    pool: @mutable |pl_pool|::ProjectPool,
+                    src_p: u64,
+                    len: u64,
+                    k: u64
+                )
+                    requires src_p <= |pl_pool|::POOL_CAP, len <= |pl_pool|::POOL_CAP - src_p, |pl_pool|::STREAM_BASE + len <= |pl_pool|::POOL_CAP, k <= len
+                    terminates by len - k
+                {
+                    transition k < len {
+                        true -> {
+                            pool.buf[|pl_pool|::STREAM_BASE + k] = pool.buf[src_p + k];
+                            slide_tail(pool, src_p, len, k + 1)
+                        },
+                        _ -> {}
+                    }
+                }
             }
         }
         machine scan_use_chunks(
@@ -644,7 +974,7 @@ machine load_and_index_queued_files(
                 };
                 |lex|::reset_tokens(ts);
                 transition {
-                    !append_ok -> false,
+                    !append_ok || uses.overflowed -> false,
                     !lex_ok && !hit_cap -> false,
                     hit_cap && next_pos > cur_pos && next_pos < end_pos -> scan_use_chunks(pool, next_pos, end_pos, ts, uses),
                     _ -> true
@@ -677,31 +1007,31 @@ machine load_and_index_queued_files(
                     _ -> end_pos
                 }
             }
-            machine find_last_top_end(
-                ts: @|lex|::TokenStream,
-                idx: u64,
-                depth: u64,
-                best_end: u64
-            ) -> u64
-                terminates?
-            {
-                transition idx <= ts.count && idx < |lex|::TOK_CAP {
-                    true -> {
-                        let tok: |lex|::Token = ts.tokens[idx];
-                        let nd: u64 = match {
-                            tok.kind == |lex|::TOK_LBRACE && depth < 1000 -> depth + 1,
-                            tok.kind == |lex|::TOK_RBRACE && depth > 0 -> depth - 1,
-                            _ -> depth
-                        };
-                        let at_end: bool = (nd == 0 && tok.kind == |lex|::TOK_RBRACE) || (depth == 0 && tok.kind == |lex|::TOK_SEMI);
-                        let nb: u64 = match at_end && tok.start <= |pl_pool|::POOL_CAP && tok.len <= |pl_pool|::POOL_CAP - tok.start {
-                            true -> tok.start + tok.len,
-                            _ -> best_end
-                        };
-                        find_last_top_end(ts, idx + 1, nd, nb)
-                    },
-                    _ -> best_end
-                }
+        }
+        machine find_last_top_end(
+            ts: @|lex|::TokenStream,
+            idx: u64,
+            depth: u64,
+            best_end: u64
+        ) -> u64
+            terminates?
+        {
+            transition idx <= ts.count && idx < |lex|::TOK_CAP {
+                true -> {
+                    let tok: |lex|::Token = ts.tokens[idx];
+                    let nd: u64 = match {
+                        tok.kind == |lex|::TOK_LBRACE && depth < 1000 -> depth + 1,
+                        tok.kind == |lex|::TOK_RBRACE && depth > 0 -> depth - 1,
+                        _ -> depth
+                    };
+                    let at_end: bool = (nd == 0 && tok.kind == |lex|::TOK_RBRACE) || (depth == 0 && tok.kind == |lex|::TOK_SEMI);
+                    let nb: u64 = match at_end && tok.start <= |pl_pool|::POOL_CAP && tok.len <= |pl_pool|::POOL_CAP - tok.start {
+                        true -> tok.start + tok.len,
+                        _ -> best_end
+                    };
+                    find_last_top_end(ts, idx + 1, nd, nb)
+                },
+                _ -> best_end
             }
         }
     }
@@ -717,7 +1047,7 @@ machine load_and_index_queued_files(
         requires cur < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
-        transition i < uses.count && i < 64 {
+        transition i < uses.count && i < 256 {
             true -> step_enq(pool, cur, pkg_id, uses, i, prog),
             _ -> true
         }
@@ -731,7 +1061,7 @@ machine load_and_index_queued_files(
         i: u64,
         prog: @|pops|::ProgramArena
     ) -> bool
-        requires cur < |pl_pool|::MAX_LOADED_FILES, i < 64
+        requires cur < |pl_pool|::MAX_LOADED_FILES, i < 256
         terminates?
     {
         let rs: u64 = uses.root_s[i];
@@ -771,7 +1101,7 @@ machine load_and_index_queued_files(
         i: u64,
         prog: @|pops|::ProgramArena
     ) -> bool
-        requires cur < |pl_pool|::MAX_LOADED_FILES, i < 64
+        requires cur < |pl_pool|::MAX_LOADED_FILES, i < 256
         terminates?
     {
         let us: u64 = uses.rel_s[i];
@@ -801,7 +1131,7 @@ machine load_and_index_queued_files(
         cidx: u64,
         prog: @|pops|::ProgramArena
     ) -> bool
-        requires cur < |pl_pool|::MAX_LOADED_FILES, i < 64
+        requires cur < |pl_pool|::MAX_LOADED_FILES, i < 256
         terminates?
     {
         match cidx != cur {

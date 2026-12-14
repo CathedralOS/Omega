@@ -3266,7 +3266,7 @@ public machine cli_publish_loaded_psi_scoped(
                     prog,
                     ir,
                     cs,
-                    disable_opt_mask != 0,
+                    (disable_opt_mask & |popt|::OPT_ALL_MASK) == |popt|::OPT_ALL_MASK,
                     @mutable publication.layouts.output
                 );
                 publication.layouts.incomplete = !emitted_body;
@@ -3561,6 +3561,47 @@ public machine cli_build_loaded_prog_unlinked_scoped(
 ) -> u64
     terminates?
 {
+    let disable_native_opt: bool = (disable_opt_mask & |popt|::OPT_ALL_MASK) == |popt|::OPT_ALL_MASK;
+    cli_build_loaded_prog_unlinked_scoped_native(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        target,
+        disable_opt_mask,
+        disable_native_opt,
+        deferred,
+        entry_only_did,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        out
+    )
+}
+
+public machine cli_build_loaded_prog_unlinked_scoped_native(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    disable_opt_mask: u64,
+    disable_native_opt: bool,
+    deferred: @[bool; 4096],
+    entry_only_did: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> u64
+    terminates?
+{
     |sa_cor|::reset_excl_facts(ef);
     |emit|::reset_output(out);
     out.extended_pe = target == TGT_WINDOWS_X86_64;
@@ -3608,6 +3649,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                         entry_name_l,
                         target,
                         disable_opt_mask,
+                        disable_native_opt,
                         ts,
                         prog,
                         prov,
@@ -3630,6 +3672,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                         entry_name_l,
                         target,
                         disable_opt_mask,
+                        disable_native_opt,
                         deferred,
                         ts,
                         prog,
@@ -3670,6 +3713,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         enl: u64,
         target: u8,
         disable_opt_mask: u64,
+        disable_native_opt: bool,
         deferred: @[bool; 4096],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
@@ -3689,8 +3733,52 @@ public machine cli_build_loaded_prog_unlinked_scoped(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true ->
-                step(src, efid, ens, enl, target, disable_opt_mask, deferred, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, out),
-            _ -> drain_needed(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, out, 0)
+                step(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    target,
+                    disable_opt_mask,
+                    disable_native_opt,
+                    deferred,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    did,
+                    main_id,
+                    ir,
+                    cs,
+                    out
+                ),
+            _ ->
+                drain_needed(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    target,
+                    disable_opt_mask,
+                    disable_native_opt,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    main_id,
+                    ir,
+                    cs,
+                    out,
+                    0
+                )
         }
     }
     machine drain_needed(
@@ -3700,6 +3788,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         enl: u64,
         target: u8,
         disable_opt_mask: u64,
+        disable_native_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3724,7 +3813,29 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                     _ -> 0
                 },
             nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
-                step_need(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, nd, ir, cs, out, steps),
+                step_need(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    target,
+                    disable_opt_mask,
+                    disable_native_opt,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    main_id,
+                    nd,
+                    ir,
+                    cs,
+                    out,
+                    steps
+                ),
             _ -> 0
         }
     }
@@ -3735,6 +3846,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         enl: u64,
         target: u8,
         disable_opt_mask: u64,
+        disable_native_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3754,7 +3866,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         terminates?
     {
         emitted[nd] = true;
-        let ok: bool = emit_for_target(src, target, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, out);
+        let ok: bool = emit_for_target(src, target, disable_opt_mask, disable_native_opt, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, out);
         transition ok {
             true ->
                 drain_needed(
@@ -3764,6 +3876,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                     enl,
                     target,
                     disable_opt_mask,
+                    disable_native_opt,
                     ts,
                     prog,
                     prov,
@@ -3818,6 +3931,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         enl: u64,
         target: u8,
         disable_opt_mask: u64,
+        disable_native_opt: bool,
         deferred: @[bool; 4096],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
@@ -3849,7 +3963,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
             _ -> {}
         };
         let ok: bool = match is_m {
-            true -> emit_for_target(src, target, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, out),
+            true -> emit_for_target(src, target, disable_opt_mask, disable_native_opt, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, out),
             _ -> true
         };
         transition ok {
@@ -3861,6 +3975,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                     enl,
                     target,
                     disable_opt_mask,
+                    disable_native_opt,
                     deferred,
                     ts,
                     prog,
@@ -3883,6 +3998,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         src: @[u8],
         target: u8,
         disable_opt_mask: u64,
+        disable_native_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3913,7 +4029,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
                     _ -> {}
                 }
         };
-        ok && (unb || |native|::emit_body_opt(target, prog, ir, cs, disable_opt_mask != 0, out))
+        ok && (unb || |native|::emit_body_opt(target, prog, ir, cs, disable_native_opt, out))
     }
 }
 

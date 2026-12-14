@@ -400,3 +400,515 @@ machine w1_opt_gating_and_target_safety()
     require_ok(|nat_drv|::finish_program(|tp|::TARGET_WASM32_WASI_P2, 1, @mutable out_opt) == 0);
     require_ok(|nat_drv|::finish_program(12u8, 1, @mutable out_opt) == 0);
 }
+
+// Wave 4B regression: Bug #1 (`aegraph_dp` PlaceId/ValId aliasing on OP_STORE / OP_READ under !disable_opt)
+machine w4b_opt_store_and_param_body()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out_x64: |obuf|::OutputBuffer;
+    mutable out_a64: |obuf|::OutputBuffer;
+
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+
+    let param_place: u64 = |psi|::push_place(
+        @mutable ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 8,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let local_place: u64 = |psi|::push_place(
+        @mutable ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 16,
+            check_slot: 2,
+            field_count: 1
+        },
+        0
+    );
+    ir.frame_bytes = 16;
+
+    // PlaceId == 1 (`param_place`) aliases ValId == 1 (`const_val`): `OP_STORE` to `param_place`
+    // or `local_place` must never be overwritten by `aegraph_dp`.
+    let const_val: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: const_val, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
+    let read_val: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        @mutable ir,
+        |psi|::Inst {
+            op: |psi|::OP_READ,
+            type_id: |psi|::TY_U64,
+            dst: read_val,
+            arg0: param_place,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    let sum_val: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        @mutable ir,
+        |psi|::Inst {
+            op: |psi|::OP_ADD_TRAP,
+            type_id: |psi|::TY_U64,
+            dst: sum_val,
+            arg0: read_val,
+            arg1: const_val,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        @mutable ir,
+        |psi|::Inst {
+            op: |psi|::OP_STORE,
+            type_id: |psi|::TY_U64,
+            dst: local_place,
+            arg0: sum_val,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    let stored_val: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        @mutable ir,
+        |psi|::Inst {
+            op: |psi|::OP_READ,
+            type_id: |psi|::TY_U64,
+            dst: stored_val,
+            arg0: local_place,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: stored_val, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+
+    |obuf|::reset_output(@mutable out_x64);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir, @cs, false, @mutable plan, @mutable out_x64));
+    require_ok(out_x64.validated_body_count == 1 && !out_x64.body_op_corresp_failed && !out_x64.body_frame_corresp_failed);
+
+    |obuf|::reset_output(@mutable out_a64);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir, @cs, false, @mutable plan, @mutable out_a64));
+    require_ok(out_a64.validated_body_count == 1 && !out_a64.body_op_corresp_failed && !out_a64.body_frame_corresp_failed);
+}
+
+// Wave 4B CRITICAL-2: ARM64 upper-48-bit MOVK check + cross-function span isolation + frame & ALU/Select register tampering
+machine w4b_a64_const_upper_and_frame_tamper()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir1: |psi|::TerminalMachine;
+    mutable ir2: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan1: |ra|::RegAllocPlan;
+    mutable plan2: |ra|::RegAllocPlan;
+    mutable out_a64: |obuf|::OutputBuffer;
+    mutable out_x64: |obuf|::OutputBuffer;
+
+    // 1. ARM64 64-bit constant `0x11223344_0000_002A`: corrupting upper MOVK must fail `verify_target_op_correspondence`.
+    let big_const: u64 = 0x112233440000002Au64;
+    build_const_ret(@mutable prog, @mutable ir1, @mutable cs, big_const);
+    |obuf|::reset_output(@mutable out_a64);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir1, @cs, false, @mutable plan1, @mutable out_a64));
+    let hdr_a64: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_ARM64, @prog, @ir1, @cs);
+    let pos_big: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir1, hdr_a64, @plan1, @out_a64);
+    require_ok(pos_big.ok);
+
+    // Zero all MOVK words (`((w >> 23) & 63) == 37 && ((w >> 29) & 3) == 3`) in `out_a64`: low16 `MOVZ #0x2A` remains!
+    let a64_len: u64 = out_a64.len;
+    neutralize_a64_movk(@mutable out_a64, 0, a64_len);
+    let bad_movk: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir1, hdr_a64, @plan1, @out_a64);
+    require_ok(!bad_movk.ok && bad_movk.reason == |vbody|::BODY_CORR_ERR_LITERAL_MISMATCH);
+
+    // 2. Cross-function constant isolation on ARM64: decl 1 (`0x99`) + decl 2 (`0x2A`) in same buffer.
+    // Corrupt decl 1's `0x99` -> decl 1 must NOT pass via decl 2's bytes.
+    build_const_ret(@mutable prog, @mutable ir1, @mutable cs, 0x99u64);
+    ir1.decl_id = 1;
+    |psi|::reset_terminal_machine(@mutable ir2);
+    ir2.ok = true;
+    ir2.decl_id = 2;
+    ir2.ret_type = |psi|::TY_U64;
+    let v_d2: u64 = |psi|::push_val(@mutable ir2, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        @mutable ir2,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_U64,
+            dst: v_d2,
+            arg0: 0,
+            arg1: 0,
+            imm: 0x2Au64,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(@mutable ir2, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_d2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir2.block_count = 1;
+    ir2.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    prog.decl_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    |obuf|::reset_output(@mutable out_a64);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir1, @cs, false, @mutable plan1, @mutable out_a64));
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir2, @cs, false, @mutable plan2, @mutable out_a64));
+    require_ok(out_a64.decl_code_lengths[1] > 0u32 && out_a64.decl_code_lengths[2] > 0u32);
+    let hdr_a64_d1: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_ARM64, @prog, @ir1, @cs);
+    // Replace all MOVZ/MOVN in decl 1's span with NOP (`0xD503201F`).
+    let d1_start: u64 = out_a64.decl_offsets[1];
+    let d1_len: u64 = out_a64.decl_code_lengths[1] as u64;
+    let d1_end: u64 = match d1_start <= |obuf|::X64_CODE_CAP && d1_len <= |obuf|::X64_CODE_CAP - d1_start {
+        true -> d1_start + d1_len,
+        _ -> 0u64
+    };
+    require_ok(d1_end > d1_start);
+    neutralize_a64_movz(@mutable out_a64, d1_start, d1_end);
+    let bad_cross_fn: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir1, hdr_a64_d1, @plan1, @out_a64);
+    require_ok(!bad_cross_fn.ok && bad_cross_fn.reason == |vbody|::BODY_CORR_ERR_LITERAL_MISMATCH);
+
+    // 3. x86-64 non-leaf prologue frame tampering: `sub rsp, imm32` at `body_start + 7` tampered to `8` must fail `verify_fixed_frame_correspondence`.
+    |psi|::reset_terminal_machine(@mutable ir1);
+    ir1.ok = true;
+    ir1.decl_id = 1;
+    ir1.ret_type = |psi|::TY_U64;
+    ir1.frame_bytes = 16;
+    let p_loc: u64 = |psi|::push_place(
+        @mutable ir1,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 8,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let v_addr: u64 = |psi|::push_val(@mutable ir1, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir1, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_U64, dst: v_addr, arg0: p_loc, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_lit: u64 = |psi|::push_val(@mutable ir1, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir1, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: v_lit, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir1, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_lit, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir1.block_count = 1;
+    ir1.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+
+    |obuf|::reset_output(@mutable out_x64);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir1, @cs, false, @mutable plan1, @mutable out_x64));
+    let hdr_x64: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir1, @cs);
+    require_ok(|vbody|::verify_fixed_frame_correspondence(@prog, @ir1, hdr_x64, @plan1, @out_x64).ok);
+    // Corrupt `sub rsp, imm32` low byte to unaligned 8:
+    let x64_base: u64 = out_x64.decl_offsets[1];
+    let x64_tampered: bool = tamper_x64_sub_byte(@mutable out_x64, x64_base);
+    require_ok(x64_tampered);
+    let bad_x64_frame: |vbody|::BodyCorrespResult = |vbody|::verify_fixed_frame_correspondence(@prog, @ir1, hdr_x64, @plan1, @out_x64);
+    require_ok(!bad_x64_frame.ok && bad_x64_frame.reason == |vbody|::BODY_CORR_ERR_X64_FRAME);
+
+    // 4. ARM64 non-leaf frame tampering: corrupt `sub sp, sp, #imm12` at `body_start + 8`.
+    |obuf|::reset_output(@mutable out_a64);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir1, @cs, false, @mutable plan1, @mutable out_a64));
+    let hdr_a64_nf: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_ARM64, @prog, @ir1, @cs);
+    require_ok(|vbody|::verify_fixed_frame_correspondence(@prog, @ir1, hdr_a64_nf, @plan1, @out_a64).ok);
+    let a64_base: u64 = out_a64.decl_offsets[1];
+    let a64_tampered: bool = tamper_a64_sub_nop(@mutable out_a64, a64_base);
+    require_ok(a64_tampered);
+    let bad_a64_frame: |vbody|::BodyCorrespResult = |vbody|::verify_fixed_frame_correspondence(@prog, @ir1, hdr_a64_nf, @plan1, @out_a64);
+    require_ok(!bad_a64_frame.ok && bad_a64_frame.reason == |vbody|::BODY_CORR_ERR_ARM64_FRAME);
+
+    machine tamper_x64_sub_byte(
+        out: @mutable |obuf|::OutputBuffer,
+        body_start: u64
+    ) -> bool {
+        transition body_start <= |obuf|::X64_CODE_CAP - 8 && body_start + 7 < out.len {
+            true -> {
+                out.bytes[body_start + 7] = 8u8;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine tamper_a64_sub_nop(
+        out: @mutable |obuf|::OutputBuffer,
+        body_start: u64
+    ) -> bool {
+        transition body_start <= |obuf|::X64_CODE_CAP - 12 && body_start + 12 <= out.len {
+            true -> {
+                out.bytes[body_start + 8] = 0x1Fu8;
+                out.bytes[body_start + 9] = 0x20u8;
+                out.bytes[body_start + 10] = 0x03u8;
+                out.bytes[body_start + 11] = 0xD5u8;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine neutralize_a64_movk(
+        out: @mutable |obuf|::OutputBuffer,
+        position: u64,
+        end: u64
+    ) {
+        transition position <= end && end <= |obuf|::X64_CODE_CAP {
+            true -> walk_movk(out, position, end),
+            _ -> {}
+        }
+
+        machine walk_movk(
+            out: @mutable |obuf|::OutputBuffer,
+            position: u64,
+            end: u64
+        )
+            requires end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 4 <= end {
+                true -> {
+                    let b0: u32 = out.bytes[position] as u32;
+                    let b1: u32 = out.bytes[position + 1] as u32;
+                    let b2: u32 = out.bytes[position + 2] as u32;
+                    let b3: u32 = out.bytes[position + 3] as u32;
+                    let word: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                    match ((word >> 23u32) & 63u32) == 37u32 && ((word >> 29u32) & 3u32) == 3u32 {
+                        true -> {
+                            out.bytes[position] = 0x1Fu8;
+                            out.bytes[position + 1] = 0x20u8;
+                            out.bytes[position + 2] = 0x03u8;
+                            out.bytes[position + 3] = 0xD5u8;
+                        },
+                        _ -> {}
+                    };
+                    walk_movk(out, position + 4, end)
+                },
+                _ -> {}
+            }
+        }
+    }
+
+    machine neutralize_a64_movz(
+        out: @mutable |obuf|::OutputBuffer,
+        position: u64,
+        end: u64
+    ) {
+        transition position <= end && end <= |obuf|::X64_CODE_CAP {
+            true -> walk_movz(out, position, end),
+            _ -> {}
+        }
+
+        machine walk_movz(
+            out: @mutable |obuf|::OutputBuffer,
+            position: u64,
+            end: u64
+        )
+            requires end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 4 <= end {
+                true -> {
+                    let b0: u32 = out.bytes[position] as u32;
+                    let b1: u32 = out.bytes[position + 1] as u32;
+                    let b2: u32 = out.bytes[position + 2] as u32;
+                    let b3: u32 = out.bytes[position + 3] as u32;
+                    let word: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                    match ((word >> 23u32) & 63u32) == 37u32 && (((word >> 29u32) & 3u32) == 2u32 || ((word >> 29u32) & 3u32) == 0u32) {
+                        true -> {
+                            out.bytes[position] = 0x1Fu8;
+                            out.bytes[position + 1] = 0x20u8;
+                            out.bytes[position + 2] = 0x03u8;
+                            out.bytes[position + 3] = 0xD5u8;
+                        },
+                        _ -> {}
+                    };
+                    walk_movz(out, position + 4, end)
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+// Wave 4B CRITICAL-1 + reg encoding tampering: multi-body accumulated validation & `--every-validator` parity
+machine w4b_accumulated_bodies_and_reg_tamper()
+    satisfies Wave1HonestyCorrespTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir1: |psi|::TerminalMachine;
+    mutable ir2: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan1: |ra|::RegAllocPlan;
+    mutable plan2: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+    mutable elf_img: |elf64|::Elf64Image;
+    mutable inst_t: |vinst|::InstallHandlerTable;
+    mutable prov_r: |vprov|::ProviderAdmissionReq;
+    mutable corr_t: |vcorr|::CorrespTable;
+
+    build_const_ret(@mutable prog, @mutable ir1, @mutable cs, 42u64);
+    prog.decl_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    ir1.decl_id = 1;
+
+    // Body 2: `select(c, x + y, y)` to exercise ALU & OP_SELECT NativeCorrespRecord register/opcode checking.
+    |psi|::reset_terminal_machine(@mutable ir2);
+    ir2.ok = true;
+    ir2.decl_id = 2;
+    ir2.ret_type = |psi|::TY_U64;
+    let c_val: u64 = |psi|::push_val(@mutable ir2, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir2, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: c_val, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let x_val: u64 = |psi|::push_val(@mutable ir2, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir2, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: x_val, arg0: 0, arg1: 0, imm: 10, src_tok: 0 }, 0);
+    let y_val: u64 = |psi|::push_val(@mutable ir2, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir2, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: y_val, arg0: 0, arg1: 0, imm: 20, src_tok: 0 }, 0);
+    let add_val: u64 = |psi|::push_val(@mutable ir2, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        @mutable ir2,
+        |psi|::Inst {
+            op: |psi|::OP_ADD_TRAP,
+            type_id: |psi|::TY_U64,
+            dst: add_val,
+            arg0: x_val,
+            arg1: y_val,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    let sel_val: u64 = |psi|::push_val(@mutable ir2, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        @mutable ir2,
+        |psi|::Inst {
+            op: |psi|::OP_SELECT,
+            type_id: |psi|::TY_U64,
+            dst: sel_val,
+            arg0: c_val,
+            arg1: add_val,
+            imm: y_val,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(@mutable ir2, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: sel_val, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir2.block_count = 1;
+    ir2.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+
+    |obuf|::reset_output(@mutable out);
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir1, @cs, true, @mutable plan1, @mutable out));
+    require_ok(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir2, @cs, true, @mutable plan2, @mutable out));
+    require_ok(out.validated_body_count == 2 && !out.body_op_corresp_failed && !out.body_frame_corresp_failed);
+
+    // Tamper `NativeCorrespRecord` register encoding for `OP_ADD_TRAP` / `OP_SELECT` on body 2:
+    let hdr2: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir2, @cs);
+    require_ok(|vbody|::verify_target_op_correspondence(@prog, @ir2, hdr2, @plan2, @out).ok);
+    require_ok(out.corresp_count >= 5);
+    let saved_reg: u8 = out.corresp_records[3].dst_phys_reg;
+    out.corresp_records[3].dst_phys_reg = match saved_reg == 3u8 {
+        true -> 6u8,
+        _ -> 3u8
+    };
+    let bad_reg: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir2, hdr2, @plan2, @out);
+    require_ok(!bad_reg.ok && bad_reg.reason == |vbody|::BODY_CORR_ERR_REG_ENCODING);
+    out.corresp_records[3].dst_phys_reg = saved_reg;
+
+    // Emit ELF64 and verify `--every-validator` (`VAL_ALL_BACKEND = 63`) passes bits 0,4,5 and marks 1..3 inapplicable,
+    // while explicit `VAL_INSTALLATION_ADMISSION` fails closed, and recording an earlier body failure poisons `--every-validator`.
+    require_ok(|nat_drv|::patch_calls(|tp|::TARGET_LINUX_X86_64, @mutable out));
+    require_ok(|elf64|::emit_elf64(@out, 1, @mutable elf_img));
+    let elen: u64 = elf_img.len;
+    let elf_checks_ok: bool = match elen > 32 && elen <= elf_img.bytes.length {
+        true -> {
+            let every_rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                @out,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                |ov|::VAL_ALL_BACKEND
+            );
+            let every_ok: bool = every_rep.ok && every_rep.passed_mask == (|ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL) && every_rep.inapplicable_mask == (|ov|::VAL_INSTALLATION_ADMISSION | |ov|::VAL_PROVIDER_ADMISSION | |ov|::VAL_PROVIDER_CORRESPONDENCE);
+
+            let inst_only: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                @out,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                |ov|::VAL_INSTALLATION_ADMISSION
+            );
+            let inst_fail_ok: bool = !inst_only.ok && inst_only.failed_mask == |ov|::VAL_INSTALLATION_ADMISSION;
+
+            // Simulate failure on an earlier body (`decl 1`), verify accumulated validator catches it!
+            |obuf|::record_body_validation(@mutable out, 1, false, |cst|::CHK_OBJ_ENTRY_OR_RELOC, true, |cst|::CHK_OK);
+            let poisoned_rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                @out,
+                false,
+                @inst_t,
+                false,
+                @prov_r,
+                false,
+                @corr_t,
+                |ov|::VAL_ALL_BACKEND
+            );
+            every_ok && inst_fail_ok && !poisoned_rep.ok && poisoned_rep.failed_mask == |ov|::VAL_TARGET_OP_CORRESPONDENCE
+        },
+        _ -> false
+    };
+    require_ok(elf_checks_ok);
+}

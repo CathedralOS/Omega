@@ -36,6 +36,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use {omega_package_manager}/security.omg as psec;
@@ -77,6 +78,8 @@ public const PKG_KIND_GIT: u8 = 2;
 public const GRANT_NONE: u8 = 0;
 public const GRANT_NETWORK: u8 = 1;
 public const GRANT_PROGRAM_LAUNCH: u8 = 2;
+
+public const HOST_CAP_CONTAINED_PSI: u64 = |phost|::HOST_CAP_STDIN | |phost|::HOST_CAP_STDOUT | |phost|::HOST_CAP_STDERR | |phost|::HOST_CAP_ALLOC | |phost|::HOST_CAP_NUMERIC;
 
 // --- Argv & Parsed Plan Structures ---
 
@@ -174,6 +177,10 @@ public data SpecCliPlan [copy] {
     program_read_count: u8;
     program_write_count: u8;
     program_timeout_ms: u64;
+
+    // Host execution policy for saved `.psi` artifacts
+    contained_psi_execution: bool;
+    psi_host_cap_mask: u64;
 }
 
 public data BatchTsvOut {
@@ -549,6 +556,8 @@ public machine reset_spec_cli_plan(
     p.program_read_count = 0;
     p.program_write_count = 0;
     p.program_timeout_ms = 0;
+    p.contained_psi_execution = false;
+    p.psi_host_cap_mask = |phost|::HOST_CAP_ALL;
 }
 
 // --- Split Flag Parsers (small top-level machines for fast Stage 06 lowering) ---
@@ -626,7 +635,7 @@ machine try_compile_flag(
         },
         arg_eq(av, i, @f_dopt[..]) -> parse_dopt(av, i + 1, p),
         arg_eq(av, i, @f_eval[..]) -> {
-            p.validator_mask = p.validator_mask | |ov|::VAL_ALL_BACKEND;
+            p.validator_mask = p.validator_mask | |ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL;
             1
         },
         arg_eq(av, i, @f_val[..]) -> parse_val(av, i + 1, p),
@@ -1479,15 +1488,18 @@ machine route_command(
         },
         arg_eq(av, 0, @s_tst[..]) -> {
             p.cmd = SCMD_TEST;
-            1
+            p.exit_code = EXIT_USAGE_ERROR;
+            0
         },
         arg_eq(av, 0, @s_fmt[..]) -> {
             p.cmd = SCMD_FMT;
-            1
+            p.exit_code = EXIT_USAGE_ERROR;
+            0
         },
         arg_eq(av, 0, @s_doc[..]) -> {
             p.cmd = SCMD_DOC;
-            1
+            p.exit_code = EXIT_USAGE_ERROR;
+            0
         },
         arg_eq(av, 0, @s_bchk[..]) || arg_eq(av, 0, @s_slst[..]) -> {
             p.cmd = SCMD_BATCH_CHECK;

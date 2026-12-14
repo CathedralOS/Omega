@@ -105,17 +105,16 @@ machine test_index_exact_file_imports_and_refusals(
         && (!|index|::scan_file(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n10[..], ts, prog)
         && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 
-    // Negative builtin type aliases.
+    // Builtin-named file import aliases are valid per module spec.
     let b1: [u8; 16] = "use a.omg as u8;";
     let b2: [u8; 17] = "use a.omg as i32;";
     let b3: [u8; 16] = "use a.omg as u0;";
     let b4: [u8; 18] = "use a.omg as bool;";
-    let ok_bi: bool = (!|index|::scan_file(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS) && (!|index|::scan_file(
-        @b2[..],
+    let ok_bi: bool = (|index|::scan_file(@b1[..], ts, prog) && prog.ok) && (|index|::scan_file(@b2[..], ts, prog) && prog.ok) && (|index|::scan_file(
+        @b3[..],
         ts,
         prog
-    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS) && (!|index|::scan_file(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS);
+    ) && prog.ok) && (|index|::scan_file(@b4[..], ts, prog) && prog.ok);
 
     // Negative duplicate aliases in one file (default stem and explicit).
     let d1: [u8; 25] = "use a/x.omg; use b/x.omg;";
@@ -1667,4 +1666,46 @@ machine index_source_parse_inputs(
     require_true(!|index|::scan_file("#", ts, prog) && prog.err_pos == 0);
     require_true(!|index|::scan_file("machine f() {", ts, prog) && prog.err_pos == 12);
     require_true(|index|::scan_file(valid, ts, prog) && prog.decl_count == 2 && ts.count == 0);
+}
+
+machine index_streaming_c1_and_overflow_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Non-boundary traits with operations must record without overflow_count pollution,
+    // generic data/machine headers (>2 gparams, const params, bodies, nested machines) must
+    // survive into StreamDeclIndex, and byte-verified lookups must succeed.
+    let src: @[u8] = "public trait NonBnd { machine step(x: u32) -> u32; machine done(); }\npublic data Triple<A, B, C> [copy] { first: A; second: B; third: C; }\npublic machine id_copy<T, const N: u64>(x: T) -> T { helper(x) machine helper(y: T) -> T { y } }\n";
+    require_true(|index|::scan_file(src, ts, prog) && prog.ok);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(src, prog, 1, 77, true, @mutable declarations);
+    require_true(declarations.overflow_count == 0 && declarations.count >= 5);
+    let tr_slot: u64 = |arena|::stream_decl_lookup_named(@declarations, 1, 77, |arena|::fnv1a_span(src, 13, 6), |arena|::DECL_TRAIT, true, src, 13, 6);
+    require_true(tr_slot > 0 && declarations.entries[tr_slot].sub_count >= 2);
+    let tri_slot: u64 = |arena|::stream_decl_lookup_named(@declarations, 1, 77, |arena|::fnv1a_span(src, 80, 6), |arena|::DECL_DATA, true, src, 80, 6);
+    require_true(tri_slot > 0 && declarations.entries[tri_slot].gparam_count == 3);
+    let id_slot: u64 = |arena|::stream_decl_lookup_named(@declarations, 1, 77, |arena|::fnv1a_span(src, 152, 7), |arena|::DECL_MACHINE, true, src, 152, 7);
+    require_true(id_slot > 0 && declarations.entries[id_slot].gparam_count == 2);
+    require_true(declarations.entries[id_slot].tpl_body_len > 0 && declarations.entries[id_slot].tpl_ret_len > 0);
+    let fg: u64 = declarations.entries[id_slot].first_gparam as u64;
+    require_true(declarations.gparams[fg].kind == |tables|::GPARAM_TYPE && declarations.gparams[fg + 1].kind == |tables|::GPARAM_CONST);
+    require_true(declarations.gparams[fg + 1].const_ty_id == |psi|::TY_U64);
+
+    // Aborted StreamDeclIndex insertion near gparam capacity must roll back all sub-table counts.
+    let g_src: @[u8] = "public machine four<A, B, C, D>(x: A) -> A { x }";
+    require_true(|index|::scan_file(g_src, ts, prog) && prog.ok);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    declarations.gparam_count = |tables|::MAX_STREAM_GPARAMS - 2;
+    let saved_cnt: u64 = declarations.count;
+    let saved_pc: u64 = declarations.param_count;
+    let saved_nb: u64 = declarations.name_bytes_len;
+    |arena|::stream_decl_record_batch(g_src, prog, 1, 88, true, @mutable declarations);
+    require_true(declarations.overflow_count > 0);
+    require_true(declarations.count == saved_cnt && declarations.gparam_count == |tables|::MAX_STREAM_GPARAMS - 2);
+    require_true(declarations.param_count == saved_pc && declarations.name_bytes_len == saved_nb);
 }

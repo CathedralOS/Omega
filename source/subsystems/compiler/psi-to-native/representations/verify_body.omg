@@ -23,6 +23,7 @@ use representations/target_program.omg as tp;
 use representations/regalloc_plan.omg as ra;
 use representations/verify_plan.omg as vplan;
 use representations/output_buffer.omg as obuf;
+use {selected_instruction_operations}/aarch64_logical_immediate.omg as logical;
 
 public const BODY_CORR_OK: u8 = 0u8;
 public const BODY_CORR_ERR_HEADER: u8 = 1u8;
@@ -34,6 +35,9 @@ public const BODY_CORR_ERR_LITERAL_MISMATCH: u8 = 6u8;
 public const BODY_CORR_ERR_FRAME_ALIGN: u8 = 7u8;
 public const BODY_CORR_ERR_SRET: u8 = 8u8;
 public const BODY_CORR_ERR_ARM64_FRAME: u8 = 9u8;
+public const BODY_CORR_ERR_REG_ENCODING: u8 = 10u8;
+public const BODY_CORR_ERR_CORRESP_RECORD: u8 = 11u8;
+public const BODY_CORR_ERR_X64_FRAME: u8 = 12u8;
 
 public data BodyCorrespResult [copy] {
     ok: bool;
@@ -153,50 +157,115 @@ machine find_u64_le_in_span(
     }
 }
 
-machine find_a64_mov_imm16_in_span(
+machine read_u32_le(
+    bytes: @[u8],
+    position: u64
+) -> u32
+    requires position <= |obuf|::X64_CODE_CAP - 4, position + 4 <= bytes.length
+{
+    let byte0: u32 = bytes[position] as u32;
+    let byte1: u32 = bytes[position + 1] as u32;
+    let byte2: u32 = bytes[position + 2] as u32;
+    let byte3: u32 = bytes[position + 3] as u32;
+    byte0 | (byte1 << 8u32) | (byte2 << 16u32) | (byte3 << 24u32)
+}
+
+machine find_a64_word_in_span(
     bytes: @[u8],
     start: u64,
     end: u64,
-    imm16: u32,
-    inv_imm16: u32
+    expected_word: u32
 ) -> bool
     requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
 {
-    scan(bytes, start, end, imm16, inv_imm16, start)
+    scan_word(bytes, end, expected_word, start)
 
-    machine scan(
+    machine scan_word(
         bytes: @[u8],
-        start: u64,
         end: u64,
-        imm16: u32,
-        inv_imm16: u32,
-        pos: u64
+        expected_word: u32,
+        position: u64
     ) -> bool
-        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end, pos >= start, pos <= end
-        terminates by end - pos
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+        terminates by end - position
     {
-        transition pos + 4 <= end {
+        transition position + 4 <= end {
+            true ->
+                match read_u32_le(bytes, position) == expected_word {
+                    true -> true,
+                    _ -> scan_word(bytes, end, expected_word, position + 4)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine find_bytes5_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    scan5(bytes, end, b0, b1, b2, b3, b4, start)
+
+    machine scan5(
+        bytes: @[u8],
+        end: u64,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        b4: u8,
+        position: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+        terminates by end - position
+    {
+        transition position + 5 <= end {
             true -> {
-                let b0: u32 = bytes[pos] as u32;
-                let b1: u32 = bytes[pos + 1] as u32;
-                let b2: u32 = bytes[pos + 2] as u32;
-                let b3: u32 = bytes[pos + 3] as u32;
-                let word: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
-                // AArch64 MOVN/MOVZ/MOVK: bits [28:23] == 0b100101 (0x25)
-                let is_movw: bool = ((word >> 23u32) & 63u32) == 37u32;
-                let opc: u32 = (word >> 29u32) & 3u32;
-                let field16: u32 = (word >> 5u32) & 65535u32;
-                let matched: bool = is_movw && match opc {
-                    0u32 -> field16 == inv_imm16, // MOVN
-                    2u32 -> field16 == imm16, // MOVZ
-                    3u32 -> field16 == imm16, // MOVK
-                    _ -> false
-                };
+                let matched: bool = bytes[position] == b0 && bytes[position + 1] == b1 && bytes[position + 2] == b2 && bytes[position + 3] == b3
+                    && bytes[position + 4] == b4;
                 transition matched {
                     true -> true,
-                    _ -> scan(bytes, start, end, imm16, inv_imm16, pos + 4)
+                    _ -> scan5(bytes, end, b0, b1, b2, b3, b4, position + 1)
                 }
             },
+            _ -> false
+        }
+    }
+}
+
+machine find_byte_in_span(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    target_byte: u8
+) -> bool
+    requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+{
+    scan1(bytes, end, target_byte, start)
+
+    machine scan1(
+        bytes: @[u8],
+        end: u64,
+        target_byte: u8,
+        position: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+        terminates by end - position
+    {
+        transition position < end {
+            true ->
+                match bytes[position] == target_byte {
+                    true -> true,
+                    _ -> scan1(bytes, end, target_byte, position + 1)
+                },
             _ -> false
         }
     }
@@ -216,6 +285,50 @@ machine x64_const_encoded_in_span(
     }
 }
 
+machine a64_count_nonzero_chunks(
+    bits: u64
+) -> u32 {
+    let chunk0: u32 = match (bits & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let chunk1: u32 = match ((bits >> 16u64) & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let chunk2: u32 = match ((bits >> 32u64) & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let chunk3: u32 = match ((bits >> 48u64) & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    chunk0 + chunk1 + chunk2 + chunk3
+}
+
+machine a64_count_nonones_chunks(
+    bits: u64
+) -> u32 {
+    let chunk0: u32 = match (bits & 65535u64) != 65535u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let chunk1: u32 = match ((bits >> 16u64) & 65535u64) != 65535u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let chunk2: u32 = match ((bits >> 32u64) & 65535u64) != 65535u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let chunk3: u32 = match ((bits >> 48u64) & 65535u64) != 65535u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    chunk0 + chunk1 + chunk2 + chunk3
+}
+
 machine a64_const_encoded_in_span(
     bytes: @[u8],
     start: u64,
@@ -224,9 +337,93 @@ machine a64_const_encoded_in_span(
 ) -> bool
     requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
 {
-    let low16: u32 = (bits & 65535u64) as u32;
-    let inv_low16: u32 = ((bits ^ 18446744073709551615u64) & 65535u64) as u32;
-    find_a64_mov_imm16_in_span(bytes, start, end, low16, inv_low16)
+    let nonzero_chunks: u32 = a64_count_nonzero_chunks(bits);
+    let nonones_chunks: u32 = a64_count_nonones_chunks(bits);
+    scan_seed(bytes, start, end, bits, nonzero_chunks, nonones_chunks, start)
+
+    machine scan_seed(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        bits: u64,
+        nonzero_chunks: u32,
+        nonones_chunks: u32,
+        position: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end, position >= start, position <= end
+        terminates by end - position
+    {
+        transition position + 4 <= end {
+            true -> {
+                let word: u32 = read_u32_le(bytes, position);
+                let rd: u32 = word & 31u32;
+                let is_movw: bool = ((word >> 23u32) & 63u32) == 37u32;
+                let opc: u32 = (word >> 29u32) & 3u32;
+                let hw: u32 = (word >> 21u32) & 3u32;
+                let imm16: u64 = ((word >> 5u32) & 65535u32) as u64;
+                let shift: u64 = (hw as u64) * 16u64;
+                let shortcut: |logical|::MaterializationSeed = |logical|::aarch64_materialization_shortcut(bits, rd, nonzero_chunks, nonones_chunks);
+                let seed_matches_movz: bool = is_movw && opc == 2u32;
+                let seed_matches_movn: bool = is_movw && opc == 0u32;
+                let seed_matches_shortcut: bool = shortcut.present && word == shortcut.word;
+                let seed_value: u64 = match {
+                    seed_matches_shortcut -> shortcut.seed,
+                    seed_matches_movz -> imm16 << shift,
+                    seed_matches_movn -> ~(imm16 << shift),
+                    _ -> 0u64
+                };
+                let seed_valid: bool = seed_matches_shortcut || seed_matches_movz || seed_matches_movn;
+                let assembled_ok: bool = seed_valid && (seed_value == bits || follow_movk(bytes, end, rd, seed_value, bits, position + 4));
+                transition assembled_ok {
+                    true -> true,
+                    _ -> scan_seed(bytes, start, end, bits, nonzero_chunks, nonones_chunks, position + 4)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine follow_movk(
+        bytes: @[u8],
+        end: u64,
+        rd: u32,
+        accumulated: u64,
+        target_bits: u64,
+        position: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+        terminates by end - position
+    {
+        transition {
+            accumulated == target_bits -> true,
+            position + 4 <= end -> {
+                let word: u32 = read_u32_le(bytes, position);
+                let word_rd: u32 = word & 31u32;
+                let is_movw: bool = ((word >> 23u32) & 63u32) == 37u32;
+                let opc: u32 = (word >> 29u32) & 3u32;
+                let clobbered: bool = is_movw && word_rd == rd && (opc == 0u32 || opc == 2u32);
+                transition clobbered {
+                    true -> false,
+                    _ -> {
+                        let next_acc: u64 = match is_movw && opc == 3u32 && word_rd == rd {
+                            true -> {
+                                let hw: u64 = ((word >> 21u32) & 3u32) as u64;
+                                let shift: u64 = hw * 16u64;
+                                let imm16: u64 = ((word >> 5u32) & 65535u32) as u64;
+                                (accumulated & (~(65535u64 << shift))) | (imm16 << shift)
+                            },
+                            _ -> accumulated
+                        };
+                        transition next_acc == target_bits {
+                            true -> true,
+                            _ -> follow_movk(bytes, end, rd, next_acc, target_bits, position + 4)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
 }
 
 public machine verify_target_op_correspondence(
@@ -289,16 +486,10 @@ public machine verify_target_op_correspondence(
     {
         let body_start: u64 = out.decl_offsets[did];
         let clen: u64 = out.decl_code_lengths[did] as u64;
-        let is_x64: bool = hdr.arch == |tp|::ARCH_X86_64;
-        let room_ok: bool = body_start < out.len && out.len <= out.bytes.length && (!is_x64 || (clen > 0 && clen <= out.len - body_start));
+        let room_ok: bool = body_start < out.len && out.len <= out.bytes.length && clen > 0 && clen <= out.len - body_start;
         transition !room_ok {
             true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_EMIT_SPAN, did),
-            _ -> {
-                transition is_x64 {
-                    true -> walk_blocks(prog, ir, hdr, plan, out, body_start, body_start + clen, 1),
-                    _ -> walk_blocks(prog, ir, hdr, plan, out, body_start, out.len, 1)
-                }
-            }
+            _ -> walk_blocks(prog, ir, hdr, plan, out, body_start, body_start + clen, 1)
         }
     }
 
@@ -425,10 +616,528 @@ public machine verify_target_op_correspondence(
         let known_ok: bool = |intr|::op_is_known(ins.op);
         let shift_needed: bool = hdr.arch == |tp|::ARCH_X86_64 && (ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && ins.imm != |psi|::ARITH_EXACT;
         let shift_ok: bool = !shift_needed || (ins.dst > 0 && ins.dst < 1024 && plan.selected.shifts[ins.dst].width > 0);
+        transition !known_ok || !shift_ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_OP_SELECT, idx),
+            _ -> check_with_records(ir, hdr, plan, out, body_start, body_end, idx, ins)
+        }
+    }
+
+    machine find_corresp_record(
+        out: @|obuf|::OutputBuffer,
+        inst_idx: u64
+    ) -> u64 {
+        let count: u64 = match out.corresp_count <= |obuf|::MAX_CORRESP_RECORDS {
+            true -> out.corresp_count,
+            _ -> |obuf|::MAX_CORRESP_RECORDS
+        };
+        scan_rec(out, inst_idx, count, 0)
+
+        machine scan_rec(
+            out: @|obuf|::OutputBuffer,
+            inst_idx: u64,
+            count: u64,
+            slot: u64
+        ) -> u64
+            requires count <= |obuf|::MAX_CORRESP_RECORDS, slot <= count
+            terminates by count - slot
+        {
+            transition slot < count {
+                true ->
+                    match (out.corresp_records[slot].inst_idx as u64) == inst_idx {
+                        true -> slot,
+                        _ -> scan_rec(out, inst_idx, count, slot + 1)
+                    },
+                _ -> |obuf|::MAX_CORRESP_RECORDS
+            }
+        }
+    }
+
+    machine check_with_records(
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        idx: u64,
+        ins: |psi|::Inst
+    ) -> BodyCorrespResult
+        requires body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end
+    {
+        let has_active_records: bool = out.corresp_active_decl == ir.decl_id && out.corresp_count > 0;
+        transition has_active_records {
+            true -> {
+                transition out.corresp_overflow {
+                    true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_CORRESP_RECORD, idx),
+                    _ -> {
+                        let rec_slot: u64 = find_corresp_record(out, idx);
+                        transition rec_slot >= |obuf|::MAX_CORRESP_RECORDS {
+                            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_CORRESP_RECORD, idx),
+                            _ -> verify_recorded_inst(ir, hdr, plan, out, body_start, body_end, idx, ins, rec_slot)
+                        }
+                    }
+                }
+            },
+            _ ->
+                match ins.op == |psi|::OP_CONST_INT {
+                    true -> check_const_corresp(hdr, plan, out, body_start, body_end, idx, ins),
+                    _ -> bcorr_ok()
+                }
+        }
+    }
+
+    machine verify_recorded_inst(
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        body_start: u64,
+        body_end: u64,
+        idx: u64,
+        ins: |psi|::Inst,
+        rec_slot: u64
+    ) -> BodyCorrespResult
+        requires rec_slot < |obuf|::MAX_CORRESP_RECORDS, body_end <= out.bytes.length, body_end <= |obuf|::X64_CODE_CAP, body_start <= body_end
+    {
+        let rec: |obuf|::NativeCorrespRecord = out.corresp_records[rec_slot];
+        let rec_start: u64 = rec.code_start as u64;
+        let rec_len: u64 = rec.code_len as u64;
+        let span_ok: bool = rec.op == ins.op && rec_start >= body_start && rec_start <= body_end && rec_len <= body_end - rec_start;
+        let rec_erased: bool = (rec.flags & |obuf|::CORRESP_FLAG_ERASED) != 0u8;
+        let rec_consumed: bool = (rec.flags & |obuf|::CORRESP_FLAG_CONSUMED) != 0u8;
+        let rec_tail: bool = (rec.flags & |obuf|::CORRESP_FLAG_TAIL) != 0u8;
+        let defines_val: bool = |intr|::op_defines_val(ins.op) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS;
+        let is_store_op: bool = ins.op == |psi|::OP_STORE && ins.dst > 0 && ins.dst < |psi|::MAX_PLACES;
+        let expected_reg: u8 = match {
+            rec_erased || rec_tail -> |ra|::REG_NONE,
+            defines_val -> |ra|::get_val_reg(plan, ins.dst),
+            is_store_op -> plan.place_reg[ins.dst],
+            _ -> |ra|::REG_NONE
+        };
+        let reg_matches: bool = rec_erased || rec_tail || (!defines_val && !is_store_op) || rec.dst_phys_reg == expected_reg;
+        let blk_id: u64 = rec.blk_id as u64;
+        let blk_compacted: bool = hdr.arch == |tp|::ARCH_AARCH64 && blk_id < 512 && out.corresp_block_compacted[blk_id] != 0u8;
+        let use_inst_span: bool = !rec_erased && !rec_consumed && !blk_compacted && rec_len > 0;
+        transition !span_ok {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_CORRESP_RECORD, idx),
+            _ -> {
+                transition !reg_matches {
+                    true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_REG_ENCODING, idx),
+                    _ -> {
+                        let rec_end: u64 = rec_start + rec_len;
+                        transition use_inst_span && rec_start <= rec_end && rec_end <= body_end && rec_end <= out.bytes.length && rec_end <= |obuf|::X64_CODE_CAP {
+                            true ->
+                                verify_inst_in_span(
+                                    hdr,
+                                    plan,
+                                    out,
+                                    rec_start,
+                                    rec_end,
+                                    rec_len,
+                                    blk_compacted,
+                                    rec_erased || rec_consumed || rec_tail,
+                                    idx,
+                                    ins,
+                                    expected_reg
+                                ),
+                            _ ->
+                                verify_inst_in_span(
+                                    hdr,
+                                    plan,
+                                    out,
+                                    body_start,
+                                    body_end,
+                                    rec_len,
+                                    blk_compacted,
+                                    rec_erased || rec_consumed || rec_tail,
+                                    idx,
+                                    ins,
+                                    expected_reg
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_inst_in_span(
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        check_start: u64,
+        check_end: u64,
+        rec_len: u64,
+        blk_compacted: bool,
+        skip_detail: bool,
+        idx: u64,
+        ins: |psi|::Inst,
+        expected_reg: u8
+    ) -> BodyCorrespResult
+        requires check_end <= out.bytes.length, check_end <= |obuf|::X64_CODE_CAP, check_start <= check_end
+    {
         transition {
-            !known_ok || !shift_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_OP_SELECT, idx),
-            ins.op == |psi|::OP_CONST_INT -> check_const_corresp(hdr, plan, out, body_start, body_end, idx, ins),
+            skip_detail ->
+                match ins.op == |psi|::OP_CONST_INT {
+                    true -> check_const_corresp(hdr, plan, out, check_start, check_end, idx, ins),
+                    _ -> bcorr_ok()
+                },
+            ins.op == |psi|::OP_CONST_INT -> check_const_corresp(hdr, plan, out, check_start, check_end, idx, ins),
+            _ -> check_encoded_op_and_reg(hdr, plan, out, check_start, check_end, rec_len, blk_compacted, idx, ins, expected_reg)
+        }
+    }
+
+    machine check_encoded_op_and_reg(
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        span_start: u64,
+        span_end: u64,
+        rec_len: u64,
+        blk_compacted: bool,
+        idx: u64,
+        ins: |psi|::Inst,
+        expected_reg: u8
+    ) -> BodyCorrespResult
+        requires span_end <= out.bytes.length, span_end <= |obuf|::X64_CODE_CAP, span_start <= span_end
+    {
+        let is_int_alu: bool = ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR
+            || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP || ins.op == |psi|::OP_BIT_XOR;
+        let is_select: bool = ins.op == |psi|::OP_SELECT;
+        let is_branch: bool = ins.op == |psi|::OP_BRANCH;
+        let is_fp_val: bool = |ra|::is_scalar_float_type(ins.type_id);
+        let op_ok: bool = match {
+            is_int_alu ->
+                rec_len > 0 && match hdr.arch {
+                    1 -> x64_span_has_alu(@out.bytes[..], span_start, span_end),
+                    2 -> a64_span_has_alu(@out.bytes[..], span_start, span_end),
+                    _ -> false
+                },
+            is_select ->
+                rec_len > 0 && match hdr.arch {
+                    1 -> x64_span_has_select(@out.bytes[..], span_start, span_end, is_fp_val),
+                    2 -> a64_span_has_select(@out.bytes[..], span_start, span_end, is_fp_val),
+                    _ -> false
+                },
+            is_branch && rec_len > 0 ->
+                match hdr.arch {
+                    1 -> x64_span_has_branch(@out.bytes[..], span_start, span_end),
+                    2 -> a64_span_has_branch(@out.bytes[..], span_start, span_end),
+                    _ -> false
+                },
+            _ -> true
+        };
+        let need_reg_check: bool = !blk_compacted && expected_reg != |ra|::REG_NONE && !is_fp_val && (is_int_alu || is_select);
+        let reg_ok: bool = !need_reg_check || match hdr.arch {
+            1 -> x64_span_encodes_gpr(@out.bytes[..], span_start, span_end, expected_reg),
+            2 -> a64_span_encodes_gpr_rd(@out.bytes[..], span_start, span_end, expected_reg),
+            _ -> false
+        };
+        let _plan_ref: @|ra|::RegAllocPlan = plan;
+        transition {
+            !op_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_OP_SELECT, idx),
+            !reg_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_REG_ENCODING, idx),
             _ -> bcorr_ok()
+        }
+    }
+
+    machine x64_span_has_alu(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        scan_x64_alu(bytes, end, start)
+
+        machine scan_x64_alu(
+            bytes: @[u8],
+            end: u64,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 2 <= end {
+                true -> {
+                    let prefix: u8 = bytes[position];
+                    let opcode: u8 = bytes[position + 1];
+                    let is_rex: bool = (prefix & 240u8) == 64u8;
+                    let alu_op: bool = opcode == 1u8 || opcode == 3u8 || opcode == 9u8 || opcode == 11u8 || opcode == 33u8 || opcode == 35u8 || opcode == 41u8
+                        || opcode == 43u8 || opcode == 49u8 || opcode == 51u8 || opcode == 129u8 || opcode == 131u8 || opcode == 141u8 || opcode == 137u8
+                        || opcode == 139u8 || opcode == 15u8 || opcode == 184u8;
+                    transition is_rex && alu_op {
+                        true -> true,
+                        _ -> scan_x64_alu(bytes, end, position + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine x64_span_has_select(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        is_fp: bool
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        transition is_fp {
+            true -> find_byte_in_span(bytes, start, end, 116u8),
+            _ -> scan_cmovne(bytes, end, start)
+        }
+
+        machine scan_cmovne(
+            bytes: @[u8],
+            end: u64,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 2 <= end {
+                true ->
+                    match bytes[position] == 15u8 && bytes[position + 1] == 69u8 {
+                        true -> true,
+                        _ -> scan_cmovne(bytes, end, position + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine x64_span_has_branch(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        scan_x64_br(bytes, end, start)
+
+        machine scan_x64_br(
+            bytes: @[u8],
+            end: u64,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position < end {
+                true -> {
+                    let b0: u8 = bytes[position];
+                    let is_jcc8: bool = b0 >= 112u8 && b0 <= 127u8;
+                    let is_jmp: bool = b0 == 235u8 || b0 == 233u8;
+                    let is_jcc32: bool = position + 1 < end && b0 == 15u8 && bytes[position + 1] >= 128u8 && bytes[position + 1] <= 143u8;
+                    transition is_jcc8 || is_jmp || is_jcc32 {
+                        true -> true,
+                        _ -> scan_x64_br(bytes, end, position + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine x64_span_encodes_gpr(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        phys_reg: u8
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        let reg_lo: u8 = phys_reg & 7u8;
+        let reg_hi: u8 = (phys_reg >> 3u8) & 1u8;
+        scan_gpr(bytes, end, reg_lo, reg_hi, start)
+
+        machine scan_gpr(
+            bytes: @[u8],
+            end: u64,
+            reg_lo: u8,
+            reg_hi: u8,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 2 <= end {
+                true -> {
+                    let b0: u8 = bytes[position];
+                    let is_rex: bool = (b0 & 240u8) == 64u8;
+                    let has_3: bool = position + 3 <= end;
+                    let rex_modrm_match: bool = match is_rex && has_3 {
+                        true -> {
+                            let rex_r: u8 = (b0 >> 2u8) & 1u8;
+                            let rex_b: u8 = b0 & 1u8;
+                            let modrm: u8 = bytes[position + 2];
+                            let mr_reg: u8 = (modrm >> 3u8) & 7u8;
+                            let mr_rm: u8 = modrm & 7u8;
+                            (mr_reg == reg_lo && rex_r == reg_hi) || (mr_rm == reg_lo && rex_b == reg_hi)
+                        },
+                        _ -> false
+                    };
+                    let rex_movimm_match: bool = match is_rex {
+                        true -> {
+                            let op: u8 = bytes[position + 1];
+                            let rex_b: u8 = b0 & 1u8;
+                            op >= 184u8 && op <= 191u8 && (op & 7u8) == reg_lo && rex_b == reg_hi
+                        },
+                        _ -> false
+                    };
+                    let mov32_match: bool = match reg_hi == 0u8 && (b0 == 137u8 || b0 == 139u8) {
+                        true -> {
+                            let modrm: u8 = bytes[position + 1];
+                            ((modrm >> 6u8) == 3u8) && (((modrm >> 3u8) & 7u8) == reg_lo || (modrm & 7u8) == reg_lo)
+                        },
+                        _ -> false
+                    };
+                    transition rex_modrm_match || rex_movimm_match || mov32_match {
+                        true -> true,
+                        _ -> scan_gpr(bytes, end, reg_lo, reg_hi, position + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine a64_span_has_alu(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        scan_a64_alu(bytes, end, start)
+
+        machine scan_a64_alu(
+            bytes: @[u8],
+            end: u64,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 4 <= end {
+                true -> {
+                    let word: u32 = read_u32_le(bytes, position);
+                    let group: u32 = (word >> 24u32) & 31u32;
+                    let is_dp_imm: bool = group == 17u32 || group == 18u32;
+                    let is_dp_reg: bool = group == 10u32 || group == 11u32 || group == 27u32;
+                    let is_movw: bool = ((word >> 23u32) & 63u32) == 37u32;
+                    transition is_dp_imm || is_dp_reg || is_movw {
+                        true -> true,
+                        _ -> scan_a64_alu(bytes, end, position + 4)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine a64_span_has_select(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        is_fp: bool
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        scan_a64_sel(bytes, end, is_fp, start)
+
+        machine scan_a64_sel(
+            bytes: @[u8],
+            end: u64,
+            is_fp: bool,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 4 <= end {
+                true -> {
+                    let word: u32 = read_u32_le(bytes, position);
+                    let matched: bool = match is_fp {
+                        true -> (word & 0xFF200C00u32) == 0x1E200C00u32,
+                        _ -> (word & 0x7FE00C00u32) == 0x1A800000u32
+                    };
+                    transition matched {
+                        true -> true,
+                        _ -> scan_a64_sel(bytes, end, is_fp, position + 4)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine a64_span_has_branch(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        scan_a64_br(bytes, end, start)
+
+        machine scan_a64_br(
+            bytes: @[u8],
+            end: u64,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 4 <= end {
+                true -> {
+                    let word: u32 = read_u32_le(bytes, position);
+                    let is_b: bool = (word & 0xFC000000u32) == 0x14000000u32;
+                    let is_bcond: bool = (word & 0xFF000010u32) == 0x54000000u32;
+                    let is_cbz: bool = (word & 0x7E000000u32) == 0x34000000u32;
+                    let is_tbz: bool = (word & 0x7E000000u32) == 0x36000000u32;
+                    transition is_b || is_bcond || is_cbz || is_tbz {
+                        true -> true,
+                        _ -> scan_a64_br(bytes, end, position + 4)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine a64_span_encodes_gpr_rd(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        phys_reg: u8
+    ) -> bool
+        requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, start <= end
+    {
+        let expected_rd: u32 = phys_reg as u32;
+        scan_a64_rd(bytes, end, expected_rd, start)
+
+        machine scan_a64_rd(
+            bytes: @[u8],
+            end: u64,
+            expected_rd: u32,
+            position: u64
+        ) -> bool
+            requires end <= bytes.length, end <= |obuf|::X64_CODE_CAP, position <= end
+            terminates by end - position
+        {
+            transition position + 4 <= end {
+                true -> {
+                    let word: u32 = read_u32_le(bytes, position);
+                    transition (word & 31u32) == expected_rd {
+                        true -> true,
+                        _ -> scan_a64_rd(bytes, end, expected_rd, position + 4)
+                    }
+                },
+                _ -> false
+            }
         }
     }
 
@@ -498,27 +1207,237 @@ public machine verify_fixed_frame_correspondence(
     {
         let need_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
         let sret_ok: bool = (plan.plan_sret != 0u8) == need_sret;
-        let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
-        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
-        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
-        let aligned: u64 = |psi|::align_up(raw_frame, 16);
-        let align_ok: bool = (aligned & 15) == 0 && aligned >= 16;
         let leaf_ok: bool = plan.is_leaf_frameless == 0u8 || (plan.callee_saved_count == 0u8 && plan.callee_saved_fp_count == 0u8 && plan.spill_slot_count == 0u16
             && plan.has_call == 0u8 && plan.plan_sret == 0u8);
         let did: u64 = ir.decl_id;
-        let a64_ok: bool = hdr.arch != |tp|::ARCH_AARCH64 || match did > 0 && did < 4096 && out.ok && out.decl_emitted[did] == 1u8 {
-            true ->
-                out.arm64_prologue_end >= out.decl_offsets[did] && out.arm64_prologue_end <= out.len && match plan.is_leaf_frameless != 0u8 {
-                    true -> out.arm64_stack_bytes == 0u64,
-                    _ -> (out.arm64_stack_bytes & 15u64) == 0u64 && out.arm64_stack_bytes >= 16u64
-                },
-            _ -> false
-        };
+        let span_ok: bool = did > 0 && did < 4096 && out.ok && out.decl_emitted[did] == 1u8 && out.len <= out.bytes.length && out.len <= |obuf|::X64_CODE_CAP
+            && out.decl_offsets[did] < out.len && (out.decl_code_lengths[did] as u64) > 0 && (out.decl_code_lengths[did] as u64) <= out.len - out.decl_offsets[did];
         transition {
             !sret_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_SRET, did),
-            !align_ok || !leaf_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_FRAME_ALIGN, did),
-            !a64_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_ARM64_FRAME, did),
-            _ -> bcorr_ok()
+            !leaf_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_FRAME_ALIGN, did),
+            !span_ok -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_EMIT_SPAN, did),
+            hdr.arch == |tp|::ARCH_X86_64 -> verify_x64_frame_bytes(ir, hdr, plan, out, did),
+            hdr.arch == |tp|::ARCH_AARCH64 -> verify_a64_frame_bytes(ir, plan, out, did),
+            _ -> bcorr_fail(|chk|::CHK_OBJ_HEADER, BODY_CORR_ERR_HEADER, did)
+        }
+    }
+
+    machine ir_has_return(
+        ir: @|psi|::TerminalMachine,
+        idx: u64
+    ) -> bool
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
+    {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                transition !erased && ir.insts[idx].op == |psi|::OP_RETURN {
+                    true -> true,
+                    _ -> ir_has_return(ir, idx + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine verify_x64_frame_bytes(
+        ir: @|psi|::TerminalMachine,
+        hdr: |tp|::TargetProgramHeader,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        did: u64
+    ) -> BodyCorrespResult
+        requires did < 4096, out.len <= out.bytes.length, out.len <= |obuf|::X64_CODE_CAP, out.decl_offsets[did] < out.len, (out.decl_code_lengths[did] as u64) > 0, (out.decl_code_lengths[did] as u64) <= out.len - out.decl_offsets[did]
+    {
+        let body_start: u64 = out.decl_offsets[did];
+        let clen: u64 = out.decl_code_lengths[did] as u64;
+        let body_end: u64 = body_start + clen;
+        let frame_in_bounds: bool = ir.frame_bytes <= 33554432u64 && body_end <= out.bytes.length && body_end <= |obuf|::X64_CODE_CAP;
+        transition !frame_in_bounds {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_X64_FRAME, did),
+            _ -> {
+                let vb: u64 = |psi|::align_up(ir.frame_bytes, 8);
+                let safe_vb: u64 = match vb <= 33554440u64 {
+                    true -> vb,
+                    _ -> 33554440u64
+                };
+                let vals_end: u64 = safe_vb + (plan.spill_slot_count as u64) * 8u64;
+                let self_sret_bytes: u64 = match plan.plan_sret != 0u8 {
+                    true -> 8u64,
+                    _ -> 0u64
+                };
+                let cs_bytes: u64 = (plan.callee_saved_count as u64) * 8u64;
+                let min_raw_frame: u64 = vals_end + self_sret_bytes + cs_bytes + 16u64;
+                let min_aligned: u64 = |psi|::align_up(min_raw_frame, 16);
+                let has_ret: bool = ir_has_return(ir, 1);
+                let active_match: bool = out.corresp_active_decl == did;
+                transition plan.is_leaf_frameless != 0u8 {
+                    true -> {
+                        let starts_with_frame_prol: bool = clen >= 4u64 && body_start <= |obuf|::X64_CODE_CAP - 4 && body_start + 4 <= out.bytes.length
+                            && out.bytes[body_start] == 85u8 && out.bytes[body_start + 1] == 72u8 && out.bytes[body_start + 2] == 137u8 && out.bytes[body_start + 3] == 229u8;
+                        let has_ret_byte: bool = !has_ret || find_byte_in_span(@out.bytes[..], body_start, body_end, 195u8);
+                        let active_stack_ok: bool = !active_match || out.x64_stack_bytes == 0u64;
+                        transition !starts_with_frame_prol && has_ret_byte && active_stack_ok {
+                            true -> bcorr_ok(),
+                            _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_X64_FRAME, did)
+                        }
+                    },
+                    _ -> {
+                        let has_std_room: bool = clen >= 11u64 && body_start <= |obuf|::X64_CODE_CAP - 11 && body_start + 11 <= out.bytes.length;
+                        let has_std_prol: bool = has_std_room && out.bytes[body_start] == 85u8 && out.bytes[body_start + 1] == 72u8 && out.bytes[body_start + 2] == 137u8
+                            && out.bytes[body_start + 3] == 229u8 && out.bytes[body_start + 4] == 72u8 && out.bytes[body_start + 5] == 129u8 && out.bytes[body_start + 6] == 236u8;
+                        let has_win64_room: bool = hdr.target_id == |tp|::TARGET_WINDOWS_X86_64 && clen >= 42u64 && body_start <= |obuf|::X64_CODE_CAP - 42
+                            && body_start + 42 <= out.bytes.length;
+                        let has_win64_probe: bool = has_win64_room && out.bytes[body_start] == 85u8 && out.bytes[body_start + 1] == 72u8 && out.bytes[body_start + 2] == 137u8
+                            && out.bytes[body_start + 3] == 229u8 && out.bytes[body_start + 4] == 65u8 && out.bytes[body_start + 5] == 187u8 && out.bytes[body_start + 39] == 76u8
+                            && out.bytes[body_start + 40] == 41u8 && out.bytes[body_start + 41] == 220u8;
+                        transition {
+                            has_std_prol -> {
+                                let decoded_frame: u64 = read_u32_le(@out.bytes[..], body_start + 7) as u64;
+                                let align_ok: bool = (decoded_frame & 15u64) == 0u64 && decoded_frame >= min_aligned;
+                                let active_ok: bool = !active_match || (out.x64_stack_bytes == decoded_frame && out.x64_prologue_end >= body_start + 11
+                                    && out.x64_prologue_end <= body_end);
+                                let epilogue_ok: bool = !has_ret || find_bytes5_in_span(@out.bytes[..], body_start, body_end, 72u8, 137u8, 236u8, 93u8, 195u8);
+                                transition align_ok && active_ok && epilogue_ok {
+                                    true -> bcorr_ok(),
+                                    _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_X64_FRAME, did)
+                                }
+                            },
+                            has_win64_probe -> {
+                                let decoded_frame: u64 = read_u32_le(@out.bytes[..], body_start + 6) as u64;
+                                let align_ok: bool = (decoded_frame & 15u64) == 0u64 && decoded_frame >= min_aligned && decoded_frame >= 4096u64;
+                                let active_ok: bool = !active_match || (out.x64_stack_bytes == decoded_frame && out.x64_prologue_end >= body_start + 42
+                                    && out.x64_prologue_end <= body_end);
+                                let epilogue_ok: bool = !has_ret || find_bytes5_in_span(@out.bytes[..], body_start, body_end, 72u8, 137u8, 236u8, 93u8, 195u8);
+                                transition align_ok && active_ok && epilogue_ok {
+                                    true -> bcorr_ok(),
+                                    _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_X64_FRAME, did)
+                                }
+                            },
+                            _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_X64_FRAME, did)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_a64_frame_bytes(
+        ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        did: u64
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, did < 4096, out.len <= out.bytes.length, out.len <= |obuf|::X64_CODE_CAP, out.decl_offsets[did] < out.len, (out.decl_code_lengths[did] as u64) > 0, (out.decl_code_lengths[did] as u64) <= out.len - out.decl_offsets[did]
+    {
+        let body_start: u64 = out.decl_offsets[did];
+        let clen: u64 = out.decl_code_lengths[did] as u64;
+        let body_end: u64 = body_start + clen;
+        let places_bytes: u64 = match {
+            ir.frame_bytes > 0 && ir.frame_bytes <= 24560 -> |psi|::align_up(ir.frame_bytes, 16),
+            ir.frame_bytes == 0 -> |psi|::align_up(ir.place_count * 8, 16),
+            _ -> 0
+        };
+        let raw_slots: u64 = places_bytes >> 3u64;
+        let pc_slots: u64 = match raw_slots <= 3072u64 {
+            true -> raw_slots,
+            _ -> 3072u64
+        };
+        let spill_slots: u64 = plan.spill_slot_count as u64;
+        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
+        transition pc_slots <= 3072u64 && spill_slots <= 65535u64 && total_cs <= 510u64 {
+            true -> check_a64_frame_with_bounds(ir, plan, out, did, body_start, clen, body_end, pc_slots, spill_slots, total_cs),
+            _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_ARM64_FRAME, did)
+        }
+    }
+
+    machine check_a64_frame_with_bounds(
+        ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
+        out: @|obuf|::OutputBuffer,
+        did: u64,
+        body_start: u64,
+        clen: u64,
+        body_end: u64,
+        pc_slots: u64,
+        spill_slots: u64,
+        total_cs: u64
+    ) -> BodyCorrespResult
+        requires ir.place_count < 128, did < 4096, out.len <= out.bytes.length, out.len <= |obuf|::X64_CODE_CAP, body_start < out.len, clen > 0, clen <= out.len - body_start, body_end == body_start + clen, pc_slots <= 3072u64, spill_slots <= 65535u64, total_cs <= 510u64
+    {
+        let cs_base: u64 = (pc_slots + spill_slots) * 8u64;
+        let raw_frame: u64 = cs_base + total_cs * 8u64 + 16u64;
+        let expected_frame: u64 = |psi|::align_up(raw_frame, 16);
+        let has_ret: bool = ir_has_return(ir, 1);
+        let active_match: bool = out.corresp_active_decl == did;
+        let aligned_code: bool = (clen & 3u64) == 0u64 && clen >= 4u64 && body_end <= out.bytes.length && body_end <= |obuf|::X64_CODE_CAP;
+        transition !aligned_code {
+            true -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_ARM64_FRAME, did),
+            _ ->
+                match plan.is_leaf_frameless != 0u8 {
+                    true -> {
+                        let first_ok: bool = body_start <= |obuf|::X64_CODE_CAP - 4 && body_start + 4 <= body_end;
+                        let starts_with_stp: bool = !first_ok || read_u32_le(@out.bytes[..], body_start) == 0xA9BF7BFDu32;
+                        let ret_ok: bool = !has_ret || find_a64_word_in_span(@out.bytes[..], body_start, body_end, 0xD65F03C0u32);
+                        let active_ok: bool = !active_match || (out.arm64_stack_bytes == 0u64 && out.arm64_prologue_end >= body_start && out.arm64_prologue_end <= body_end);
+                        transition !starts_with_stp && ret_ok && active_ok {
+                            true -> bcorr_ok(),
+                            _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_ARM64_FRAME, did)
+                        }
+                    },
+                    _ -> {
+                        let min_len_ok: bool = clen >= 12u64 && body_start <= |obuf|::X64_CODE_CAP - 12 && body_start + 12 <= body_end;
+                        let stp_ok: bool = min_len_ok && read_u32_le(@out.bytes[..], body_start) == 0xA9BF7BFDu32;
+                        let fp_ok: bool = stp_ok && read_u32_le(@out.bytes[..], body_start + 4) == 0x910003FDu32;
+                        let sub_word_ok: bool = fp_ok && match {
+                            expected_frame == 0 -> true,
+                            expected_frame <= 4095 -> {
+                                let w: u32 = read_u32_le(@out.bytes[..], body_start + 8);
+                                let is_sub_sp: bool = (w & 0xFFC003FFu32) == 0xD10003FFu32;
+                                let imm12: u64 = ((w >> 10u32) & 4095u32) as u64;
+                                is_sub_sp && imm12 == expected_frame
+                            },
+                            expected_frame <= 16777215 -> {
+                                let w_hi: u32 = read_u32_le(@out.bytes[..], body_start + 8);
+                                let is_sub_hi: bool = (w_hi & 0xFFC003FFu32) == 0xD14003FFu32;
+                                let hi: u64 = ((w_hi >> 10u32) & 4095u32) as u64;
+                                let lo_expected: u64 = expected_frame & 4095u64;
+                                let lo_ok: bool = match lo_expected == 0u64 {
+                                    true -> true,
+                                    _ ->
+                                        match clen >= 16u64 && body_start <= |obuf|::X64_CODE_CAP - 16 && body_start + 16 <= body_end {
+                                            true -> {
+                                                let w_lo: u32 = read_u32_le(@out.bytes[..], body_start + 12);
+                                                (w_lo & 0xFFC003FFu32) == 0xD10003FFu32 && (((w_lo >> 10u32) & 4095u32) as u64) == lo_expected
+                                            },
+                                            _ -> false
+                                        }
+                                };
+                                is_sub_hi && ((hi << 12u64) | lo_expected) == expected_frame && lo_ok
+                            },
+                            _ ->
+                                a64_const_encoded_in_span(@out.bytes[..], body_start + 8, body_end, expected_frame) && find_a64_word_in_span(
+                                    @out.bytes[..],
+                                    body_start + 8,
+                                    body_end,
+                                    0xCB3063FFu32
+                                )
+                        };
+                        let epilogue_ok: bool = !has_ret || (find_a64_word_in_span(@out.bytes[..], body_start, body_end, 0x910003BFu32) && find_a64_word_in_span(
+                            @out.bytes[..],
+                            body_start,
+                            body_end,
+                            0xA8C17BFDu32
+                        ) && find_a64_word_in_span(@out.bytes[..], body_start, body_end, 0xD65F03C0u32));
+                        let active_ok: bool = !active_match || (out.arm64_stack_bytes == expected_frame && out.arm64_prologue_end >= body_start + 8
+                            && out.arm64_prologue_end <= body_end);
+                        transition sub_word_ok && epilogue_ok && active_ok {
+                            true -> bcorr_ok(),
+                            _ -> bcorr_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC, BODY_CORR_ERR_ARM64_FRAME, did)
+                        }
+                    }
+                }
         }
     }
 }

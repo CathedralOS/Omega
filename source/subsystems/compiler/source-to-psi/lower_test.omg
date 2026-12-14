@@ -4057,3 +4057,44 @@ machine lower_constant_operand_types(
     require_true(!|driver|::check_source("const A = 1u8 | 2u16; machine get() -> u8 { A }", tokens, program, body, @mutable state));
     require_true(!|driver|::check_source("const A = 5u8 + (9 >> 1); machine get() -> u8 { A }", tokens, program, body, @mutable state));
 }
+
+machine lower_scoped_lookup_contracts(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    // Unimported machine or boundary from another file must not resolve via scoped lookup.
+    // "other.omg" (0..9), "main.omg" (9..17), "machine secret() -> u64 { 1 }" (17..46),
+    // "machine main() -> CodeLayout { machine_code_layout::<secret>() }" (46..110)
+    let two_file_mmq: @[u8] = "other.omgmain.omgmachine secret() -> u64 { 1 }machine main() -> CodeLayout { machine_code_layout::<secret>() }";
+    |arena|::reset_program(program);
+    require_true(|index|::scan_file_in_pkg(two_file_mmq, 0, 0, 0, 9, 17, 29, tokens, program));
+    require_true(|index|::scan_file_in_pkg(two_file_mmq, 0, 0, 9, 8, 46, 64, tokens, program));
+    require_true(|index|::finalize_project_refs(two_file_mmq, program));
+    require_true(!lower_plain(two_file_mmq, program, mono, 2, tokens, body));
+
+    // Unimported boundary from another file must not resolve via `Boundary<T>::op()`.
+    // "other.omg" (0..9), "main.omg" (9..17),
+    // "public boundary trait SecretBnd<T> { machine ping(); }" (17..69),
+    // "machine main() reaches SecretBnd { SecretBnd<u64>::ping() }" (69..127)
+    let two_file_bnd: @[u8] = "other.omgmain.omgpublic boundary trait SecretBnd<T> { machine ping(); }machine main() reaches SecretBnd { SecretBnd<u64>::ping() }";
+    |arena|::reset_program(program);
+    require_true(|index|::scan_file_in_pkg(two_file_bnd, 0, 0, 0, 9, 17, 52, tokens, program));
+    require_true(|index|::scan_file_in_pkg(two_file_bnd, 0, 0, 9, 8, 69, 58, tokens, program));
+    require_true(!|index|::finalize_project_refs(two_file_bnd, program));
+
+    // Local nested machine resolves within enclosing scope for machine_code_layout.
+    require_true(|driver|::check_source(
+        "machine main() -> CodeLayout { machine helper() -> u64 { 1 } machine_code_layout::<helper>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+}

@@ -101,3 +101,11 @@ public machine supported(
     (bit & native) != 0 || (bit >= |catalog|::opt_bit(|catalog|::OPT_CONTROL_FLOW_CLEANUP) && bit <= |catalog|::opt_bit(|catalog|::OPT_PROOF_CHECK_ELISION))
         || bit == |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION)
 }
+
+public machine native_opt_disabled(
+    requested_disabled: u64
+) -> bool {
+    let full_rollback: bool = (requested_disabled & |catalog|::OPT_POST_TERMINAL_MASK) == |catalog|::OPT_POST_TERMINAL_MASK;
+    let target_ir_disabled: bool = (requested_disabled & |catalog|::OPT_PHASE_MASK_TARGET_OPERATIONS) != 0u64;
+    full_rollback || target_ir_disabled
+}

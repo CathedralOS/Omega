@@ -348,7 +348,6 @@ public machine parse_import(
             _ -> stem_l
         };
         let alias_legal: bool = |kw|::is_identifier(src, eff_s, eff_l);
-        let is_builtin: bool = alias_legal && |arena|::is_builtin_type_name(src, eff_s, eff_l);
         transition {
             !alias_legal ->
                 invalid_import(
@@ -358,7 +357,6 @@ public machine parse_import(
                         _ -> p_s
                     }
                 ),
-            is_builtin -> invalid_import(|arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
             _ -> {
                 let binding: ImportBinding = ImportBinding {
                     path_start: p_s,

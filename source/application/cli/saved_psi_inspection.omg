@@ -1,7 +1,9 @@
 use cli/saved_psi_input.omg as input;
+use cli/command_spec.omg as cli_spec;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_codec}/closed_module.omg as closed;
+use {omega_package_manager}/package_key.omg as pkey;
 use {wire}/codec_bytes.omg as codec;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
@@ -15,6 +17,13 @@ public data SavedInput {
     case ReadError;
     case TooLarge;
     case NoMemory;
+}
+
+public data VerifiedSavedRead {
+    input: SavedInput;
+    byte_count: u64;
+    digest: |pkey|::Digest32;
+    verify_rc: u8;
 }
 
 public machine read(
@@ -62,6 +71,98 @@ public machine read_with_arguments(
         |input|::ReadResult::TooLarge -> SavedInput::TooLarge,
         |input|::ReadResult::NoMemory -> SavedInput::NoMemory,
         _ -> SavedInput::ReadError
+    }
+}
+
+public machine read_with_custody(
+    path: @[u8] in |paths|::Path,
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    interpreter_buffer: @mutable [u8],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
+) -> VerifiedSavedRead
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+{
+    mutable zero_dig: |pkey|::Digest32;
+    match blocks? |input|::read_file(path, plan.has_max_psi_in, plan.max_psi_input_bytes) {
+        |input|::ReadResult::Loaded { buffer, used } -> {
+            let data: @[u8] = |run|::Run::as_slice::<u8 in |input|::FileBytes, u8>(@buffer);
+            mutable dig: |pkey|::Digest32;
+            let result: VerifiedSavedRead = match used > 0 && used <=
+            data.length {
+                true -> verify_and_classify(@data [0..used], av, plan, @mutable dig, interpreter_buffer, parameters, operations, arguments), _ -> VerifiedSavedRead {
+                    input: SavedInput::ReadError,
+                    byte_count: used,
+                    digest: zero_dig,
+                    verify_rc: |cli_spec|::EXIT_REJECT
+                }
+            }
+            ;
+            |input|::release(move buffer);
+            result
+        },
+        |input|::ReadResult::TooLarge ->
+            VerifiedSavedRead {
+                input: SavedInput::TooLarge,
+                byte_count: 0,
+                digest: zero_dig,
+                verify_rc: |cli_spec|::EXIT_INCOMPLETE
+            },
+        |input|::ReadResult::NoMemory -> VerifiedSavedRead {
+                input: SavedInput::NoMemory,
+                byte_count: 0,
+                digest: zero_dig,
+                verify_rc: |cli_spec|::EXIT_REJECT
+            },
+        _ -> VerifiedSavedRead {
+                input: SavedInput::ReadError,
+                byte_count: 0,
+                digest: zero_dig,
+                verify_rc: |cli_spec|::EXIT_REJECT
+            }
+    }
+
+    machine verify_and_classify(
+        data: @[u8],
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        dig: @mutable |pkey|::Digest32,
+        interpreter_buffer: @mutable [u8],
+        parameters: @mutable [|scalar|::ScalarValue],
+        operations: @mutable [|scalar|::ScalarOperation],
+        arguments: @mutable [u64]
+    ) -> VerifiedSavedRead {
+        let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(data, av, plan, dig);
+        transition v_rc != |cli_spec|::EXIT_COMPLETE {
+            true -> VerifiedSavedRead {
+                    input: SavedInput::ReadError,
+                    byte_count: data.length,
+                    digest: $dig,
+                    verify_rc: v_rc
+                },
+            _ -> {
+                let classified: SavedInput = classify(
+                    data,
+                    plan.has_max_psi_in,
+                    plan.max_psi_input_bytes,
+                    interpreter_buffer,
+                    parameters,
+                    operations,
+                    arguments
+                );
+                VerifiedSavedRead {
+                    input: classified,
+                    byte_count: data.length,
+                    digest: $dig,
+                    verify_rc: |cli_spec|::EXIT_COMPLETE
+                }
+            }
+        }
     }
 }
 

@@ -10,10 +10,8 @@ use {psi_artifact_authorization}/authorization.omg as auth;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection_records.omg as records;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
-use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
-use {omega_package_manager}/package_key.omg as pkey;
 use cli/command_spec.omg as cli_spec;
 use cli/saved_psi_inspection.omg as saved;
 use cli/live_runner_helpers.omg as lr_hlp;
@@ -49,52 +47,90 @@ machine map_scalar_type_to_ir(
     }
 }
 
-machine verify_contained_custody(
+machine admit_canonical_custody(
     vocab: u16,
     program_fingerprint: [u8; 32],
     artifact_digest: [u8; 32],
     byte_count: u64,
+    trusted_verified: bool,
     has_limit: bool,
-    max_bytes: u64
+    max_bytes: u64,
+    out_contained: @mutable bool
 ) -> bool
     terminates?
 {
-    let closed_id: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
-        vocabulary_marker: vocab,
-        program_fingerprint: program_fingerprint
-    };
-    let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
-    let limits: |closed|::PsiLoadLimits = |closed|::PsiLoadLimits {
-        has_max_input_bytes: has_limit,
-        max_input_bytes: max_bytes,
-        work_units: |closed|::DEFAULT_LOAD_WORK_UNITS
-    };
-    let acct: |closed|::LoadOpenResult = |closed|::load_account_open(limits, byte_count);
-    let closed_meta: |closed|::ClosedTerminalModuleMeta = |closed|::closed_received(
-        closed_id,
-        scope,
-        0u64,
-        byte_count,
-        acct.account,
-        acct.status == |closed|::LOAD_OK
-    );
-    let closed_res: |closed|::ClosedTransitionResult = |closed|::closed_contained_admit(closed_meta, 1u64);
-    let auth_id: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
-        vocabulary_marker: vocab,
-        program_fingerprint: program_fingerprint,
-        artifact_digest: artifact_digest
-    };
-    let handle: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
-        identity: auth_id,
-        prep_status: match acct.status == |closed|::LOAD_OK {
-            true -> |auth|::PREP_OK,
-            _ -> |auth|::PREP_ERR_LOAD_WORK_EXHAUSTED
+    $out_contained = true;
+    transition byte_count == 0u64 || vocab != 143u16 {
+        true -> false,
+        _ -> {
+            let closed_id: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+                vocabulary_marker: vocab,
+                program_fingerprint: program_fingerprint
+            };
+            let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+            let limits: |closed|::PsiLoadLimits = |closed|::PsiLoadLimits {
+                has_max_input_bytes: has_limit,
+                max_input_bytes: max_bytes,
+                work_units: |closed|::DEFAULT_LOAD_WORK_UNITS
+            };
+            let acct: |closed|::LoadOpenResult = |closed|::load_account_open(limits, byte_count);
+            let closed_meta: |closed|::ClosedTerminalModuleMeta = |closed|::closed_received(
+                closed_id,
+                scope,
+                0u64,
+                byte_count,
+                acct.account,
+                acct.status == |closed|::LOAD_OK
+            );
+            let auth_id: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+                vocabulary_marker: vocab,
+                program_fingerprint: program_fingerprint,
+                artifact_digest: artifact_digest
+            };
+            transition trusted_verified {
+                true -> {
+                    let closed_res: |closed|::ClosedTransitionResult = |closed|::closed_host_admit(closed_meta, byte_count);
+                    let handle: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
+                        identity: auth_id,
+                        prep_status: match acct.status == |closed|::LOAD_OK && closed_res.status == |closed|::CLOSED_OK {
+                            true -> |auth|::PREP_OK,
+                            _ -> |auth|::PREP_ERR_LOAD_WORK_EXHAUSTED
+                        }
+                    };
+                    mutable issuer: |auth|::HostTrustIssuer;
+                    |auth|::trust_issuer_init(@mutable issuer);
+                    mutable producer: |auth|::HostProducerTrust;
+                    let issued: bool = |auth|::host_trust_accept(@mutable issuer, "cli-trusted-artifact-blake3", @mutable producer);
+                    let auth_res: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(handle, issued, @producer);
+                    let adm: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_authorized(auth_res.artifact);
+                    let ok: bool = acct.status == |closed|::LOAD_OK && closed_res.status == |closed|::CLOSED_OK && auth_res.status == |auth|::TRUST_OK
+                        && |auth|::admitted_require_artifact(@adm, @auth_id) == |auth|::TRUST_OK && !|auth|::admitted_is_contained(@adm);
+                    match ok {
+                        true -> {
+                            $out_contained = false;
+                        },
+                        _ -> {}
+                    };
+                    ok
+                },
+                _ -> {
+                    let closed_res: |closed|::ClosedTransitionResult = |closed|::closed_contained_admit(closed_meta, byte_count);
+                    let handle: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
+                        identity: auth_id,
+                        prep_status: match acct.status == |closed|::LOAD_OK && closed_res.status == |closed|::CLOSED_OK {
+                            true -> |auth|::PREP_OK,
+                            _ -> |auth|::PREP_ERR_LOAD_WORK_EXHAUSTED
+                        }
+                    };
+                    let cont_res: |auth|::ContainedResult = |auth|::admit_contained_interpretation(handle);
+                    let adm: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_contained(cont_res.artifact);
+                    $out_contained = true;
+                    acct.status == |closed|::LOAD_OK && closed_res.status == |closed|::CLOSED_OK && |closed|::closed_admitted_for_contained(@closed_res.module)
+                        && cont_res.status == |auth|::TRUST_OK && |auth|::admitted_require_artifact(@adm, @auth_id) == |auth|::TRUST_OK && |auth|::admitted_is_contained(@adm)
+                }
+            }
         }
-    };
-    let cont_res: |auth|::ContainedResult = |auth|::admit_contained_interpretation(handle);
-    let adm: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_contained(cont_res.artifact);
-    acct.status == |closed|::LOAD_OK && closed_res.status == |closed|::CLOSED_OK && |closed|::closed_admitted_for_contained(@closed_res.module)
-        && cont_res.status == |auth|::TRUST_OK && |auth|::admitted_require_artifact(@adm, @auth_id) == |auth|::TRUST_OK
+    }
 }
 
 public machine load_and_prepare_saved_psi(
@@ -111,120 +147,111 @@ public machine load_and_prepare_saved_psi(
     crashes? Trap
     crashes? Abort
 {
+    mutable unused_contained: bool = true;
+    blocks? load_and_prepare_saved_psi_with_custody(path, av, plan, psi_buf, pm, @mutable unused_contained)
+}
+
+public machine load_and_prepare_saved_psi_with_custody(
+    path: @[u8],
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    pm: @mutable |pw_cod|::PsiModule,
+    out_contained: @mutable bool
+) -> i32
+    requires |bytes|::no_nul(path)
+    blocks?
+    reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    $out_contained = true;
     mutable parameters: [|scalar|::ScalarValue; 1024];
     mutable operations: [|scalar|::ScalarOperation; 2048];
     mutable arguments: [u64; 1024];
-    let input: |saved|::SavedInput = blocks? |saved|::read_with_arguments(
+    let verified: |saved|::VerifiedSavedRead = blocks? |saved|::read_with_custody(
         path as + |fshost|::Path,
-        plan.has_max_psi_in,
-        plan.max_psi_input_bytes,
+        av,
+        plan,
         @mutable psi_buf.bytes[..],
         @mutable parameters[..],
         @mutable operations[..],
         @mutable arguments[..]
     );
-    transition input {
-        |saved|::SavedInput::InterpreterModule { used } -> prepare_raw_module(path, av, plan, used, psi_buf, pm),
-        |saved|::SavedInput::Saved { inspection } -> prepare_canonical_inspection(path, plan, @inspection, @parameters[..], @operations[..], @arguments[..], pm),
-        |saved|::SavedInput::TooLarge -> {
-            |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds --max-psi-input-bytes");
-            SAVED_PREP_LIMIT
-        },
-        |saved|::SavedInput::NoMemory -> {
-            |lr_hlp|::report_err_simple("run", path, "cannot allocate saved .psi input buffer");
-            SAVED_PREP_FAIL
-        },
-        _ -> {
-            |lr_hlp|::report_err_simple("run", path, "cannot read .psi artifact");
-            SAVED_PREP_FAIL
-        }
-    }
-
-    machine prepare_raw_module(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        let max_in: u64 = match plan.has_max_psi_in {
-            true -> plan.max_psi_input_bytes,
-            _ -> |psi_wire|::PSI_MAX_BYTES
-        };
-        transition count <= max_in && count <= |psi_wire|::PSI_MAX_BYTES {
-            true -> verify_raw_bytes(path, av, plan, count, max_in, psi_buf, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds --max-psi-input-bytes");
-                SAVED_PREP_LIMIT
+    transition verified.verify_rc != |cli_spec|::EXIT_COMPLETE {
+        true -> {
+            match plan.has_max_psi_in && verified.byte_count > plan.max_psi_input_bytes {
+                true -> {
+                    |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds --max-psi-input-bytes");
+                    SAVED_PREP_LIMIT
+                },
+                _ -> {
+                    |lr_hlp|::report_err_simple("run", path, "saved .psi failed --trusted-artifact or size verification");
+                    verified.verify_rc as i32
+                }
             }
-        }
-    }
-
-    machine verify_raw_bytes(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        count: u64,
-        max_in: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        requires count <= |psi_wire|::PSI_MAX_BYTES
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        mutable dig: |pkey|::Digest32;
-        let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
-        psi_buf.len = count;
-        psi_buf.pos = 0;
-        psi_buf.ok = true;
-        let decoded: bool = v_rc == |cli_spec|::EXIT_COMPLETE && |psi_wire|::decode_psi_module(psi_buf, max_in, pm);
-        let custody_ok: bool = decoded && verify_contained_custody(
-            |pw_cod|::PSI_VOCAB_MARKER,
-            dig.bytes,
-            dig.bytes,
-            count,
-            plan.has_max_psi_in,
-            plan.max_psi_input_bytes
-        );
-        transition {
-            v_rc != |cli_spec|::EXIT_COMPLETE -> {
-                |lr_hlp|::report_err_simple("run", path, "saved .psi failed trust or size verification");
-                v_rc as i32
-            },
-            custody_ok -> SAVED_PREP_OK,
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, "invalid .psi artifact wire format");
-                SAVED_PREP_FAIL
+        },
+        _ ->
+            match verified.input {
+                |saved|::SavedInput::InterpreterModule { used as _ } -> {
+                    |lr_hlp|::report_err_simple("run", path, "legacy raw PSITERM modules are unsupported; emit canonical PSIART v4");
+                    SAVED_PREP_FAIL
+                },
+                |saved|::SavedInput::Saved { inspection } ->
+                    prepare_canonical_inspection(
+                        path,
+                        plan,
+                        verified.byte_count,
+                        verified.digest.bytes,
+                        @inspection,
+                        @parameters[..],
+                        @operations[..],
+                        @arguments[..],
+                        pm,
+                        out_contained
+                    ),
+                |saved|::SavedInput::TooLarge -> {
+                    |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds --max-psi-input-bytes");
+                    SAVED_PREP_LIMIT
+                },
+                |saved|::SavedInput::NoMemory -> {
+                    |lr_hlp|::report_err_simple("run", path, "cannot allocate saved .psi input buffer");
+                    SAVED_PREP_FAIL
+                },
+                _ -> {
+                    |lr_hlp|::report_err_simple("run", path, "cannot read .psi artifact");
+                    SAVED_PREP_FAIL
+                }
             }
-        }
     }
 
     machine prepare_canonical_inspection(
         path: @[u8],
         plan: @|cli_spec|::SpecCliPlan,
+        byte_count: u64,
+        artifact_digest: [u8; 32],
         inspection: @|inspect|::Inspection,
         parameters: @[|scalar|::ScalarValue],
         operations: @[|scalar|::ScalarOperation],
         arguments: @[u64],
-        pm: @mutable |pw_cod|::PsiModule
+        pm: @mutable |pw_cod|::PsiModule,
+        out_contained: @mutable bool
     ) -> i32
         reaches |process_authority|::StandardError
         terminates?
     {
         match inspection {
             |inspect|::Inspection::Program { summary } -> {
-                let custody_ok: bool = verify_contained_custody(
+                let custody_ok: bool = admit_canonical_custody(
                     summary.identity.vocabulary_marker,
                     summary.identity.program_fingerprint,
-                    summary.identity.program_fingerprint,
-                    1u64,
+                    artifact_digest,
+                    byte_count,
+                    plan.has_trusted_artifact,
                     plan.has_max_psi_in,
-                    plan.max_psi_input_bytes
+                    plan.max_psi_input_bytes,
+                    out_contained
                 );
                 let lowered_ok: bool = custody_ok && lower_scalar_program_to_psi_module(summary, parameters, operations, arguments, pm);
                 transition {

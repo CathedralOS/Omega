@@ -1,0 +1,31 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {system}/time_host.omg;
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "mark4_bench_probe" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: ".." }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-native" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-native/targets/target" }));
+
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|time_host|::TimeHost>(builder)
+    ];
+    _ = |dependency|::add(builder, system_dep, @system_reach[..]);
+
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}

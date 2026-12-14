@@ -163,8 +163,7 @@ machine scan_trait(
                 true -> {
                     prog.effects.next_boundary_bit = prog.effects.next_boundary_bit + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -1155,8 +1154,7 @@ machine resolve_layouts_ex(
         let is_arr_ret: bool = !is_template && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
         match is_arr_ret {
             true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
-            _ -> {
-            }
+            _ -> {}
         };
         // A native requirement needs the same resolved type IDs as a callable
         // alias. Keep the original lifetime links for retained arguments.
@@ -1180,8 +1178,7 @@ machine resolve_layouts_ex(
         let rtid: u16 = |ilay|::resolve_field_tid(src, prog, rs, rl, |arena|::MAX_DECLS - 1);
         transition rtid > 0 && (rtid as u64) < |arena|::MAX_TYPES {
             true -> write_sz(prog, did, rtid as u64),
-            _ -> {
-            }
+            _ -> {}
         }
         machine write_sz(
             prog: @mutable |pops|::ProgramArena,
@@ -1196,8 +1193,7 @@ machine resolve_layouts_ex(
                 true -> {
                     prog.decls[did].align = bsz;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -1221,8 +1217,7 @@ machine resolve_layouts_ex(
                 prog.callables.dirty = 1;
                 prog.callables.ret_ty[did] = rty;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok_p: bool = match d.first_param <= |arena|::MAX_PARAMS && d.param_count <= 1024 && d.first_param + d.param_count <= |arena|::MAX_PARAMS {
             true -> walk_ca_params(src, prog, did, d.first_param, d.param_count, 0),
@@ -1270,8 +1265,7 @@ machine resolve_layouts_ex(
                 true -> {
                     prog.params[slot].type_id = pty;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_ca_params(src, prog, did, fp, pc, k + 1)
@@ -1526,8 +1520,7 @@ machine index_large_machine_span(
     {
         match parent_did > 0 {
             true -> |arena|::set_decl_parent(prog, outer_did, parent_did),
-            _ -> {
-            }
+            _ -> {}
         };
         stream_body_loop(src, body_s, body_e, 1, false, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
     }
@@ -2008,7 +2001,8 @@ public machine finish_stream_file_batch_ex(
 {
     let no_entries: [|ptab|::StreamDeclSummary; 0] = [];
     let no_links: [u16; 0] = [];
-    finish_stream_file_batch_scoped(src, fid, ts, prog, do_term, false, @no_entries[..], @no_links[..], @no_links[..])
+    let no_bytes: [u8; 0] = [];
+    finish_stream_file_batch_scoped(src, fid, ts, prog, do_term, false, @no_entries[..], @no_links[..], @no_links[..], @no_bytes[..])
 }
 
 public machine finish_indexed_stream_file_batch(
@@ -2030,6 +2024,10 @@ public machine finish_indexed_stream_file_batch(
         true -> |arena|::STREAM_DECL_BUCKETS,
         false -> 0
     };
+    let name_bytes_end: u64 = match declarations.active != 0 && declarations.name_bytes_len <= |ptab|::MAX_STREAM_NAME_BYTES {
+        true -> declarations.name_bytes_len,
+        false -> 0
+    };
     finish_stream_file_batch_scoped(
         src,
         fid,
@@ -2039,7 +2037,8 @@ public machine finish_indexed_stream_file_batch(
         !index_complete,
         @declarations.entries[0..table_end],
         @declarations.buckets[0..bucket_end],
-        @declarations.next_chain[0..table_end]
+        @declarations.next_chain[0..table_end],
+        @declarations.name_bytes[0..name_bytes_end]
     )
 }
 
@@ -2052,7 +2051,8 @@ machine finish_stream_file_batch_scoped(
     collecting: bool,
     entries: @[|ptab|::StreamDeclSummary],
     buckets: @[u16],
-    next_chain: @[u16]
+    next_chain: @[u16],
+    name_bytes: @[u8]
 ) -> bool
     terminates?
 {
@@ -2066,7 +2066,8 @@ machine finish_stream_file_batch_scoped(
             collecting,
             entries,
             buckets,
-            next_chain
+            next_chain,
+            name_bytes
         ) {
         true -> {
             prog.ok = true;
@@ -2240,8 +2241,7 @@ machine scan_file_in_pkg_ex(
     {
         match start > 0 {
             true -> |icor|::shift_tokens(ts, start),
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = scan_declarations(src, ts, prog);
         let res: bool = match ok {

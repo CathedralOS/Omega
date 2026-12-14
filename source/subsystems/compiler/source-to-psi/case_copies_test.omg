@@ -1738,3 +1738,272 @@ machine opt_cfg_gvn_256_plus_and_capacity_guard(
         }
     }
 }
+
+// Verify shared canonical opcode metadata in `|psi|` stops copy-prop alias drift,
+// distinguishes polymorphic PlaceId/ValId slots (OP_RECAST, OP_ATOMIC_*, OP_QUOTIENT_PROJECT),
+// and rejects DCE/GVN on trapping/invalid OP_SIMD_PACKED bounds.
+machine opt_shared_clobber_and_operand_parity(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable stats: |optimizer|::PsiOptStats;
+    mutable val_last: [u16; 1024];
+    mutable place_last: [u16; 1024];
+
+    // Part 1: Canonical clobber predicate covers indirect calls, SIMD stores, bit-inserts,
+    // carrier grows, line reads, and unassigned opcodes.
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_CALL_INDIRECT));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_SIMD_STORE));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_SIMD_PACKED_MEM));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_BITS_INSERT));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_CARRIER_GROW));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_READ_LINE));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_DMA_LOAN));
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_RUN_SPLIT));
+    require_true(|psi|::op_clobbers_memory_or_aliases(107u8));
+
+    // CopyProp must invalidate stored place value across OP_CALL_INDIRECT and OP_SIMD_STORE.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p_local: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            copy_kind: 1u8,
+            mutable_flag: 1u8,
+            type_id: |psi|::TY_U64,
+            check_slot: 1,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    let c_init: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 77); // 1
+    instruction(ir, |psi|::OP_STORE, |psi|::TY_U64, p_local, c_init, 0, 0, 0); // 2
+    let callee_v: u64 = value(ir, |psi|::OP_SELECT_MACHINE, |psi|::VAL_COMPUTED, |psi|::TY_U64, 1, 0, 1); // 3
+    instruction(ir, |psi|::OP_CALL_INDIRECT, |psi|::TY_UNIT, 0, callee_v, 1, 0, 0); // 4
+    let r_after: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p_local, 0, 0); // 5
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, r_after, 0, 0, 0); // 6
+    block(ir, 1, 6);
+    |optimizer|::opt_pass_copy_prop_buf(ir, @mutable stats, @mutable val_last[..], @mutable place_last[..]);
+    require_true(stats.copies_propagated == 0u32 && ir.insts[6].arg0 == r_after);
+
+    // Part 2: Machine-aware arg0 disambiguation for OP_RECAST / OP_ATOMIC_LOAD & OP_QUOTIENT_PROJECT.arg1.
+    |psi|::reset_terminal_machine(ir);
+    stats = |optimizer|::empty_opt_stats();
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p_arg: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            copy_kind: 1u8,
+            type_id: |psi|::TY_U64,
+            check_slot: 1,
+            field_count: 1,
+            ..
+        },
+        0
+    ); // PlaceId 1
+    let v_scalar: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 9); // ValId 1 (same numeric index as PlaceId 1!)
+    let v_borrow: u64 = value(ir, |psi|::OP_BORROW, |psi|::VAL_COMPUTED, |psi|::TY_BORROW_SHARED, p_arg, 0, 0); // ValId 2 (borrow)
+    let v_rep: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, v_scalar, v_scalar, 0); // ValId 3 (only used by OP_QUOTIENT_PROJECT.arg1!)
+    instruction(ir, |psi|::OP_RECAST, |psi|::TY_BORROW_SHARED, 0, p_arg, 0, 1, 0); // synthetic PlaceId arg0
+    let recast_place_ins: |psi|::Inst = ir.insts[ir.inst_count];
+    instruction(ir, |psi|::OP_RECAST, |psi|::TY_BORROW_SHARED, 0, v_borrow, 0, 1, 0); // real ValId arg0
+    let recast_val_ins: |psi|::Inst = ir.insts[ir.inst_count];
+    let atomic_val: u64 = value(ir, |psi|::OP_ATOMIC_LOAD, |psi|::VAL_COMPUTED, |psi|::TY_U64, p_arg, 0, 1); // PlaceId arg0
+    let atomic_ins: |psi|::Inst = ir.insts[ir.inst_count];
+    instruction(ir, |psi|::OP_QUOTIENT_PROJECT, |psi|::TY_UNIT, 0, 1, v_rep, 0, 0);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, atomic_val, 0, 0, 0);
+    block(ir, 1, ir.inst_count);
+    require_true(!|psi|::machine_inst_arg0_uses_val(ir, recast_place_ins));
+    require_true(|psi|::machine_inst_arg0_uses_val(ir, recast_val_ins));
+    require_true(!|psi|::machine_inst_arg0_uses_val(ir, atomic_ins));
+    |optimizer|::opt_pass_dead_pure_buf(ir, @mutable stats, @mutable val_last[..]);
+    require_true(stats.dead_eliminated == 0u32 && ir.insts[3].op == |psi|::OP_ADD_WRAP);
+
+    // Part 3: Invalid/trapping OP_SIMD_PACKED bounds must refuse both DCE and GVN.
+    |psi|::reset_terminal_machine(ir);
+    stats = |optimizer|::empty_opt_stats();
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p_vec: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            copy_kind: 1u8,
+            type_id: |psi|::TY_SIMD_128,
+            check_slot: 1,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    let vec0: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_SIMD_128, p_vec, 0, 0); // 1
+    let bad_55_a: u64 = value(ir, |psi|::OP_SIMD_PACKED, |psi|::VAL_COMPUTED, |psi|::TY_SIMD_128, vec0, vec0, (17u64 << 8) | |psi|::SIMD_PK_SQRSHRN_PAIR); // 2 (unused, aux=17 > 16)
+    let bad_55_b: u64 = value(ir, |psi|::OP_SIMD_PACKED, |psi|::VAL_COMPUTED, |psi|::TY_SIMD_128, vec0, vec0, (17u64 << 8) | |psi|::SIMD_PK_SQRSHRN_PAIR); // 3 (duplicate, aux=17 > 16)
+    let bad_131: u64 = value(ir, |psi|::OP_SIMD_PACKED, |psi|::VAL_COMPUTED, |psi|::TY_SIMD_128, vec0, vec0, |psi|::SIMD_PK_SQSHRUN_PAIR); // 4 (unused, aux=0)
+    require_true(|psi|::inst_can_trap(ir.insts[2]) && !|psi|::op_is_pure_value_op(ir.insts[2]));
+    require_true(|psi|::inst_can_trap(ir.insts[4]) && !|psi|::op_is_pure_value_op(ir.insts[4]));
+    let ret_zero: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 0); // 5
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, ret_zero, 0, 0, 0); // 6
+    block(ir, 1, 6);
+    require_true(bad_55_a > 0 && bad_55_b > 0 && bad_131 > 0);
+    |optimizer|::opt_pass_gvn_buf(ir, @mutable stats, @mutable val_last[..]);
+    |optimizer|::opt_pass_dead_pure_buf(ir, @mutable stats, @mutable val_last[..]);
+    require_true(stats.gvn_eliminated == 0u32 && stats.dead_eliminated == 0u32);
+    require_true(ir.insts[2].op == |psi|::OP_SIMD_PACKED && ir.insts[3].op == |psi|::OP_SIMD_PACKED && ir.insts[4].op == |psi|::OP_SIMD_PACKED);
+}
+
+// Verify F-03 (OP_MUL_TRAP(x, 2^k) not weakened to OP_SHL), F-08 (proof elision keeps
+// contracted assertions), and F-13 (cap_ok preopt non-mutation + post-SCCP CFG cleanup).
+machine opt_sccp_mul_trap_proof_elision_and_preopt_guard(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 1);
+
+    // Part 1: OP_MUL_TRAP(x, 4) with imm == 0 must NOT become OP_SHL(x, 2).
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p_x: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let vx: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p_x, 0, 0); // 1
+    let c4: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 4); // 2
+    let mul_v: u64 = value(ir, |psi|::OP_MUL_TRAP, |psi|::VAL_COMPUTED, |psi|::TY_U64, vx, c4, 0); // 3
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, mul_v, 0, 0, 0); // 4
+    block(ir, 1, 4);
+    let mut_res: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_ALL_CORE, 0);
+    require_true(mut_res.ok && ir.insts[3].op == |psi|::OP_MUL_TRAP && ir.insts[2].imm == 4);
+
+    // Part 2: F-08 contracted OP_ASSERT_REQ / OP_ASSERT_ENS preserved across opt_pass_proof_elision + recheck.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.decl_count = 1;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: 0,
+        ret_type: |psi|::TY_U64,
+        ..
+    };
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.contract_count = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let c_true: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 1); // 1
+    let c_ret: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 42); // 2
+    instruction(ir, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, c_true, 0, |psi|::ASSERT_REQ_FATAL, 0); // 3
+    ir.inst_contract[3] = 1;
+    instruction(ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, c_true, 0, |psi|::ASSERT_REQ_FATAL, 0); // 4
+    ir.inst_contract[4] = 1;
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, c_ret, 0, 0, 0); // 5
+    ir.has_proof_elide_op = 1;
+    block(ir, 1, 5);
+    require_true(|checker|::check_machine_prov(prog, @providers, ir, cs));
+    let elide_res: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_PROOF_ELISION, 0);
+    require_true(elide_res.ok && elide_res.proofs_elided == 0u32);
+    require_true(ir.insts[3].op == |psi|::OP_ASSERT_REQ && ir.insts[4].op == |psi|::OP_ASSERT_ENS);
+    require_true(|checker|::check_machine_prov(prog, @providers, ir, cs));
+    require_true(|publication|::publish_checked_body(prog, ir, cs).ok);
+
+    // Part 3: F-13 capacity failure must NOT record preopt summary, and post-SCCP CFG cleanup
+    // removes dead blocks made unreachable when SCCP folds a branch condition.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let c1_a: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 5); // 1
+    let c1_b: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 5); // 2
+    let eq_cond: u64 = value(ir, |psi|::OP_CMP_EQ, |psi|::VAL_COMPUTED, |psi|::TY_BOOL, c1_a, c1_b, 0); // 3
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, eq_cond, 2, 3, 0); // 4 (block 1)
+    let r_then: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 10); // 5 (block 2)
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, r_then, 0, 0, 0); // 6
+    let r_else: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 20); // 7 (block 3)
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, r_else, 0, 0, 0); // 8
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    ir.blocks[2] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 2, term_inst: 8 };
+    let cfg_sccp_res: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_CFG_CLEANUP | |optimizer|::OPT_SCCP, 0);
+    require_true(cfg_sccp_res.ok && cfg_sccp_res.sccp_folded >= 2u32 && cfg_sccp_res.cfg_cleaned >= 1u32);
+    require_true(ir.insts[4].op == |psi|::OP_JUMP && ir.insts[4].arg0 == 2 && ir.insts[8].op == |psi|::OP_UNREACHABLE);
+
+    ir.block_count = |psi|::MAX_BLOCKS;
+    let cap_fail_res: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_ALL_CORE, 0);
+    require_true(!cap_fail_res.ok && cap_fail_res.err_code == |cst|::CHK_OPT_DEFECT && cap_fail_res.preopt_slot == 0);
+}
+
+// Verify F-10 LICM never hoists from interior exit blocks (< max_tail) and
+// shift_mid_blocks leaves dead/unreferenced blocks (`first_inst == 0`) untouched.
+machine opt_licm_interior_exit_and_dead_block_bounds(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable stats: |optimizer|::PsiOptStats;
+    mutable inv: [u8; 1024];
+
+    // Part 1: Interior exit block 3 (`OP_RETURN`, < max_tail = 4) must NOT be hoisted.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p0: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let vx: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p0, 0, 0); // 1
+    let c_cond: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 1); // 2
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0); // 3 (block 1 preheader)
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, c_cond, 3, 4, 0); // 4 (block 2 header)
+    let exit_add: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, vx, vx, 0); // 5 (block 3 exit < max_tail!)
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, exit_add, 0, 0, 0); // 6
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0); // 7 (block 4 latch -> max_tail = 4)
+    ir.block_count = 4;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 1, term_inst: 4 };
+    ir.blocks[3] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    ir.blocks[4] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+    |optimizer|::opt_pass_licm_buf(ir, @mutable stats, @mutable inv[..]);
+    require_true(stats.licm_hoisted == 0u32 && ir.insts[5].op == |psi|::OP_ADD_WRAP);
+
+    // Part 2: Dead block 2 (`first_inst == 0, inst_count == 0, term_inst == 0`) between
+    // preheader (block 1) and loop body (block 4) must remain `0..0` after hoisting.
+    |psi|::reset_terminal_machine(ir);
+    stats = |optimizer|::empty_opt_stats();
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p1: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1u8, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let vx2: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_U64, p1, 0, 0); // 1
+    let c_cond2: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 1); // 2
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 3, 0, 0, 0); // 3 (block 1 preheader -> header 3)
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, c_cond2, 4, 5, 0); // 4 (block 3 header)
+    let inv_add: u64 = value(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, vx2, vx2, 0); // 5 (block 4 loop body)
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 3, 0, 0, 0); // 6 (block 4 latch)
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, inv_add, 0, 0, 0); // 7 (block 5 exit)
+    ir.block_count = 5;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+    ir.blocks[3] = |psi|::Block { first_inst: 4, inst_count: 1, term_inst: 4 };
+    ir.blocks[4] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    ir.blocks[5] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+    |optimizer|::opt_pass_licm_buf(ir, @mutable stats, @mutable inv[..]);
+    require_true(stats.licm_hoisted == 1u32 && ir.insts[3].op == |psi|::OP_ADD_WRAP);
+    require_true(ir.blocks[2].first_inst == 0 && ir.blocks[2].inst_count == 0 && ir.blocks[2].term_inst == 0);
+}

@@ -1,5 +1,6 @@
 use cli/build_report.omg;
 use {omega}/language/core/memory/unsafe.omg as foreign_authority;
+use {omega}/language/core/memory/run.omg;
 // CLI live runner streaming build/check/run orchestration.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -34,6 +35,7 @@ use cli/live_runner_helpers.omg as lr_hlp;
 use cli/linux_provider_path.omg as provider_path;
 use cli/live_runner_policy.omg as lr_pol;
 use cli/saved_psi_run.omg as saved_run;
+use cli/saved_psi_input.omg as saved_in;
 use cli/stream_project.omg;
 use {system}/virtual_memory.omg as vm;
 
@@ -794,9 +796,25 @@ public machine os_handle_run_psi_file(
             mutable pm: |pw_cod|::PsiModule;
             transition |bytes|::no_nul(path) {
                 true -> {
-                    let prep_rc: i32 = blocks? |saved_run|::load_and_prepare_saved_psi(path, av, plan, @mutable psi_buf, @mutable pm);
+                    mutable is_contained: bool = true;
+                    let prep_rc: i32 = blocks? |saved_run|::load_and_prepare_saved_psi_with_custody(
+                        path,
+                        av,
+                        plan,
+                        @mutable psi_buf,
+                        @mutable pm,
+                        @mutable is_contained
+                    );
+                    mutable exec_plan: |cli_spec|::SpecCliPlan = $plan;
+                    match is_contained {
+                        true -> {
+                            exec_plan.contained_psi_execution = true;
+                            exec_plan.psi_host_cap_mask = |cli_spec|::HOST_CAP_CONTAINED_PSI;
+                        },
+                        _ -> {}
+                    };
                     transition prep_rc == 0 {
-                        true -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm),
+                        true -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, @exec_plan, budget, @pm),
                         _ -> prep_rc
                     }
                 },
@@ -917,7 +935,9 @@ machine os_handle_stream_build(
     prog: @mutable |pops|::ProgramArena
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     transition |bytes|::no_nul(out_path) {
@@ -942,7 +962,9 @@ machine begin_build(
 ) -> i32
     requires |bytes|::no_nul(out_path)
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     let bad_stream_validator: bool = plan.validator_mask != 0 && (plan.validator_mask & ~|image_verify|::VAL_PUBLISHED_OBJECT) != 0;
@@ -995,7 +1017,9 @@ machine begin_build(
         image: @|executable_output|::StagedImage
     ) -> bool
         blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         let _sync: |fs|::UnitResult = blocks? |fs|::Filesystem::sync(image.file);
@@ -1010,7 +1034,9 @@ machine begin_build(
             read_path: @[u8]
         ) -> bool
             blocks?
-            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
             transition |bytes|::no_nul(read_path) {
@@ -1029,27 +1055,29 @@ machine begin_build(
         ) -> bool
             requires |bytes|::no_nul(read_path)
             blocks?
-            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            mutable vbuf: [u8; 131072];
-            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(read_path as + |fshost|::Path, @mutable vbuf[..], 131072);
-            transition io_res {
-                |fs|::IoResult::Ok { count } ->
-                    match count > 0 && count <= 131072 {
-                        true ->
-                            match |image_verify|::run_backend_validators(eff_target, @vbuf[0..count], validator_mask) == 0 {
-                                true -> true,
-                                _ -> {
-                                    |lr_hlp|::report_err_simple("build", out_path, "streaming backend validator failed");
-                                    false
-                                }
-                            },
+            match blocks? |saved_in|::read_file(read_path as + |fshost|::Path, false, 0) {
+                |saved_in|::ReadResult::Loaded { buffer, used } -> {
+                    let data: @[u8] = |run|::Run::as_slice::<u8 in |saved_in|::FileBytes, u8>(@buffer);
+                    let valid_slice: bool = used > 0 && used <= data.length;
+                    let val_ok: bool = valid_slice && |image_verify|::run_backend_validators(eff_target, @data [0..used], validator_mask) == 0;
+                    |saved_in|::release(move buffer);
+                    match val_ok {
+                        true -> true,
                         _ -> {
-                            |lr_hlp|::report_err_simple("build", out_path, "streaming output exceeds 128 KiB validator limit");
+                            |lr_hlp|::report_err_simple("build", out_path, "streaming backend validator failed");
                             false
                         }
-                    },
+                    }
+                },
+                |saved_in|::ReadResult::NoMemory -> {
+                    |lr_hlp|::report_err_simple("build", out_path, "cannot allocate streaming validator buffer");
+                    false
+                },
                 _ -> {
                     |lr_hlp|::report_err_simple("build", out_path, "cannot read staged image for streaming backend validator");
                     false
@@ -1218,7 +1246,9 @@ public machine os_handle_stream_cmd(
     prog: @mutable |pops|::ProgramArena
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     let flag_rc: i32 = |lr_hlp|::check_unsupported_runtime_flags("stream", path, plan);
@@ -1254,7 +1284,9 @@ public machine os_handle_stream_cmd(
     ) -> i32
         requires tgt >= 1, tgt <= 6
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         let unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, tgt);
@@ -1294,7 +1326,9 @@ public machine os_handle_stream_cmd(
         tgt: u8
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition tgt >= 1 && tgt <= 12 && (|tn|::target_is_hosted(tgt) || |tn|::target_is_wasm(tgt) || |tn|::target_is_uefi(tgt)) {
@@ -1314,7 +1348,9 @@ public machine os_handle_stream_cmd(
         ) -> i32
             requires tgt >= 1, tgt <= 12
             blocks?
-            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
             let want: bool = (plan.target_mask & (|tn|::target_bit16(tgt) as u64)) != 0;
@@ -1340,7 +1376,9 @@ public machine os_handle_stream_cmd(
         ) -> i32
             requires tgt >= 1, tgt <= 6
             blocks?
-            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
             let fname: @[u8] = |lr_hlp|::target_default_filename(tgt);
@@ -1373,7 +1411,9 @@ public machine os_handle_stream_cmd(
         ) -> i32
             requires tgt >= 1, tgt <= 6
             blocks?
-            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
             mutable out_buf: [u8; 512];

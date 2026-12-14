@@ -21,6 +21,7 @@ Mirrors `source-rust/` `#10817` (`scoped_ranges.rs`) 1:1:
 */
 
 use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
 
 public const SR_MAX_VALS: u64 = 512u64;
@@ -1154,7 +1155,7 @@ machine transfer_inst(
         ins: @|psi|::Inst
     ) -> bool {
         let vid: u64 = ins.dst;
-        match vid == 0u64 || vid >= SR_MAX_VALS {
+        match !|intr|::op_defines_val(ins.op) || vid == 0u64 || vid >= SR_MAX_VALS {
             true -> false,
             _ -> {
                 let car_opt: |vr|::OptValueRange = carrier_range_for_flat_type(ins.type_id);

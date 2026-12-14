@@ -21,6 +21,7 @@ Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
 */
 
 use {compiler_psi}/psi.omg;
+use representations/ir_introspect.omg as intr;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/01_select/02_target-operations-to-target-operations/aegraph_cost.omg as aec;
@@ -814,13 +815,8 @@ public machine optimize_aegraph_dp_with_ranges(
             true -> {
                 let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
                 let ins: |psi|::Inst = ir.insts[i];
-                match !erased && ins.dst > 0 && ins.dst < 1024 {
+                match !erased && |intr|::op_defines_val(ins.op) && ins.dst > 0 && ins.dst < 1024 {
                     true -> {
-                        let direct: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.dst);
-                        match direct.valid {
-                            true -> ae_set_val_range(g, ins.dst, direct),
-                            _ -> {}
-                        };
                         match ins.op {
                             2u8 -> {
                                 let pr: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.arg0);
@@ -886,7 +882,7 @@ machine ae_opt_block_core(
             true -> {
                 let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
                 let ins: |psi|::Inst = ir.insts[i];
-                match !erased && ins.dst > 0 && ins.dst < 1024 {
+                match !erased && |intr|::op_defines_val(ins.op) && ins.dst > 0 && ins.dst < 1024 {
                     true ->
                         match ins.op {
                             25u8 -> ingest_select(caps, g, i, ins),
@@ -2348,7 +2344,7 @@ machine ae_opt_block_core(
             true -> {
                 let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
                 let ins: |psi|::Inst = ir.insts[i];
-                let next_acc: AeDpResult = match !erased && ins.dst > 0 && ins.dst < 1024 {
+                let next_acc: AeDpResult = match !erased && |intr|::op_defines_val(ins.op) && ins.dst > 0 && ins.dst < 1024 {
                     true -> apply_one(ir, g, i, ins, acc),
                     _ -> acc
                 };

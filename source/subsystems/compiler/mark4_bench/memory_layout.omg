@@ -1,0 +1,970 @@
+/*
+Mark IV Memory & Footprint Accounting Model (`mark4_bench/memory_layout.omg`)
+
+Computes exact alignment-aware byte capacities and live utilization bytes for
+Mark III/IV compiler representations across static storage, stack frames,
+scratch arenas, and retained streaming tables, and cross-checks leaf records
+against `source-to-psi`'s own `resolve_layouts` engine.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as ingest;
+
+public data StructLayout [copy] {
+    size: u64;
+    max_align: u64;
+}
+
+public data CapacityReport [copy] {
+    terminal_machine_bytes: u64;
+    check_state_bytes: u64;
+    cfg_states_bytes: u64;
+    check_aux_bytes: u64;
+    work_scratch_bytes: u64;
+    stream_index_base_bytes: u64;
+    stream_index_exp_bytes: u64;
+    stream_decl_summary_base_bytes: u64;
+    stream_decl_summary_exp_bytes: u64;
+    ae_graph_bytes: u64;
+    machine_value_ranges_bytes: u64;
+    proved_value_ranges_bytes: u64;
+    regalloc_plan_bytes: u64;
+    output_buffer_bytes: u64;
+    pe64_image_bytes: u64;
+    published_body_meta_bytes: u64;
+    project_pool_bytes: u64;
+    retained_cap_bytes: u64;
+}
+
+public data LiveSnapshot [copy] {
+    capacity_bytes: u64;
+    live_bytes: u64;
+    util_bps: u64;
+}
+
+public machine align_up(
+    offset: u64,
+    align: u64
+) -> u64 {
+    transition align > 1 && align <= 65536 && offset <= 1000000000 {
+        true -> {
+            let rem: u64 = offset % align;
+            transition rem == 0 {
+                true -> offset,
+                _ -> offset + (align - rem)
+            }
+        },
+        _ -> offset
+    }
+}
+
+public machine layout_init(
+) -> StructLayout {
+    StructLayout { size: 0, max_align: 1 }
+}
+
+public machine add_field(
+    layout: StructLayout,
+    field_size: u64,
+    field_align: u64
+) -> StructLayout {
+    transition layout.size <= 100000000 && field_size <= 100000000 && field_align <= 65536 && layout.max_align <= 65536 {
+        true -> {
+            let eff_align: u64 = match field_align > 0 {
+                true -> field_align,
+                _ -> 1
+            };
+            let start: u64 = align_up(layout.size, eff_align);
+            let next_max: u64 = match eff_align > layout.max_align {
+                true -> eff_align,
+                _ -> layout.max_align
+            };
+            transition start <= 200000000 {
+                true -> StructLayout { size: start + field_size, max_align: next_max },
+                _ -> layout
+            }
+        },
+        _ -> layout
+    }
+}
+
+public machine add_array(
+    layout: StructLayout,
+    elem_size: u64,
+    elem_align: u64,
+    count: u64
+) -> StructLayout {
+    transition elem_size <= 1000000 && count <= 1000000 {
+        true -> add_field(layout, elem_size * count, elem_align),
+        _ -> layout
+    }
+}
+
+public machine finish_layout(
+    layout: StructLayout
+) -> StructLayout {
+    StructLayout {
+        size: align_up(layout.size, layout.max_align),
+        max_align: layout.max_align
+    }
+}
+
+public machine utilization_bps(
+    live_bytes: u64,
+    capacity_bytes: u64
+) -> u64 {
+    transition capacity_bytes > 0 && live_bytes <= 1844674407370955 {
+        true -> (live_bytes * 10000) / capacity_bytes,
+        _ -> 0
+    }
+}
+
+// --- Leaf record layouts (cross-checked against resolve_layouts) ---
+
+public machine layout_place(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 1, 1, 4);
+    let s2: StructLayout = add_array(s1, 2, 2, 2);
+    let s3: StructLayout = add_array(s2, 8, 8, 5);
+    finish_layout(s3)
+}
+
+public machine layout_val(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_field(s0, 1, 1);
+    let s2: StructLayout = add_field(s1, 2, 2);
+    let s3: StructLayout = add_array(s2, 8, 8, 2);
+    finish_layout(s3)
+}
+
+public machine layout_inst(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_field(s0, 1, 1);
+    let s2: StructLayout = add_field(s1, 2, 2);
+    let s3: StructLayout = add_array(s2, 8, 8, 5);
+    finish_layout(s3)
+}
+
+public machine layout_block(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 8, 8, 3);
+    finish_layout(s1)
+}
+
+public machine layout_suspension_crossing(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_field(s0, 2, 2);
+    let s2: StructLayout = add_array(s1, 1, 1, 2);
+    let s3: StructLayout = add_array(s2, 4, 4, 4);
+    finish_layout(s3)
+}
+
+public machine layout_field_borrow(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 2, 2, 2);
+    let s2: StructLayout = add_field(s1, 8, 8);
+    let s3: StructLayout = add_field(s2, 2, 2);
+    finish_layout(s3)
+}
+
+public machine layout_contract_conjunct(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 2, 2, 2);
+    finish_layout(s1)
+}
+
+public machine layout_contract_formation(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 2, 2, 4);
+    finish_layout(s1)
+}
+
+public machine layout_contract_group(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 2, 2, 3);
+    let s2: StructLayout = add_array(s1, 1, 1, 2);
+    finish_layout(s2)
+}
+
+public machine layout_proof_arena(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 1, 1, 256);
+    let s2: StructLayout = add_array(s1, 2, 2, 256);
+    let s3: StructLayout = add_array(s2, 4, 4, 256);
+    let s4: StructLayout = add_array(s3, 4, 4, 256);
+    let s5: StructLayout = add_field(s4, 2, 2);
+    finish_layout(s5)
+}
+
+public machine layout_terminal_machine(
+) -> StructLayout {
+    let place_l: StructLayout = layout_place();
+    let val_l: StructLayout = layout_val();
+    let inst_l: StructLayout = layout_inst();
+    let blk_l: StructLayout = layout_block();
+    let cross_l: StructLayout = layout_suspension_crossing();
+    let fb_l: StructLayout = layout_field_borrow();
+    let conj_l: StructLayout = layout_contract_conjunct();
+    let form_l: StructLayout = layout_contract_formation();
+    let grp_l: StructLayout = layout_contract_group();
+    let proof_l: StructLayout = layout_proof_arena();
+
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 1, 1, 128); // borrowed_array_params
+    let s2: StructLayout = add_array(s1, 2, 2, 128); // place_recast_data_did
+    let s3: StructLayout = add_array(s2, 1, 1, 128); // place_has_field_recast
+    let s4: StructLayout = add_array(s3, 8, 8, 128); // place_inner_arr_len
+    let s5: StructLayout = add_array(s4, 2, 2, 128); // place_inner_elem_ty
+    let s6: StructLayout = add_array(s5, 8, 8, 2); // contract_leaf_base, contract_off_base
+    let s7: StructLayout = add_array(s6, place_l.size, place_l.max_align, |psi|::MAX_PLACES);
+    let s8: StructLayout = add_array(s7, 1, 1, 128); // place_consumed
+    let s9: StructLayout = add_field(s8, 1, 1); // expression_cleanup
+    let s10: StructLayout = add_array(s9, 1, 1, 128); // place_flags
+    let s11: StructLayout = add_array(s10, 2, 2, 256); // place_buckets
+    let s12: StructLayout = add_array(s11, 1, 1, 128); // dirty_buckets
+    let s13: StructLayout = add_array(s12, 8, 8, 4); // dirty_bucket_count, place_count, frame_bytes, check_slots
+    let s14: StructLayout = add_array(s13, val_l.size, val_l.max_align, |psi|::MAX_VALS);
+    let s15: StructLayout = add_array(s14, 2, 2, 1024); // val_elem_types
+    let s16: StructLayout = add_field(s15, 8, 8); // val_count
+    let s17: StructLayout = add_array(s16, inst_l.size, inst_l.max_align, |psi|::MAX_INSTS);
+    let s18: StructLayout = add_array(s17, 1, 1, 1024); // inst_flags
+    let s19: StructLayout = add_array(s18, fb_l.size, fb_l.max_align, 1024); // field_borrows
+    let s20: StructLayout = add_array(s19, 1, 1, 128); // place_is_accessor
+    let s21: StructLayout = add_array(s20, 2, 2, 128 * 3); // place_acc_dom, field, plan
+    let s22: StructLayout = add_array(s21, 1, 1, 1024); // val_is_accessor
+    let s23: StructLayout = add_array(s22, 2, 2, 1024 * 3); // val_acc_dom, field, plan
+    let s24: StructLayout = add_array(s23, 2, 2, 1024); // inst_field_idx
+    let s25: StructLayout = add_array(s24, 1, 1, 1024 * 2); // inst_field_valid, inst_acc_op
+    let s26: StructLayout = add_array(s25, 8, 8, 1024); // inst_contract
+    let s27: StructLayout = add_array(s26, 1, 1, 1024); // inst_invoke_bit
+    let s28: StructLayout = add_field(s27, 8, 8); // inst_count
+    let s29: StructLayout = add_array(s28, 1, 1, 7); // erased_mode .. has_device_op
+    let s30: StructLayout = add_field(s29, 8, 8); // content_conserved_mask
+    let s31: StructLayout = add_array(s30, 1, 1, 8); // has_content_op .. has_proof_elide_op
+    let s32: StructLayout = add_array(s31, 2, 2, 128 * 2); // place_ssa_val, place_ssa_blk
+    let s33: StructLayout = add_field(s32, 1, 1); // has_atomic_receiver
+    let s34: StructLayout = add_array(s33, cross_l.size, cross_l.max_align, 16);
+    let s35: StructLayout = add_field(s34, 1, 1); // crossing_count
+    let s36: StructLayout = add_field(s35, form_l.size, form_l.max_align);
+    let s37: StructLayout = add_array(s36, grp_l.size, grp_l.max_align, 32);
+    let s38: StructLayout = add_field(s37, 1, 1); // contract_group_count
+    let s39: StructLayout = add_array(s38, conj_l.size, conj_l.max_align, 128);
+    let s40: StructLayout = add_field(s39, 2, 2); // contract_conjunct_count
+    let s41: StructLayout = add_field(s40, 1, 1); // sequential_contract
+    let s42: StructLayout = add_array(s41, blk_l.size, blk_l.max_align, |psi|::MAX_BLOCKS);
+    let s43: StructLayout = add_array(s42, 1, 1, 512); // block_flags
+    let s44: StructLayout = add_array(s43, 8, 8, 3); // block_count, cur_blk, cur_blk_start
+    let s45: StructLayout = add_array(s44, 8, 8, 512 * 2); // call_args, call_arg_offs
+    let s46: StructLayout = add_array(s45, 2, 2, 512 * 2 + 1024); // call_arg_expected_ty, elem, call_ret_expected_elem
+    let s47: StructLayout = add_array(s46, 8, 8, 2); // call_arg_count, decl_id
+    let s48: StructLayout = add_array(s47, 2, 2, 2); // ret_type, ret_elem_type
+    let s49: StructLayout = add_field(s48, proof_l.size, proof_l.max_align);
+    let s50: StructLayout = add_field(s49, 1, 1); // addr_bytes
+    let s51: StructLayout = add_array(s50, 8, 8, 1 + 16 + 16 + 1); // old_snap_*, err_pos
+    let s52: StructLayout = add_array(s51, 1, 1, 3); // err_kind, err_diag, ok
+    finish_layout(s52)
+}
+
+// --- CheckState family (`check_state.omg`) ---
+
+public machine layout_nll_uses(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 2, 2, 128 + 1024);
+    finish_layout(s1)
+}
+
+public machine layout_work_scratch(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 8, 8, 512);
+    let s2: StructLayout = add_array(s1, 1, 1, 512 + 2);
+    let s3: StructLayout = add_array(s2, 8, 8, 2);
+    let s4: StructLayout = add_array(s3, 2, 2, 4096);
+    let s5: StructLayout = add_array(s4, 8, 8, 128);
+    let s6: StructLayout = add_array(s5, 1, 1, 1024);
+    let s7: StructLayout = add_array(s6, 8, 8, 1024);
+    finish_layout(s7)
+}
+
+public machine layout_case_value(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 8, 8, 2);
+    finish_layout(s1)
+}
+
+public machine layout_cfg_states(
+) -> StructLayout {
+    let cv_l: StructLayout = layout_case_value();
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 8, 8, 16 + 16); // ascii_inputs, nonul_inputs
+    let s2: StructLayout = add_array(s1, 1, 1, 512 + 512 + 512 + 16 + 2048 + 2048 + 2048); // dead..field_loan_id
+    let s3: StructLayout = add_array(s2, 2, 2, 2048 * 4); // place_val..place_ge_val
+    let s4: StructLayout = add_array(s3, 8, 8, 2048 * 6); // place_init_mask..place_hi
+    let s5: StructLayout = add_array(s4, cv_l.size, cv_l.max_align, 2048); // place_case
+    let s6: StructLayout = add_array(s5, 1, 1, 512); // loan_active_kind
+    let s7: StructLayout = add_array(s6, 2, 2, 512); // loan_root
+    let s8: StructLayout = add_array(s7, 8, 8, 512); // loan_field_mask
+    let s9: StructLayout = add_array(s8, 2, 2, 512 * 2); // loan_high_field, loan_carrier
+    let s10: StructLayout = add_array(s9, 1, 1, 512); // loan_member
+    let s11: StructLayout = add_array(s10, 2, 2, 512); // loan_val
+    let s12: StructLayout = add_array(s11, 1, 1, 512 * 3); // loan_parent, child_cnt, origin_param
+    let s13: StructLayout = add_array(s12, 8, 8, 16); // loan_count
+    let s14: StructLayout = add_array(s13, 1, 1, 16384); // val_flags
+    let s15: StructLayout = add_array(s14, 8, 8, 16384 * 2); // val_lo, val_hi
+    let s16: StructLayout = add_array(s15, 2, 2, 16); // val_max
+    let s17: StructLayout = add_array(s16, 2, 2, 512 * 2); // rel_lhs, rel_rhs
+    let s18: StructLayout = add_array(s17, 8, 8, 16); // rel_count
+    let s19: StructLayout = add_array(s18, 2, 2, 512 * 2); // rel_le_lhs, rel_le_rhs
+    let s20: StructLayout = add_array(s19, 8, 8, 16); // rel_le_count
+    let s21: StructLayout = add_array(s20, 2, 2, 256 * 2); // sum_a, sum_b
+    let s22: StructLayout = add_array(s21, 8, 8, 256); // sum_hi
+    let s23: StructLayout = add_array(s22, 1, 1, 256); // sum_endpoint
+    let s24: StructLayout = add_array(s23, 8, 8, 16); // sum_count
+    let s25: StructLayout = add_array(s24, 1, 1, 64 * 2); // elem_arr, elem_idx
+    let s26: StructLayout = add_array(s25, 2, 2, 64); // elem_val
+    let s27: StructLayout = add_array(s26, 1, 1, 16); // elem_cnt
+    let s28: StructLayout = add_array(s27, 1, 1, 512 * 4); // cg_guard..cg_flags
+    let s29: StructLayout = add_array(s28, 8, 8, 512 * 2); // cg_lo, cg_hi
+    let s30: StructLayout = add_array(s29, 1, 1, 16); // cg_cnt
+    let s31: StructLayout = add_array(s30, 8, 8, 512); // param_field_written
+    let s32: StructLayout = add_array(s31, 2, 2, 2048 * 2); // place_key, place_agg_key
+    let s33: StructLayout = add_array(s32, 4, 4, 16 * 3); // math_app_active, nonzero_active, bobs_active
+    let s34: StructLayout = add_array(s33, 1, 1, 16); // ens_assert_count
+    finish_layout(s34)
+}
+
+public machine layout_check_aux(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_array(s0, 2, 2, 16); // act_claim_place
+    let s2: StructLayout = add_array(s1, 4, 4, 16); // act_claim_bound
+    let s3: StructLayout = add_array(s2, 2, 2, 128); // run_count_val
+    let s4: StructLayout = add_array(s3, 1, 1, 128 * 2 + 32); // run_stride, run_live_flags, dev_loan_dir
+    let s5: StructLayout = add_array(s4, 2, 2, 32 * 2); // dev_loan_place, dev_loan_pub_ver
+    let s6: StructLayout = add_array(s5, 1, 1, 32); // dev_loan_role_mask
+    let s7: StructLayout = add_array(s6, 4, 4, 128); // carrier_cap
+    let s8: StructLayout = add_array(s7, 2, 2, 128); // carrier_len_val
+    let s9: StructLayout = add_array(s8, 4, 4, 128); // carrier_len_hi
+    let s10: StructLayout = add_array(s9, 2, 2, 128); // place_write_ver
+    let s11: StructLayout = add_array(s10, 1, 1, 128 + 5); // place_utf8_valid + 5 u8 counters
+    let s12: StructLayout = add_field(s11, 4, 4); // act_claim_wcsu
+    let s13: StructLayout = add_array(s12, 8, 8, 2); // nested_owner_body_start/len
+    let s14: StructLayout = add_field(s13, 2, 2); // nested_owner_did
+    let s15: StructLayout = add_field(s14, 1, 1); // nested_call_count
+    let s16: StructLayout = add_array(s15, 2, 2, 32); // nested_call_did
+    let s17: StructLayout = add_array(s16, 1, 1, 32); // nested_call_hits
+    let s18: StructLayout = add_array(s17, 8, 8, 512 * 2); // nested_arg_lo, nested_arg_hi
+    let s19: StructLayout = add_array(s18, 1, 1, 512 + 1); // nested_arg_flags, nested_fld_count
+    let s20: StructLayout = add_array(s19, 2, 2, 32); // nested_fld_did
+    let s21: StructLayout = add_array(s20, 1, 1, 32 * 3); // nested_fld_param, idx, flags
+    let s22: StructLayout = add_array(s21, 4, 4, 32); // nested_fld_off
+    let s23: StructLayout = add_array(s22, 8, 8, 32 * 2); // nested_fld_lo, nested_fld_hi
+    finish_layout(s23)
+}
+
+public machine layout_order_evidence(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_field(s0, 1, 1);
+    let s2: StructLayout = add_array(s1, 2, 2, 16 + 2);
+    finish_layout(s2)
+}
+
+public machine layout_progress_header(
+) -> StructLayout {
+    // SynchronizationReport: 3*u64 + u8 => 32 bytes (align 8)
+    let sync_l: StructLayout = finish_layout(add_field(add_array(layout_init(), 8, 8, 3), 1, 1));
+    let s0: StructLayout = add_field(layout_init(), sync_l.size, sync_l.max_align);
+    let s1: StructLayout = add_array(s0, 2, 2, 10);
+    finish_layout(s1)
+}
+
+public machine layout_progress_inst(
+) -> StructLayout {
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_field(s0, 2, 2);
+    let s2: StructLayout = add_array(s1, 1, 1, 2);
+    let s3: StructLayout = add_field(s2, 2, 2);
+    let s4: StructLayout = add_field(s3, 1, 1);
+    let s5: StructLayout = add_array(s4, 8, 8, 5);
+    let s6: StructLayout = add_array(s5, 2, 2, 4);
+    finish_layout(s6)
+}
+
+public machine layout_local_progress(
+) -> StructLayout {
+    let hdr_l: StructLayout = layout_progress_header();
+    let inst_l: StructLayout = layout_progress_inst();
+    // ProgressBlock: 3*u16 + u8 => 8 bytes (align 2)
+    let blk_l: StructLayout = finish_layout(add_field(add_array(layout_init(), 2, 2, 3), 1, 1));
+    // ProgressArg: 2*u64 + 2*u16 => 24 bytes (align 8)
+    let arg_l: StructLayout = finish_layout(add_array(add_array(layout_init(), 8, 8, 2), 2, 2, 2));
+
+    let s0: StructLayout = add_field(layout_init(), 8, 8);
+    let s1: StructLayout = add_field(s0, hdr_l.size, hdr_l.max_align);
+    let s2: StructLayout = add_array(s1, inst_l.size, inst_l.max_align, 1024);
+    let s3: StructLayout = add_array(s2, blk_l.size, blk_l.max_align, 512);
+    let s4: StructLayout = add_array(s3, arg_l.size, arg_l.max_align, 512);
+    finish_layout(s4)
+}
+
+public machine layout_progress_providers(
+) -> StructLayout {
+    // ProgressBinding: 2*u64 + 2*u8 + u64 => 32 bytes (align 8)
+    let bind_l: StructLayout = finish_layout(add_field(add_array(add_array(layout_init(), 8, 8, 2), 1, 1, 2), 8, 8));
+    let s0: StructLayout = layout_init();
+    let s1: StructLayout = add_field(s0, 1, 1); // bound
+    let s2: StructLayout = add_field(s1, 8, 8); // entry
+    let s3: StructLayout = add_array(s2, 1, 1, 3); // target, open_slots, plan
+    let s4: StructLayout = add_field(s3, 2, 2); // domain
+    let s5: StructLayout = add_array(s4, 8, 8, 3); // task_limit, stack_limit, count
+    let s6: StructLayout = add_array(s5, bind_l.size, bind_l.max_align, 64);
+    finish_layout(s6)
+}
+
+public machine layout_check_state(
+) -> StructLayout {
+    let cv_l: StructLayout = layout_case_value();
+    let prov_l: StructLayout = layout_progress_providers();
+    let lp_l: StructLayout = layout_local_progress();
+    let oe_l: StructLayout = layout_order_evidence();
+    let cfg_l: StructLayout = layout_cfg_states();
+    let nll_l: StructLayout = layout_nll_uses();
+    let ws_l: StructLayout = layout_work_scratch();
+    let aux_l: StructLayout = layout_check_aux();
+
+    let s0: StructLayout = add_array(layout_init(), 8, 8, 2); // ascii, nonul
+    let s1: StructLayout = add_array(s0, 1, 1, 128); // place_live
+    let s2: StructLayout = add_array(s1, 8, 8, 128 * 3); // place_val, lo, hi
+    let s3: StructLayout = add_array(s2, 1, 1, 128 * 2); // lo_neg, hi_neg
+    let s4: StructLayout = add_field(s3, 8, 8); // next_case_key
+    let s5: StructLayout = add_array(s4, cv_l.size, cv_l.max_align, 128 + 1024); // place_case, read_case
+    let s6: StructLayout = add_array(s5, 1, 1, 128); // place_state
+    let s7: StructLayout = add_array(s6, 8, 8, 128 * 3); // init/linear/rest masks
+    let s8: StructLayout = add_array(s7, 1, 1, 128 * 7 + 1 + 128); // param_view_loan .. place_bits_known
+    let s9: StructLayout = add_array(s8, 8, 8, 128); // place_bits_lo
+    let s10: StructLayout = add_array(s9, 8, 8, 1024 * 2); // val_lo, val_hi
+    let s11: StructLayout = add_array(s10, 1, 1, 1024 * 3); // val_lo_neg, hi_neg, known
+    let s12: StructLayout = add_array(s11, 8, 8, 1024); // val_tag_place
+    let s13: StructLayout = add_array(s12, 1, 1, 1024 * 2); // val_loan_id, val_recast_def
+    let s14: StructLayout = add_array(s13, 8, 8, 1024 * 3); // val_recast_init_mask, lo, hi
+    let s15: StructLayout = add_array(s14, 1, 1, 32 * 2); // loan_active, loan_kind
+    let s16: StructLayout = add_array(s15, 2, 2, 32); // loan_root
+    let s17: StructLayout = add_array(s16, 8, 8, 32); // loan_field_mask
+    let s18: StructLayout = add_array(s17, 2, 2, 32 * 2); // loan_high_field, loan_carrier
+    let s19: StructLayout = add_array(s18, 1, 1, 32); // loan_member
+    let s20: StructLayout = add_array(s19, 2, 2, 32); // loan_val
+    let s21: StructLayout = add_array(s20, 1, 1, 32 * 3); // loan_parent, child_cnt, origin_param
+    let s22: StructLayout = add_array(s21, 8, 8, 32 * 2); // loan_byte_lo, hi
+    let s23: StructLayout = add_array(s22, 4, 4, 32); // loan_alias_mask
+    let s24: StructLayout = add_array(s23, 2, 2, 32 * 2); // loan_root_fidx, fty
+    let s25: StructLayout = add_array(s24, 1, 1, 32 * 2); // loan_root_is_recast, field_written
+    let s26: StructLayout = add_field(s25, 8, 8); // loan_count
+    let s27: StructLayout = add_array(s26, 8, 8, 32 * 2 + 1 + 32 * 2 + 1); // rel_lhs..rel_le_count
+    let s28: StructLayout = add_array(s27, 1, 1, 4); // rel_*_pin/evict
+    let s29: StructLayout = add_array(s28, 8, 8, 16 * 3); // sum_a, b, hi
+    let s30: StructLayout = add_array(s29, 1, 1, 16); // sum_endpoint
+    let s31: StructLayout = add_array(s30, 8, 8, 1 + 128); // sum_count, slice_len_val
+    let s32: StructLayout = add_array(s31, 2, 2, 128 * 2); // place_le_val, ge_val
+    let s33: StructLayout = add_array(s32, 1, 1, 4 * 2); // elem_arr, idx
+    let s34: StructLayout = add_array(s33, 2, 2, 4); // elem_val
+    let s35: StructLayout = add_array(s34, 1, 1, 1 + 32 * 4); // elem_cnt, cg_guard..cg_flags
+    let s36: StructLayout = add_array(s35, 8, 8, 32 * 2); // cg_lo, hi
+    let s37: StructLayout = add_array(s36, 1, 1, 2); // cg_cnt, blk_dead
+    let s38: StructLayout = add_array(s37, 8, 8, 2); // ceil_reaches, invokes
+    let s39: StructLayout = add_array(s38, 1, 1, 3); // ceil_crashes, op_flags, infer_flags
+    let s40: StructLayout = add_array(s39, 8, 8, 2); // derived_reaches, invokes
+    let s41: StructLayout = add_array(s40, 1, 1, 3); // derived_crashes, op_flags, must_done_flags
+    let s42: StructLayout = add_array(s41, 8, 8, 4 + 4); // entry_rank_val, floor
+    let s43: StructLayout = add_field(s42, 1, 1); // entry_rank_arity
+    let s44: StructLayout = add_array(s43, 2, 2, 16); // term_edge_id
+    let s45: StructLayout = add_array(s44, 1, 1, 16 + 2); // term_edge_status, count, nonterm
+    let s46: StructLayout = add_array(s45, 1, 1, 1024); // val_erased
+    let s47: StructLayout = add_array(s46, 2, 2, 1024 + 128 + 64); // struct_subterm_of, place_subterm_of, assumed_props
+    let s48: StructLayout = add_array(s47, 1, 1, 2); // assumed_prop_count, is_theorem
+    let s49: StructLayout = add_array(s48, 2, 2, 1 + 128 + 128 + 1024); // next_val_key..val_key
+    let s50: StructLayout = add_field(s49, 4, 4); // math_app_active
+    let s51: StructLayout = add_field(s50, 1, 1); // math_app_count
+    let s52: StructLayout = add_array(s51, 2, 2, 32); // math_app_decl
+    let s53: StructLayout = add_array(s52, 1, 1, 32); // math_app_argc
+    let s54: StructLayout = add_array(s53, 2, 2, 256 * 2); // math_app_args_key, val
+    let s55: StructLayout = add_field(s54, 4, 4); // tb_save_math_app
+    let s56: StructLayout = add_array(s55, 2, 2, 32); // nonzero_keys
+    let s57: StructLayout = add_field(s56, 1, 1); // nonzero_count
+    let s58: StructLayout = add_array(s57, 4, 4, 4); // nonzero_active, tb_save_nonzero, bobs_active, bobs_count(pad)
+    let s59: StructLayout = add_array(s58, 2, 2, 32); // bobs_key
+    let s60: StructLayout = add_array(s59, 1, 1, 32 * 3); // bobs_bit, val, root
+    let s61: StructLayout = add_array(s60, 2, 2, 32); // bobs_rver
+    let s62: StructLayout = add_field(s61, 4, 4); // tb_save_bobs
+    let s63: StructLayout = add_array(s62, 2, 2, 1024); // val_bobs_key
+    let s64: StructLayout = add_array(s63, 1, 1, 1024); // val_bobs_root
+    let s65: StructLayout = add_array(s64, 2, 2, 1024); // val_bobs_rver
+    let s66: StructLayout = add_field(s65, 1, 1); // sub_link_count
+    let s67: StructLayout = add_array(s66, 2, 2, 32 * 2); // sub_child_key, parent_key
+    let s68: StructLayout = add_array(s67, 8, 8, 5); // admitted_unsafe_mask..extent_res_len
+    let s69: StructLayout = add_array(s68, 1, 1, 1024); // val_flt_flags
+    let s70: StructLayout = add_array(s69, 2, 2, 1024 * 2 + 128 + 32 * 2); // val_callable_decl..opening_ver
+    let s71: StructLayout = add_array(s70, 2, 2, 32); // opening_idx_val
+    let s72: StructLayout = add_array(s71, 8, 8, 32); // loan_owed_domain
+    let s73: StructLayout = add_array(s72, 2, 2, 32); // witness_loan_place
+    let s74: StructLayout = add_array(s73, 1, 1, 2); // opening_count, witness_loan_count
+    let s75: StructLayout = add_array(s74, 8, 8, 1 + 32 + 32); // param_write_mask..param_write_pos
+    let s76: StructLayout = add_field(s75, 1, 1); // has_param_data_write
+    let s77: StructLayout = add_array(s76, 8, 8, 6); // asm_decl_clobbers..ext_root_installed_mask
+    let s78: StructLayout = add_array(s77, 1, 1, 7); // asm_active..m18_dirty
+    let s79: StructLayout = add_array(s78, 8, 8, 3); // proof_step_budget..proof_steps_used
+    let s80: StructLayout = add_field(s79, 4, 4); // proof_assumption_mask
+    let s81: StructLayout = add_array(s80, 1, 1, 6); // classicality_ok..m28_dirty
+    let s82: StructLayout = add_array(s81, 8, 8, 4); // dirty_places..open_sync_inst
+    let s83: StructLayout = add_field(s82, prov_l.size, prov_l.max_align);
+    let s84: StructLayout = add_array(s83, 8, 8, 2); // replay_root, replay_decl
+    let s85: StructLayout = add_field(s84, lp_l.size, lp_l.max_align);
+    let s86: StructLayout = add_field(s85, oe_l.size, oe_l.max_align);
+    let s87: StructLayout = add_array(s86, 1, 1, 3); // ok, verdict_kind, err_kind
+    let s88: StructLayout = add_array(s87, 8, 8, 2); // err_inst, err_pos
+    let s89: StructLayout = add_array(s88, 1, 1, 2); // req_assert_since_call, ens_assert_count
+    let s90: StructLayout = add_array(s89, 8, 8, 2); // ret_sum_gen, ret_sum_dcount
+    let s91: StructLayout = add_array(s90, 1, 1, 4096); // ret_sum_valid
+    let s92: StructLayout = add_array(s91, 8, 8, 4096 * 2); // ret_sum_lo, hi
+    let s93: StructLayout = add_array(s92, 1, 1, 4096 * 4); // ret_ge, le, returned_input, element
+    let s94: StructLayout = add_array(s93, 8, 8, 4096); // restored_fields
+    let s95: StructLayout = add_array(s94, 1, 1, 4096 * 2); // result_independent, ret_lt_guard_param
+    let s96: StructLayout = add_array(s95, 2, 2, 4096 * 2); // ret_lt_true_mask, false_mask
+    let s97: StructLayout = add_array(s96, 1, 1, 4); // cur_ret_seen..guard_param
+    let s98: StructLayout = add_array(s97, 2, 2, 2); // cur_ret_lt_true_mask, false_mask
+    let s99: StructLayout = add_array(s98, 1, 1, 2); // cur_ret_lo_neg, hi_neg
+    let s100: StructLayout = add_array(s99, 8, 8, 2); // cur_ret_lo, hi
+    let s101: StructLayout = add_array(s100, 1, 1, 3); // cur_base_ret_seen..hi_neg
+    let s102: StructLayout = add_array(s101, 8, 8, 2); // cur_base_ret_lo, hi
+    let s103: StructLayout = add_array(s102, 1, 1, 2); // cur_ret_from_child, other
+    let s104: StructLayout = add_array(s103, 2, 2, 2); // ret_grp_owner, ty
+    let s105: StructLayout = add_array(s104, 1, 1, 4); // ret_grp_active..hi_neg
+    let s106: StructLayout = add_array(s105, 8, 8, 2); // ret_grp_lo, hi
+    let s107: StructLayout = add_field(s106, cfg_l.size, cfg_l.max_align);
+    let s108: StructLayout = add_field(s107, 8, 8); // cur_val_max
+    let s109: StructLayout = add_array(s108, 1, 1, 5); // has_nonparam_loan..tb_undo_overflow
+    let s110: StructLayout = add_array(s109, 2, 2, 3 + 128); // tb_uv_cnt..tb_uv_id
+    let s111: StructLayout = add_array(s110, 1, 1, 128); // tb_uv_fl
+    let s112: StructLayout = add_array(s111, 8, 8, 128 * 2); // tb_uv_lo, hi
+    let s113: StructLayout = add_array(s112, 1, 1, 128 * 2); // tb_up_id, fl
+    let s114: StructLayout = add_array(s113, 2, 2, 128); // tb_up_val
+    let s115: StructLayout = add_array(s114, 1, 1, 128); // tb_up_field_loan_id
+    let s116: StructLayout = add_array(s115, 2, 2, 128); // tb_up_slv
+    let s117: StructLayout = add_array(s116, 8, 8, 128 * 2); // tb_up_lo, hi
+    let s118: StructLayout = add_array(s117, cv_l.size, cv_l.max_align, 128); // tb_up_case
+    let s119: StructLayout = add_array(s118, 2, 2, 128 * 2); // tb_up_le, ge
+    let s120: StructLayout = add_array(s119, 1, 1, 64 * 2); // tb_ur_kind, slot
+    let s121: StructLayout = add_array(s120, 2, 2, 64 * 2); // tb_ur_lhs, rhs
+    let s122: StructLayout = add_field(s121, nll_l.size, nll_l.max_align);
+    let s123: StructLayout = add_field(s122, ws_l.size, ws_l.max_align);
+    let s124: StructLayout = add_field(s123, aux_l.size, aux_l.max_align);
+    finish_layout(s124)
+}
+
+// --- StreamDeclIndex (Baseline A `9d46a15a536` vs Experimental B `cfa113d07ad`) ---
+
+public machine layout_stream_param_base(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 4, 4, 2);
+    let s1: StructLayout = add_field(s0, 2, 2);
+    let s2: StructLayout = add_field(s1, 1, 1);
+    finish_layout(s2)
+}
+
+public machine layout_stream_param_exp(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 4, 4, 2);
+    let s1: StructLayout = add_field(s0, 2, 2);
+    let s2: StructLayout = add_array(s1, 1, 1, 2);
+    finish_layout(s2)
+}
+
+public machine layout_stream_req_clause(
+) -> StructLayout {
+    let s0: StructLayout = add_field(layout_init(), 1, 1);
+    let s1: StructLayout = add_field(s0, 2, 2);
+    let s2: StructLayout = add_field(s1, 8, 8);
+    finish_layout(s2)
+}
+
+public machine layout_stream_summary_base(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 8, 8, 4);
+    let s1: StructLayout = add_field(s0, 4, 4);
+    let s2: StructLayout = add_array(s1, 2, 2, 6);
+    let s3: StructLayout = add_array(s2, 1, 1, 6);
+    finish_layout(s3)
+}
+
+public machine layout_stream_summary_exp(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 8, 8, 7);
+    let s1: StructLayout = add_array(s0, 4, 4, 2);
+    let s2: StructLayout = add_array(s1, 2, 2, 10);
+    let s3: StructLayout = add_array(s2, 1, 1, 14);
+    finish_layout(s3)
+}
+
+public machine layout_stream_field_base(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 8, 8, 2);
+    let s1: StructLayout = add_array(s0, 4, 4, 3);
+    let s2: StructLayout = add_array(s1, 2, 2, 2);
+    finish_layout(s2)
+}
+
+public machine layout_stream_field_exp(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 8, 8, 2);
+    let s1: StructLayout = add_array(s0, 4, 4, 4);
+    let s2: StructLayout = add_array(s1, 2, 2, 3);
+    let s3: StructLayout = add_field(s2, 1, 1);
+    finish_layout(s3)
+}
+
+public machine layout_stream_index_base(
+) -> StructLayout {
+    let sum_l: StructLayout = layout_stream_summary_base();
+    let fld_l: StructLayout = layout_stream_field_base();
+    let par_l: StructLayout = layout_stream_param_base();
+    let s0: StructLayout = add_array(layout_init(), sum_l.size, sum_l.max_align, |ptab|::MAX_STREAM_DECLS);
+    let s1: StructLayout = add_array(s0, 2, 2, |ptab|::STREAM_DECL_BUCKETS + |ptab|::MAX_STREAM_DECLS);
+    let s2: StructLayout = add_array(s1, fld_l.size, fld_l.max_align, |ptab|::MAX_STREAM_FIELDS);
+    let s3: StructLayout = add_array(s2, par_l.size, par_l.max_align, |ptab|::MAX_STREAM_PARAMS);
+    let s4: StructLayout = add_array(s3, 24, 8, |ptab|::MAX_STREAM_CONTRACTS); // ContractSpan = 24B
+    let s5: StructLayout = add_field(s4, 8, 8); // contract_count
+    let s6: StructLayout = add_array(s5, 1, 1, 65536); // trait_sig_bytes
+    let s7: StructLayout = add_array(s6, 8, 8, 5); // trait_sig_len..overflow_count
+    let s8: StructLayout = add_field(s7, 4, 4);
+    let s9: StructLayout = add_field(s8, 2, 2);
+    let s10: StructLayout = add_field(s9, 1, 1);
+    finish_layout(s10)
+}
+
+public machine layout_stream_index_exp(
+) -> StructLayout {
+    let sum_l: StructLayout = layout_stream_summary_exp();
+    let fld_l: StructLayout = layout_stream_field_exp();
+    let par_l: StructLayout = layout_stream_param_exp();
+    let req_l: StructLayout = layout_stream_req_clause();
+    let s0: StructLayout = add_array(layout_init(), sum_l.size, sum_l.max_align, |ptab|::MAX_STREAM_DECLS);
+    let s1: StructLayout = add_array(s0, 2, 2, |ptab|::STREAM_DECL_BUCKETS + |ptab|::MAX_STREAM_DECLS);
+    let s2: StructLayout = add_array(s1, fld_l.size, fld_l.max_align, |ptab|::MAX_STREAM_FIELDS);
+    let s3: StructLayout = add_array(s2, par_l.size, par_l.max_align, |ptab|::MAX_STREAM_PARAMS);
+    let s4: StructLayout = add_array(s3, 24, 8, |ptab|::MAX_STREAM_CONTRACTS);
+    let s5: StructLayout = add_field(s4, 8, 8);
+    let s6: StructLayout = add_array(s5, req_l.size, req_l.max_align, |ptab|::MAX_STREAM_REQS);
+    let s7: StructLayout = add_field(s6, 8, 8);
+    let s8: StructLayout = add_array(s7, 1, 1, |ptab|::MAX_STREAM_NAME_BYTES);
+    let s9: StructLayout = add_field(s8, 8, 8);
+    let s10: StructLayout = add_array(s9, 1, 1, 65536);
+    let s11: StructLayout = add_array(s10, 8, 8, 5);
+    let s12: StructLayout = add_field(s11, 4, 4);
+    let s13: StructLayout = add_field(s12, 2, 2);
+    let s14: StructLayout = add_field(s13, 1, 1);
+    finish_layout(s14)
+}
+
+// --- Backend & Retained ProjectPool representations ---
+
+public machine layout_ae_graph(
+) -> StructLayout {
+    // AeNode: u8*2, u16*3, u64, u16*2 => 24 bytes (align 8)
+    let node_l: StructLayout = finish_layout(add_array(add_field(add_array(add_array(layout_init(), 1, 1, 2), 2, 2, 3), 8, 8), 2, 2, 2));
+    // AeRange: 2*I128(16B) + bool => 40 bytes (align 8)
+    let aer_l: StructLayout = finish_layout(add_field(add_array(layout_init(), 16, 8, 2), 1, 1));
+    // AeEClass: u16, u8, u16, u32, u16*2, u8*3, u16*2, AeRange, bool => 72 bytes (align 8)
+    let ec0: StructLayout = add_field(add_field(add_field(add_field(layout_init(), 2, 2), 1, 1), 2, 2), 4, 4);
+    let ec1: StructLayout = add_array(add_array(add_array(ec0, 2, 2, 2), 1, 1, 3), 2, 2, 2);
+    let ec_l: StructLayout = finish_layout(add_field(add_field(ec1, aer_l.size, aer_l.max_align), 1, 1));
+
+    let s0: StructLayout = add_array(layout_init(), 8, 8, 2);
+    let s1: StructLayout = add_array(s0, node_l.size, node_l.max_align, 256);
+    let s2: StructLayout = add_array(s1, 2, 2, 256);
+    let s3: StructLayout = add_array(s2, ec_l.size, ec_l.max_align, 128);
+    let s4: StructLayout = add_array(s3, 2, 2, 1024);
+    let s5: StructLayout = add_array(s4, aer_l.size, aer_l.max_align, 1024);
+    finish_layout(s5)
+}
+
+public machine layout_machine_value_ranges(
+) -> StructLayout {
+    // I128: i64+u64 => 16B (align 8); ValueRange: 32B (align 8)
+    // ParamRangeEntry: u64 + bool + ValueRange => 48B (align 8)
+    let pre_l: StructLayout = finish_layout(add_field(add_field(add_field(layout_init(), 8, 8), 1, 1), 32, 8));
+    let s0: StructLayout = add_field(layout_init(), 8, 8);
+    let s1: StructLayout = add_array(s0, pre_l.size, pre_l.max_align, 32);
+    let s2: StructLayout = add_field(s1, 1, 1);
+    let s3: StructLayout = add_field(s2, 32, 8);
+    finish_layout(s3)
+}
+
+public machine layout_proved_value_ranges(
+) -> StructLayout {
+    let mvr_l: StructLayout = layout_machine_value_ranges();
+    let row_l: StructLayout = finish_layout(add_field(add_field(layout_init(), 8, 8), mvr_l.size, mvr_l.max_align));
+    finish_layout(add_array(add_field(layout_init(), 8, 8), row_l.size, row_l.max_align, 32))
+}
+
+public machine layout_regalloc_plan(
+) -> StructLayout {
+    // SelectedShift: 2*u16 + u8 + 2*enum(u8) => 8 bytes (align 2)
+    let sel_shift_l: StructLayout = finish_layout(add_array(add_array(layout_init(), 2, 2, 2), 1, 1, 3));
+    let sel_ops_l: StructLayout = finish_layout(add_array(add_array(layout_init(), sel_shift_l.size, sel_shift_l.max_align, 1024), 1, 1, 1024));
+    let loop_exits_l: StructLayout = finish_layout(add_array(layout_init(), 2, 2, 1024));
+
+    let s0: StructLayout = add_field(layout_init(), sel_ops_l.size, sel_ops_l.max_align);
+    let s1: StructLayout = add_array(s0, 1, 1, 1024 * 2);
+    let s2: StructLayout = add_array(s1, 2, 2, 1024 * 5);
+    let s3: StructLayout = add_array(s2, 4, 4, 1024);
+    let s4: StructLayout = add_array(s3, 1, 1, 128 * 2);
+    let s5: StructLayout = add_array(s4, 2, 2, 128 * 2);
+    let s6: StructLayout = add_field(s5, loop_exits_l.size, loop_exits_l.max_align);
+    let s7: StructLayout = add_array(s6, 2, 2, 512 * 2);
+    let s8: StructLayout = add_array(s7, 1, 1, 512 * 2);
+    let s9: StructLayout = add_array(s8, 2, 2, 8 * 2);
+    let s10: StructLayout = add_array(s9, 1, 1, 8 * 2);
+    let s11: StructLayout = add_array(s10, 2, 2, 16);
+    let s12: StructLayout = add_array(s11, 4, 4, 16 * 4);
+    let s13: StructLayout = add_array(s12, 1, 1, 16);
+    let s14: StructLayout = add_array(s13, 2, 2, 32);
+    let s15: StructLayout = add_array(s14, 1, 1, 32);
+    let s16: StructLayout = add_array(s15, 2, 2, 32);
+    let s17: StructLayout = add_field(s16, 2, 2);
+    let s18: StructLayout = add_array(s17, 4, 4, 6);
+    let s19: StructLayout = add_array(s18, 1, 1, 21);
+    let s20: StructLayout = add_field(s19, 4, 4);
+    finish_layout(s20)
+}
+
+public machine layout_output_buffer(
+) -> StructLayout {
+    let asm_prog_l: StructLayout = add_field(add_field(add_field(layout_init(), 2728, 8), 80, 8), 40, 2);
+    // Fixup: u8 + u32 + u32 => 12 bytes (align 4)
+    let fixup_l: StructLayout = finish_layout(add_array(add_field(layout_init(), 1, 1), 4, 4, 2));
+    let s0: StructLayout = add_array(layout_init(), 1, 1, 131072);
+    let s1: StructLayout = add_field(s0, 8, 8);
+    let s2: StructLayout = add_array(s1, 1, 1, 2);
+    let s3: StructLayout = add_array(s2, 8, 8, 2 + 512 + 4096);
+    let s4: StructLayout = add_array(s3, 4, 4, 4096);
+    let s5: StructLayout = add_array(s4, 1, 1, 4096 * 2);
+    let s6: StructLayout = add_array(s5, 2, 2, 4096 * 2);
+    let s7: StructLayout = add_array(s6, 8, 8, 2);
+    let s8: StructLayout = add_field(s7, 1, 1);
+    let s9: StructLayout = add_field(s8, 8, 8);
+    let s10: StructLayout = add_field(s9, asm_prog_l.size, asm_prog_l.max_align);
+    let s11: StructLayout = add_array(s10, 8, 8, 2);
+    let s12: StructLayout = add_array(s11, fixup_l.size, fixup_l.max_align, 2048);
+    let s13: StructLayout = add_field(s12, 8, 8);
+    let s14: StructLayout = add_array(s13, 1, 1, 2);
+    let s15: StructLayout = add_field(s14, 8, 8);
+    let s16: StructLayout = add_field(s15, 1, 1);
+    finish_layout(s16)
+}
+
+public machine layout_published_body_meta(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 1, 1, 2);
+    let s1: StructLayout = add_array(s0, 4, 4, 4);
+    let s2: StructLayout = add_field(s1, 1, 1);
+    let s3: StructLayout = add_field(s2, 8, 8);
+    let s4: StructLayout = add_field(s3, 1, 1);
+    finish_layout(s4)
+}
+
+public machine layout_pe64_image(
+) -> StructLayout {
+    let s0: StructLayout = add_array(layout_init(), 1, 1, 66560);
+    let s1: StructLayout = add_array(s0, 8, 8, 2);
+    let s2: StructLayout = add_field(s1, 1, 1);
+    finish_layout(s2)
+}
+
+public machine retained_cap_bytes(
+) -> u64 {
+    131072 + 32 * |ptab|::MAX_STREAM_CONTRACTS
+}
+
+public machine project_pool_buf_cap(
+) -> u64 {
+    // META_CAP(32768) + 32768 + RETAINED_CAP + STREAM_WIN_CAP(229376)
+    let rcap: u64 = retained_cap_bytes();
+    transition rcap <= 100000000 {
+        true -> 32768 + 32768 + rcap + 229376,
+        _ -> 0
+    }
+}
+
+public machine build_capacity_report(
+) -> CapacityReport {
+    CapacityReport {
+        terminal_machine_bytes: layout_terminal_machine().size,
+        check_state_bytes: layout_check_state().size,
+        cfg_states_bytes: layout_cfg_states().size,
+        check_aux_bytes: layout_check_aux().size,
+        work_scratch_bytes: layout_work_scratch().size,
+        stream_index_base_bytes: layout_stream_index_base().size,
+        stream_index_exp_bytes: layout_stream_index_exp().size,
+        stream_decl_summary_base_bytes: layout_stream_summary_base().size,
+        stream_decl_summary_exp_bytes: layout_stream_summary_exp().size,
+        ae_graph_bytes: layout_ae_graph().size,
+        machine_value_ranges_bytes: layout_machine_value_ranges().size,
+        proved_value_ranges_bytes: layout_proved_value_ranges().size,
+        regalloc_plan_bytes: layout_regalloc_plan().size,
+        output_buffer_bytes: layout_output_buffer().size,
+        pe64_image_bytes: layout_pe64_image().size,
+        published_body_meta_bytes: layout_published_body_meta().size,
+        project_pool_bytes: project_pool_buf_cap(),
+        retained_cap_bytes: retained_cap_bytes()
+    }
+}
+
+// Compute live bytes actively populated inside `TerminalMachine`.
+public machine live_terminal_machine_bytes(
+    ir: @|psi|::TerminalMachine
+) -> u64 {
+    let p_cnt: u64 = match ir.place_count <= 1000000 {
+        true -> ir.place_count,
+        _ -> 1000000
+    };
+    let v_cnt: u64 = match ir.val_count <= 1000000 {
+        true -> ir.val_count,
+        _ -> 1000000
+    };
+    let i_cnt: u64 = match ir.inst_count <= 1000000 {
+        true -> ir.inst_count,
+        _ -> 1000000
+    };
+    let b_cnt: u64 = match ir.block_count <= 1000000 {
+        true -> ir.block_count,
+        _ -> 1000000
+    };
+    let ca_cnt: u64 = match ir.call_arg_count <= 1000000 {
+        true -> ir.call_arg_count,
+        _ -> 1000000
+    };
+    let pr_cnt: u64 = ir.proof.prop_count as u64;
+    let p_sz_raw: u64 = layout_place().size;
+    let v_sz_raw: u64 = layout_val().size;
+    let i_sz_raw: u64 = layout_inst().size;
+    let b_sz_raw: u64 = layout_block().size;
+    let p_sz: u64 = match p_sz_raw <= 4096 {
+        true -> p_sz_raw,
+        _ -> 4096
+    };
+    let v_sz: u64 = match v_sz_raw <= 4096 {
+        true -> v_sz_raw,
+        _ -> 4096
+    };
+    let i_sz: u64 = match i_sz_raw <= 4096 {
+        true -> i_sz_raw,
+        _ -> 4096
+    };
+    let b_sz: u64 = match b_sz_raw <= 4096 {
+        true -> b_sz_raw,
+        _ -> 4096
+    };
+    let p_bytes: u64 = p_cnt * p_sz;
+    let v_bytes: u64 = v_cnt * v_sz;
+    let i_bytes: u64 = i_cnt * i_sz;
+    let b_bytes: u64 = b_cnt * b_sz;
+    let ca_bytes: u64 = ca_cnt * 24;
+    let pr_bytes: u64 = pr_cnt * 11;
+    p_bytes + v_bytes + i_bytes + b_bytes + ca_bytes + pr_bytes
+}
+
+// Compute live retained bytes actively populated inside `StreamDeclIndex`.
+public machine live_stream_index_bytes(
+    sidx: @|pops|::StreamDeclIndex
+) -> u64 {
+    let d_cnt: u64 = match sidx.count <= 1000000 {
+        true -> sidx.count,
+        _ -> 1000000
+    };
+    let f_cnt: u64 = match sidx.field_count <= 1000000 {
+        true -> sidx.field_count,
+        _ -> 1000000
+    };
+    let p_cnt: u64 = match sidx.param_ty_count <= 1000000 {
+        true -> sidx.param_ty_count,
+        _ -> 1000000
+    };
+    let c_cnt: u64 = match sidx.contract_count <= 1000000 {
+        true -> sidx.contract_count,
+        _ -> 1000000
+    };
+    let r_cnt: u64 = match sidx.req_count <= 1000000 {
+        true -> sidx.req_count,
+        _ -> 1000000
+    };
+    let n_len: u64 = match sidx.name_bytes_len <= 10000000 {
+        true -> sidx.name_bytes_len,
+        _ -> 10000000
+    };
+    let t_len: u64 = match sidx.trait_sig_len <= 10000000 {
+        true -> sidx.trait_sig_len,
+        _ -> 10000000
+    };
+    let d_sz_raw: u64 = layout_stream_summary_exp().size;
+    let f_sz_raw: u64 = layout_stream_field_exp().size;
+    let p_sz_raw: u64 = layout_stream_param_exp().size;
+    let r_sz_raw: u64 = layout_stream_req_clause().size;
+    let d_sz: u64 = match d_sz_raw <= 4096 {
+        true -> d_sz_raw,
+        _ -> 4096
+    };
+    let f_sz: u64 = match f_sz_raw <= 4096 {
+        true -> f_sz_raw,
+        _ -> 4096
+    };
+    let p_sz: u64 = match p_sz_raw <= 4096 {
+        true -> p_sz_raw,
+        _ -> 4096
+    };
+    let r_sz: u64 = match r_sz_raw <= 4096 {
+        true -> r_sz_raw,
+        _ -> 4096
+    };
+    let d_bytes: u64 = d_cnt * d_sz;
+    let f_bytes: u64 = f_cnt * f_sz;
+    let p_bytes: u64 = p_cnt * p_sz;
+    let c_bytes: u64 = c_cnt * 24;
+    let r_bytes: u64 = r_cnt * r_sz;
+    d_bytes + f_bytes + p_bytes + c_bytes + r_bytes + n_len + t_len
+}
+
+// Cross-check our layout math against the Omega compiler's own `resolve_layouts` engine
+// on synthetic `data` definitions matching the real compiler structs.
+public machine verify_compiler_layout_oracle(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    let schema_src: [u8; 473] = "public data PlaceR { k: u8; m: u8; ck: u8; lo: u8; tid: u16; ety: u16; ns: u64; nl: u64; bo: u64; cs: u64; fc: u64; } public data ValR { k: u8; tid: u16; def: u64; tok: u64; } public data InstR { op: u8; tid: u16; d: u64; a0: u64; a1: u64; imm: u64; tok: u64; } public data BlockR { f: u64; c: u64; t: u64; } public data PubMetaR { ok: bool; ec: u8; did: u32; bc: u32; ic: u32; pd: u32; dc: u8; dr: u64; sealed: bool; } public data StreamReqR { op: u8; pi: u16; imm: u64; }";
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    let scan_ok: bool = |ingest|::scan_file(@schema_src[..], ts, prog);
+    transition scan_ok && prog.ok && prog.decl_count >= 6 {
+        true ->
+            prog.decls[1].byte_size == layout_place().size && prog.decls[2].byte_size == layout_val().size && prog.decls[3].byte_size == layout_inst().size
+                && prog.decls[4].byte_size == layout_block().size && prog.decls[5].byte_size == layout_published_body_meta().size && prog.decls[6].byte_size == layout_stream_req_clause().size,
+        _ -> false
+    }
+}

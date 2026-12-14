@@ -3906,7 +3906,11 @@ public machine lower_turbofish_atom(
         requires cc_i < 4091, args_s <= args_e, args_e <= src.length
         terminates?
     {
-        let bnd_did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, pos, len);
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, pos, len);
+        let bnd_did: u64 = match qn.is_qual {
+            true -> |lcor|::lookup_qualified_decl(src, prog, prog.mods.active_fid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_BOUNDARY),
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_BOUNDARY, false, pos, len)
+        };
         let cur_s: |mcor|::TypeSubst = mono.cur_subst;
         let op_s: u64 = |lcor|::tok_abs_start(ts, cc_i + 1, base);
         let op_l: u64 = |lcor|::tok_len(ts, cc_i + 1);
@@ -3988,8 +3992,17 @@ public machine lower_turbofish_atom(
                 true -> |lcor|::trim_span_ws_end(src, machine_start, name_end - 2),
                 _ -> name_end
             };
+            let qn: |ptab|::QualNameSpan = match lookup_end > machine_start {
+                true -> |arena|::split_file_qual_span(src, machine_start, lookup_end - machine_start),
+                _ -> |ptab|::QualNameSpan { is_qual: false, alias_s: 0, alias_l: 0, name_s: 0, name_l: 0 }
+            };
             let declaration: u64 = match lookup_end > machine_start {
-                true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, machine_start, lookup_end - machine_start),
+                true ->
+                    match qn.is_qual {
+                        true ->
+                            |lcor|::lookup_qualified_decl(src, prog, prog.mods.active_fid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_MACHINE),
+                        _ -> |lcor|::lookup_machine_decl(src, prog, mono.cur_subst.template_decl, machine_start, lookup_end - machine_start)
+                    },
                 _ -> 0
             };
             let is_proof: bool = declaration > 0 && declaration < |arena|::MAX_DECLS && (prog.decl_proof_flags[declaration] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;

@@ -3212,7 +3212,7 @@ machine eval_simple_inner(
                 store_128_res(st, f, dst, lane_mla_32(l, r, acc, 0, 0, 0))
             }, // SIMD_PK_MLA_I32
             55 ->
-                match aux <= 16 {
+                match aux >= 1 && aux <= 16 {
                     true -> store_128_res(st, f, dst, lane_sqrshrn_pair(l, r, aux, 0, 0, 0)),
                     _ -> false
                 }, // SIMD_PK_SQRSHRN_PAIR

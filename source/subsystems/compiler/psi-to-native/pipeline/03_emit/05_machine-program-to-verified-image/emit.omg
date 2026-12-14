@@ -5,6 +5,7 @@ use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/regalloc_plan.omg as ra;
+use representations/ir_introspect.omg as intr;
 use representations/regalloc_peephole.omg as peep;
 use representations/verify_plan.omg as vplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -3789,7 +3790,12 @@ public machine emit_x64_with_ready_plan(
         let start_fix: u64 = out.fixup_count;
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> set_decl_off(prog, ir, did, start_fix, abi, plan, out),
-            _ -> begin_emit(prog, ir, start_fix, abi, plan, out)
+            _ -> {
+                |obuf|::begin_body_corresp(out, 0);
+                let ok: bool = begin_emit(prog, ir, start_fix, abi, plan, out);
+                out.ok = ok;
+                ok
+            }
         }
     }
 
@@ -3825,6 +3831,7 @@ public machine emit_x64_with_ready_plan(
         let track: bool = abi == |obuf|::ABI_SYSV64 && out.tracked_code_end == out.len && out.tracked_fixup_end == start_fix && out.decl_emitted[did] == 0
             && trackable_edges(ir, 0);
         let body_start: u64 = out.len;
+        |obuf|::begin_body_corresp(out, did);
         out.decl_offsets[did] = body_start;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max {
@@ -3832,6 +3839,7 @@ public machine emit_x64_with_ready_plan(
             _ -> out.dirty_decl_max
         };
         let ok: bool = begin_emit(prog, ir, start_fix, abi, plan, out);
+        out.ok = ok;
         match ok && out.len >= body_start && out.len <= |obuf|::X64_CODE_CAP {
             true -> {
                 out.decl_code_lengths[did] = (out.len - body_start) as u32;
@@ -4010,6 +4018,12 @@ public machine emit_x64_with_ready_plan(
                     } && |xops|::emit_frame_zero_x64(out, vb) && |xpln|::emit_callee_saved_x64(plan, cs_base_off, false, out)
                 )
         };
+        out.x64_prologue_end = out.len;
+        out.x64_stack_bytes = match plan.is_leaf_frameless != 0 {
+            true -> 0u64,
+            _ -> aligned_bytes as u64
+        };
+        out.x64_abi = abi;
         transition ok_prol && emit_param_setup_plan(prog, ir, plan, abi, sret_save_off, out) {
             true -> walk_blocks(prog, ir, plan, 1, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
@@ -4150,14 +4164,68 @@ public machine emit_x64_with_ready_plan(
             _ -> {}
         };
         transition {
-            erased -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            erased -> {
+                let current_offset: u64 = out.len;
+                |obuf|::push_corresp_record(out, idx, blk_id, ins.op, |ra|::REG_NONE, |obuf|::CORRESP_FLAG_ERASED, current_offset, 0u64);
+                walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out)
+            },
             idx < 1023 && is_self_tail ->
                 do_self_tail(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, ins, out),
             idx < 1023 && is_tail -> do_tail(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, ins, out),
-            dispatch(prog, ir, plan, blk_id, native_instruction, abi, sret_save_off, inst_sret_off, cs_base_off, out) ->
+            emit_dispatch_recorded(prog, ir, plan, blk_id, idx, native_instruction, abi, sret_save_off, inst_sret_off, cs_base_off, out) ->
                 walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
+    }
+
+    machine emit_dispatch_recorded(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
+        blk_id: u64,
+        idx: u64,
+        native_instruction: |psi|::Inst,
+        abi: u8,
+        sret_save_off: u64,
+        inst_sret_off: u64,
+        cs_base_off: u64,
+        out: @mutable |obuf|::OutputBuffer
+    ) -> bool
+        requires blk_id < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
+    {
+        let inst_start: u64 = out.len;
+        let dispatched_ok: bool = dispatch(prog, ir, plan, blk_id, native_instruction, abi, sret_save_off, inst_sret_off, cs_base_off, out);
+        match dispatched_ok {
+            true -> {
+                let code_len: u64 = match out.len >= inst_start {
+                    true -> out.len - inst_start,
+                    _ -> 0u64
+                };
+                let defines_value: bool = |intr|::op_defines_val(native_instruction.op) && native_instruction.dst > 0 && native_instruction.dst < |psi|::MAX_VALS;
+                let is_store_op: bool = native_instruction.op == |psi|::OP_STORE && native_instruction.dst > 0 && native_instruction.dst < |psi|::MAX_PLACES;
+                let phys_reg: u8 = match {
+                    defines_value -> |ra|::get_val_reg(plan, native_instruction.dst),
+                    is_store_op -> plan.place_reg[native_instruction.dst],
+                    _ -> |ra|::REG_NONE
+                };
+                let is_fused_cmp_inst: bool = defines_value && |ra|::is_fused_cmp(plan, native_instruction.dst);
+                let has_reg_flag: u8 = match phys_reg != |ra|::REG_NONE {
+                    true -> |obuf|::CORRESP_FLAG_HAS_REG,
+                    _ -> 0u8
+                };
+                let place_flag: u8 = match is_store_op {
+                    true -> |obuf|::CORRESP_FLAG_PLACE_REG,
+                    _ -> 0u8
+                };
+                let fused_flag: u8 = match is_fused_cmp_inst {
+                    true -> |obuf|::CORRESP_FLAG_ERASED,
+                    _ -> 0u8
+                };
+                |obuf|::push_corresp_record(out, idx, blk_id, native_instruction.op, phys_reg, has_reg_flag | place_flag | fused_flag, inst_start, code_len);
+            },
+            _ -> {}
+        };
+        dispatched_ok
     }
 
     // Static applications call their specialized bodies directly. A generic
@@ -4235,8 +4303,28 @@ public machine emit_x64_with_ready_plan(
         requires blk_id < |psi|::MAX_BLOCKS, idx < 1023
     {
         let vb: u64 = |xops|::val_base(ir);
-        transition emit_self_tail_loop_x64(prog, ir, plan, vb, ins, out) {
-            true -> walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+        let inst_start: u64 = out.len;
+        let tail_ok: bool = emit_self_tail_loop_x64(prog, ir, plan, vb, ins, out);
+        transition tail_ok {
+            true -> {
+                let tail_len: u64 = match out.len >= inst_start {
+                    true -> out.len - inst_start,
+                    _ -> 0u64
+                };
+                let next_inst: |psi|::Inst = ir.insts[idx + 1];
+                |obuf|::push_corresp_record(out, idx, blk_id, ins.op, |ra|::REG_NONE, |obuf|::CORRESP_FLAG_TAIL, inst_start, tail_len);
+                |obuf|::push_corresp_record(
+                    out,
+                    idx + 1,
+                    blk_id,
+                    next_inst.op,
+                    |ra|::REG_NONE,
+                    |obuf|::CORRESP_FLAG_TAIL | |obuf|::CORRESP_FLAG_CONSUMED,
+                    inst_start,
+                    tail_len
+                );
+                walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out)
+            },
             _ -> false
         }
     }
@@ -4259,8 +4347,28 @@ public machine emit_x64_with_ready_plan(
         requires blk_id < |psi|::MAX_BLOCKS, idx < 1023
     {
         let vb: u64 = |xops|::val_base(ir);
-        transition emit_tail_call_plan(prog, ir, plan, vb, ins, abi, cs_base_off, out) {
-            true -> walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+        let inst_start: u64 = out.len;
+        let tail_ok: bool = emit_tail_call_plan(prog, ir, plan, vb, ins, abi, cs_base_off, out);
+        transition tail_ok {
+            true -> {
+                let tail_len: u64 = match out.len >= inst_start {
+                    true -> out.len - inst_start,
+                    _ -> 0u64
+                };
+                let next_inst: |psi|::Inst = ir.insts[idx + 1];
+                |obuf|::push_corresp_record(out, idx, blk_id, ins.op, |ra|::REG_NONE, |obuf|::CORRESP_FLAG_TAIL, inst_start, tail_len);
+                |obuf|::push_corresp_record(
+                    out,
+                    idx + 1,
+                    blk_id,
+                    next_inst.op,
+                    |ra|::REG_NONE,
+                    |obuf|::CORRESP_FLAG_TAIL | |obuf|::CORRESP_FLAG_CONSUMED,
+                    inst_start,
+                    tail_len
+                );
+                walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out)
+            },
             _ -> false
         }
     }

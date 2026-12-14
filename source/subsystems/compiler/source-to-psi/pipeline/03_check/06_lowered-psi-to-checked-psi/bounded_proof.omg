@@ -93,8 +93,12 @@ public machine check_floor_only_machine(
         terminates by |psi|::MAX_INSTS - idx
     {
         let ins: |psi|::Inst = ir.insts[idx];
-        let is_assert: bool = ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS;
-        let bad: bool = is_assert && assert_uses_linear_cancel(ir, ins.arg0);
+        let is_std_assert: bool = ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS;
+        let is_proof_assert: bool = ins.op == |psi|::OP_PROOF_ASSERT;
+        let bad_std: bool = is_std_assert && ins.arg0 > 0 && assert_exceeds_floor(ir, ins.arg0, 0);
+        let bad_proof_v: bool = is_proof_assert && ins.arg1 > 0 && assert_exceeds_floor(ir, ins.arg1, 0);
+        let bad_proof_prop: bool = is_proof_assert && ins.arg0 > 0 && ins.arg0 < 256 && prop_exceeds_floor(ir, ins.arg0, 0);
+        let bad: bool = bad_std || bad_proof_v || bad_proof_prop;
         transition bad {
             true -> {
                 cs.ok = false;
@@ -369,6 +373,765 @@ public machine check_floor_only_machine(
         {
             let ci: |psi|::Inst = ir.insts[dc];
             ci.op == |psi|::OP_CMP_EQ && (is_linear_cancel(ir, ci.arg0, ci.arg1) || is_linear_cancel(ir, ci.arg1, ci.arg0))
+        }
+    }
+
+    machine prop_exceeds_floor(
+        ir: @|psi|::TerminalMachine,
+        prop_id: u64,
+        depth: u64
+    ) -> bool
+        requires depth <= 16
+        terminates?
+    {
+        mutable st_prop: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_prop[0] = prop_id;
+        st_depth[0] = depth;
+        walk_prop(ir, @mutable st_prop, @mutable st_depth, 1u64, 0u64)
+
+        machine walk_prop(
+            ir: @|psi|::TerminalMachine,
+            st_prop: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires sp <= 32, steps <= 256u64
+            terminates by 2u64 * (256u64 - steps) + 1u64
+        {
+            transition sp > 0 && sp <= 32 && steps < 256u64 {
+                true -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_p: u64 = st_prop[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_d >= 16 || cur_p == 0 || cur_p >(ir.proof.prop_count as u64) || cur_p >= 256 {
+                        true -> walk_prop(ir, st_prop, st_depth, cur_sp, steps + 1),
+                        _ -> chk_pnode(ir, st_prop, st_depth, cur_sp, cur_p, cur_d, steps)
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine chk_pnode(
+            ir: @|psi|::TerminalMachine,
+            st_prop: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            cur_sp: u64,
+            prop_id: u64,
+            depth: u64,
+            steps: u64
+        ) -> bool
+            requires cur_sp < 32, prop_id < 256, depth < 16, steps < 256u64
+            terminates by 2u64 * (256u64 - steps)
+        {
+            let kind: u8 = ir.proof.prop_kind[prop_id];
+            let cmp_op: u16 = ir.proof.prop_aux[prop_id];
+            let lhs: u64 = ir.proof.prop_a[prop_id] as u64;
+            let rhs: u64 = ir.proof.prop_b[prop_id] as u64;
+            let hit: bool = (kind == 3 && (cmp_op == 1 || cmp_op == 7) && (is_linear_cancel(ir, lhs, rhs) || is_linear_cancel(ir, rhs, lhs) || is_multi_term_linear_identity(
+                ir,
+                lhs,
+                rhs
+            ) || has_nonconst_nonlinear(ir, lhs, 0) || has_nonconst_nonlinear(ir, rhs, 0))) || (kind == 3 && (cmp_op == 4 || cmp_op == 6) && (is_nonconst_square_expr(
+                ir,
+                lhs,
+                0
+            ) || is_nonconst_square_expr(ir, rhs, 0)));
+            transition {
+                hit -> true,
+                kind == 4 || kind == 5 -> {
+                    let sp1: u64 = match depth + 1 < 16 && cur_sp < 32 {
+                        true -> {
+                            st_prop[cur_sp] = rhs;
+                            st_depth[cur_sp] = depth + 1;
+                            cur_sp + 1
+                        },
+                        _ -> cur_sp
+                    };
+                    let sp2: u64 = match depth + 1 < 16 && sp1 < 32 {
+                        true -> {
+                            st_prop[sp1] = lhs;
+                            st_depth[sp1] = depth + 1;
+                            sp1 + 1
+                        },
+                        _ -> sp1
+                    };
+                    transition sp2 <= 32 {
+                        true -> walk_prop(ir, st_prop, st_depth, sp2, steps + 1),
+                        _ -> false
+                    }
+                },
+                _ -> walk_prop(ir, st_prop, st_depth, cur_sp, steps + 1)
+            }
+        }
+    }
+
+    machine assert_exceeds_floor(
+        ir: @|psi|::TerminalMachine,
+        cond_v: u64,
+        depth: u64
+    ) -> bool
+        requires depth <= 16
+        terminates?
+    {
+        mutable st_val: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_val[0] = cond_v;
+        st_depth[0] = depth;
+        walk_cmp(ir, @mutable st_val, @mutable st_depth, 1u64, 0u64)
+
+        machine walk_cmp(
+            ir: @|psi|::TerminalMachine,
+            st_val: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires sp <= 32, steps <= 256u64
+            terminates by 2u64 * (256u64 - steps) + 1u64
+        {
+            transition sp > 0 && sp <= 32 && steps < 256u64 {
+                true -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_val[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_d >= 16 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
+                        true -> walk_cmp(ir, st_val, st_depth, cur_sp, steps + 1),
+                        _ -> {
+                            let pc: u64 = peel_val(ir, cur_v, 0);
+                            let dc: u64 = find_def(ir, pc, 1);
+                            transition dc < |psi|::MAX_INSTS {
+                                true -> chk_cmp_node(ir, st_val, st_depth, cur_sp, dc, cur_d, steps),
+                                _ -> walk_cmp(ir, st_val, st_depth, cur_sp, steps + 1)
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine chk_cmp_node(
+            ir: @|psi|::TerminalMachine,
+            st_val: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            cur_sp: u64,
+            dc: u64,
+            depth: u64,
+            steps: u64
+        ) -> bool
+            requires cur_sp < 32, dc < |psi|::MAX_INSTS, depth < 16, steps < 256u64
+            terminates by 2u64 * (256u64 - steps)
+        {
+            let ci: |psi|::Inst = ir.insts[dc];
+            let hit: bool = (ci.op == |psi|::OP_CMP_EQ && (is_linear_cancel(ir, ci.arg0, ci.arg1) || is_linear_cancel(ir, ci.arg1, ci.arg0) || is_multi_term_linear_identity(
+                ir,
+                ci.arg0,
+                ci.arg1
+            ) || has_nonconst_nonlinear(ir, ci.arg0, 0) || has_nonconst_nonlinear(ir, ci.arg1, 0))) || (ci.op == |psi|::OP_CMP_LE && (is_nonconst_square_expr(
+                ir,
+                ci.arg0,
+                0
+            ) || is_nonconst_square_expr(ir, ci.arg1, 0)));
+            transition {
+                hit -> true,
+                ci.op == |psi|::OP_LOG_AND || ci.op == |psi|::OP_LOG_OR -> {
+                    let sp1: u64 = match depth + 1 < 16 && cur_sp < 32 {
+                        true -> {
+                            st_val[cur_sp] = ci.arg1;
+                            st_depth[cur_sp] = depth + 1;
+                            cur_sp + 1
+                        },
+                        _ -> cur_sp
+                    };
+                    let sp2: u64 = match depth + 1 < 16 && sp1 < 32 {
+                        true -> {
+                            st_val[sp1] = ci.arg0;
+                            st_depth[sp1] = depth + 1;
+                            sp1 + 1
+                        },
+                        _ -> sp1
+                    };
+                    transition sp2 <= 32 {
+                        true -> walk_cmp(ir, st_val, st_depth, sp2, steps + 1),
+                        _ -> false
+                    }
+                },
+                ci.op == |psi|::OP_LOG_NOT && depth + 1 < 16 && cur_sp < 32 -> {
+                    st_val[cur_sp] = ci.arg0;
+                    st_depth[cur_sp] = depth + 1;
+                    walk_cmp(ir, st_val, st_depth, cur_sp + 1, steps + 1)
+                },
+                _ -> walk_cmp(ir, st_val, st_depth, cur_sp, steps + 1)
+            }
+        }
+    }
+
+    machine has_nonconst_nonlinear(
+        ir: @|psi|::TerminalMachine,
+        val_id: u64,
+        depth: u64
+    ) -> bool
+        requires depth <= 16
+        terminates?
+    {
+        mutable st_val: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_val[0] = val_id;
+        st_depth[0] = depth;
+        walk_nl(ir, @mutable st_val, @mutable st_depth, 1u64, 0u64)
+
+        machine walk_nl(
+            ir: @|psi|::TerminalMachine,
+            st_val: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires sp <= 32, steps <= 256u64
+            terminates by 2u64 * (256u64 - steps) + 1u64
+        {
+            transition sp > 0 && sp <= 32 && steps < 256u64 {
+                true -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_val[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_d >= 16 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
+                        true -> walk_nl(ir, st_val, st_depth, cur_sp, steps + 1),
+                        _ -> {
+                            let pv: u64 = peel_val(ir, cur_v, 0);
+                            let di: u64 = find_def(ir, pv, 1);
+                            transition di < |psi|::MAX_INSTS {
+                                true -> chk_nl_inst(ir, st_val, st_depth, cur_sp, di, cur_d, steps),
+                                _ -> walk_nl(ir, st_val, st_depth, cur_sp, steps + 1)
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine chk_nl_inst(
+            ir: @|psi|::TerminalMachine,
+            st_val: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            cur_sp: u64,
+            di: u64,
+            depth: u64,
+            steps: u64
+        ) -> bool
+            requires cur_sp < 32, di < |psi|::MAX_INSTS, depth < 16, steps < 256u64
+            terminates by 2u64 * (256u64 - steps)
+        {
+            let ins: |psi|::Inst = ir.insts[di];
+            let is_nl_op: bool = ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP || ins.op == |psi|::OP_SHL
+                || ins.op == |psi|::OP_SHR;
+            let has_nonconst: bool = !is_const_val(ir, ins.arg0) || !is_const_val(ir, ins.arg1);
+            transition {
+                is_nl_op && has_nonconst -> true,
+                ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_SUB_WRAP -> {
+                    let sp1: u64 = match depth + 1 < 16 && cur_sp < 32 {
+                        true -> {
+                            st_val[cur_sp] = ins.arg1;
+                            st_depth[cur_sp] = depth + 1;
+                            cur_sp + 1
+                        },
+                        _ -> cur_sp
+                    };
+                    let sp2: u64 = match depth + 1 < 16 && sp1 < 32 {
+                        true -> {
+                            st_val[sp1] = ins.arg0;
+                            st_depth[sp1] = depth + 1;
+                            sp1 + 1
+                        },
+                        _ -> sp1
+                    };
+                    transition sp2 <= 32 {
+                        true -> walk_nl(ir, st_val, st_depth, sp2, steps + 1),
+                        _ -> false
+                    }
+                },
+                ins.op == |psi|::OP_NEG_TRAP && depth + 1 < 16 && cur_sp < 32 -> {
+                    st_val[cur_sp] = ins.arg0;
+                    st_depth[cur_sp] = depth + 1;
+                    walk_nl(ir, st_val, st_depth, cur_sp + 1, steps + 1)
+                },
+                _ -> walk_nl(ir, st_val, st_depth, cur_sp, steps + 1)
+            }
+        }
+    }
+
+    machine is_nonconst_square_expr(
+        ir: @|psi|::TerminalMachine,
+        val_id: u64,
+        depth: u64
+    ) -> bool
+        requires depth <= 12
+        terminates?
+    {
+        mutable st_val: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_val[0] = val_id;
+        st_depth[0] = depth;
+        walk_sq(ir, @mutable st_val, @mutable st_depth, 1u64, 0u64)
+
+        machine walk_sq(
+            ir: @|psi|::TerminalMachine,
+            st_val: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires sp <= 32, steps <= 256u64
+            terminates by 2u64 * (256u64 - steps) + 1u64
+        {
+            transition sp > 0 && sp <= 32 && steps < 256u64 {
+                true -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_val[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_d >= 12 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
+                        true -> walk_sq(ir, st_val, st_depth, cur_sp, steps + 1),
+                        _ -> {
+                            let pv: u64 = peel_val(ir, cur_v, 0);
+                            let di: u64 = find_def(ir, pv, 1);
+                            transition di < |psi|::MAX_INSTS {
+                                true -> chk_sq_inst(ir, st_val, st_depth, cur_sp, di, cur_d, steps),
+                                _ -> walk_sq(ir, st_val, st_depth, cur_sp, steps + 1)
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine chk_sq_inst(
+            ir: @|psi|::TerminalMachine,
+            st_val: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            cur_sp: u64,
+            di: u64,
+            depth: u64,
+            steps: u64
+        ) -> bool
+            requires cur_sp < 32, di < |psi|::MAX_INSTS, depth < 12, steps < 256u64
+            terminates by 2u64 * (256u64 - steps)
+        {
+            let ins: |psi|::Inst = ir.insts[di];
+            transition {
+                ins.op == |psi|::OP_MUL_TRAP && !is_const_val(ir, ins.arg0) && same_atom(ir, ins.arg0, ins.arg1) -> true,
+                ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_ADD_WRAP -> {
+                    let sp1: u64 = match depth + 1 < 12 && cur_sp < 32 {
+                        true -> {
+                            st_val[cur_sp] = ins.arg1;
+                            st_depth[cur_sp] = depth + 1;
+                            cur_sp + 1
+                        },
+                        _ -> cur_sp
+                    };
+                    let sp2: u64 = match depth + 1 < 12 && sp1 < 32 {
+                        true -> {
+                            st_val[sp1] = ins.arg0;
+                            st_depth[sp1] = depth + 1;
+                            sp1 + 1
+                        },
+                        _ -> sp1
+                    };
+                    transition sp2 <= 32 {
+                        true -> walk_sq(ir, st_val, st_depth, sp2, steps + 1),
+                        _ -> false
+                    }
+                },
+                _ -> walk_sq(ir, st_val, st_depth, cur_sp, steps + 1)
+            }
+        }
+    }
+
+    machine is_multi_term_linear_identity(
+        ir: @|psi|::TerminalMachine,
+        lhs: u64,
+        rhs: u64
+    ) -> bool {
+        let lhs_ops: u64 = count_linear_ops(ir, lhs, 0);
+        let rhs_ops: u64 = count_linear_ops(ir, rhs, 0);
+        transition lhs_ops + rhs_ops < 2 {
+            true -> false,
+            _ -> {
+                mutable atoms: [u64; 16];
+                mutable coeffs: [i64; 16];
+                mutable atom_count_arr: [u64; 1];
+                mutable const_sum_arr: [i64; 1];
+                let ok_l: bool = collect_linear_terms(ir, lhs, 1, 0, @mutable atoms, @mutable coeffs, @mutable atom_count_arr, @mutable const_sum_arr);
+                let ok_r: bool = ok_l && collect_linear_terms(
+                    ir,
+                    rhs,
+                    0 - 1,
+                    0,
+                    @mutable atoms,
+                    @mutable coeffs,
+                    @mutable atom_count_arr,
+                    @mutable const_sum_arr
+                );
+                let ac: u64 = atom_count_arr[0];
+                let cs_sum: i64 = const_sum_arr[0];
+                ok_r && ac > 0 && cs_sum == 0 && all_coeffs_zero(@coeffs, ac, 0)
+            }
+        }
+        machine count_linear_ops(
+            ir: @|psi|::TerminalMachine,
+            val_id: u64,
+            depth: u64
+        ) -> u64
+            requires depth <= 16
+            ensures result <= 256u64
+            terminates?
+        {
+            mutable st_val: [u64; 32];
+            mutable st_depth: [u64; 32];
+            st_val[0] = val_id;
+            st_depth[0] = depth;
+            walk_cnt(ir, @mutable st_val, @mutable st_depth, 1u64, 0u64, 0u64)
+
+            machine walk_cnt(
+                ir: @|psi|::TerminalMachine,
+                st_val: @mutable [u64; 32],
+                st_depth: @mutable [u64; 32],
+                sp: u64,
+                acc: u64,
+                steps: u64
+            ) -> u64
+                requires sp <= 32, steps <= 256u64, acc <= steps
+                ensures result <= 256u64
+                terminates by 256u64 - steps
+            {
+                transition sp > 0 && sp <= 32 && steps < 256u64 {
+                    true -> {
+                        let cur_sp: u64 = sp - 1;
+                        let cur_v: u64 = st_val[cur_sp];
+                        let cur_d: u64 = st_depth[cur_sp];
+                        transition cur_d >= 16 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
+                            true -> walk_cnt(ir, st_val, st_depth, cur_sp, acc, steps + 1),
+                            _ -> {
+                                let pv: u64 = peel_val(ir, cur_v, 0);
+                                let di: u64 = find_def(ir, pv, 1);
+                                transition di < |psi|::MAX_INSTS {
+                                    true -> {
+                                        let ins: |psi|::Inst = ir.insts[di];
+                                        let is_lin: bool = ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_TRAP
+                                            || ins.op == |psi|::OP_SUB_WRAP;
+                                        transition {
+                                            is_lin -> {
+                                                let sp1: u64 = match cur_d + 1 < 16 && cur_sp < 32 {
+                                                    true -> {
+                                                        st_val[cur_sp] = ins.arg1;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        cur_sp + 1
+                                                    },
+                                                    _ -> cur_sp
+                                                };
+                                                let sp2: u64 = match cur_d + 1 < 16 && sp1 < 32 {
+                                                    true -> {
+                                                        st_val[sp1] = ins.arg0;
+                                                        st_depth[sp1] = cur_d + 1;
+                                                        sp1 + 1
+                                                    },
+                                                    _ -> sp1
+                                                };
+                                                transition sp2 <= 32 {
+                                                    true -> walk_cnt(ir, st_val, st_depth, sp2, acc + 1, steps + 1),
+                                                    _ -> acc + 1
+                                                }
+                                            },
+                                            ins.op == |psi|::OP_NEG_TRAP -> {
+                                                let sp1: u64 = match cur_d + 1 < 16 && cur_sp < 32 {
+                                                    true -> {
+                                                        st_val[cur_sp] = ins.arg0;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        cur_sp + 1
+                                                    },
+                                                    _ -> cur_sp
+                                                };
+                                                transition sp1 <= 32 {
+                                                    true -> walk_cnt(ir, st_val, st_depth, sp1, acc + 1, steps + 1),
+                                                    _ -> acc + 1
+                                                }
+                                            },
+                                            _ -> walk_cnt(ir, st_val, st_depth, cur_sp, acc, steps + 1)
+                                        }
+                                    },
+                                    _ -> walk_cnt(ir, st_val, st_depth, cur_sp, acc, steps + 1)
+                                }
+                            }
+                        }
+                    },
+                    _ -> acc
+                }
+            }
+        }
+        machine collect_linear_terms(
+            ir: @|psi|::TerminalMachine,
+            val_id: u64,
+            sign: i64,
+            depth: u64,
+            atoms: @mutable [u64; 16],
+            coeffs: @mutable [i64; 16],
+            atom_count_arr: @mutable [u64; 1],
+            const_sum_arr: @mutable [i64; 1]
+        ) -> bool
+            requires depth <= 16
+            terminates?
+        {
+            mutable st_val: [u64; 32];
+            mutable st_neg: [u8; 32];
+            mutable st_depth: [u64; 32];
+            st_val[0] = val_id;
+            st_neg[0] = match sign < 0 {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            st_depth[0] = depth;
+            walk_terms(ir, @mutable st_val, @mutable st_neg, @mutable st_depth, 1u64, 0u64, atoms, coeffs, atom_count_arr, const_sum_arr)
+
+            machine walk_terms(
+                ir: @|psi|::TerminalMachine,
+                st_val: @mutable [u64; 32],
+                st_neg: @mutable [u8; 32],
+                st_depth: @mutable [u64; 32],
+                sp: u64,
+                steps: u64,
+                atoms: @mutable [u64; 16],
+                coeffs: @mutable [i64; 16],
+                atom_count_arr: @mutable [u64; 1],
+                const_sum_arr: @mutable [i64; 1]
+            ) -> bool
+                requires sp <= 32, steps <= 256u64
+                terminates by 256u64 - steps
+            {
+                transition {
+                    sp == 0 -> true,
+                    sp > 32 || steps >= 256u64 -> false,
+                    _ -> {
+                        let cur_sp: u64 = sp - 1;
+                        let cur_v: u64 = st_val[cur_sp];
+                        let cur_neg: u8 = st_neg[cur_sp] & 1u8;
+                        let cur_d: u64 = st_depth[cur_sp];
+                        transition cur_d >= 16 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
+                            true -> false,
+                            _ -> {
+                                let pv: u64 = peel_val(ir, cur_v, 0);
+                                let di: u64 = find_def(ir, pv, 1);
+                                transition di < |psi|::MAX_INSTS {
+                                    true -> {
+                                        let ins: |psi|::Inst = ir.insts[di];
+                                        transition {
+                                            ins.op == |psi|::OP_CONST_INT -> {
+                                                let cur_sum: i64 = const_sum_arr[0];
+                                                let imm_u: u64 = ins.imm;
+                                                transition cur_sum >= -1073741824i64 && cur_sum <= 1073741824i64 && imm_u <= 2147483647u64 {
+                                                    true -> {
+                                                        let mag: i64 = imm_u as i64;
+                                                        const_sum_arr[0] = match cur_neg == 0u8 {
+                                                            true -> cur_sum + mag,
+                                                            _ -> cur_sum - mag
+                                                        };
+                                                        walk_terms(
+                                                            ir,
+                                                            st_val,
+                                                            st_neg,
+                                                            st_depth,
+                                                            cur_sp,
+                                                            steps + 1,
+                                                            atoms,
+                                                            coeffs,
+                                                            atom_count_arr,
+                                                            const_sum_arr
+                                                        )
+                                                    },
+                                                    _ -> false
+                                                }
+                                            },
+                                            ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_ADD_WRAP ->
+                                                match cur_sp + 1 < 32 {
+                                                    true -> {
+                                                        st_val[cur_sp] = ins.arg1;
+                                                        st_neg[cur_sp] = cur_neg;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        st_val[cur_sp + 1] = ins.arg0;
+                                                        st_neg[cur_sp + 1] = cur_neg;
+                                                        st_depth[cur_sp + 1] = cur_d + 1;
+                                                        walk_terms(
+                                                            ir,
+                                                            st_val,
+                                                            st_neg,
+                                                            st_depth,
+                                                            cur_sp + 2,
+                                                            steps + 1,
+                                                            atoms,
+                                                            coeffs,
+                                                            atom_count_arr,
+                                                            const_sum_arr
+                                                        )
+                                                    },
+                                                    _ -> false
+                                                },
+                                            ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_SUB_WRAP ->
+                                                match cur_sp + 1 < 32 {
+                                                    true -> {
+                                                        st_val[cur_sp] = ins.arg1;
+                                                        st_neg[cur_sp] = 1u8 - cur_neg;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        st_val[cur_sp + 1] = ins.arg0;
+                                                        st_neg[cur_sp + 1] = cur_neg;
+                                                        st_depth[cur_sp + 1] = cur_d + 1;
+                                                        walk_terms(
+                                                            ir,
+                                                            st_val,
+                                                            st_neg,
+                                                            st_depth,
+                                                            cur_sp + 2,
+                                                            steps + 1,
+                                                            atoms,
+                                                            coeffs,
+                                                            atom_count_arr,
+                                                            const_sum_arr
+                                                        )
+                                                    },
+                                                    _ -> false
+                                                },
+                                            ins.op == |psi|::OP_NEG_TRAP ->
+                                                match cur_sp < 32 {
+                                                    true -> {
+                                                        st_val[cur_sp] = ins.arg0;
+                                                        st_neg[cur_sp] = 1u8 - cur_neg;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        walk_terms(
+                                                            ir,
+                                                            st_val,
+                                                            st_neg,
+                                                            st_depth,
+                                                            cur_sp + 1,
+                                                            steps + 1,
+                                                            atoms,
+                                                            coeffs,
+                                                            atom_count_arr,
+                                                            const_sum_arr
+                                                        )
+                                                    },
+                                                    _ -> false
+                                                },
+                                            _ -> {
+                                                let cur_sign: i64 = match cur_neg == 0u8 {
+                                                    true -> 1i64,
+                                                    _ -> -1i64
+                                                };
+                                                match add_atom(ir, pv, cur_sign, atoms, coeffs, atom_count_arr) {
+                                                    true ->
+                                                        walk_terms(
+                                                            ir,
+                                                            st_val,
+                                                            st_neg,
+                                                            st_depth,
+                                                            cur_sp,
+                                                            steps + 1,
+                                                            atoms,
+                                                            coeffs,
+                                                            atom_count_arr,
+                                                            const_sum_arr
+                                                        ),
+                                                    _ -> false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let cur_sign: i64 = match cur_neg == 0u8 {
+                                            true -> 1i64,
+                                            _ -> -1i64
+                                        };
+                                        match add_atom(ir, pv, cur_sign, atoms, coeffs, atom_count_arr) {
+                                            true -> walk_terms(ir, st_val, st_neg, st_depth, cur_sp, steps + 1, atoms, coeffs, atom_count_arr, const_sum_arr),
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        machine add_atom(
+            ir: @|psi|::TerminalMachine,
+            pv: u64,
+            sign: i64,
+            atoms: @mutable [u64; 16],
+            coeffs: @mutable [i64; 16],
+            atom_count_arr: @mutable [u64; 1]
+        ) -> bool
+            requires sign >= -1i64, sign <= 1i64
+        {
+            find_or_insert(ir, pv, sign, 0, atoms, coeffs, atom_count_arr)
+            machine find_or_insert(
+                ir: @|psi|::TerminalMachine,
+                pv: u64,
+                sign: i64,
+                slot_idx: u64,
+                atoms: @mutable [u64; 16],
+                coeffs: @mutable [i64; 16],
+                atom_count_arr: @mutable [u64; 1]
+            ) -> bool
+                requires sign >= -1i64, sign <= 1i64, slot_idx <= 16
+                terminates by 16u64 - slot_idx
+            {
+                let cur_cnt: u64 = atom_count_arr[0];
+                transition slot_idx < cur_cnt && slot_idx < 16 {
+                    true ->
+                        match same_atom(ir, atoms[slot_idx], pv) {
+                            true -> {
+                                let cur_coeff: i64 = coeffs[slot_idx];
+                                match cur_coeff >= -1024i64 && cur_coeff <= 1024i64 {
+                                    true -> {
+                                        coeffs[slot_idx] = cur_coeff + sign;
+                                        true
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> find_or_insert(ir, pv, sign, slot_idx + 1, atoms, coeffs, atom_count_arr)
+                        },
+                    _ ->
+                        match cur_cnt < 16 {
+                            true -> {
+                                atoms[cur_cnt] = pv;
+                                coeffs[cur_cnt] = sign;
+                                atom_count_arr[0] = cur_cnt + 1;
+                                true
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        }
+        machine all_coeffs_zero(
+            coeffs: @[i64; 16],
+            atom_count: u64,
+            slot_idx: u64
+        ) -> bool
+            requires slot_idx <= 16
+            terminates by 16u64 - slot_idx
+        {
+            transition slot_idx < atom_count && slot_idx < 16 {
+                true ->
+                    match coeffs[slot_idx] == 0 {
+                        true -> all_coeffs_zero(coeffs, atom_count, slot_idx + 1),
+                        _ -> false
+                    },
+                _ -> true
+            }
         }
     }
 }

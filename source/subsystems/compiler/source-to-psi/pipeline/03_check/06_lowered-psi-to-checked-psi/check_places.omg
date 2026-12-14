@@ -2205,7 +2205,10 @@ public machine check_field_read_inst(
                     let is_ctrl: bool = inst.op == |psi|::OP_BRANCH || inst.op == |psi|::OP_JUMP || inst.op == |psi|::OP_RETURN;
                     let is_zero_store: bool = inst.op == |psi|::OP_STORE && inst.dst == place_id && (inst.arg0 == 0 || is_zero_const(ir, inst.arg0, prev_index));
                     let is_other_store: bool = inst.op == |psi|::OP_STORE && inst.dst == place_id && !is_zero_store;
-                    let is_mut_borrow: bool = (inst.op == |psi|::OP_BORROW || inst.op == |psi|::OP_BORROW_FIELD) && inst.arg0 == place_id && inst.imm != 0;
+                    let is_mut_borrow: bool = ((inst.op == |psi|::OP_BORROW || inst.op == |psi|::OP_BORROW_FIELD) && inst.arg0 == place_id && inst.imm != 0)
+                        || (inst.op == |psi|::OP_REBORROW && inst.arg0 == place_id);
+                    let is_alias_or_call: bool = inst.op == |psi|::OP_DEREF_WRITE || inst.op == |psi|::OP_DEREF_FIELD_WRITE || inst.op == |psi|::OP_SLICE_WRITE
+                        || inst.op == |psi|::OP_CALL || inst.op == |psi|::OP_CALL_INDIRECT;
                     let fw_base: u16 = |psi|::strip_domains(prog, inst.type_id);
                     let fw_scalar: bool = fw_base == |psi|::TY_BOOL || |psi|::int_bit_width(fw_base) > 0 || |psi|::is_float_type(fw_base);
                     let overlaps_fw: bool = inst.op == |psi|::OP_FIELD_WRITE && inst.dst == place_id && (inst.imm == field_byte_offset || (!fw_scalar
@@ -2213,7 +2216,7 @@ public machine check_field_read_inst(
                     let is_index_write: bool = inst.op == |psi|::OP_INDEX_WRITE && inst.dst == place_id;
                     transition {
                         is_zero_store -> true,
-                        is_ctrl || is_other_store || is_mut_borrow || overlaps_fw || is_index_write -> false,
+                        is_ctrl || is_other_store || is_mut_borrow || is_alias_or_call || overlaps_fw || is_index_write -> false,
                         _ -> is_untouched_zii_field(prog, ir, place_id, field_byte_offset, prev_index)
                     }
                 },
@@ -3908,21 +3911,47 @@ public machine check_index_write_inst(
                 };
                 |cown|::mark_param_written(ir, pid, lid, cs);
                 match lid > 0 && lid < 32 {
-                    true -> {
-                        cs.loan_field_written[lid] = 3;
-                        let lr: u64 = cs.loan_root[lid] as u64;
-                        match {
-                            lr > 0 && lr < 128 && lr != pid && direct_array -> |cown|::invalidate_root_facts_p(prog, ir, lr, cs),
-                            lr > 0 && lr < 128 && lr != pid -> |cown|::invalidate_place_keys(ir, lr, cs),
-                            _ -> {}
-                        };
-                    },
+                    true -> inv_iw_loan_chain(prog, ir, pid, lid, exact_index, element_index, direct_array, 0, cs),
                     _ -> {}
                 };
                 mark_iw_est(ins.imm, pid, idx_v, eff_len, cs);
                 true
             },
             _ -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok)
+        }
+        machine inv_iw_loan_chain(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            pid: u64,
+            cur_lid: u64,
+            exact_index: bool,
+            element_index: u64,
+            direct_array: bool,
+            depth: u64,
+            cs: @mutable |cst|::CheckState
+        )
+            requires cur_lid > 0, cur_lid < 32, depth <= 32
+            terminates by 32u64 - depth
+        {
+            cs.loan_field_written[cur_lid] = 3;
+            let lr: u64 = cs.loan_root[cur_lid] as u64;
+            match lr > 0 && lr < 128 && lr != pid {
+                true -> {
+                    |crel|::invalidate_elem_cache_place(lr, cs);
+                    let root_exact: bool = exact_index && direct_array && cs.loan_parent[cur_lid] == 0 && cs.loan_root_is_recast[cur_lid] == 0;
+                    match root_exact {
+                        true -> |cown|::invalidate_root_field_facts_p(prog, ir, lr, element_index, cs),
+                        _ -> |cown|::invalidate_root_facts_p(prog, ir, lr, cs)
+                    };
+                    |cown|::mark_param_written(ir, lr, cur_lid, cs);
+                },
+                _ -> {}
+            };
+            let parent_lid: u64 = cs.loan_parent[cur_lid] as u64;
+            transition depth < 32 && parent_lid > 0 && parent_lid < 32 && parent_lid != cur_lid {
+                true -> inv_iw_loan_chain(prog, ir, pid, parent_lid, false, element_index, direct_array, depth + 1, cs),
+                _ -> {}
+            }
         }
     }
     machine mark_iw_est(
@@ -4091,8 +4120,16 @@ public machine check_borrow_field_inst(
     ) -> bool
         requires dst < |psi|::MAX_VALS, pid < |psi|::MAX_PLACES, f_idx < 256
     {
-        let mask: u64 = |cown|::field_bit(f_idx);
-        let hf: u16 = |cown|::high_field_tag(f_idx);
+        let eff_f: u64 = match idx < 1024 && ir.inst_field_valid[idx] != 0 {
+            true -> ir.inst_field_idx[idx] as u64,
+            _ -> f_idx
+        };
+        let elem_ty: u16 = |psi|::strip_domains(prog, ir.val_elem_types[dst]);
+        let mask: u64 = match elem_ty != |psi|::TY_NONE && |psi|::is_data_type(elem_ty) {
+            true -> |cown|::field_span_mask(prog, elem_ty, eff_f),
+            _ -> |cown|::field_bit(eff_f)
+        };
+        let hf: u16 = |cown|::high_field_tag(eff_f);
         let need_excl: bool = access != (|psi|::ACCESS_SHARED as u8);
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == |cst|::PSTATE_MOVED || ps == |cst|::PSTATE_PARTIAL {
@@ -4105,10 +4142,6 @@ public machine check_borrow_field_inst(
                 _ -> 0
             }
         );
-        let eff_f: u64 = match idx < 1024 && ir.inst_field_valid[idx] != 0 {
-            true -> ir.inst_field_idx[idx] as u64,
-            _ -> f_idx
-        };
         let eff_op: u8 = match idx < 1024 && ir.inst_acc_op[idx] != 0 {
             true -> ir.inst_acc_op[idx],
             _ ->

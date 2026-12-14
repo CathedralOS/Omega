@@ -1,0 +1,561 @@
+/*
+Mark IV Memory & In-Process Timing Probe (`mark4_bench/probe/main.omg`)
+
+Prints exact compile-time byte capacities, live-vs-capacity measurements,
+ExtentLedger scratch high-water marks, and TimeHost nanosecond timings for key
+compiler stage kernels. Runs on Psi (`omega run`) and native executables.
+*/
+
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {system}/console.omg;
+use {system}/time_host.omg as thost;
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_psi_to_native}/driver/driver.omg as nat_drv;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
+use {mark4_bench}/memory_layout.omg as mem;
+
+data LineBuf {
+    bytes: [u8; 256];
+    len: u64;
+}
+
+machine line_clear(
+    buf: @mutable LineBuf
+) {
+    buf.len = 0;
+}
+
+machine line_push_byte(
+    buf: @mutable LineBuf,
+    byte_val: u8
+) {
+    let pos: u64 = buf.len;
+    transition pos < 256 {
+        true -> put_b(buf, pos, byte_val),
+        _ -> {}
+    }
+    machine put_b(
+        buf: @mutable LineBuf,
+        pos: u64,
+        byte_val: u8
+    )
+        requires pos < 256
+    {
+        buf.bytes[pos] = byte_val;
+        buf.len = pos + 1;
+    }
+}
+
+machine line_push_bytes(
+    buf: @mutable LineBuf,
+    text: @[u8]
+) {
+    walk(buf, text, 0);
+
+    machine walk(
+        buf: @mutable LineBuf,
+        text: @[u8],
+        idx: u64
+    )
+        requires idx <= text.length
+        terminates by text.length - idx
+    {
+        transition idx < text.length {
+            true -> {
+                line_push_byte(buf, text[idx]);
+                walk(buf, text, idx + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine line_push_u64(
+    buf: @mutable LineBuf,
+    val: u64
+) {
+    transition val == 0 {
+        true -> line_push_byte(buf, 48u8),
+        _ -> emit_digits(buf, val)
+    }
+    machine emit_digits(
+        buf: @mutable LineBuf,
+        num: u64
+    ) {
+        mutable rev: [u8; 24];
+        let count: u64 = collect(num, @mutable rev[..], 0);
+        transition count <= 24 {
+            true -> write_rev(buf, @rev[..], count),
+            _ -> {}
+        }
+
+        machine collect(
+            cur: u64,
+            rev: @mutable [u8],
+            pos: u64
+        ) -> u64
+            requires pos <= 24, rev.length == 24
+            terminates by 24 - pos
+        {
+            transition cur > 0 && pos < 24 {
+                true -> {
+                    let digit: u8 = ((cur % 10) + 48) as u8;
+                    rev[pos] = digit;
+                    collect(cur / 10, rev, pos + 1)
+                },
+                _ -> pos
+            }
+        }
+
+        machine write_rev(
+            buf: @mutable LineBuf,
+            rev: @[u8],
+            rem: u64
+        )
+            requires rem <= 24, rev.length == 24
+            terminates by rem
+        {
+            transition rem > 0 {
+                true -> {
+                    let idx: u64 = rem - 1;
+                    line_push_byte(buf, rev[idx]);
+                    write_rev(buf, rev, idx)
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+machine flush_line(
+    buf: @mutable LineBuf
+)
+    reaches |proc_auth|::StandardOutput
+{
+    let safe_len: u64 = match buf.len <= 256 {
+        true -> buf.len,
+        _ -> 256
+    };
+    |console|::Console::write_line(@buf.bytes[0..safe_len]);
+    line_clear(buf);
+}
+
+machine emit_cap_row(
+    buf: @mutable LineBuf,
+    name: @[u8],
+    bytes_val: u64
+)
+    reaches |proc_auth|::StandardOutput
+{
+    line_clear(buf);
+    line_push_bytes(buf, "CAP\t");
+    line_push_bytes(buf, name);
+    line_push_bytes(buf, "\tbytes=");
+    line_push_u64(buf, bytes_val);
+    flush_line(buf);
+}
+
+machine emit_live_row(
+    buf: @mutable LineBuf,
+    label: @[u8],
+    cap_bytes: u64,
+    live_bytes: u64
+)
+    reaches |proc_auth|::StandardOutput
+{
+    let util: u64 = |mem|::utilization_bps(live_bytes, cap_bytes);
+    line_clear(buf);
+    line_push_bytes(buf, "LIVE\t");
+    line_push_bytes(buf, label);
+    line_push_bytes(buf, "\tcap=");
+    line_push_u64(buf, cap_bytes);
+    line_push_bytes(buf, "\tlive=");
+    line_push_u64(buf, live_bytes);
+    line_push_bytes(buf, "\tutil_bps=");
+    line_push_u64(buf, util);
+    flush_line(buf);
+}
+
+machine delta_u64(
+    after_val: u64,
+    before_val: u64
+) -> u64 {
+    match after_val >= before_val {
+        true -> after_val - before_val,
+        _ -> 0
+    }
+}
+
+machine sec_to_ns(
+    secs: u64
+) -> u64
+    requires secs <= 1000000
+{
+    secs * 1000000000u64
+}
+
+machine ticks_to_ns(
+    delta_ticks: u64,
+    ticks_per_sec: u64
+) -> u64 {
+    transition ticks_per_sec > 0 {
+        true ->
+            match delta_ticks <= 1000000000 {
+                true -> (delta_ticks * 1000000000u64) / ticks_per_sec,
+                _ -> {
+                    let whole_secs: u64 = delta_ticks / ticks_per_sec;
+                    match whole_secs <= 1000000 {
+                        true -> sec_to_ns(whole_secs),
+                        _ -> 1000000000000000u64
+                    }
+                }
+            },
+        _ -> 0
+    }
+}
+
+machine emit_time_row(
+    buf: @mutable LineBuf,
+    label: @[u8],
+    iters: u64,
+    elapsed_ns: u64,
+    aux_bytes: u64
+)
+    reaches |proc_auth|::StandardOutput
+{
+    let per_iter: u64 = match iters > 0 {
+        true -> elapsed_ns / iters,
+        _ -> 0
+    };
+    line_clear(buf);
+    line_push_bytes(buf, "TIME\t");
+    line_push_bytes(buf, label);
+    line_push_bytes(buf, "\titers=");
+    line_push_u64(buf, iters);
+    line_push_bytes(buf, "\ttotal_ns=");
+    line_push_u64(buf, elapsed_ns);
+    line_push_bytes(buf, "\tper_iter_ns=");
+    line_push_u64(buf, per_iter);
+    line_push_bytes(buf, "\taux=");
+    line_push_u64(buf, aux_bytes);
+    flush_line(buf);
+}
+
+machine emit_capacity_table(
+    buf: @mutable LineBuf
+)
+    reaches |proc_auth|::StandardOutput
+{
+    let rep: |mem|::CapacityReport = |mem|::build_capacity_report();
+    emit_cap_row(buf, "TerminalMachine", rep.terminal_machine_bytes);
+    emit_cap_row(buf, "CheckState", rep.check_state_bytes);
+    emit_cap_row(buf, "CfgStates", rep.cfg_states_bytes);
+    emit_cap_row(buf, "CheckAux", rep.check_aux_bytes);
+    emit_cap_row(buf, "WorkScratch", rep.work_scratch_bytes);
+    emit_cap_row(buf, "StreamDeclSummary_BaseA", rep.stream_decl_summary_base_bytes);
+    emit_cap_row(buf, "StreamDeclSummary_ExpB", rep.stream_decl_summary_exp_bytes);
+    emit_cap_row(buf, "StreamDeclIndex_BaseA", rep.stream_index_base_bytes);
+    emit_cap_row(buf, "StreamDeclIndex_ExpB", rep.stream_index_exp_bytes);
+    emit_cap_row(buf, "AeGraph", rep.ae_graph_bytes);
+    emit_cap_row(buf, "MachineValueRanges", rep.machine_value_ranges_bytes);
+    emit_cap_row(buf, "ProvedValueRanges", rep.proved_value_ranges_bytes);
+    emit_cap_row(buf, "RegAllocPlan", rep.regalloc_plan_bytes);
+    emit_cap_row(buf, "OutputBuffer", rep.output_buffer_bytes);
+    emit_cap_row(buf, "Pe64Image", rep.pe64_image_bytes);
+    emit_cap_row(buf, "PublishedBodyMeta", rep.published_body_meta_bytes);
+    emit_cap_row(buf, "ProjectPool_BufCap", rep.project_pool_bytes);
+    emit_cap_row(buf, "RETAINED_CAP", rep.retained_cap_bytes);
+}
+
+machine run_oracle_and_body_probes(
+    buf: @mutable LineBuf,
+    freq: u64
+)
+    reaches |proc_auth|::StandardOutput + |thost|::TimeHost
+    terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    let oracle_ok: bool = |mem|::verify_compiler_layout_oracle(@mutable ts, @mutable prog);
+    line_clear(buf);
+    line_push_bytes(buf, "ORACLE\tresolve_layouts_match=");
+    line_push_u64(
+        buf,
+        match oracle_ok {
+            true -> 1,
+            _ -> 0
+        }
+    );
+    flush_line(buf);
+
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    mutable opt_stats: |tp|::SelectOptStats;
+    mutable out: |obuf|::OutputBuffer;
+    mutable pstats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let rep: |mem|::CapacityReport = |mem|::build_capacity_report();
+
+    // Setup floor-like minimal body
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let v0: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: v0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+
+    let floor_live: u64 = |mem|::live_terminal_machine_bytes(@ir);
+    emit_live_row(buf, "TerminalMachine_floor", rep.terminal_machine_bytes, floor_live);
+
+    // Timed check_machine on floor-like body (50 iters)
+    let t_chk_0: u64 = |thost|::TimeHost::monotonic_ticks();
+    let chk_cnt: u64 = loop_check(@mutable prog, @ir, @mutable cs, 0, 50, 0);
+    let t_chk_1: u64 = |thost|::TimeHost::monotonic_ticks();
+    emit_time_row(buf, "check_machine_floor", 50, ticks_to_ns(delta_u64(t_chk_1, t_chk_0), freq), chk_cnt);
+
+    // Timed emit_body_pipeline_opt_with_stats on floor-like body (50 iters)
+    let t_emit_0: u64 = |thost|::TimeHost::monotonic_ticks();
+    let emit_cnt: u64 = loop_emit(
+        @prog,
+        @mutable ir,
+        @cs,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable opt_stats,
+        @mutable out,
+        @mutable pstats,
+        0,
+        50,
+        0
+    );
+    let t_emit_1: u64 = |thost|::TimeHost::monotonic_ticks();
+    emit_time_row(buf, "emit_pipeline_opt_floor", 50, ticks_to_ns(delta_u64(t_emit_1, t_emit_0), freq), emit_cnt);
+    emit_live_row(buf, "OutputBuffer_floor", rep.output_buffer_bytes, out.len);
+
+    // Timed reset_program (50 iters)
+    let t_rp_0: u64 = |thost|::TimeHost::monotonic_ticks();
+    loop_reset_prog(@mutable prog, 0, 50);
+    let t_rp_1: u64 = |thost|::TimeHost::monotonic_ticks();
+    emit_time_row(buf, "reset_program", 50, ticks_to_ns(delta_u64(t_rp_1, t_rp_0), freq), 0);
+
+    machine loop_check(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        idx: u64,
+        lim: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= lim, acc <= 1000000000
+        terminates by lim - idx
+    {
+        transition idx < lim {
+            true -> {
+                let ok: bool = |chk|::check_machine(prog, ir, cs);
+                let add: u64 = match ok {
+                    true -> 1,
+                    _ -> 0
+                };
+                let next_acc: u64 = match acc <= 999999999 {
+                    true -> acc + add,
+                    _ -> acc
+                };
+                loop_check(prog, ir, cs, idx + 1, lim, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine loop_emit(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        plan: @mutable |ra|::RegAllocPlan,
+        ranges: @mutable |vr|::MachineValueRanges,
+        ae: @mutable |aedp|::AeGraph,
+        opt_stats: @mutable |tp|::SelectOptStats,
+        out: @mutable |obuf|::OutputBuffer,
+        pstats: @mutable |pir|::PipelineStats,
+        idx: u64,
+        lim: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= lim, acc <= 1000000000
+        terminates by lim - idx
+    {
+        transition idx < lim {
+            true -> {
+                |obuf|::reset_output(out);
+                let ok: bool = |nat_drv|::emit_body_pipeline_opt_with_stats(
+                    |tp|::TARGET_WINDOWS_X86_64,
+                    prog,
+                    ir,
+                    cs,
+                    false,
+                    plan,
+                    ranges,
+                    ae,
+                    opt_stats,
+                    out,
+                    pstats
+                );
+                let bytes_out: u64 = match ok && out.len <= 1048576 {
+                    true -> out.len,
+                    _ -> 0
+                };
+                let next_acc: u64 = match acc <= 998000000 {
+                    true -> acc + bytes_out,
+                    _ -> acc
+                };
+                loop_emit(prog, ir, cs, plan, ranges, ae, opt_stats, out, pstats, idx + 1, lim, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine loop_reset_prog(
+        prog: @mutable |pops|::ProgramArena,
+        idx: u64,
+        lim: u64
+    )
+        requires idx <= lim
+        terminates by lim - idx
+    {
+        transition idx < lim {
+            true -> {
+                |arena|::reset_program(prog);
+                loop_reset_prog(prog, idx + 1, lim)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine run_stream_index_probe(
+    buf: @mutable LineBuf,
+    freq: u64
+)
+    reaches |proc_auth|::StandardOutput + |thost|::TimeHost
+{
+    let src_buf: [u8; 64] = "bench_fn_k param_x  param_x < 100                               ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    let t0: u64 = |thost|::TimeHost::monotonic_ticks();
+    run_pkgs(@src_buf[..], @mutable prog, @mutable sidx, 1);
+    let t1: u64 = |thost|::TimeHost::monotonic_ticks();
+
+    let rep: |mem|::CapacityReport = |mem|::build_capacity_report();
+    let live_sidx: u64 = |mem|::live_stream_index_bytes(@sidx);
+    emit_live_row(buf, "StreamDeclIndex_30decls", rep.stream_index_exp_bytes, live_sidx);
+    emit_time_row(buf, "stream_decl_record_3x10", 1, ticks_to_ns(delta_u64(t1, t0), freq), sidx.count);
+
+    machine run_pkgs(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
+        pkg_idx: u64
+    )
+        requires pkg_idx <= 4
+        terminates by 4 - pkg_idx
+    {
+        transition pkg_idx <= 3 {
+            true -> {
+                |arena|::reset_program(prog);
+                seed_batch(prog, 1);
+                prog.decl_count = 10;
+                prog.param_count = 10;
+                prog.contract_count = 10;
+                |arena|::stream_decl_record_batch(src, prog, pkg_idx as u16, (100 + pkg_idx) as u32, true, sidx);
+                run_pkgs(src, prog, sidx, pkg_idx + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine seed_batch(
+        prog: @mutable |pops|::ProgramArena,
+        decl_idx: u64
+    )
+        requires decl_idx >= 1, decl_idx <= 11
+        terminates by 11 - decl_idx
+    {
+        transition decl_idx <= 10 {
+            true -> {
+                prog.params[decl_idx] = |ptab|::Param {
+                    type_id: |psi|::TY_U64,
+                    lifetime_id: 0u8,
+                    name_start: 11,
+                    name_len: 7,
+                    type_start: 11,
+                    type_len: 3
+                };
+                prog.contracts[decl_idx] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 20, len: 13 };
+                prog.decls[decl_idx].kind = |ptab|::DECL_MACHINE;
+                prog.decls[decl_idx].flags = |ptab|::FLAG_PUBLIC;
+                prog.decls[decl_idx].file_id = 1;
+                prog.decls[decl_idx].name_start = 0;
+                prog.decls[decl_idx].name_len = 8 + (decl_idx % 2);
+                prog.decls[decl_idx].first_param = decl_idx;
+                prog.decls[decl_idx].param_count = 1;
+                prog.decls[decl_idx].first_contract = decl_idx;
+                prog.decls[decl_idx].contract_count = 1;
+                seed_batch(prog, decl_idx + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine main()
+    reaches |proc_auth|::StandardOutput + |thost|::TimeHost
+    terminates?
+{
+    mutable buf: LineBuf;
+    let freq: u64 = |thost|::TimeHost::monotonic_ticks_per_second();
+    line_clear(@mutable buf);
+    line_push_bytes(@mutable buf, "=== Mark IV Compile-Time Memory & Timing Probe ===");
+    flush_line(@mutable buf);
+
+    emit_capacity_table(@mutable buf);
+    run_oracle_and_body_probes(@mutable buf, freq);
+    run_stream_index_probe(@mutable buf, freq);
+
+    mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable ext_a: |slab|::SlabExtent = |slab|::extent_grant(@mutable ledger, 16384);
+    mutable ext_b: |slab|::SlabExtent = |slab|::extent_grant(@mutable ledger, 32768);
+    mutable ext_a2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable ledger, @mutable ext_a);
+    let peak_bytes: u64 = ledger.active_bytes;
+    _ = |slab|::extent_release(@mutable ledger, @mutable ext_a2);
+    _ = |slab|::extent_release(@mutable ledger, @mutable ext_b);
+    line_clear(@mutable buf);
+    line_push_bytes(@mutable buf, "LEDGER\tgranted=");
+    line_push_u64(@mutable buf, ledger.granted_bytes);
+    line_push_bytes(@mutable buf, "\tpeak_active=");
+    line_push_u64(@mutable buf, peak_bytes);
+    line_push_bytes(@mutable buf, "\treleased=");
+    line_push_u64(@mutable buf, ledger.released_bytes);
+    flush_line(@mutable buf);
+}

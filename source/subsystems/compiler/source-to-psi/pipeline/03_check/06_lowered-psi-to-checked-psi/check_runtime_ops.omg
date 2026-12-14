@@ -434,6 +434,11 @@ public machine check_call_indirect_inst(
         cs.derived_crashes = cs.derived_crashes | req_crash;
         cs.derived_op_flags = cs.derived_op_flags | req_susp | req_blk;
         cs.must_done_flags = cs.must_done_flags | (req_must & (|arena|::EFF_MUST_SUSPENDS | |arena|::EFF_MUST_BLOCKS));
+        cs.req_assert_since_call = 0;
+        cs.req_slot_count = 0;
+        cs.req_untagged_count = 0;
+        cs.proof_req_assert_since_call = 0;
+        cs.proof_req_slot_count = 0;
         match prog.term.dirty != 0 && !c_term {
             true -> {
                 cs.term_called_nonterm = 1;

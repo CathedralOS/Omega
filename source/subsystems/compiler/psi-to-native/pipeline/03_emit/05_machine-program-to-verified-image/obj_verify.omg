@@ -1671,3 +1671,135 @@ public machine run_backend_validators_with_body(
         }
     }
 }
+
+public machine run_accumulated_body_correspondence_validators(
+    out: @|obuf|::OutputBuffer,
+    mask: u64
+) -> BackendValidateReport {
+    let unknown_bits: u64 = mask & (~VAL_STAGE_ROSTER_ALL);
+    transition unknown_bits != 0 {
+        true -> BackendValidateReport {
+                ok: false,
+                err_code: |chk|::CHK_OBJ_HEADER,
+                passed_mask: 0,
+                failed_mask: unknown_bits,
+                inapplicable_mask: 0
+            },
+        _ -> check_accumulated(out, mask)
+    }
+
+    machine check_accumulated(
+        out: @|obuf|::OutputBuffer,
+        mask: u64
+    ) -> BackendValidateReport {
+        mutable passed: u64 = 0;
+        mutable failed: u64 = 0;
+        mutable first_err: u8 = |chk|::CHK_OK;
+        let has_bodies: bool = out.validated_body_count > 0;
+        let fallback_err: u8 = match out.body_val_err_code != |chk|::CHK_OK {
+            true -> out.body_val_err_code,
+            _ -> |chk|::CHK_OBJ_ENTRY_OR_RELOC
+        };
+
+        match (mask & VAL_TARGET_OP_CORRESPONDENCE) != 0 {
+            true ->
+                match has_bodies && !out.body_op_corresp_failed {
+                    true -> {
+                        passed = passed | VAL_TARGET_OP_CORRESPONDENCE;
+                    },
+                    _ -> {
+                        failed = failed | VAL_TARGET_OP_CORRESPONDENCE;
+                        first_err = fallback_err;
+                    }
+                },
+            _ -> {}
+        };
+
+        match (mask & VAL_FIXED_FRAME_CORRESPONDENCE) != 0 {
+            true ->
+                match has_bodies && !out.body_frame_corresp_failed {
+                    true -> {
+                        passed = passed | VAL_FIXED_FRAME_CORRESPONDENCE;
+                    },
+                    _ -> {
+                        failed = failed | VAL_FIXED_FRAME_CORRESPONDENCE;
+                        first_err = match first_err == |chk|::CHK_OK {
+                            true -> fallback_err,
+                            _ -> first_err
+                        };
+                    }
+                },
+            _ -> {}
+        };
+
+        BackendValidateReport {
+            ok: failed == 0,
+            err_code: first_err,
+            passed_mask: passed,
+            failed_mask: failed,
+            inapplicable_mask: 0
+        }
+    }
+}
+
+public machine run_backend_validators_with_accumulated_bodies(
+    target: u8,
+    image_bytes: @[u8],
+    image_len: u64,
+    out: @|obuf|::OutputBuffer,
+    has_install: bool,
+    install_tbl: @|vinst|::InstallHandlerTable,
+    has_provider: bool,
+    provider_req: @|vprov|::ProviderAdmissionReq,
+    has_corresp: bool,
+    corresp_tbl: @|vcorr|::CorrespTable,
+    mask: u64
+) -> BackendValidateReport {
+    let unknown_bits: u64 = mask & (~VAL_ALL_BACKEND);
+    transition unknown_bits != 0 {
+        true -> BackendValidateReport {
+                ok: false,
+                err_code: |chk|::CHK_OBJ_HEADER,
+                passed_mask: 0,
+                failed_mask: unknown_bits,
+                inapplicable_mask: 0
+            },
+        _ -> {
+            let every_mode: bool = mask == VAL_ALL_BACKEND;
+            let admission_bits: u64 = VAL_INSTALLATION_ADMISSION | VAL_PROVIDER_ADMISSION | VAL_PROVIDER_CORRESPONDENCE;
+            let base_mask: u64 = match every_mode {
+                true -> VAL_PUBLISHED_OBJECT,
+                _ -> mask & (~VAL_STAGE_ROSTER_ALL)
+            };
+            let base_rep: BackendValidateReport = run_backend_validators_full(
+                target,
+                image_bytes,
+                image_len,
+                has_install,
+                install_tbl,
+                has_provider,
+                provider_req,
+                has_corresp,
+                corresp_tbl,
+                base_mask
+            );
+            let body_rep: BackendValidateReport = run_accumulated_body_correspondence_validators(out, mask & VAL_STAGE_ROSTER_ALL);
+            let extra_inapp: u64 = match every_mode {
+                true -> admission_bits,
+                _ -> 0
+            };
+            let combined_failed: u64 = base_rep.failed_mask | body_rep.failed_mask;
+            let combined_err: u8 = match base_rep.err_code != |chk|::CHK_OK {
+                true -> base_rep.err_code,
+                _ -> body_rep.err_code
+            };
+            BackendValidateReport {
+                ok: combined_failed == 0,
+                err_code: combined_err,
+                passed_mask: base_rep.passed_mask | body_rep.passed_mask,
+                failed_mask: combined_failed,
+                inapplicable_mask: base_rep.inapplicable_mask | body_rep.inapplicable_mask | extra_inapp
+            }
+        }
+    }
+}

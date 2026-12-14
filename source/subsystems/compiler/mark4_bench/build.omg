@@ -1,0 +1,16 @@
+use {omega}/build/dependency.omg;
+use mark4_bench_test.omg as bench_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "mark4_bench" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/settings" }));
+    _ = builder.tests.group::<|bench_tests|::Mark4BenchMemoryTests::run, |bench_tests|::with_mark4_bench_runner>();
+}

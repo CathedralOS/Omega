@@ -1210,9 +1210,13 @@ public machine os_handle_registered_tests(
                 true -> plan_groups(pool, @selected, source, target_code, target_name, execution_mode, @mutable roster, program, 0, 0),
                 false -> 1
             };
-            transition status == 0 {
-                true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0),
-                false -> status
+            transition {
+                status != 0 -> status,
+                execution_mode == TEST_EXEC_COMPARE -> {
+                    |stderr_svc|::ErrorConsole::write_line("error: native test comparison unavailable (no native test runner or runnable tests)");
+                    2
+                },
+                _ -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0)
             }
         }
     }

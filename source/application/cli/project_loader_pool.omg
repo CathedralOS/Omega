@@ -222,10 +222,11 @@ public data BuildUseMap {
 
 public data ParsedUseList {
     count: u64;
-    root_s: [u64; 64];
-    root_l: [u64; 64];
-    rel_s: [u64; 64];
-    rel_l: [u64; 64];
+    overflowed: bool;
+    root_s: [u64; 256];
+    root_l: [u64; 256];
+    rel_s: [u64; 256];
+    rel_l: [u64; 256];
 }
 
 public data FileSet [copy] {
@@ -1560,6 +1561,7 @@ public machine extract_uses_from_tokens(
     terminates?
 {
     out.count = 0;
+    out.overflowed = false;
     walk(buf, ts, 1, out);
 
     machine walk(
@@ -1716,10 +1718,12 @@ public machine extract_uses_from_tokens(
     )
         terminates?
     {
-        let ok_l: bool = last_i < 4096 && out.count < 64;
+        let ok_l: bool = last_i < 4096 && out.count < 256;
         match ok_l {
             true -> push_u(ts, rs, rl, rel_s, last_i, out),
-            _ -> {}
+            _ -> {
+                out.overflowed = true;
+            }
         };
         transition {
             _ -> walk(buf, ts, next_i, out)
@@ -1733,7 +1737,7 @@ public machine extract_uses_from_tokens(
         last_i: u64,
         out: @mutable ParsedUseList
     )
-        requires last_i < 4096, out.count < 64
+        requires last_i < 4096, out.count < 256
         terminates?
     {
         let lt: |lex|::Token = ts.tokens[last_i];
@@ -1921,12 +1925,15 @@ public machine append_uses_from_tokens(
     ) -> bool
         terminates?
     {
-        transition last_i < 4096 && out.count < 64 {
+        transition last_i < 4096 && out.count < 256 {
             true -> {
                 push_u(ts, rs, rl, rel_s, last_i, out);
                 walk(buf, ts, next_i, out)
             },
-            _ -> false
+            _ -> {
+                out.overflowed = true;
+                false
+            }
         }
     }
     machine push_u(
@@ -1937,7 +1944,7 @@ public machine append_uses_from_tokens(
         last_i: u64,
         out: @mutable ParsedUseList
     )
-        requires last_i < 4096, out.count < 64
+        requires last_i < 4096, out.count < 256
         terminates?
     {
         let lt: |lex|::Token = ts.tokens[last_i];

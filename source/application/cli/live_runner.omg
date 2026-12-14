@@ -40,8 +40,8 @@ use cli/source_format_cmd.omg as sfmt_cmd;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
 use {psi_artifact_codec}/closed_module.omg as closed;
-use {psi_artifact_codec}/inspection_records.omg as records;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/scalar_inspection.omg as scalar_inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 
 public boundary trait HostTargetIdentity {
     machine target_id(
@@ -609,7 +609,9 @@ machine dispatch_project(
         ) -> i32
             requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
             blocks?
-            reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
             terminates?
         {
             match pool.streaming_mode {
@@ -826,7 +828,7 @@ machine dispatch_project(
             @pool.ledger,
             load_us,
             total_us,
-            |popt|::psi_opt_effective_mask(prog.psi_optimizations, plan.disable_opt_mask) == 0
+            |popt|::psi_opt_effective_mask(prog.psi_optimizations, plan.disable_opt_mask) == 0 && |optsel|::native_opt_disabled(plan.requested_disabled)
         );
         let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(stats.source_bytes, stats.total_us);
         |stderr_svc|::ErrorConsole::write("stats: files=");
@@ -1210,10 +1212,10 @@ machine dispatch_project(
         ) -> bool
             terminates?
         {
-            mutable ids: [|prefix|::IdentitySlot; 8192];
-            mutable decl_scratch: [u8; 65536];
-            match |records|::read(bytes, |closed|::default_load_limits(), @mutable ids[..], @mutable decl_scratch[..]) {
-                |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> true,
+            mutable parameters: [|scalar|::ScalarValue; 1024];
+            mutable operations: [|scalar|::ScalarOperation; 2048];
+            match |scalar_inspect|::read(bytes, |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |scalar_inspect|::Inspection::Program { summary as _ } -> true,
                 _ -> false
             }
         }
@@ -1583,6 +1585,13 @@ public machine run_os_argv(
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
         true ->
             match {
+                plan.cmd == |cli_spec|::SCMD_TEST ->
+                    fail_usage(parse_rc as i32, "error: `omega test` is retired; use `omega run --tests <build.omg>` or `omega build --tests <build.omg>`"),
+                plan.cmd == |cli_spec|::SCMD_FMT ->
+                    fail_usage(parse_rc as i32, "error: `omega fmt` is retired; use `omega source format [--check] [--] <path>...`"),
+                plan.cmd == |cli_spec|::SCMD_DOC -> fail_usage(parse_rc as i32, "error: `omega doc` is retired or unsupported"),
+                plan.cmd == |cli_spec|::SCMD_SOURCE_REWRITE ->
+                    fail_usage(parse_rc as i32, "error: `omega source rewrite` is retired; use `omega source format [--check] [--] <path>...`"),
                 plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
                 !plan.run_tests && !plan.compare_tests && (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
                     fail_usage(parse_rc as i32, "--group, --tag and --exclude-tag require --tests or --compare-tests"),
@@ -1738,7 +1747,7 @@ public machine run_os_argv(
         |console|::Console::write_line("  --no-opt                   Disable Psi and native optimizations");
         |console|::Console::write_line("  --disable-optimization <ExactName> Disable one rule (repeatable, distinct names)");
         |console|::Console::write_line("  --validator <name>         Run backend validator on emitted image (repeatable)");
-        |console|::Console::write_line("  --every-validator          Run all backend validators on emitted image");
+        |console|::Console::write_line("  --every-validator          Run applicable hosted backend validators (PublishedObject, TargetOperationCorrespondence, FixedFrameCorrespondence)");
         |console|::Console::write_line("  --verify                   Verify emitted build artifact");
         |console|::Console::write_line("  --timings                  Print per-stage telemetry on stderr");
         |console|::Console::write_line("  --stats                    Print pipeline counters on stderr");

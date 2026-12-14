@@ -58,6 +58,23 @@ public const WIN32_IMP_COUNT: u64 = 33;
 public const OUT_BUF_CAP: u64 = 65536;
 public const X64_CODE_CAP: u64 = 131072;
 public const OUT_MAX_FIXUPS: u64 = 2048;
+public const MAX_CORRESP_RECORDS: u64 = 1024;
+public const CORRESP_FLAG_HAS_REG: u8 = 1u8;
+public const CORRESP_FLAG_ERASED: u8 = 2u8;
+public const CORRESP_FLAG_TAIL: u8 = 4u8;
+public const CORRESP_FLAG_PLACE_REG: u8 = 8u8;
+public const CORRESP_FLAG_CONSUMED: u8 = 16u8;
+
+public data NativeCorrespRecord [copy] {
+    inst_idx: u16;
+    op: u8;
+    dst_phys_reg: u8;
+    flags: u8;
+    pad: u8;
+    blk_id: u16;
+    code_start: u32;
+    code_len: u32;
+}
 
 public data Fixup [copy] {
     kind: u8; // FIXUP_BLOCK, FIXUP_CALL, FIXUP_IAT_EXIT_PROCESS, or FIXUP_DLL_IMPORT.
@@ -74,6 +91,22 @@ public data OutputBuffer {
     // the most recently emitted ARM64 body, including a zero-size leaf.
     arm64_prologue_end: u64;
     arm64_stack_bytes: u64;
+    // Captured x86-64 prologue state for the most recently emitted body.
+    x64_prologue_end: u64;
+    x64_stack_bytes: u64;
+    x64_abi: u8;
+    // Per-instruction correspondence records for the most recently emitted body.
+    corresp_records: [NativeCorrespRecord; 1024];
+    corresp_count: u64;
+    corresp_overflow: bool;
+    corresp_active_decl: u64;
+    corresp_block_compacted: [u8; 512];
+    // Cumulative per-body correspondence verification results across all emitted bodies.
+    validated_body_count: u64;
+    body_op_corresp_failed: bool;
+    body_frame_corresp_failed: bool;
+    body_val_err_code: u8;
+    body_val_failing_decl: u64;
     block_offsets: [u64; 512]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 4096]; // Start byte offset in bytes[] per emitted DeclId (1..4095).
     decl_code_lengths: [u32; 4096]; // Instruction bytes emitted by each body, excluding the metadata pool.
@@ -126,6 +159,17 @@ public machine reset_output(
     out.len = 0;
     out.arm64_prologue_end = 0;
     out.arm64_stack_bytes = 0;
+    out.x64_prologue_end = 0;
+    out.x64_stack_bytes = 0;
+    out.x64_abi = 0;
+    out.corresp_count = 0;
+    out.corresp_overflow = false;
+    out.corresp_active_decl = 0;
+    out.validated_body_count = 0;
+    out.body_op_corresp_failed = false;
+    out.body_frame_corresp_failed = false;
+    out.body_val_err_code = 0u8;
+    out.body_val_failing_decl = 0;
     out.extended_pe = false;
     out.fixed_pe_io = false;
     out.tracked_code_end = 0;
@@ -172,4 +216,118 @@ public machine reset_output(
             _ -> clear_decls(out, i + 1, lim)
         }
     }
+}
+
+public machine begin_body_corresp(
+    output: @mutable OutputBuffer,
+    decl_id: u64
+) {
+    output.corresp_count = 0;
+    output.corresp_overflow = false;
+    output.corresp_active_decl = decl_id;
+    clear_compacted(output, 0);
+
+    machine clear_compacted(
+        output: @mutable OutputBuffer,
+        block_index: u64
+    )
+        requires block_index <= 512
+        terminates by 512 - block_index
+    {
+        transition block_index < 512 {
+            true -> {
+                output.corresp_block_compacted[block_index] = 0u8;
+                clear_compacted(output, block_index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine push_corresp_record(
+    output: @mutable OutputBuffer,
+    instruction_index: u64,
+    block_id: u64,
+    op: u8,
+    dst_phys_reg: u8,
+    flags: u8,
+    code_start: u64,
+    code_len: u64
+) {
+    let slot: u64 = output.corresp_count;
+    let in_range: bool = instruction_index <= 65535u64 && block_id <= 65535u64 && code_start <= X64_CODE_CAP && code_len <= X64_CODE_CAP;
+    transition slot < MAX_CORRESP_RECORDS && in_range {
+        true -> write_record(output, slot, instruction_index, block_id, op, dst_phys_reg, flags, code_start, code_len),
+        _ -> {
+            output.corresp_overflow = true;
+        }
+    }
+
+    machine write_record(
+        output: @mutable OutputBuffer,
+        slot: u64,
+        instruction_index: u64,
+        block_id: u64,
+        op: u8,
+        dst_phys_reg: u8,
+        flags: u8,
+        code_start: u64,
+        code_len: u64
+    )
+        requires slot < MAX_CORRESP_RECORDS, instruction_index <= 65535u64, block_id <= 65535u64, code_start <= X64_CODE_CAP, code_len <= X64_CODE_CAP
+    {
+        output.corresp_records[slot] = NativeCorrespRecord {
+            inst_idx: instruction_index as u16,
+            op: op,
+            dst_phys_reg: dst_phys_reg,
+            flags: flags,
+            pad: 0u8,
+            blk_id: block_id as u16,
+            code_start: code_start as u32,
+            code_len: code_len as u32
+        };
+        output.corresp_count = slot + 1;
+    }
+}
+
+public machine record_body_validation(
+    output: @mutable OutputBuffer,
+    decl_id: u64,
+    op_ok: bool,
+    op_err: u8,
+    frame_ok: bool,
+    frame_err: u8
+) {
+    match output.validated_body_count < 1000000000u64 {
+        true -> {
+            output.validated_body_count = output.validated_body_count + 1u64;
+        },
+        _ -> {}
+    };
+    match !op_ok {
+        true -> {
+            output.body_op_corresp_failed = true;
+            match output.body_val_err_code == 0u8 {
+                true -> {
+                    output.body_val_err_code = op_err;
+                    output.body_val_failing_decl = decl_id;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    match !frame_ok {
+        true -> {
+            output.body_frame_corresp_failed = true;
+            match output.body_val_err_code == 0u8 {
+                true -> {
+                    output.body_val_err_code = frame_err;
+                    output.body_val_failing_decl = decl_id;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
 }

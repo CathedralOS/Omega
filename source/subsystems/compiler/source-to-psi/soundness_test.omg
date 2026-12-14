@@ -1910,3 +1910,508 @@ public machine soundness_neg_b_alias_diag(
         }
     );
 }
+
+public machine soundness_f01_assume_provenance_hardened(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    // 1. Negative: forged OP_ASSUME with imm = 4 when domain 4 has a predicate elsewhere.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.domain_count = 4;
+    prog.domains[4] = |ptab|::DomainEntry {
+        decl_id: 1,
+        carrier_ty: |psi|::TY_U64,
+        parent_bit: 0,
+        cleanup_decl: 0,
+        pred_start: 0,
+        pred_len: 5,
+        is_alias: 0,
+        ..
+    };
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_BOOL, dst: 1, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_BOOL, dst: 0, arg0: 1, arg1: 0, imm: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 }, 0);
+    let rej_dom_forged: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 2. Negative: forged OP_ASSUME with ir.has_m18_ops = 1 outside active checked-asm cycle header.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    ir.has_m18_ops = 1;
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_BOOL, dst: 1, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_BOOL, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 }, 0);
+    let rej_m18_forged: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 3. Negative: forged OP_PROOF_ASSUME with inst_contract = 0 inside a theorem that has requires.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.decl_count = 1;
+    prog.contract_count = 1;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        first_contract: 1,
+        contract_count: 1,
+        ..
+    };
+    prog.decl_proof_flags[1] = |arena|::FLAG_IS_THEOREM;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_REQUIRES, start: 0, len: 5, .. };
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_BOOL, dst: 1, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PROOF_ASSUME, type_id: |psi|::TY_BOOL, dst: 0, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 }, 0);
+    let rej_proof_assume_forged: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 4. Positive: lowered domain predicate + theorem lemma call.
+    let pos_dom_ok: bool = |drv|::check_source("domain Pos = u64 where self > 0u64; machine use_pos(x: Pos) -> u64 { x }", ts, prog, ir, cs);
+    let pos_thm_ok: bool = |drv|::check_source(
+        "theorem lem(a: u64) requires a < 10u64 ensures a < 11u64 { {} } theorem use_lem(x: u64) requires x < 10u64 ensures x < 11u64 { lem(x); {} }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match rej_dom_forged && rej_m18_forged && rej_proof_assume_forged && pos_dom_ok && pos_thm_ok {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_f02_clause_bound_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    // 1. Negative: OP_ASSERT_REQ(1 == 1) cannot satisfy a callee requires(x > 0).
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.decl_count = 2;
+    prog.contract_count = 1;
+    prog.decls[1] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, .. };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        first_contract: 1,
+        contract_count: 1,
+        ..
+    };
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_REQUIRES, start: 0, len: 5, .. };
+    prog.callables.ret_ty[2] = |psi|::TY_UNIT;
+    prog.callables.param_count[2] = 1;
+    prog.callables.first_param_ty[2] = 1;
+    prog.callables.param_tys[1] = |psi|::TY_U64;
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 2, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSERT_REQ,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: 2,
+            arg1: 0,
+            imm: |psi|::ASSERT_REQ_FATAL,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 3, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.call_args[1] = 3;
+    ir.call_arg_count = 1;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 }, 0);
+    let rej_req_tautology: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 2. Negative: OP_PROOF_ASSERT(0 == 0) cannot satisfy a regular machine's ensures.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.decl_count = 1;
+    prog.contract_count = 1;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        first_contract: 1,
+        contract_count: 1,
+        ..
+    };
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_ENSURES, start: 0, len: 5, .. };
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 2, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROOF_ASSERT,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: 0,
+            arg1: 2,
+            imm: |psi|::ASSERT_KIND_ENSURES,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    let rej_proof_ens_leak: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 3. Negative: contract_count == 33 must not silently return 0.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.decl_count = 1;
+    prog.contract_count = 33;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        first_contract: 1,
+        contract_count: 33,
+        ..
+    };
+    prog.contracts[33] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_ENSURES, start: 0, len: 5, .. };
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
+    let rej_33_bypass: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 4. Positive: pre-branch requires assertion preserved across control-flow join.
+    let pos_branch_req_ok: bool = |drv|::check_source(
+        "machine callee(x: u64) requires x > 0u64 { {} } machine caller(flag: bool) { let v: u64 = 5u64; if flag { {}; } else { {}; }; callee(v); {} }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match rej_req_tautology && rej_proof_ens_leak && rej_33_bypass && pos_branch_req_ok {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_f04_f13_alias_and_cross_block(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    // 1. Negative (F-04): local array borrow b[0] = 99 must invalidate a[0] == 5.
+    let rej_arr_borrow_stale: bool = !|drv|::check_source(
+        "machine f() ensures false { {} } machine main() { mutable a: [u64; 2] = [5u64, 7u64]; { let b: @mutable [u64; 2] = @mutable a; b[0] = 99u64; }; if a[0] == 5u64 { f(); }; {} }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+
+    // 2. Negative (F-04): member-index OP_BORROW_FIELD + OP_DEREF_FIELD_WRITE must invalidate inner.y.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    prog.decl_count = 3;
+    prog.member_count = 6;
+    let pair_ty: u16 = |psi|::TY_DATA_BASE + 1;
+    let inner_ty: u16 = |psi|::TY_DATA_BASE + 2;
+    let outer_ty: u16 = |psi|::TY_DATA_BASE + 3;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        first_member: 0,
+        member_count: 2,
+        ..
+    };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        first_member: 2,
+        member_count: 2,
+        ..
+    };
+    prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        first_member: 4,
+        member_count: 2,
+        ..
+    };
+    prog.members[0] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |psi|::TY_U64, .. };
+    prog.members[1] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |psi|::TY_U64, .. };
+    prog.members[2] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |psi|::TY_U64, .. };
+    prog.members[3] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |psi|::TY_U64, .. };
+    prog.members[4] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: pair_ty, .. };
+    prog.members[5] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: inner_ty, .. };
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p_out: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            type_id: outer_ty,
+            check_slot: 1,
+            field_count: 4,
+            ..
+        },
+        0
+    );
+    let p_ref: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: inner_ty,
+            check_slot: 5,
+            field_count: 2,
+            ..
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, imm: 7,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: p_out, arg0: 1, arg1: 0, imm: 0,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: p_out, arg0: 1, arg1: 1, imm: 8,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: p_out, arg0: 1, arg1: 2, imm: 16,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: p_out, arg0: 1, arg1: 3, imm: 24,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BORROW_MUT, def_inst: 6,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BORROW_FIELD, type_id: |psi|::TY_BORROW_MUT, dst: 2, arg0: p_out, arg1: 1, imm: (1u64 << 32),.. }, 0);
+    ir.val_elem_types[2] = inner_ty;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BORROW_MUT, dst: p_ref, arg0: 2,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 8,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 3, imm: 99,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_FIELD_WRITE, type_id: |psi|::TY_U64, dst: p_ref, arg0: 3, arg1: 1, imm: 8,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 10,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_READ, type_id: |psi|::TY_U64, dst: 4, arg0: p_out, arg1: 3, imm: 24,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 11,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 5, arg0: 4, arg1: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSERT_REQ, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::ASSERT_REQ_FATAL,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 4,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 13, term_inst: 13 }, 0);
+    let rej_nested_dfw: bool = !|chk|::check_machine(prog, ir, cs);
+
+    // 3. Negative (F-13 #1): cross-block find_slot_write must not treat prior-block write as unmodified.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p_x: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: 1,
+            type_id: |psi|::TY_U64,
+            check_slot: 1,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 1, arg0: p_x,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 2, imm: 99,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_x, arg0: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 2,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 3, arg0: p_x,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 6,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 4, arg0: 3, arg1: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSERT_REQ, type_id: |psi|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: |psi|::ASSERT_REQ_FATAL,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 3,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 4, term_inst: 8 }, 0);
+    let rej_cross_block: bool = !|chk|::check_machine(prog, ir, cs);
+
+    require_zero(
+        match rej_arr_borrow_stale && rej_nested_dfw && rej_cross_block {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_f11_floor_only_completeness(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let _ts: @[u8] = match ts.count == 0 {
+        true -> "",
+        _ -> ""
+    };
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_UNIT;
+    let p_a: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            type_id: |psi|::TY_U64,
+            check_slot: 1,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    let p_b: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            type_id: |psi|::TY_U64,
+            check_slot: 2,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 1, arg0: p_a,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 2, arg0: p_b,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: 3, arg0: 1, arg1: 2, imm: |psi|::ARITH_WRAP,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SUB_WRAP, type_id: |psi|::TY_U64, dst: 4, arg0: 3, arg1: 2, imm: |psi|::ARITH_WRAP,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 5,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 5, arg0: 4, arg1: 1,.. }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROOF_ASSERT,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: 0,
+            arg1: 5,
+            imm: |psi|::ASSERT_KIND_PRECOND,
+            ..
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 }, 0);
+    |chk|::apply_floor_only_flag(cs, true);
+    let rej_proof_assert_floor: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_PROOF_FLOOR_ONLY && |chk|::is_incomplete_verdict(cs);
+
+    // 2. Negative: 3-term linear cancellation under --floor-only.
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_UNIT;
+    let q_a: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let q_b: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1, type_id: |psi|::TY_U64, check_slot: 2, field_count: 1,.. }, 0);
+    let q_c: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1, type_id: |psi|::TY_U64, check_slot: 3, field_count: 1,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 1, arg0: q_a,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 2, arg0: q_b,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 3, arg0: q_c,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: 4, arg0: 1, arg1: 2, imm: |psi|::ARITH_WRAP,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: 5, arg0: 4, arg1: 3, imm: |psi|::ARITH_WRAP,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 6,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SUB_WRAP, type_id: |psi|::TY_U64, dst: 6, arg0: 5, arg1: 3, imm: |psi|::ARITH_WRAP,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 7,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: 7, arg0: 6, arg1: 4,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSERT_REQ, type_id: |psi|::TY_NONE, dst: 0, arg0: 7, imm: |psi|::ASSERT_REQ_FATAL,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 9, term_inst: 9 }, 0);
+    |chk|::apply_floor_only_flag(cs, true);
+    let rej_multi_term_floor: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_PROOF_FLOOR_ONLY;
+
+    // 3. Negative: relational subtraction bound proof (x < y => y - x >= 1) under --floor-only.
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let r_x: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1, type_id: |psi|::TY_U64, check_slot: 1, field_count: 1,.. }, 0);
+    let r_y: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, copy_kind: 1, type_id: |psi|::TY_U64, check_slot: 2, field_count: 1,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 1, arg0: r_x,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: 2, arg0: r_y,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 3,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_LT, type_id: |psi|::TY_BOOL, dst: 3, arg0: 1, arg1: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: 3, arg1: 2, imm: 3,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SUB_TRAP, type_id: |psi|::TY_U64, dst: 4, arg0: 2, arg1: 1, imm: |psi|::ARITH_TRAP,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 4,.. }, 0);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 5, imm: 0,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 5,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 7, inst_count: 2, term_inst: 8 }, 0);
+    |chk|::apply_floor_only_flag(cs, true);
+    let rej_rel_sub_floor: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_PROOF_FLOOR_ONLY && |chk|::is_incomplete_verdict(cs);
+    |chk|::apply_floor_only_flag(cs, false);
+    let ok_rel_sub_full: bool = |chk|::check_machine(prog, ir, cs);
+
+    require_zero(
+        match rej_proof_assert_floor && rej_multi_term_floor && rej_rel_sub_floor && ok_rel_sub_full {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}

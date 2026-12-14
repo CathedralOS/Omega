@@ -4793,21 +4793,26 @@ machine emit_one_contract_imm(
                     _ -> 0
                 }
         };
-        let imm: u64 = match emit_op == |psi|::OP_PROOF_ASSERT {
-            true -> akind,
-            _ ->
-                match emit_op == |psi|::OP_ASSERT_REQ {
-                    true -> assert_imm,
-                    _ -> 0
-                }
-        };
         let eff_op: u8 = match is_proof_op && pid == 0 {
             true ->
-                match emit_op == |psi|::OP_PROOF_ASSUME {
-                    true -> |psi|::OP_ASSUME,
+                match {
+                    emit_op == |psi|::OP_PROOF_ASSUME -> |psi|::OP_ASSUME,
+                    kind == |arena|::CONTRACT_REQUIRES -> |psi|::OP_ASSERT_REQ,
                     _ -> |psi|::OP_ASSERT_ENS
                 },
             _ -> emit_op
+        };
+        let imm: u64 = match eff_op == |psi|::OP_PROOF_ASSERT {
+            true -> akind,
+            _ ->
+                match eff_op == |psi|::OP_ASSERT_REQ {
+                    true ->
+                        match assert_imm != 0 {
+                            true -> assert_imm,
+                            _ -> akind
+                        },
+                    _ -> 0
+                }
         };
         let iid: u64 = match res.val_id > 0 && res.next_tok == end {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: eff_op, type_id: |psi|::TY_BOOL, dst: 0, arg0: a0, arg1: a1, imm: imm, src_tok: err_pos }, err_pos),
@@ -5213,7 +5218,7 @@ public machine emit_decl_contracts_imm_sub(
             true -> |psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION,
             _ -> |psi|::INST_ERASED
         };
-        let own_ok: bool = match d.contract_count > 0 && d.first_contract < |arena|::MAX_CONTRACTS && d.contract_count <= 32 {
+        let own_ok: bool = match d.contract_count > 0 && d.first_contract < |arena|::MAX_CONTRACTS && d.contract_count <= |arena|::MAX_CONTRACTS - d.first_contract {
             true -> {
                 let first_conj: u64 = ir.contract_conjunct_count as u64;
                 let saved_sequential: bool = ir.sequential_contract;
@@ -5277,7 +5282,7 @@ public machine emit_decl_contracts_imm_sub(
         terminates?
     {
         let sd: |ptab|::Decl = prog.decls[sig_did];
-        transition sd.contract_count > 0 && sd.first_contract < |arena|::MAX_CONTRACTS && sd.contract_count <= 32 {
+        transition sd.contract_count > 0 && sd.first_contract < |arena|::MAX_CONTRACTS && sd.contract_count <= |arena|::MAX_CONTRACTS - sd.first_contract {
             true -> {
                 let first_conj: u64 = ir.contract_conjunct_count as u64;
                 let saved_sequential: bool = ir.sequential_contract;
@@ -5333,10 +5338,10 @@ public machine emit_decl_contracts_imm_sub(
         err_pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> bool
-        requires fc < |arena|::MAX_CONTRACTS, cc <= 32
+        requires fc < |arena|::MAX_CONTRACTS, cc <= |arena|::MAX_CONTRACTS - fc, k <= cc
         terminates?
     {
-        transition k < cc && fc + k < |arena|::MAX_CONTRACTS {
+        transition k < cc {
             true -> step(src, prog, fc, cc, first_conj, k, fc + k, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
             _ -> true
         }
@@ -5360,7 +5365,7 @@ public machine emit_decl_contracts_imm_sub(
         err_pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> bool
-        requires fc < |arena|::MAX_CONTRACTS, cc <= 32, k < 32, slot < |arena|::MAX_CONTRACTS
+        requires fc < |arena|::MAX_CONTRACTS, cc <= |arena|::MAX_CONTRACTS - fc, k < cc, slot < |arena|::MAX_CONTRACTS
         terminates?
     {
         // Each selected span emits at least one conjunct. A split in an earlier
@@ -5371,8 +5376,8 @@ public machine emit_decl_contracts_imm_sub(
             true -> cc - k,
             _ -> 0
         };
-        match !ir.sequential_contract && first_conj == |psi|::first_open_conjunct(ir) && recorded >= first_conj && (recorded - first_conj + remaining > 32
-                || recorded + remaining > 128) && all_selected(prog, slot, remaining, want_kind) {
+        match !ir.sequential_contract && first_conj == |psi|::first_open_conjunct(ir) && recorded >= first_conj && (remaining > 128 || recorded > 128
+                || (recorded - first_conj) + remaining > 32 || recorded + remaining > 128) && all_selected(prog, slot, remaining, want_kind) {
             true -> {
                 ir.sequential_contract = true;
             },
@@ -5385,7 +5390,9 @@ public machine emit_decl_contracts_imm_sub(
             _ -> true
         };
         let after: u64 = ir.inst_count;
-        match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS || emit_op == |psi|::OP_ASSUME) {
+        let needs_slot_mark: bool = emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS || emit_op == |psi|::OP_ASSUME || emit_op == |psi|::OP_PROOF_ASSERT
+            || emit_op == |psi|::OP_PROOF_ASSUME;
+        match ok && c.kind == want_kind && needs_slot_mark {
             true -> attribute(ir, before, after, slot, emit_op),
             _ -> {}
         };
@@ -5423,7 +5430,10 @@ public machine emit_decl_contracts_imm_sub(
     {
         transition last > before && last > 0 && last < |psi|::MAX_INSTS {
             true -> {
-                match ir.insts[last].op == assertion && ir.inst_contract[last] == 0 {
+                let op_here: u8 = ir.insts[last].op;
+                let op_matches: bool = op_here == assertion || (assertion == |psi|::OP_PROOF_ASSUME && op_here == |psi|::OP_ASSUME) || (assertion == |psi|::OP_PROOF_ASSERT
+                    && (op_here == |psi|::OP_ASSERT_ENS || op_here == |psi|::OP_ASSERT_REQ));
+                match op_matches && ir.inst_contract[last] == 0 {
                     true -> {
                         ir.inst_contract[last] = slot;
                     },

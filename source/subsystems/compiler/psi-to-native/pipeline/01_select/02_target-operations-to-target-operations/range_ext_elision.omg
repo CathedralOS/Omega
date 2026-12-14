@@ -187,7 +187,7 @@ public machine eliminate_redundant_extensions(
             true -> {
                 let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
                 let ins: |psi|::Inst = ir.insts[i];
-                let next_e: u32 = match erased || ins.dst == 0 || ins.dst >= 1024 {
+                let next_e: u32 = match erased || !|intr|::op_defines_val(ins.op) || ins.dst == 0 || ins.dst >= 1024 {
                     true -> elided,
                     _ -> handle_inst(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided)
                 };
@@ -767,17 +767,10 @@ public machine eliminate_redundant_extensions(
     )
         requires i < |psi|::MAX_INSTS
     {
-        let a0_is_val: bool = ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_RETURN || ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP
-            || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP
-            || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR
-            || ins.op == |psi|::OP_CMP_LT || ins.op == |psi|::OP_CMP_LE || ins.op == |psi|::OP_CMP_EQ || ins.op == |psi|::OP_CMP_NEQ || ins.op == |psi|::OP_CAST
-            || ins.op == |psi|::OP_SELECT || ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR || ins.op == |psi|::OP_LOG_NOT
-            || ins.op == |psi|::OP_NEG_TRAP || ins.op == |psi|::OP_BIT_NOT || ins.op == |psi|::OP_INT_BIT_OP || ins.op == |psi|::OP_PROCESS_EXIT;
-        let a1_is_val: bool = ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP
-            || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR
-            || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR || ins.op == |psi|::OP_CMP_LT || ins.op == |psi|::OP_CMP_LE
-            || ins.op == |psi|::OP_CMP_EQ || ins.op == |psi|::OP_CMP_NEQ || ins.op == |psi|::OP_SELECT || ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR;
-        let imm_is_val: bool = ins.op == |psi|::OP_SELECT;
+        let shape: |intr|::OpShape = |intr|::op_shape(ins.op);
+        let operands: |intr|::InstOperands = |intr|::extract_operands(ins);
+        let a0_is_val: bool = shape.arg0_kind == |intr|::OPD_VAL || shape.arg0_kind == |intr|::OPD_VAL_OPT;
+        let a1_is_val: bool = shape.arg1_kind == |intr|::OPD_VAL || shape.arg1_kind == |intr|::OPD_VAL_OPT;
         let na0: u64 = match a0_is_val {
             true -> resolve_alias(alias, ins.arg0),
             _ -> ins.arg0
@@ -786,8 +779,21 @@ public machine eliminate_redundant_extensions(
             true -> resolve_alias(alias, ins.arg1),
             _ -> ins.arg1
         };
-        let nimm: u64 = match imm_is_val {
-            true -> resolve_alias(alias, ins.imm),
+        let nimm: u64 = match shape.imm_kind {
+            |intr|::IMM_VAL -> resolve_alias(alias, ins.imm),
+            |intr|::IMM_VAL_HI8_OPT -> {
+                let hi_opd: u64 = resolve_alias(alias, ins.imm >> 8u64) & 65535u64;
+                (hi_opd << 8u64) | (ins.imm & 255u64)
+            },
+            |intr|::IMM_SIMD_PK_VAL2 -> {
+                let hi_opd: u64 = resolve_alias(alias, ins.imm >> 8u64) & 65535u64;
+                (hi_opd << 8u64) | (ins.imm & 255u64)
+            },
+            |intr|::IMM_SUBSLICE_VALS -> {
+                let hi_val: u64 = resolve_alias(alias, (ins.imm >> 16u64) & 65535u64) & 65535u64;
+                let lo_val: u64 = resolve_alias(alias, ins.imm & 65535u64) & 65535u64;
+                (hi_val << 16u64) | lo_val
+            },
             _ -> ins.imm
         };
         match na0 != ins.arg0 || na1 != ins.arg1 || nimm != ins.imm {
@@ -804,8 +810,8 @@ public machine eliminate_redundant_extensions(
             },
             _ -> {}
         };
-        match ins.op == |psi|::OP_CALL {
-            true -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0),
+        match operands.call_args_count > 0u16 {
+            true -> rewrite_call_args(ir, alias, operands.call_args_first as u64, operands.call_args_count as u64, 0),
             _ -> {}
         }
     }

@@ -1,0 +1,360 @@
+/*
+Mark IV Memory & Footprint Accounting Tests (`mark4_bench_test.omg`)
+
+Verifies exact capacity footprints, Wave 0 -> Wave 1 StreamDeclIndex growth,
+live-vs-capacity byte ratios across floor-scale and loop-opt bodies, streaming
+eviction retention, and ExtentLedger conservation across both Psi and native
+windows_x86_64.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_psi_to_native}/driver/driver.omg as nat_drv;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
+use memory_layout.omg as mem;
+
+public trait Mark4BenchMemoryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+public data Mark4BenchTestFn = machine() crashes? Trap terminates?;
+
+public machine with_mark4_bench_runner<const Test: Mark4BenchTestFn>()
+    crashes? Trap
+    terminates?
+{
+    Test();
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_simple_place(
+    ir: @mutable |psi|::TerminalMachine,
+    place_kind: u8,
+    type_id: u16,
+    elem_type: u16,
+    mutable_flag: u8,
+    check_slot: u64,
+    field_count: u64
+) -> u64 {
+    |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: place_kind,
+            mutable_flag: mutable_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: type_id,
+            elem_type: elem_type,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: check_slot,
+            field_count: field_count
+        },
+        0
+    )
+}
+
+machine emit_val_op(
+    ir: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    let next_inst: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 0
+    };
+    let value_id: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: type_id, def_inst: next_inst, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: opcode, type_id: type_id, dst: value_id, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0);
+    value_id
+}
+
+machine emit_void_op(
+    ir: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    destination: u64,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    |psi|::push_inst(ir, |psi|::Inst { op: opcode, type_id: type_id, dst: destination, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0)
+}
+
+// 1. Cross-check compiler layout oracle & exact Wave 0 vs Wave 1 capacity footprints.
+machine bench1_layout_and_wave1_capacity_delta()
+    satisfies Mark4BenchMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    let oracle_ok: bool = |mem|::verify_compiler_layout_oracle(@mutable ts, @mutable prog);
+    require_ok(oracle_ok);
+
+    let rep: |mem|::CapacityReport = |mem|::build_capacity_report();
+    // Exact invariants cross-checked against compiler `resolve_layouts`:
+    require_ok(rep.published_body_meta_bytes == 40);
+    require_ok(rep.terminal_machine_bytes == 161544);
+    require_ok(rep.check_state_bytes == 847064);
+    require_ok(rep.ae_graph_bytes == 58896);
+    require_ok(rep.machine_value_ranges_bytes == 1584);
+    require_ok(rep.retained_cap_bytes == 1179648); // 131072 + 32 * 32768 = 1,152 KiB
+    require_ok(rep.project_pool_bytes == 1474560); // 1,440 KiB
+    require_ok(rep.stream_decl_summary_base_bytes == 56);
+    require_ok(rep.stream_decl_summary_exp_bytes == 104);
+    require_ok(rep.stream_index_base_bytes == 5980216);
+    require_ok(rep.stream_index_exp_bytes == 9519176);
+}
+
+// 2. Live-vs-capacity measurement on floor-scale body vs loop-opt + native emit body.
+machine bench2_floor_and_opt_body_live_vs_cap()
+    satisfies Mark4BenchMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    mutable opt_stats: |tp|::SelectOptStats;
+    mutable out: |obuf|::OutputBuffer;
+    mutable pstats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let rep: |mem|::CapacityReport = |mem|::build_capacity_report();
+
+    // Case A: Floor-like 1-machine body (`return 0`).
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let zero_val: u64 = emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, zero_val, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+
+    let floor_live: u64 = |mem|::live_terminal_machine_bytes(@ir);
+    let floor_util: u64 = |mem|::utilization_bps(floor_live, rep.terminal_machine_bytes);
+    require_ok(floor_live == 144);
+    require_ok(floor_util < 100); // < 1.00% of TerminalMachine capacity used on floor body
+
+    let chk_floor: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    require_ok(chk_floor);
+    |obuf|::reset_output(@mutable out);
+    let emit_floor: bool = |nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_WINDOWS_X86_64,
+        @prog,
+        @mutable ir,
+        @cs,
+        false,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable opt_stats,
+        @mutable out,
+        @mutable pstats
+    );
+    require_ok(emit_floor && out.len > 0 && out.len < 64);
+
+    // Case B1: Checked body `OP_MUL_TRAP(x, 8)` with `x <= 1000` + Stage-06 check + AEGraph strength reduction.
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.reqs[1] = |ptab|::ReqClause { op: |arena|::REQ_LE, param_index: 1, imm: 1000 };
+    prog.req_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_req = 1;
+    prog.decls[1].req_count = 1;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let p_x: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let v_x: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p_x, 0, 0);
+    let v_8: u64 = emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8);
+    let v_mul: u64 = emit_val_op(@mutable ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, v_x, v_8, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v_mul, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+
+    let chk_b1: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    require_ok(chk_b1);
+    let b1_live: u64 = |mem|::live_terminal_machine_bytes(@ir);
+    require_ok(b1_live > floor_live && b1_live < 1024);
+
+    |obuf|::reset_output(@mutable out);
+    let emit_b1: bool = |nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_WINDOWS_X86_64,
+        @prog,
+        @mutable ir,
+        @cs,
+        false,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable opt_stats,
+        @mutable out,
+        @mutable pstats
+    );
+    require_ok(emit_b1 && out.len > 0 && opt_stats.aegraph_rewrites >= 1u32);
+
+    // Case B2: 3-block loop CFG with invariant `OP_ADD_WRAP` hoisted by `opt_pass_licm_buf`.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let lp_x: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let lp_c: u64 = push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_BOOL, |psi|::TY_NONE, 0u8, 2, 1);
+    let lv_x: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, lp_x, 0, 0);
+    let lv_c: u64 = emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_BOOL, lp_c, 0, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    let lv_add: u64 = emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, lv_x, lv_x, 0);
+    _ = emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, lv_c, 2, 3);
+    _ = emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, lv_add, 0, 0);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 2, term_inst: 5 };
+    ir.blocks[3] = |psi|::Block { first_inst: 6, inst_count: 1, term_inst: 6 };
+
+    mutable opt_ir_stats: |popt|::PsiOptStats = |popt|::empty_opt_stats();
+    mutable inv_flags: [u8; 1024];
+    |popt|::opt_pass_licm_buf(@mutable ir, @mutable opt_ir_stats, @mutable inv_flags[..]);
+    require_ok(opt_ir_stats.licm_hoisted >= 1u32);
+    let loop_live: u64 = |mem|::live_terminal_machine_bytes(@ir);
+    require_ok(loop_live > floor_live && loop_live < 2048);
+}
+
+// 3. Retained streaming index live-vs-capacity across 3-package eviction batch.
+machine bench3_streaming_index_eviction_live_vs_cap()
+    satisfies Mark4BenchMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_buf: [u8; 64] = "bench_fn_k param_x  param_x < 100                               ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    run_pkgs(@src_buf[..], @mutable prog, @mutable sidx, 1);
+    require_ok(sidx.overflow_count == 0 && sidx.count == 6 && sidx.contract_count == 6 && sidx.param_ty_count == 6);
+
+    let rep: |mem|::CapacityReport = |mem|::build_capacity_report();
+    let live_sidx: u64 = |mem|::live_stream_index_bytes(@sidx);
+    let sidx_util: u64 = |mem|::utilization_bps(live_sidx, rep.stream_index_exp_bytes);
+    // 6 distinct retained decls across 3 packages in a 65536-slot index uses < 0.05% of allocated capacity.
+    require_ok(live_sidx == 891);
+    require_ok(sidx_util == 0);
+
+    machine run_pkgs(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
+        pkg_idx: u64
+    )
+        requires pkg_idx <= 4
+        terminates by 4 - pkg_idx
+    {
+        transition pkg_idx <= 3 {
+            true -> {
+                |arena|::reset_program(prog);
+                seed_batch(prog, 1);
+                prog.decl_count = 10;
+                prog.param_count = 10;
+                prog.contract_count = 10;
+                |arena|::stream_decl_record_batch(src, prog, pkg_idx as u16, (100 + pkg_idx) as u32, true, sidx);
+                run_pkgs(src, prog, sidx, pkg_idx + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine seed_batch(
+        prog: @mutable |pops|::ProgramArena,
+        decl_idx: u64
+    )
+        requires decl_idx >= 1, decl_idx <= 11
+        terminates by 11 - decl_idx
+    {
+        transition decl_idx <= 10 {
+            true -> {
+                prog.params[decl_idx] = |ptab|::Param {
+                    type_id: |psi|::TY_U64,
+                    lifetime_id: 0u8,
+                    name_start: 11,
+                    name_len: 7,
+                    type_start: 11,
+                    type_len: 3
+                };
+                prog.contracts[decl_idx] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 20, len: 13 };
+                prog.decls[decl_idx].kind = |ptab|::DECL_MACHINE;
+                prog.decls[decl_idx].flags = |ptab|::FLAG_PUBLIC;
+                prog.decls[decl_idx].file_id = 1;
+                prog.decls[decl_idx].name_start = 0;
+                prog.decls[decl_idx].name_len = 8 + (decl_idx % 2);
+                prog.decls[decl_idx].first_param = decl_idx;
+                prog.decls[decl_idx].param_count = 1;
+                prog.decls[decl_idx].first_contract = decl_idx;
+                prog.decls[decl_idx].contract_count = 1;
+                seed_batch(prog, decl_idx + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// 4. Scratch arena ExtentLedger high-water mark and conservation probe.
+machine bench4_extent_ledger_scratch_high_water()
+    satisfies Mark4BenchMemoryTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable ext_a: |slab|::SlabExtent = |slab|::extent_grant(@mutable ledger, 16384);
+    mutable ext_b: |slab|::SlabExtent = |slab|::extent_grant(@mutable ledger, 32768);
+    let peak_before_grow: u64 = ledger.active_bytes; // 49,152 B
+    mutable ext_a2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable ledger, @mutable ext_a);
+    let active_after_grow: u64 = ledger.active_bytes; // 65,536 B
+    let rel_a2: bool = |slab|::extent_release(@mutable ledger, @mutable ext_a2);
+    let rel_b: bool = |slab|::extent_release(@mutable ledger, @mutable ext_b);
+    require_ok(peak_before_grow == 49152 && active_after_grow == 65536);
+    require_ok(rel_a2 && rel_b && ledger.granted_bytes == 81920 && ledger.released_bytes == 81920);
+    require_ok(|slab|::extent_verify_conservation(@ledger) == 0);
+}

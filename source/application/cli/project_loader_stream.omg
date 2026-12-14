@@ -158,9 +158,21 @@ public machine retain_stream_declarations(
         let literal_start: u64 = entry.alias_type_start;
         let literal_length: u64 = entry.alias_type_len;
         let destination: u64 = pool.retained_end;
+        let is_contract_decl: bool = (entry.kind == |arena|::DECL_MACHINE || entry.kind == |arena|::DECL_DATA) && entry.parent_decl == 0 && entry.contract_count > 0;
+        let is_generic_tpl: bool = (entry.kind == |arena|::DECL_MACHINE || entry.kind == |arena|::DECL_DATA || entry.kind == |arena|::DECL_TRAIT
+            || entry.kind == |arena|::DECL_BOUNDARY) && ((entry.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 || entry.gparam_count > 0);
+        let is_gen_child_mach: bool = entry.kind == |arena|::DECL_MACHINE && entry.parent_decl > 0 && entry.parent_decl < |arena|::MAX_DECLS && prog.decls[entry.parent_decl].kind == |arena|::DECL_MACHINE
+            && ((prog.decls[entry.parent_decl].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 || prog.decls[entry.parent_decl].gparam_count > 0);
+        let retain_gen: bool = is_generic_tpl || is_gen_child_mach;
         transition {
-            (entry.kind == |arena|::DECL_MACHINE || entry.kind == |arena|::DECL_DATA) && entry.parent_decl == 0 && entry.contract_count > 0 -> {
-                transition retain_signature(pool, prog, window_end, entry.first_param, entry.param_count, entry.first_contract, entry.contract_count) {
+            retain_gen -> {
+                transition retain_generic_decl(pool, prog, window_end, declaration, entry) {
+                    true -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
+                    _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
+                }
+            },
+            is_contract_decl -> {
+                transition retain_signature(pool, prog, window_end, entry.first_param, entry.param_count, entry.first_contract, entry.contract_count, false) {
                     true -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                 }
@@ -194,6 +206,148 @@ public machine retain_stream_declarations(
         }
     }
 
+    machine retain_generic_decl(
+        pool: @mutable |pl_pool|::ProjectPool,
+        prog: @mutable |pops|::ProgramArena,
+        window_end: u64,
+        declaration: u64,
+        entry: |ptab|::Decl
+    ) -> bool
+        requires window_end <= |pl_pool|::POOL_CAP, declaration < |arena|::MAX_DECLS
+        terminates?
+    {
+        let ret_ok: bool = match entry.ret_type_len > 0 {
+            true -> {
+                let ns: u64 = retain_span(pool, window_end, entry.ret_type_start, entry.ret_type_len);
+                match ns > 0 {
+                    true -> {
+                        prog.decls[declaration].ret_type_start = ns;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        };
+        let body_ok: bool = ret_ok && match entry.kind == |arena|::DECL_MACHINE && (entry.flags & |arena|::FLAG_HAS_BODY) != 0 && entry.body_len > 0 {
+            true -> {
+                let nb: u64 = retain_span(pool, window_end, entry.body_start, entry.body_len);
+                match nb > 0 {
+                    true -> {
+                        prog.decls[declaration].body_start = nb;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        };
+        let sig_ok: bool = body_ok && retain_signature(
+            pool,
+            prog,
+            window_end,
+            entry.first_param,
+            entry.param_count,
+            entry.first_contract,
+            entry.contract_count,
+            true
+        );
+        let gp_ok: bool = sig_ok && retain_gparams(pool, prog, window_end, entry.first_gparam, entry.gparam_count);
+        gp_ok && retain_reqs(pool, prog, window_end, entry.first_req, entry.req_count)
+    }
+
+    machine retain_gparams(
+        pool: @mutable |pl_pool|::ProjectPool,
+        prog: @mutable |pops|::ProgramArena,
+        window_end: u64,
+        gp_slot: u64,
+        remaining: u64
+    ) -> bool
+        requires window_end <= |pl_pool|::POOL_CAP
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            gp_slot > 0 && gp_slot <= prog.gparam_count && gp_slot < |arena|::MAX_GPARAMS -> {
+                let gp: |ptab|::GenericParam = prog.gparams[gp_slot];
+                let name_ok: bool = match gp.name_len > 0 {
+                    true -> {
+                        let ns: u64 = retain_span(pool, window_end, gp.name_start, gp.name_len);
+                        match ns > 0 {
+                            true -> {
+                                prog.gparams[gp_slot].name_start = ns;
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> true
+                };
+                let args_ok: bool = name_ok && match gp.trait_args_len > 0 {
+                    true -> {
+                        let tas: u64 = retain_span(pool, window_end, gp.trait_args_start, gp.trait_args_len);
+                        match tas > 0 {
+                            true -> {
+                                prog.gparams[gp_slot].trait_args_start = tas;
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> true
+                };
+                transition args_ok {
+                    true -> retain_gparams(pool, prog, window_end, gp_slot + 1, remaining - 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine retain_reqs(
+        pool: @mutable |pl_pool|::ProjectPool,
+        prog: @mutable |pops|::ProgramArena,
+        window_end: u64,
+        req_slot: u64,
+        remaining: u64
+    ) -> bool
+        requires window_end <= |pl_pool|::POOL_CAP
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            req_slot > 0 && req_slot <= prog.req_count && req_slot < |arena|::MAX_REQS -> {
+                let req: |ptab|::ReqClause = prog.reqs[req_slot];
+                let req_ok: bool = match req.op == |arena|::REQ_TYPE_EQ {
+                    true -> {
+                        let ty_s: u64 = req.imm >> 32;
+                        let ty_l: u64 = req.imm & 4294967295;
+                        match ty_l > 0 {
+                            true -> {
+                                let ns: u64 = retain_span(pool, window_end, ty_s, ty_l);
+                                match ns > 0 && ns <= 4294967295u64 {
+                                    true -> {
+                                        prog.reqs[req_slot].imm = (ns << 32) | ty_l;
+                                        true
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> true
+                        }
+                    },
+                    _ -> true
+                };
+                transition req_ok {
+                    true -> retain_reqs(pool, prog, window_end, req_slot + 1, remaining - 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
     machine retain_signature(
         pool: @mutable |pl_pool|::ProjectPool,
         prog: @mutable |pops|::ProgramArena,
@@ -201,7 +355,8 @@ public machine retain_stream_declarations(
         param: u64,
         params: u64,
         clause: u64,
-        clauses: u64
+        clauses: u64,
+        include_param_types: bool
     ) -> bool
         requires window_end <= |pl_pool|::POOL_CAP
         terminates?
@@ -209,12 +364,34 @@ public machine retain_stream_declarations(
         transition {
             params > 0 && param > 0 && param <= prog.param_count && param < |arena|::MAX_PARAMS -> {
                 let name: |ptab|::Param = prog.params[param];
-                let start: u64 = retain_span(pool, window_end, name.name_start, name.name_len);
-                transition start > 0 {
+                let name_ok: bool = match name.name_len > 0 {
                     true -> {
-                        prog.params[param].name_start = start;
-                        retain_signature(pool, prog, window_end, param + 1, params - 1, clause, clauses)
+                        let start: u64 = retain_span(pool, window_end, name.name_start, name.name_len);
+                        match start > 0 {
+                            true -> {
+                                prog.params[param].name_start = start;
+                                true
+                            },
+                            _ -> false
+                        }
                     },
+                    _ -> true
+                };
+                let type_ok: bool = name_ok && match include_param_types && name.type_len > 0 {
+                    true -> {
+                        let ts: u64 = retain_span(pool, window_end, name.type_start, name.type_len);
+                        match ts > 0 {
+                            true -> {
+                                prog.params[param].type_start = ts;
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> true
+                };
+                transition type_ok {
+                    true -> retain_signature(pool, prog, window_end, param + 1, params - 1, clause, clauses, include_param_types),
                     _ -> false
                 }
             },
@@ -222,12 +399,21 @@ public machine retain_stream_declarations(
             clauses == 0 -> true,
             clauses > 0 && clause > 0 && clause <= prog.contract_count && clause < |arena|::MAX_CONTRACTS -> {
                 let expression: |ptab|::ContractSpan = prog.contracts[clause];
-                let start: u64 = retain_span(pool, window_end, expression.start, expression.len);
-                transition start > 0 {
+                let clause_ok: bool = match expression.len > 0 {
                     true -> {
-                        prog.contracts[clause].start = start;
-                        retain_signature(pool, prog, window_end, param, 0, clause + 1, clauses - 1)
+                        let start: u64 = retain_span(pool, window_end, expression.start, expression.len);
+                        match start > 0 {
+                            true -> {
+                                prog.contracts[clause].start = start;
+                                true
+                            },
+                            _ -> false
+                        }
                     },
+                    _ -> true
+                };
+                transition clause_ok {
+                    true -> retain_signature(pool, prog, window_end, param, 0, clause + 1, clauses - 1, include_param_types),
                     _ -> false
                 }
             },
@@ -247,6 +433,7 @@ public machine retain_stream_declarations(
         let next: u64 = pool.retained_end;
         transition {
             len == 0 || next < |pl_pool|::RETAINED_BASE || next > |pl_pool|::STREAM_BASE -> 0,
+            start < |pl_pool|::META_CAP && len <= |pl_pool|::META_CAP - start -> start,
             start >= |pl_pool|::RETAINED_BASE && start <= next && len <= next - start -> start,
             start >= |pl_pool|::STREAM_BASE && start < window_end && len <= window_end - start && next <= |pl_pool|::STREAM_BASE && len <= |pl_pool|::STREAM_BASE - next && copy_retained_span(pool, start, next, len) -> {
                 pool.retained_end = next + len;
@@ -1677,6 +1864,7 @@ public machine finish_and_validate_stream_batch(
     terminates?
 {
     canonicalize_batch_imports(pool, fidx, prog);
+    |index_core|::tag_file_entries(prog, fid, 0, 0);
     |pl_pool|::materialize_stream_boundaries(src, prog, sidx);
     |index|::finish_indexed_stream_file_batch(src, fid, ts, prog, do_term, sidx, index_complete) && (!index_complete || pkg_id == |arena|::PKG_OMEGA
         || |index|::validate_stream_sat_sidx(src, prog, sidx))
@@ -1734,8 +1922,8 @@ machine synth_generic_stub_spans(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.gparam_count > 0 && d.gparam_count <= 2
-                && d.first_gparam > 0 && d.first_gparam < |arena|::MAX_GPARAMS && prog.gparams[d.first_gparam].name_len == 0 {
+        transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.gparam_count > 0 && d.gparam_count <= 16
+                && d.first_gparam > 0 && d.first_gparam < |arena|::MAX_GPARAMS {
             true -> patch_gen_stub(pool, prog, src_len, d),
             _ -> {}
         }
@@ -1751,6 +1939,32 @@ machine synth_generic_stub_spans(
         match s < |pl_pool|::META_CAP {
             true -> s,
             _ -> 0
+        }
+    }
+
+    machine append_gp_synth_name(
+        pool: @mutable |pl_pool|::ProjectPool,
+        k: u64
+    ) -> u64
+        requires k < 16
+        terminates?
+    {
+        match k < 10 {
+            true -> {
+                mutable tmp3: [u8; 3];
+                tmp3[0] = 95u8;
+                tmp3[1] = 71u8;
+                tmp3[2] = (48 + k) as u8;
+                append_meta_lit(pool, @tmp3[0..3])
+            },
+            _ -> {
+                mutable tmp4: [u8; 4];
+                tmp4[0] = 95u8;
+                tmp4[1] = 71u8;
+                tmp4[2] = 49u8;
+                tmp4[3] = (48 + (k - 10)) as u8;
+                append_meta_lit(pool, @tmp4[0..4])
+            }
         }
     }
 
@@ -1790,29 +2004,56 @@ machine synth_generic_stub_spans(
         requires src_len <= |pl_pool|::POOL_CAP, d.first_gparam > 0, d.first_gparam < |arena|::MAX_GPARAMS
         terminates?
     {
-        let g0_s: u64 = append_meta_lit(pool, "_G0");
-        let g1_s: u64 = match d.gparam_count > 1 {
-            true -> append_meta_lit(pool, "_G1"),
-            _ -> 0
-        };
-        match g0_s > 0 {
-            true -> {
-                prog.gparams[d.first_gparam].name_start = g0_s;
-                prog.gparams[d.first_gparam].name_len = 3;
-            },
-            _ -> {}
-        };
-        match d.gparam_count > 1 && g1_s > 0 && d.first_gparam + 1 < |arena|::MAX_GPARAMS {
-            true -> {
-                prog.gparams[d.first_gparam + 1].name_start = g1_s;
-                prog.gparams[d.first_gparam + 1].name_len = 3;
-            },
-            _ -> {}
-        };
+        mutable gp_starts: [u64; 16];
+        mutable gp_lens: [u64; 16];
+        fill_gp_names(pool, prog, d.first_gparam, d.gparam_count, 0, @mutable gp_starts, @mutable gp_lens);
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
         transition is_sum {
-            true -> walk_sv(pool, prog, src_len, d.file_id, d.first_member, d.member_count, 0, g0_s, g1_s),
-            _ -> walk_mf(pool, prog, src_len, d.file_id, d.first_member, d.member_count, 0, g0_s, g1_s)
+            true -> walk_sv(pool, prog, src_len, d.file_id, d.first_member, d.member_count, 0, @gp_starts, @gp_lens),
+            _ -> walk_mf(pool, prog, src_len, d.file_id, d.first_member, d.member_count, 0, @gp_starts, @gp_lens)
+        }
+        machine fill_gp_names(
+            pool: @mutable |pl_pool|::ProjectPool,
+            prog: @mutable |pops|::ProgramArena,
+            fgp: u64,
+            cnt: u64,
+            k: u64,
+            gp_starts: @mutable [u64; 16],
+            gp_lens: @mutable [u64; 16]
+        )
+            requires fgp > 0, fgp < |arena|::MAX_GPARAMS
+            terminates?
+        {
+            transition k < cnt && k < 16 && fgp + k < |arena|::MAX_GPARAMS {
+                true -> {
+                    let slot: u64 = fgp + k;
+                    let cur_gp: |ptab|::GenericParam = prog.gparams[slot];
+                    match cur_gp.name_len > 0 {
+                        true -> {
+                            gp_starts[k] = cur_gp.name_start;
+                            gp_lens[k] = cur_gp.name_len;
+                        },
+                        _ -> {
+                            let s: u64 = append_gp_synth_name(pool, k);
+                            let slen: u64 = match k < 10 {
+                                true -> 3,
+                                _ -> 4
+                            };
+                            match s > 0 {
+                                true -> {
+                                    prog.gparams[slot].name_start = s;
+                                    prog.gparams[slot].name_len = slen;
+                                    gp_starts[k] = s;
+                                    gp_lens[k] = slen;
+                                },
+                                _ -> {}
+                            };
+                        }
+                    };
+                    fill_gp_names(pool, prog, fgp, cnt, k + 1, gp_starts, gp_lens)
+                },
+                _ -> {}
+            }
         }
     }
 
@@ -1824,14 +2065,14 @@ machine synth_generic_stub_spans(
         fv: u64,
         vc: u64,
         k: u64,
-        g0_s: u64,
-        g1_s: u64
+        gp_starts: @[u64; 16],
+        gp_lens: @[u64; 16]
     )
         requires src_len <= |pl_pool|::POOL_CAP
         terminates?
     {
         transition k < vc && fv > 0 && fv < |arena|::MAX_VARIANTS && k < 64 && fv + k < |arena|::MAX_VARIANTS {
-            true -> step_sv(pool, prog, src_len, owner_fid, fv, vc, k, fv + k, g0_s, g1_s),
+            true -> step_sv(pool, prog, src_len, owner_fid, fv, vc, k, fv + k, gp_starts, gp_lens),
             _ -> {}
         }
         machine step_sv(
@@ -1843,16 +2084,16 @@ machine synth_generic_stub_spans(
             vc: u64,
             k: u64,
             vslot: u64,
-            g0_s: u64,
-            g1_s: u64
+            gp_starts: @[u64; 16],
+            gp_lens: @[u64; 16]
         )
             requires src_len <= |pl_pool|::POOL_CAP, k < 64, vslot < |arena|::MAX_VARIANTS
             terminates?
         {
             let v: |ptab|::Variant = prog.variants[vslot];
-            walk_mf(pool, prog, src_len, owner_fid, v.first_field, v.field_count, 0, g0_s, g1_s);
+            walk_mf(pool, prog, src_len, owner_fid, v.first_field, v.field_count, 0, gp_starts, gp_lens);
             transition {
-                _ -> walk_sv(pool, prog, src_len, owner_fid, fv, vc, k + 1, g0_s, g1_s)
+                _ -> walk_sv(pool, prog, src_len, owner_fid, fv, vc, k + 1, gp_starts, gp_lens)
             }
         }
     }
@@ -1865,14 +2106,14 @@ machine synth_generic_stub_spans(
         fm: u64,
         mc: u64,
         k: u64,
-        g0_s: u64,
-        g1_s: u64
+        gp_starts: @[u64; 16],
+        gp_lens: @[u64; 16]
     )
         requires src_len <= |pl_pool|::POOL_CAP
         terminates?
     {
         transition k < mc && fm > 0 && fm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS {
-            true -> step_mf(pool, prog, src_len, owner_fid, fm, mc, k, fm + k, g0_s, g1_s),
+            true -> step_mf(pool, prog, src_len, owner_fid, fm, mc, k, fm + k, gp_starts, gp_lens),
             _ -> {}
         }
         machine step_mf(
@@ -1884,15 +2125,15 @@ machine synth_generic_stub_spans(
             mc: u64,
             k: u64,
             mslot: u64,
-            g0_s: u64,
-            g1_s: u64
+            gp_starts: @[u64; 16],
+            gp_lens: @[u64; 16]
         )
             requires src_len <= |pl_pool|::POOL_CAP, k < |arena|::MAX_MEMBERS, mslot < |arena|::MAX_MEMBERS
             terminates?
         {
-            patch_member(pool, prog, src_len, owner_fid, mslot, g0_s, g1_s);
+            patch_member(pool, prog, src_len, owner_fid, mslot, gp_starts, gp_lens);
             transition {
-                _ -> walk_mf(pool, prog, src_len, owner_fid, fm, mc, k + 1, g0_s, g1_s)
+                _ -> walk_mf(pool, prog, src_len, owner_fid, fm, mc, k + 1, gp_starts, gp_lens)
             }
         }
     }
@@ -1903,15 +2144,15 @@ machine synth_generic_stub_spans(
         src_len: u64,
         owner_fid: u64,
         mslot: u64,
-        g0_s: u64,
-        g1_s: u64
+        gp_starts: @[u64; 16],
+        gp_lens: @[u64; 16]
     )
         requires src_len <= |pl_pool|::POOL_CAP, mslot < |arena|::MAX_MEMBERS
         terminates?
     {
         let m: |ptab|::Member = prog.members[mslot];
         transition m.type_len == 0 && m.type_id != 0 {
-            true -> dispatch_tid(pool, prog, src_len, owner_fid, mslot, m.type_id, g0_s, g1_s),
+            true -> dispatch_tid(pool, prog, src_len, owner_fid, mslot, m.type_id, gp_starts, gp_lens),
             _ -> {}
         }
     }
@@ -1923,20 +2164,24 @@ machine synth_generic_stub_spans(
         owner_fid: u64,
         mslot: u64,
         tid: u16,
-        g0_s: u64,
-        g1_s: u64
+        gp_starts: @[u64; 16],
+        gp_lens: @[u64; 16]
     )
         requires src_len <= |pl_pool|::POOL_CAP, mslot < |arena|::MAX_MEMBERS
         terminates?
     {
         transition {
-            tid == 60000 && g0_s > 0 -> {
-                prog.members[mslot].type_start = g0_s;
-                prog.members[mslot].type_len = 3;
-            },
-            tid == 60001 && g1_s > 0 -> {
-                prog.members[mslot].type_start = g1_s;
-                prog.members[mslot].type_len = 3;
+            tid >= 60000 && tid < 60016 -> {
+                let gi: u64 = (tid - 60000) as u64;
+                let gs: u64 = gp_starts[gi];
+                let gl: u64 = gp_lens[gi];
+                match gs > 0 && gl > 0 {
+                    true -> {
+                        prog.members[mslot].type_start = gs;
+                        prog.members[mslot].type_len = gl;
+                    },
+                    _ -> {}
+                };
             },
             tid >= |psi|::TY_DATA_BASE && tid < 14096 -> patch_data_ref(pool, prog, src_len, owner_fid, mslot, (tid - |psi|::TY_DATA_BASE) as u64),
             tid < 32 -> patch_prim_ref(pool, prog, mslot, tid),
@@ -2063,6 +2308,13 @@ public machine prepare_stream_batch_stubs(
         },
         _ -> {
             |arena|::stream_decl_refresh_data(@pool.buf[0..src_len], prog, pkg_id, fhash, orig_decls, sidx);
+            match sidx.overflow_count != 0 {
+                true -> {
+                    prog.ok = false;
+                    _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);
+                },
+                _ -> {}
+            };
         }
     };
     orig_decls
