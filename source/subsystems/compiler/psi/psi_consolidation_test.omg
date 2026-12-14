@@ -1,0 +1,278 @@
+// Positive/negative twin tests proving Stage 1 `compiler_psi` consolidation onto
+// canonical `{psi_default_integer_layouts}`, `{omega_source_text}`, and
+// `layouts/geometry/packing.omg`, plus internal Stage 1 deduplication parity.
+
+use {compiler_foundation}/program.omg as program_arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {omega_source_text}/source_text.omg;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as canonical_int_layouts;
+use layouts/geometry/packing.omg as layout_packing;
+use psi.omg;
+use semantics/default_integer_layouts.omg as default_int_adapter;
+use types/domains.omg as psi_domains;
+
+public trait PsiConsolidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_default_int_width(
+    bit_width: u16,
+    expected_size: u64,
+    expected_standalone_align: u64,
+    expected_field_align: u64
+) -> bool {
+    let adapter_standalone: |default_int_adapter|::StorageGeometryResult = |default_int_adapter|::standalone_integer_geometry(bit_width);
+    let canonical_standalone: |canonical_int_layouts|::OptionalGeometry = |canonical_int_layouts|::standalone_integer_geometry(bit_width);
+    let adapter_field: |default_int_adapter|::StorageGeometryResult = |default_int_adapter|::field_integer_geometry(bit_width);
+    let canonical_field: |canonical_int_layouts|::OptionalGeometry = |canonical_int_layouts|::field_integer_geometry(bit_width);
+    adapter_standalone.found && canonical_standalone.present && adapter_field.found && canonical_field.present && adapter_standalone.geometry.byte_size == expected_size
+        && canonical_standalone.geometry.byte_size == expected_size && adapter_standalone.geometry.byte_alignment == expected_standalone_align
+        && canonical_standalone.geometry.byte_alignment == expected_standalone_align && adapter_field.geometry.byte_size == expected_size && canonical_field.geometry.byte_size == expected_size
+        && adapter_field.geometry.byte_alignment == expected_field_align && canonical_field.geometry.byte_alignment == expected_field_align
+}
+
+public machine test_default_integer_layouts_and_scalar_sizing()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive twins: adapter and canonical package agree across representative widths.
+    require_true(|default_int_adapter|::MAX_ADMITTED_INTEGER_BITS == |canonical_int_layouts|::MAX_INTEGER_BITS);
+    require_true(check_default_int_width(1u16, 1u64, 1u64, 1u64));
+    require_true(check_default_int_width(8u16, 1u64, 1u64, 1u64));
+    require_true(check_default_int_width(9u16, 2u64, 2u64, 2u64));
+    require_true(check_default_int_width(16u16, 2u64, 2u64, 2u64));
+    require_true(check_default_int_width(17u16, 3u64, 4u64, 4u64));
+    require_true(check_default_int_width(32u16, 4u64, 4u64, 4u64));
+    require_true(check_default_int_width(33u16, 5u64, 8u64, 8u64));
+    require_true(check_default_int_width(64u16, 8u64, 8u64, 8u64));
+    require_true(check_default_int_width(65u16, 9u64, 8u64, 16u64));
+    require_true(check_default_int_width(128u16, 16u64, 8u64, 16u64));
+    require_true(check_default_int_width(4096u16, 512u64, 8u64, 16u64));
+
+    // Negative twins: out-of-range widths fail closed on both adapter and canonical package.
+    require_true(!|default_int_adapter|::standalone_integer_geometry(0u16).found);
+    require_true(!|canonical_int_layouts|::standalone_integer_geometry(0u16).present);
+    require_true(!|default_int_adapter|::field_integer_geometry(0u16).found);
+    require_true(!|default_int_adapter|::standalone_integer_geometry(4097u16).found);
+    require_true(!|default_int_adapter|::field_integer_geometry(4097u16).found);
+    require_true(!|default_int_adapter|::standalone_integer_geometry(65535u16).found);
+
+    // Stage 1 width-indexed integer sizing routes through canonical standalone_integer_geometry.
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(false, 1)) == 1);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(true, 7)) == 1);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(false, 9)) == 2);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(true, 15)) == 2);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(false, 17)) == 4);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(true, 24)) == 4);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(false, 33)) == 8);
+    require_true(|psi|::scalar_byte_size(|psi|::width_int_tid(true, 63)) == 8);
+    require_true(|psi|::scalar_byte_size_for(|psi|::TY_ADDRESS, 4) == 4);
+    require_true(|psi|::scalar_byte_size_for(|psi|::TY_ADDRESS, 8) == 8);
+    require_true(|psi|::scalar_byte_size_for(|psi|::TY_CALLABLE_BASE + 1, 4) == 4);
+    require_true(|psi|::scalar_byte_size_for(|psi|::TY_CALLABLE_BASE + 1, 8) == 8);
+    require_true(|psi|::scalar_byte_size_for(|psi|::TY_PTR_BASE + 1, 4) == 4);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_NONE) == 1);
+}
+
+machine check_align_parity(
+    offset: u64,
+    alignment: u64,
+    expected: u64
+) -> bool {
+    let stage1: u64 = |psi|::align_up(offset, alignment);
+    let canonical: |layout_packing|::AlignResult = |layout_packing|::align_up(offset, alignment);
+    stage1 == expected && canonical.error == 0u8 && canonical.value == expected
+}
+
+public machine test_align_up_parity_and_guards()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive twins: power-of-two and non-power-of-two alignments match packing::align_up.
+    require_true(check_align_parity(0, 8, 0));
+    require_true(check_align_parity(1, 2, 2));
+    require_true(check_align_parity(5, 4, 8));
+    require_true(check_align_parity(17, 16, 32));
+    require_true(check_align_parity(65, 64, 128));
+    require_true(check_align_parity(7, 3, 9));
+    require_true(check_align_parity(13, 6, 18));
+    require_true(check_align_parity(25, 12, 36));
+    require_true(check_align_parity(1000000, 16, 1000000));
+
+    // Negative twins: out-of-guard alignment or offset preserves Stage 1 no-op fallback.
+    require_true(|psi|::align_up(13, 0) == 13);
+    require_true(|psi|::align_up(13, 1) == 13);
+    require_true(|psi|::align_up(13, 65) == 13);
+    require_true(|psi|::align_up(1000001, 8) == 1000001);
+}
+
+public machine test_domain_spans_qual_types_and_list_resolution()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive twins: spans_equal and span_equals_literal agree with omega_source_text.
+    let sample_text: [u8; 30] = "Wrapping,Saturating&Trapping  ";
+    let wrapping_lit: [u8; 8] = "Wrapping";
+    let saturating_lit: [u8; 10] = "Saturating";
+    let trapping_lit: [u8; 8] = "Trapping";
+    require_true(|psi_domains|::spans_equal(@sample_text[..], 0, 0, 5, 0));
+    require_true(|psi_domains|::spans_equal(@sample_text[..], 2, 1, 10, 1));
+    require_true(|psi_domains|::spans_equal(@sample_text[..], 2, 6, 22, 6));
+    require_true(|psi_domains|::span_equals_literal(@sample_text[..], 0, 8, @wrapping_lit[..]));
+    require_true(|psi_domains|::span_equals_literal(@sample_text[..], 9, 10, @saturating_lit[..]));
+    require_true(|psi_domains|::span_equals_literal(@sample_text[..], 20, 8, @trapping_lit[..]));
+    require_true(|source_text|::source_bytes_eq(
+        @sample_text[..],
+        |source_text|::SourceByteRange { start: 0, end: 8 },
+        @wrapping_lit[..],
+        |source_text|::SourceByteRange { start: 0, end: 8 }
+    ));
+
+    // Negative twins: mismatched spans, out-of-bounds offsets, and overflow lengths fail closed.
+    require_true(!|psi_domains|::spans_equal(@sample_text[..], 0, 8, 9, 10));
+    require_true(!|psi_domains|::spans_equal(@sample_text[..], 0, 8, 20, 8));
+    require_true(!|psi_domains|::spans_equal(@sample_text[..], 28, 8, 0, 8));
+    require_true(!|psi_domains|::spans_equal(@sample_text[..], 1, 18446744073709551615u64, 1, 18446744073709551615u64));
+    require_true(!|psi_domains|::span_equals_literal(@sample_text[..], 25, 8, @wrapping_lit[..]));
+    require_true(!|psi_domains|::span_equals_literal(@sample_text[..], 0, 7, @wrapping_lit[..]));
+
+    // Qualified-type interning deduplicates through lookup_qual_type and fails closed at capacity.
+    mutable prog: |pops|::ProgramArena;
+    prog.domains[|program_arena|::DOM_BIT_WRAPPING as u64].ancestor_mask = |program_arena|::DOM_MASK_WRAPPING;
+    prog.domains[|program_arena|::DOM_BIT_SATURATING as u64].ancestor_mask = |program_arena|::DOM_MASK_SATURATING;
+    prog.domains[|program_arena|::DOM_BIT_TRAPPING as u64].ancestor_mask = |program_arena|::DOM_MASK_TRAPPING;
+
+    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, 0, 0) == |psi|::TY_U32);
+    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, |program_arena|::DOM_MASK_WRAPPING, 0) == |psi|::TY_U32_WRAP);
+    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U64, |program_arena|::DOM_MASK_WRAPPING, 0) == |psi|::TY_U64_WRAP);
+    let custom_mask: u64 = |program_arena|::DOM_MASK_SATURATING;
+    let first_id: u16 = |psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, custom_mask, 0);
+    let second_id: u16 = |psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, custom_mask, 0);
+    require_true(first_id > |psi|::TY_QUAL_BASE && first_id == second_id);
+    require_true(|psi|::lookup_qual_type(@prog, |psi|::TY_U32, custom_mask) == first_id);
+    require_true(prog.qual_type_count == 1);
+
+    // Domain list scanners preserve exact comma vs `&` separator and fail-closed unknown semantics.
+    let comma_mask_in_file: u64 = |psi|::resolve_domain_list_mask_in_file(@sample_text[..], @prog, |psi|::TY_U32, 0, 19, 0);
+    let comma_mask_mut: u64 = |psi|::resolve_domain_list_mask_mut(@sample_text[..], @mutable prog, |psi|::TY_U32, 0, 19);
+    let expected_comma_mask: u64 = |program_arena|::DOM_MASK_WRAPPING | |program_arena|::DOM_MASK_SATURATING;
+    require_true(comma_mask_in_file == expected_comma_mask && comma_mask_mut == expected_comma_mask);
+
+    let amp_mask_in_file: u64 = |psi|::resolve_domain_list_mask_in_file(@sample_text[..], @prog, |psi|::TY_U32, 9, 28, 0);
+    let amp_mask_mut: u64 = |psi|::resolve_domain_list_mask_mut(@sample_text[..], @mutable prog, |psi|::TY_U32, 9, 28);
+    require_true(amp_mask_in_file == (|program_arena|::DOM_MASK_SATURATING | |program_arena|::DOM_MASK_TRAPPING));
+    require_true(amp_mask_mut == 0);
+
+    let finite_text: [u8; 6] = "Finite";
+    require_true(|psi|::resolve_domain_list_mask_in_file(@finite_text[..], @prog, |psi|::TY_F64, 0, 6, 0) == |program_arena|::DOM_MASK_FINITE);
+    require_true(|psi|::resolve_domain_list_mask_in_file(@finite_text[..], @prog, |psi|::TY_U64, 0, 6, 0) == 0);
+
+    let unknown_text: [u8; 7] = "Unknown";
+    require_true(|psi|::resolve_domain_list_mask_in_file(@unknown_text[..], @prog, |psi|::TY_U32, 0, 7, 0) == 0);
+    require_true(|psi|::resolve_domain_list_mask_mut(@unknown_text[..], @mutable prog, |psi|::TY_U32, 0, 7) == 0);
+
+    // Full qual_types table fails closed with TY_NONE on new intern request.
+    prog.qual_type_count = |program_arena|::MAX_QUAL_TYPES - 1;
+    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U64, |program_arena|::DOM_MASK_TRAPPING, 0) == |psi|::TY_NONE);
+}
+
+public machine test_place_allocation_call_args_and_inst_flags()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable body);
+
+    // Positive twins: sized, anon, and erased place allocators share commit_place_slot cleanly.
+    let sized_place: |psi|::Place = |psi|::Place {
+        kind: |psi|::PLACE_LOCAL,
+        mutable_flag: 1,
+        copy_kind: 1,
+        type_id: |psi|::TY_U64,
+        field_count: 3,
+        name_len: 4,
+        ..
+    };
+    let sized_id: u64 = |psi|::push_place_sized(@mutable body, sized_place, 12, 8, 10);
+    require_true(sized_id == 1 && body.frame_bytes == 16 && body.places[1].byte_offset == 16 && body.check_slots == 3);
+    require_true((body.place_flags[1] & (|psi|::PLACE_COLLAPSE_SLOTS | |psi|::PLACE_ANONYMOUS_LOCAL | |psi|::PLACE_ERASED)) == 0);
+
+    let anon_place: |psi|::Place = |psi|::Place {
+        kind: |psi|::PLACE_LOCAL,
+        type_id: |psi|::TY_U64,
+        field_count: 4,
+        name_len: 0,
+        ..
+    };
+    let anon_id: u64 = |psi|::push_place_sized_anon(@mutable body, anon_place, 8, 8, 11);
+    require_true(anon_id == 2 && body.frame_bytes == 24 && body.places[2].byte_offset == 24 && body.check_slots == 4);
+    require_true((body.place_flags[2] & |psi|::PLACE_COLLAPSE_SLOTS) != 0);
+    require_true((body.place_flags[2] & |psi|::PLACE_ANONYMOUS_LOCAL) != 0);
+
+    let erased_place: |psi|::Place = |psi|::Place {
+        kind: |psi|::PLACE_LOCAL,
+        type_id: |psi|::TY_INT,
+        field_count: 2,
+        ..
+    };
+    let erased_id: u64 = |psi|::push_place_erased(@mutable body, erased_place, 12);
+    require_true(erased_id == 3 && body.frame_bytes == 24 && body.places[3].byte_offset == 0 && body.check_slots == 6);
+    require_true(body.place_flags[3] == |psi|::PLACE_ERASED);
+
+    // Call args: push_call_arg delegates to push_call_arg_with_off(..., 0, ...).
+    let arg_one: u64 = |psi|::push_call_arg(@mutable body, 42, 20);
+    let arg_two: u64 = |psi|::push_call_arg_with_off(@mutable body, 99, 16, 21);
+    require_true(arg_one == 1 && body.call_args[1] == 42 && body.call_arg_offs[1] == 0);
+    require_true(arg_two == 2 && body.call_args[2] == 99 && body.call_arg_offs[2] == 16);
+
+    // Instruction flag classification: negative twin (plain op sets no feature flags).
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 1, imm: 7,.. }, 30) == 1);
+    require_true(body.has_borrow == 0 && body.has_m16_ops == 0 && body.has_suspend == 0 && body.has_act_claim == 0 && body.has_run_op == 0 && body.has_device_op == 0
+        && body.has_content_op == 0 && body.has_bounded_growth == 0 && body.has_m18_ops == 0 && body.has_m19_ops == 0 && body.has_sync_ops == 0
+        && body.has_simd_packed == 0 && body.has_proof_elide_op == 0);
+
+    // Positive twins: representative opcodes set every corresponding feature flag.
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 18,.. }, 31) > 0 && body.has_borrow == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_SELECT_MACHINE,.. }, 32) > 0 && body.has_m16_ops == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 138,.. }, 33) > 0 && body.has_suspend == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 125,.. }, 34) > 0 && body.has_act_claim == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 129,.. }, 35) > 0 && body.has_run_op == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 132,.. }, 36) > 0 && body.has_device_op == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 137,.. }, 37) > 0 && body.has_content_op == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: 135,.. }, 38) > 0 && body.has_bounded_growth == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_ASM_BEGIN,.. }, 39) > 0 && body.has_m18_ops == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_QUOTIENT_PROJECT,.. }, 40) > 0 && body.has_m19_ops == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_LOCK_ACQUIRE,.. }, 41) > 0 && body.has_sync_ops == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_SIMD_PACKED,.. }, 42) > 0 && body.has_simd_packed == 1);
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_ASSERT_REQ,.. }, 43) > 0 && body.has_proof_elide_op == 1);
+
+    // Negative twins: capacity overflow fails closed with exact diagnostic codes.
+    body.place_count = |psi|::MAX_PLACES - 1;
+    require_true(|psi|::push_place_sized(@mutable body, sized_place, 8, 8, 50) == 0 && body.err_diag == 103);
+    body.err_diag = 0;
+    require_true(|psi|::push_place_sized_anon(@mutable body, anon_place, 8, 8, 51) == 0 && body.err_diag == 103);
+    body.err_diag = 0;
+    require_true(|psi|::push_place_erased(@mutable body, erased_place, 52) == 0 && body.err_diag == 103);
+
+    body.err_diag = 0;
+    body.call_arg_count = |psi|::MAX_CALL_ARGS - 1;
+    require_true(|psi|::push_call_arg(@mutable body, 1, 53) == 0 && body.err_diag == 105);
+
+    body.err_diag = 0;
+    body.inst_count = |psi|::MAX_INSTS - 1;
+    require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_NOP,.. }, 54) == 0 && body.err_diag == 101);
+}

@@ -1547,6 +1547,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_record_storage",
             "omega_diagnostics",
             "compiler_foundation",
+            "psi_default_integer_layouts",
         ],
         "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
     ),
@@ -1659,6 +1660,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi/machines/effect-contracts",
         "psi_effect_contracts",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/default-integer-layouts",
+        "psi_default_integer_layouts",
     ),
     (
         "source/subsystems/compiler/psi/semantics/sync-model",
@@ -3599,6 +3604,55 @@ mod tests {
             violations.len(),
             2,
             "expected exact facade violations: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn compiler_psi_allows_default_integer_layouts_and_source_text_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-boundary-psi-consolidation-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let psi_dir = dir.join("source/subsystems/compiler/psi");
+        fs::create_dir_all(&psi_dir).unwrap();
+        fs::write(
+            psi_dir.join("build.omg"),
+            "let st = Source::Path { location: \"../../../foundation/source-text\" };\n\
+             let dil = Source::Path { location: \"semantics/default-integer-layouts\" };\n",
+        )
+        .unwrap();
+        fs::write(
+            psi_dir.join("clean_psi.omg"),
+            "use {omega_source_text}/source_text.omg as st;\n\
+             use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean compiler_psi canonical imports to pass: {clean:?}"
+        );
+
+        fs::write(
+            psi_dir.join("bad_psi.omg"),
+            "use {compiler_source_to_psi}/check.omg as chk;\n\
+             use {omega_source}/lexer.omg as lex;\n",
+        )
+        .unwrap();
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_psi.omg:1") && v.contains("{compiler_source_to_psi}")),
+            "expected compiler_psi -> source-to-psi violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_psi.omg:2") && v.contains("{omega_source}")),
+            "expected compiler_psi -> omega_source violation: {violations:?}"
         );
     }
 }
