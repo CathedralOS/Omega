@@ -435,7 +435,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     check(file.roots.qualifiers.used == |page|::FILE_QUALIFIER_CAPACITY);
     check(file.roots.imports[0].qualifiers.start.arena_index == 1 && (file.roots.imports[0].qualifiers.count as u64) == |page|::FILE_QUALIFIER_CAPACITY);
     let last: |page|::FileQualifier = file.roots.qualifiers.rows[|page|::FILE_QUALIFIER_CAPACITY - 1];
-    check(file.roots.qualifiers.rows[0].offset == first && last.offset + 8 == end && last.in_machine_body);
+    check(file.roots.qualifiers.rows[0].offset == first && end >= 8 && last.offset == end - 8 && last.in_machine_body);
 
     machine operands(
         output: @mutable [u8],
