@@ -217,8 +217,12 @@ machine run(
                                     match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
                                         |generic|::Result::Call { items, opening } ->
                                             begin_arguments(source, stream, table, stack, depth, handle, items, opening),
-                                        |generic|::Result::Uninvoked { application, closing, rest: after } ->
-                                            try_uninvoked_application(stream, table, stack, depth, handle, rest, application, closing, after),
+                                        |generic|::Result::Uninvoked { application, end, after } -> {
+                                            transition starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
+                                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                false -> try_uninvoked_application(table, stack, depth, handle, rest, application, end, after)
+                                            }
+                                        },
                                         |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
                                         |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
                                     }
@@ -243,14 +247,13 @@ machine run(
 // expressions/primary.rs::try_uninvoked_application. The name belongs to
 // this expression, so retain its path and extend only its expression span.
 machine try_uninvoked_application(
-    stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     stack: @ExpressionStack,
     depth: u64,
     handle: |rel|::PageHandle,
     separator: |input|::ParserCursor,
-    application: |values|::StaticSymbolApplication,
-    closing: |input|::ParserCursor,
+    selected: |values|::StaticSymbolApplication,
+    end: u64,
     after: |input|::ParserCursor
 ) -> Step {
     let index: u64 = handle.arena_index as u64;
@@ -259,12 +262,12 @@ machine try_uninvoked_application(
         true -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Name { name, members, application: previous } -> {
-                    transition |values|::has_application(previous) || stack.starts[depth] != name.source_span.span.start {
+                |values|::ExpressionNode::Name { name, members, application } -> {
+                    transition |values|::has_application(application) || stack.starts[depth] != name.source_span.span.start {
                         true -> refuse(ExpressionError::ExplicitArguments, separator),
                         false -> {
-                            table.nodes[index - 1] = |values|::ExpressionNode::Name { name: name, members: members, application: application };
-                            table.spans[index - 1] = list_span(stream, stack.starts[depth], closing);
+                            table.nodes[index - 1] = |values|::ExpressionNode::Name { name: name, members: members, application: selected };
+                            table.spans[index - 1].span.end = end;
                             Step::Value {
                                 result: ExpressionResult::Parsed { handle: handle, rest: after },
                                 depth: depth

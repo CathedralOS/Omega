@@ -21,7 +21,7 @@ public data StaticCallArguments [copy] {
 
 public data Result [copy] {
     case Call(items: StaticCallArguments, opening: |input|::ParserCursor);
-    case Uninvoked(application: |values|::StaticSymbolApplication, closing: |input|::ParserCursor, rest: |input|::ParserCursor);
+    case Uninvoked(application: |values|::StaticSymbolApplication, end: u64, after: |input|::ParserCursor);
     case Invalid;
     case Incomplete;
 }
@@ -95,13 +95,13 @@ machine argument_list(
                                 items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
                                 opening: after_arguments
                             },
-                        // A selected member or applied constructor needs its own carrier.
-                        following == |input|::PUNCT_COLON_COLON || following == |input|::PUNCT_LEFT_BRACE -> Result::Incomplete,
+                        // Members after the list need a separate selection.
+                        following == |input|::PUNCT_COLON_COLON -> Result::Incomplete,
                         _ ->
                             Result::Uninvoked {
                                 application: |values|::StaticSymbolApplication { arguments: arguments, lifetime_arguments: lifetimes },
-                                closing: next,
-                                rest: after_arguments
+                                end: |tokens|::stream_span(stream, next.pos).end as u64,
+                                after: after_arguments
                             }
                     }
                 },

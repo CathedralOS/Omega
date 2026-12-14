@@ -269,6 +269,9 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
         }
     };
     check(file.roots.tables.expressions.spans[2].span.start == 39 && file.roots.tables.expressions.spans[2].span.end == 46);
+    check(|syntax|::parse_text("machine f() { match g::<T> { _ -> x } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 1);
+    check(|syntax|::parse_text("machine f() { Record::<T> { .. } }", @mutable file) in |syntax|::ParseResult::Incomplete);
     match |syntax|::parse_text("machine f() { (g::<T>)() }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 14 && error.end == 24);

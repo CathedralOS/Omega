@@ -120,6 +120,17 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
     assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "b");
     assert!(application.arguments.is_empty());
     assert!(names.next().is_none());
+
+    let parsed = crate::tests::parse_source("machine f() { match g::<T> { _ -> x } }");
+    assert!(parsed.expressions.iter_expressions().any(|(_, node)| {
+        matches!(
+            node,
+            ExpressionNode::Name {
+                application: Some(_),
+                ..
+            }
+        )
+    }));
 }
 
 #[test]
