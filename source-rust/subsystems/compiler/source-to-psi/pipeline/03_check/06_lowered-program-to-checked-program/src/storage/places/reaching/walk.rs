@@ -704,8 +704,17 @@ impl<'a> Storage<'a> {
                     });
                     destination = upstream;
                 }
-                if budget.initialization == Initialization::WholeArray
+                // An inexact returned reference keeps the carrier as its
+                // query root. At entry that local has no value, but each
+                // possible referent may come from a readable parameter.
+                // Only check availability here, never a selected identity.
+                let borrowed_leaf_at_entry = budget.initialization == Initialization::Leaf
+                    && block == self.graph.entry()
                     && resolved.single_place().is_none()
+                    && resolved.captured_arguments().is_some();
+                if borrowed_leaf_at_entry
+                    || (budget.initialization == Initialization::WholeArray
+                        && resolved.single_place().is_none())
                 {
                     let mut enters_block_param = false;
                     for root in resolved.region_roots() {

@@ -1,0 +1,86 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+
+// Both branches return a reference into the supplied record. A read
+// through that reference must be valid for each possible field.
+data Entry {
+    count: u64;
+}
+
+data Store {
+    entries: [Entry; 2];
+}
+
+StoreAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(
+            @mutable plan,
+            schema,
+            [
+                |reflect|::callable(lookup),
+                |reflect|::callable(count),
+                |reflect|::callable(element),
+                |reflect|::callable(indexed_count)
+            ]
+        );
+        plan
+    }
+}
+
+domain Store::Restricted access StoreAccess;
+
+machine lookup(
+    table: @Store in Restricted,
+    index: u64
+) -> @Entry {
+    transition index < 2 {
+        true -> (@table.entries[index]),
+        false -> (@table.entries[0])
+    }
+}
+
+machine count(
+    table: @Store in Restricted,
+    index: u64
+) -> u64 {
+    let selected: @Entry = lookup(table, index);
+    selected.count
+}
+
+machine element(
+    table: @Store in Restricted,
+    index: u64
+) -> @Entry
+    requires index < 2
+{
+    @table.entries[index]
+}
+
+machine indexed_count(
+    table: @Store in Restricted,
+    index: u64
+) -> u64
+    requires index < 2
+{
+    let selected: @Entry = element(table, index);
+    selected.count
+}
+
+machine main()
+    crashes? Trap
+{
+    let values: Store = Store { entries: [Entry { count: 17 }, Entry { count: 42 }] };
+    let table: Store in Restricted = values as + Restricted;
+    transition count(@table, 1) == 42 && count(@table, 2) == 17 && indexed_count(@table, 1) == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

@@ -1373,9 +1373,33 @@ impl DescriptorDataflow<'_> {
                     }
                     return self.contents_targets_at(machine, state, &backing, suffix, depth, None);
                 }
-                let raw_path = projection
-                    .finite_captured_path(|at| machine.flow.contains_key(&at))
-                    .ok()??;
+                let Ok(Some(raw_path)) =
+                    projection.finite_captured_path(|at| machine.flow.contains_key(&at))
+                else {
+                    // The callee's selector is gone, but an inline array can
+                    // still bound the returned reference. Check the suffix
+                    // against every member, as for an exact storage origin.
+                    let paths = projection.returned_element_addresses(self.types, source, root)?;
+                    let mut targets = PayloadTargetSet::new();
+                    for path in paths {
+                        let backing = self
+                            .type_index
+                            .descriptor_location(source, root, &path, None)?;
+                        extend_sorted_targets(
+                            &mut targets,
+                            self.reference_targets(
+                                machine,
+                                state,
+                                Origin::Storage(backing),
+                                reference,
+                                referent,
+                                suffix,
+                                depth,
+                            )?,
+                        );
+                    }
+                    return (!targets.is_empty()).then_some(targets);
+                };
                 if !crate::reference_source_projection_compatible(
                     &*self.type_index,
                     root,
