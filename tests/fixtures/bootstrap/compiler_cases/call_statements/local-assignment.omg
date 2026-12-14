@@ -1,0 +1,7 @@
+machine main() -> u8 {
+    mutable x: u8 = 0;
+    x = fetch();
+    42
+}
+
+machine fetch() -> u8 { 42 }

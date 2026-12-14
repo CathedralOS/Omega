@@ -625,7 +625,7 @@ machine expr_qual_read(
     |acor|::expect(st, |acor|::TK_RPAREN);
     st.used_stdin = 1;
     |acor|::emit_r1(st, |acor|::OP_READ, 0);
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::EXPR_READ_CALL;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1450,12 +1450,13 @@ machine expr_end_builtin(
     match which == 1 {
         true -> {
             |acor|::emit_r1(st, |acor|::OP_WRITE, 0);
+            st.last_expr_kind = |acor|::EXPR_UNIT;
         },
         _ -> {
             |acor|::emit_r1(st, |acor|::OP_HALT, 0);
+            st.last_expr_kind = |acor|::EXPR_EXIT_CALL;
         }
     };
-    st.last_expr_kind = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -2177,6 +2178,38 @@ machine compile_byteread_transition(
     };
 }
 
+// A semicolon terminates a call statement. Only an explicit discard
+// can drop a value. Parentheses retain the outer call's kind, while a
+// cast or operator produces a new expression that cannot be discarded.
+machine finish_expression_statement(
+    st: @mutable |acor|::CompilerState,
+    discard: bool
+) {
+    match discard || st.tok_kind == |acor|::TK_SEMI {
+        true -> {
+            let kind: u64 = st.last_expr_kind;
+            let callee: u64 = st.last_callee;
+            match kind == |acor|::EXPR_CALL && !discard {
+                true -> |acor|::constrain_result(st, callee, |acor|::UNIT_RESULT),
+                _ -> {}
+            };
+            let service: bool = kind == |acor|::EXPR_UNIT || kind == |acor|::EXPR_EXIT_CALL || (discard && kind == |acor|::EXPR_READ_CALL);
+            match kind != |acor|::EXPR_CALL && !service {
+                true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                _ -> {}
+            };
+            match kind != |acor|::EXPR_EXIT_CALL {
+                true -> {
+                    st.last_expr_kind = |acor|::EXPR_UNIT;
+                },
+                _ -> {}
+            };
+            |acor|::expect(st, |acor|::TK_SEMI);
+        },
+        _ -> {}
+    };
+}
+
 machine compile_assign_or_expr(
     st: @mutable |acor|::CompilerState
 ) {
@@ -2185,7 +2218,7 @@ machine compile_assign_or_expr(
             |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_EQ);
             compile_expr(st);
-            |acor|::expect(st, |acor|::TK_SEMI);
+            finish_expression_statement(st, true);
         },
         _ -> {
             let saved_pos: u64 = st.pos;
@@ -2199,12 +2232,7 @@ machine compile_assign_or_expr(
                 },
                 _ -> {
                     compile_expr(st);
-                    match st.tok_kind == |acor|::TK_SEMI {
-                        true -> {
-                            |acor|::next_tok(st);
-                        },
-                        _ -> {}
-                    };
+                    finish_expression_statement(st, false);
                 }
             };
         }
@@ -2256,12 +2284,7 @@ machine compile_var_stmt(
                     st.tok_start = saved_s;
                     st.tok_len = saved_l;
                     compile_expr(st);
-                    match st.tok_kind == |acor|::TK_SEMI {
-                        true -> {
-                            |acor|::next_tok(st);
-                        },
-                        _ -> {}
-                    };
+                    finish_expression_statement(st, false);
                 }
             };
         }
@@ -2317,12 +2340,7 @@ machine compile_field_assign_ok(
                     st.last_expr_kind = scalar_read_kind(fkind);
                     let base: u64 = st.op_sp;
                     expr_have_val(st, base, EXPR_FUEL);
-                    match st.tok_kind == |acor|::TK_SEMI {
-                        true -> {
-                            |acor|::next_tok(st);
-                        },
-                        _ -> {}
-                    };
+                    finish_expression_statement(st, false);
                 }
             };
         },
@@ -2368,12 +2386,7 @@ machine compile_field_assign_ok(
                     st.last_expr_kind = 0;
                     let base: u64 = st.op_sp;
                     expr_have_val(st, base, EXPR_FUEL);
-                    match st.tok_kind == |acor|::TK_SEMI {
-                        true -> {
-                            |acor|::next_tok(st);
-                        },
-                        _ -> {}
-                    };
+                    finish_expression_statement(st, false);
                 }
             };
         }

@@ -1,0 +1,10 @@
+data Cell { value: [u8; 1]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.value[0] = fetch();
+    _ = c.value[0];
+    42
+}
+
+machine fetch() -> u8 { 42 }

@@ -1,0 +1,8 @@
+machine accept(n: u8) -> u8 { n }
+
+machine main() -> u8 {
+    _ = accept(fetch());
+    42
+}
+
+machine fetch() -> u8 { 42 }
