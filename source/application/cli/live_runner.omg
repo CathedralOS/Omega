@@ -394,6 +394,7 @@ machine dispatch_project(
             |loader|::ProjectLoad {
                 inputs: plan.build_inputs,
                 target: load_tgt,
+                require_stream_index: plan.cmd == |cli_spec|::SCMD_SCAN,
                 capture_owner: plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT,
                 include_test_uses: plan.run_tests || plan.compare_tests
             },

@@ -1375,6 +1375,7 @@ machine batch_check_one_project(
         |loader|::ProjectLoad {
             inputs: |cli_spec|::BuildInputs { .. },
             target: |cli|::TGT_NONE,
+            require_stream_index: false,
             capture_owner: false,
             include_test_uses: false
         },

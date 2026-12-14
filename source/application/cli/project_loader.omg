@@ -1528,6 +1528,8 @@ machine do_stream_scan(
 public data ProjectLoad [copy] {
     inputs: |cli_spec|::BuildInputs;
     target: u8;
+    // Some consumers need the stream declaration index even for a small project.
+    require_stream_index: bool;
     capture_owner: bool;
     include_test_uses: bool;
 }
@@ -1547,6 +1549,7 @@ public machine load_project_from_disk(
 {
     |pl_pool|::project_pool_init(pool);
     pool.requested_target = request.target;
+    pool.streaming_mode = request.require_stream_index;
     pool.include_test_uses = request.include_test_uses;
     match request.capture_owner {
         true -> {
