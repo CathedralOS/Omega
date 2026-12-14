@@ -16,6 +16,7 @@ use crate::item::{
 };
 use crate::types::TypeReferenceHandle;
 use arena::{Handle, HandleSpan};
+use source_text::SourceSpan;
 use std::ops::{Deref, DerefMut};
 
 /// The supplied occurrence belongs to the destination tree and retains its declaring scope.
@@ -25,48 +26,49 @@ pub struct SuppliedSyntaxArgument {
     pub ty: TypeReferenceHandle,
 }
 
-pub(crate) struct SyntaxCopy<'destination> {
-    destination: &'destination mut SyntaxTrees,
+// Exact substitutions are tied to an authored occurrence. A spelling alone
+// can only select a scoped binder.
+pub(super) fn exact_substitution<'rows, T>(
+    substitutions: &'rows [(SourceSpan, String, T)],
+    site: SourceSpan,
+    spelling: &str,
+) -> Option<&'rows T> {
+    substitutions
+        .iter()
+        .find_map(|(source, name, actual)| (*source == site && name == spelling).then_some(actual))
+}
+
+pub(crate) struct SyntaxCopy<'copy> {
+    destination: &'copy mut SyntaxTrees,
     pub(crate) expression_copies: Vec<(ExpressionHandle, ExpressionHandle)>,
-    pub(crate) type_substitutions: Vec<(
-        crate::types::TypeReferenceHandle,
-        crate::types::TypeReferenceHandle,
-    )>,
-    pub(crate) expression_substitutions: Vec<(ExpressionHandle, ExpressionHandle)>,
-    pub(crate) supplied_type_copies: Vec<crate::types::TypeReferenceHandle>,
+    pub(crate) type_substitutions: &'copy [(TypeReferenceHandle, TypeReferenceHandle)],
+    pub(crate) expression_substitutions: &'copy [(ExpressionHandle, ExpressionHandle)],
+    pub(crate) supplied_type_copies: Vec<TypeReferenceHandle>,
     pub(crate) retain_alias_header_role: bool,
-    lifetime_substitutions: Vec<(
-        source_text::SourceSpan,
-        String,
-        crate::identifier::Identifier,
-    )>,
+    lifetime_substitutions: &'copy [(SourceSpan, String, Identifier)],
     pub(crate) scoped_arguments: Vec<SuppliedSyntaxArgument>,
-    pub(crate) scoped_lifetimes: Vec<(String, crate::identifier::Identifier)>,
-    pub(crate) static_name_substitutions: Vec<(
-        source_text::SourceSpan,
-        String,
-        crate::types::TypeReferenceHandle,
-    )>,
+    pub(crate) scoped_lifetimes: Vec<(String, Identifier)>,
+    pub(crate) static_name_substitutions: &'copy [(SourceSpan, String, TypeReferenceHandle)],
     pub(crate) match_subject_copies: Vec<(
         Handle<crate::expression::MatchSubjectCapture>,
         Handle<crate::expression::MatchSubjectCapture>,
     )>,
 }
 
-impl<'destination> SyntaxCopy<'destination> {
-    fn new(destination: &'destination mut SyntaxTrees, other: &SyntaxTrees) -> Self {
+impl<'copy> SyntaxCopy<'copy> {
+    fn new(destination: &'copy mut SyntaxTrees, other: &SyntaxTrees) -> Self {
         destination.text.retain_from(&other.text);
         Self {
             destination,
             expression_copies: Vec::new(),
-            type_substitutions: Vec::new(),
-            expression_substitutions: Vec::new(),
+            type_substitutions: &[],
+            expression_substitutions: &[],
             supplied_type_copies: Vec::new(),
             retain_alias_header_role: true,
-            lifetime_substitutions: Vec::new(),
+            lifetime_substitutions: &[],
             scoped_arguments: Vec::new(),
             scoped_lifetimes: Vec::new(),
-            static_name_substitutions: Vec::new(),
+            static_name_substitutions: &[],
             match_subject_copies: Vec::new(),
         }
     }
@@ -224,33 +226,18 @@ impl SyntaxTrees {
     pub fn instantiate_type_reference_from(
         &mut self,
         other: &SyntaxTrees,
-        reference: crate::types::TypeReferenceHandle,
-        types: &[(
-            crate::types::TypeReferenceHandle,
-            crate::types::TypeReferenceHandle,
-        )],
+        reference: TypeReferenceHandle,
+        types: &[(TypeReferenceHandle, TypeReferenceHandle)],
         expressions: &[(ExpressionHandle, ExpressionHandle)],
-        lifetimes: &[(
-            source_text::SourceSpan,
-            String,
-            crate::identifier::Identifier,
-        )],
-        static_names: &[(
-            source_text::SourceSpan,
-            String,
-            crate::types::TypeReferenceHandle,
-        )],
-    ) -> (
-        crate::types::TypeReferenceHandle,
-        Vec<crate::types::TypeReferenceHandle>,
-    ) {
+        lifetimes: &[(SourceSpan, String, Identifier)],
+        static_names: &[(SourceSpan, String, TypeReferenceHandle)],
+    ) -> (TypeReferenceHandle, Vec<TypeReferenceHandle>) {
         let mut copy = SyntaxCopy::new(self, other);
         copy.retain_alias_header_role = false;
-        copy.type_substitutions.extend_from_slice(types);
-        copy.expression_substitutions.extend_from_slice(expressions);
-        copy.lifetime_substitutions.extend_from_slice(lifetimes);
-        copy.static_name_substitutions
-            .extend_from_slice(static_names);
+        copy.type_substitutions = types;
+        copy.expression_substitutions = expressions;
+        copy.lifetime_substitutions = lifetimes;
+        copy.static_name_substitutions = static_names;
         let reference = copy.copy_type_reference_handle(other, reference);
         (reference, copy.supplied_type_copies)
     }
@@ -265,35 +252,19 @@ impl SyntaxTrees {
 }
 
 impl SyntaxCopy<'_> {
-    pub(crate) fn copied_lifetime(
-        &self,
-        other: &SyntaxTrees,
-        name: &crate::identifier::Identifier,
-    ) -> crate::identifier::Identifier {
+    pub(crate) fn copied_lifetime(&self, other: &SyntaxTrees, name: &Identifier) -> Identifier {
         if self.lifetime_substitutions.is_empty() && self.scoped_lifetimes.is_empty() {
             return name.clone();
         }
-        let name_str = name.as_str(other);
-        let name_span = name.source_span();
-        if !self.lifetime_substitutions.is_empty()
-            && let Some(actual) =
-                self.lifetime_substitutions
+        let spelling = name.as_str(other);
+        exact_substitution(self.lifetime_substitutions, name.source_span(), spelling)
+            .or_else(|| {
+                self.scoped_lifetimes
                     .iter()
-                    .find_map(|(source, spelling, actual)| {
-                        (*source == name_span && spelling == name_str).then(|| actual.clone())
-                    })
-        {
-            return actual;
-        }
-        if !self.scoped_lifetimes.is_empty()
-            && let Some(actual) = self
-                .scoped_lifetimes
-                .iter()
-                .find_map(|(spelling, actual)| (spelling == name_str).then(|| actual.clone()))
-        {
-            return actual;
-        }
-        name.clone()
+                    .find_map(|(binder, actual)| (binder == spelling).then_some(actual))
+            })
+            .unwrap_or(name)
+            .clone()
     }
 
     fn copy_proof_fact(
@@ -1111,5 +1082,72 @@ impl SyntaxCopy<'_> {
             copied.push_contiguous(self.copy_proof_fact(other, source));
         }
         copied
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::TypeReferenceNode;
+    use source_text::{SourceId, Span};
+
+    #[test]
+    fn substitutions_distinguish_identical_spellings_at_equal_offsets_in_different_sources() {
+        let first = SourceSpan::new(SourceId(1), Span::new(10, 14));
+        let second = SourceSpan::new(SourceId(2), first.span);
+        let mut source = SyntaxTrees::new(second.source_id);
+        let mut destination = SyntaxTrees::new(SourceId(3));
+        let argument = source
+            .type_references
+            .insert(TypeReferenceNode::StaticSelection(Box::new(
+                StaticMachineArgument {
+                    path: Box::new([Identifier::new("Size", second)]),
+                    ..Default::default()
+                },
+            )));
+        let arguments = source
+            .type_references
+            .insert_type_reference_handles([argument]);
+        let reference = source.type_references.insert(TypeReferenceNode::Generic {
+            base_name: Identifier::from("Buffer"),
+            lifetime_arguments: vec![Identifier::new("'buf", second)],
+            arguments,
+        });
+        let wrong = destination
+            .type_references
+            .insert_named(Identifier::from("Small"));
+        let expected = destination
+            .type_references
+            .insert_named(Identifier::from("Large"));
+        let (copied, _) = destination.instantiate_type_reference_from(
+            &source,
+            reference,
+            &[],
+            &[],
+            &[
+                (first, "'buf".into(), Identifier::from("'outer")),
+                (second, "'buf".into(), Identifier::from("'inner")),
+            ],
+            &[
+                (first, "Size".into(), wrong),
+                (second, "Size".into(), expected),
+            ],
+        );
+        let types = &destination.type_references;
+        let TypeReferenceNode::Generic {
+            lifetime_arguments,
+            arguments,
+            ..
+        } = types.type_reference(copied)
+        else {
+            panic!("expected the copied generic application");
+        };
+        assert_eq!(lifetime_arguments[0].as_str(&destination), "'inner");
+        let copied_argument = types.type_reference_handles(*arguments)[0];
+        let TypeReferenceNode::StaticSelection(selection) = types.type_reference(copied_argument)
+        else {
+            panic!("expected the copied static argument");
+        };
+        assert_eq!(selection.type_reference, expected);
     }
 }

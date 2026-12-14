@@ -11,7 +11,7 @@ use crate::item::{
     State, StateHandle, StateParameterHandle, StateParameterNode, StateSignature,
     StateSignatureHandle,
 };
-use crate::item_copies::SyntaxCopy;
+use crate::item_copies::{SyntaxCopy, exact_substitution};
 use crate::statement::{
     AssemblyBlock, AssemblyControlFlow, RootBinding, StatementHandle, StatementNode,
     TableAssemblyFact, TableAssignment, TableCall, TableLocalData,
@@ -151,21 +151,14 @@ impl SyntaxCopy<'_> {
             // An alias formal is selected at this authored operand. A copied
             // header may also supply a lexical argument by its original name.
             let name_str = name.as_str(other);
-            let name_span = name.source_span();
-            if !self.static_name_substitutions.is_empty() {
-                let exact =
-                    self.static_name_substitutions
-                        .iter()
-                        .find_map(|(site, spelling, actual)| {
-                            (*site == name_span && spelling == name_str).then_some(*actual)
-                        });
-                if let Some(actual) = exact {
-                    *argument = StaticMachineArgument {
-                        type_reference: actual,
-                        ..Default::default()
-                    };
-                    return;
-                }
+            if let Some(&actual) =
+                exact_substitution(self.static_name_substitutions, name.source_span(), name_str)
+            {
+                *argument = StaticMachineArgument {
+                    type_reference: actual,
+                    ..Default::default()
+                };
+                return;
             }
             if !self.scoped_arguments.is_empty()
                 && let Some(actual) = self
@@ -685,31 +678,27 @@ impl SyntaxCopy<'_> {
                             length.clone()
                         } else {
                             let name_str = name.as_str(other);
-                            let name_span = name.source_span();
-                            self.static_name_substitutions
-                                .iter()
-                                .find_map(|(span, spelling, actual)| {
-                                    (*span == name_span && spelling == name_str).then_some(
-                                        crate::types::FixedArrayLength::Expression(*actual),
-                                    )
-                                })
-                                .or_else(|| {
-                                    let actual = self
-                                        .scoped_arguments
-                                        .iter()
-                                        .find(|argument| argument.binder == name_str)?
-                                        .ty;
-                                    if let TypeReferenceNode::Named(value) =
-                                        self.type_references.type_reference(actual)
-                                        && let Ok(length) = value.as_str(&**self).parse()
-                                    {
-                                        return Some(crate::types::FixedArrayLength::Literal(
-                                            length,
-                                        ));
-                                    }
-                                    Some(crate::types::FixedArrayLength::Expression(actual))
-                                })
-                                .unwrap_or_else(|| length.clone())
+                            exact_substitution(
+                                self.static_name_substitutions,
+                                name.source_span(),
+                                name_str,
+                            )
+                            .map(|&actual| crate::types::FixedArrayLength::Expression(actual))
+                            .or_else(|| {
+                                let actual = self
+                                    .scoped_arguments
+                                    .iter()
+                                    .find(|argument| argument.binder == name_str)?
+                                    .ty;
+                                if let TypeReferenceNode::Named(value) =
+                                    self.type_references.type_reference(actual)
+                                    && let Ok(length) = value.as_str(&**self).parse()
+                                {
+                                    return Some(crate::types::FixedArrayLength::Literal(length));
+                                }
+                                Some(crate::types::FixedArrayLength::Expression(actual))
+                            })
+                            .unwrap_or_else(|| length.clone())
                         }
                     }
                     length => length.clone(),

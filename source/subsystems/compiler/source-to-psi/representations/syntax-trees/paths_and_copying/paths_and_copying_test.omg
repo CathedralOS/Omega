@@ -1,3 +1,4 @@
+use {syntax_trees_text}/relocation.omg;
 use body_copy_rules.omg as bcr;
 use item_copy_and_expressions.omg as ice;
 use statement_paths.omg as sp;
@@ -103,11 +104,27 @@ public machine test_statement_paths()
     require_true(empty.valid && empty.len == 0u64);
 }
 
+machine source_site(
+    source_id: u64,
+    start: u64,
+    end: u64
+) -> |relocation|::SyntaxSourceSpan {
+    |relocation|::SyntaxSourceSpan {
+        source_id: source_id,
+        span: |relocation|::SyntaxSpan { start: start, end: end }
+    }
+}
+
 public machine test_static_arg_remap()
     satisfies PathsAndCopyingTests::run
     crashes? Trap
 {
-    let exact_subs: [|sar|::NameSubstitutionRow; 1] = [|sar|::NameSubstitutionRow { site_start: 10u32, site_end: 12u32, spelling_id: 5u32, actual_ref: 77u32 }];
+    let first: |relocation|::SyntaxSourceSpan = source_site(1u64, 10u64, 14u64);
+    let second: |relocation|::SyntaxSourceSpan = source_site(2u64, 10u64, 14u64);
+    let substitutions: [|sar|::NameSubstitutionRow; 2] = [
+        |sar|::NameSubstitutionRow { site: first, spelling_id: 5u32, actual_ref: 66u32 },
+        |sar|::NameSubstitutionRow { site: second, spelling_id: 5u32, actual_ref: 77u32 }
+    ];
     let scoped: [|sar|::ScopedBinderRow; 2] = [
         |sar|::ScopedBinderRow {
             binder_id: 5u32,
@@ -121,33 +138,36 @@ public machine test_static_arg_remap()
         }
     ];
 
-    // Exact site match wins over scoped binder
-    let d1: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, 10u32, 12u32, 5u32, @exact_subs[..], @scoped[..]);
-    let k1: |sar|::StaticArgKind = d1.kind;
-    let is_tr: bool = match k1 {
-        |sar|::StaticArgKind::TypeReference -> true,
-        |sar|::StaticArgKind::KeepOriginal -> false,
-        |sar|::StaticArgKind::NamedPath -> false,
-        |sar|::StaticArgKind::GenericApplication -> false,
-        |sar|::StaticArgKind::CopiedStaticSelection -> false,
-        |sar|::StaticArgKind::ConstLiteral -> false,
-        |sar|::StaticArgKind::ConstNamePath -> false
-    };
-    require_true(is_tr && d1.actual_ref == 77u32);
+    let exact: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, second, 5u32, @substitutions[..], @scoped[..]);
+    require_true(
+        match exact.kind {
+            |sar|::StaticArgKind::TypeReference -> exact.actual_ref == 77u32,
+            _ -> false
+        }
+    );
 
-    // Different site falls back to scoped binder
-    let d2: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, 20u32, 22u32, 6u32, @exact_subs[..], @scoped[..]);
-    let k2: |sar|::StaticArgKind = d2.kind;
-    let is_lit: bool = match k2 {
-        |sar|::StaticArgKind::ConstLiteral -> true,
-        |sar|::StaticArgKind::KeepOriginal -> false,
-        |sar|::StaticArgKind::TypeReference -> false,
-        |sar|::StaticArgKind::NamedPath -> false,
-        |sar|::StaticArgKind::GenericApplication -> false,
-        |sar|::StaticArgKind::CopiedStaticSelection -> false,
-        |sar|::StaticArgKind::ConstNamePath -> false
-    };
-    require_true(is_lit && d2.actual_ref == 99u32);
+    let other_source: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, second, 5u32, @substitutions[..1u64], @scoped[..]);
+    require_true(
+        match other_source.kind {
+            |sar|::StaticArgKind::NamedPath -> other_source.actual_ref == 88u32,
+            _ -> false
+        }
+    );
+
+    let other_spelling: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, second, 6u32, @substitutions[..], @scoped[..]);
+    require_true(
+        match other_spelling.kind {
+            |sar|::StaticArgKind::ConstLiteral -> other_spelling.actual_ref == 99u32,
+            _ -> false
+        }
+    );
+    let applied: |sar|::RemapDecision = |sar|::decide_static_arg_remap(false, second, 5u32, @substitutions[..], @scoped[..]);
+    require_true(
+        match applied.kind {
+            |sar|::StaticArgKind::KeepOriginal -> applied.actual_ref == 0u32,
+            _ -> false
+        }
+    );
 }
 
 public machine test_body_copy_fast_paths()
@@ -204,39 +224,61 @@ public machine test_body_copy_fast_paths()
     require_true(|bcr|::name_expression_needs_application_remap(true));
 }
 
+public machine test_lifetime_substitution_sites()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let first: |relocation|::SyntaxSourceSpan = source_site(1u64, 10u64, 14u64);
+    let second: |relocation|::SyntaxSourceSpan = source_site(2u64, 10u64, 14u64);
+    let substitutions: [|ice|::LifetimeSubRow; 2] = [
+        |ice|::LifetimeSubRow { site: first, spelling_id: 7u32, actual_id: 99u32 },
+        |ice|::LifetimeSubRow { site: second, spelling_id: 7u32, actual_id: 100u32 }
+    ];
+    let scoped: [|ice|::ScopedLifetimeRow; 1] = [|ice|::ScopedLifetimeRow { spelling_id: 7u32, actual_id: 200u32 }];
+
+    let empty: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(second, 7u32, @substitutions[..0u64], @scoped[..0u64]);
+    require_true(
+        match empty.kind {
+            |ice|::LifetimeCopyKind::KeepOriginal -> empty.actual_id == 0u32,
+            _ -> false
+        }
+    );
+
+    let exact: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(second, 7u32, @substitutions[..], @scoped[..]);
+    require_true(
+        match exact.kind {
+            |ice|::LifetimeCopyKind::ExactSubstitution -> exact.actual_id == 100u32,
+            _ -> false
+        }
+    );
+
+    let other_source: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(second, 7u32, @substitutions[..1u64], @scoped[..]);
+    require_true(
+        match other_source.kind {
+            |ice|::LifetimeCopyKind::ScopedLifetime -> other_source.actual_id == 200u32,
+            _ -> false
+        }
+    );
+    let other_span: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(source_site(2u64, 11u64, 14u64), 7u32, @substitutions[..], @scoped[..]);
+    require_true(
+        match other_span.kind {
+            |ice|::LifetimeCopyKind::ScopedLifetime -> other_span.actual_id == 200u32,
+            _ -> false
+        }
+    );
+    let other_spelling: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(second, 8u32, @substitutions[..], @scoped[..]);
+    require_true(
+        match other_spelling.kind {
+            |ice|::LifetimeCopyKind::KeepOriginal -> other_spelling.actual_id == 0u32,
+            _ -> false
+        }
+    );
+}
+
 public machine test_item_copy_and_expression_guards()
     satisfies PathsAndCopyingTests::run
     crashes? Trap
 {
-    let exact: [|ice|::LifetimeSubRow; 1] = [|ice|::LifetimeSubRow { site_start: 10u32, site_end: 14u32, spelling_id: 7u32, actual_id: 100u32, }];
-    let scoped: [|ice|::ScopedLifetimeRow; 1] = [|ice|::ScopedLifetimeRow { spelling_id: 7u32, actual_id: 200u32 }];
-    let empty_exact: [|ice|::LifetimeSubRow; 0] = [];
-    let empty_scoped: [|ice|::ScopedLifetimeRow; 0] = [];
-
-    let d_empty: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(10u32, 14u32, 7u32, @empty_exact[..], @empty_scoped[..]);
-    require_true(
-        match d_empty.kind {
-            |ice|::LifetimeCopyKind::KeepOriginal -> true,
-            _ -> false
-        }
-    );
-
-    let d_exact: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(10u32, 14u32, 7u32, @exact[..], @scoped[..]);
-    require_true(
-        match d_exact.kind {
-            |ice|::LifetimeCopyKind::ExactSubstitution -> d_exact.actual_id == 100u32,
-            _ -> false
-        }
-    );
-
-    let d_scoped: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(30u32, 34u32, 7u32, @exact[..], @scoped[..]);
-    require_true(
-        match d_scoped.kind {
-            |ice|::LifetimeCopyKind::ScopedLifetime -> d_scoped.actual_id == 200u32,
-            _ -> false
-        }
-    );
-
     let p_none: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 0u64, 0u64);
     require_true(!p_none.filter_scoped_args && !p_none.filter_scoped_lifetimes);
     let p_args: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 3u64, 0u64);
@@ -279,6 +321,8 @@ public machine test_item_copy_and_expression_guards()
             _ -> false
         }
     );
-    require_true(!|ice|::source_span_needs_cow_write(1u32, 4u32, 9u32, 1u32, 4u32, 9u32));
-    require_true(|ice|::source_span_needs_cow_write(1u32, 4u32, 9u32, 1u32, 4u32, 10u32));
+    let current: |relocation|::SyntaxSourceSpan = source_site(1u64, 4u64, 9u64);
+    require_true(!|ice|::source_span_needs_cow_write(current, current));
+    require_true(|ice|::source_span_needs_cow_write(current, source_site(1u64, 4u64, 10u64)));
+    require_true(|ice|::source_span_needs_cow_write(current, source_site(2u64, 4u64, 9u64)));
 }

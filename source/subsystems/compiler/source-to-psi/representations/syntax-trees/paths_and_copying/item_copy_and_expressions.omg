@@ -1,6 +1,7 @@
+use {syntax_trees_text}/relocation.omg;
+
 public data LifetimeSubRow [copy] {
-    site_start: u32;
-    site_end: u32;
+    site: |relocation|::SyntaxSourceSpan;
     spelling_id: u32;
     actual_id: u32;
 }
@@ -38,26 +39,25 @@ public data CallAckUpdate [copy] {
     case MutateCallAck;
 }
 
-machine find_exact_lifetime_sub(
-    subs: @[LifetimeSubRow],
-    site_start: u32,
-    site_end: u32,
+machine find_exact_lifetime_substitution(
+    substitutions: @[LifetimeSubRow],
+    site: |relocation|::SyntaxSourceSpan,
     spelling_id: u32,
-    idx: u64
+    index: u64
 ) -> LifetimeCopyDecision
-    requires idx <= subs.length
-    terminates by subs.length - idx
+    requires index <= substitutions.length
+    terminates by substitutions.length - index
 {
-    match idx >= subs.length {
-        true -> LifetimeCopyDecision { kind: LifetimeCopyKind::KeepOriginal, actual_id: 0u32 },
+    match index >= substitutions.length {
+        true -> LifetimeCopyDecision { .. },
         false -> {
-            let row: LifetimeSubRow = subs[idx];
-            match row.site_start == site_start && row.site_end == site_end && row.spelling_id == spelling_id {
+            let row: LifetimeSubRow = substitutions[index];
+            match row.spelling_id == spelling_id && |relocation|::same_source_span(row.site, site) {
                 true -> LifetimeCopyDecision {
                         kind: LifetimeCopyKind::ExactSubstitution,
                         actual_id: row.actual_id
                     },
-                false -> find_exact_lifetime_sub(subs, site_start, site_end, spelling_id, idx + 1u64)
+                false -> find_exact_lifetime_substitution(substitutions, site, spelling_id, index + 1u64)
             }
         }
     }
@@ -66,37 +66,36 @@ machine find_exact_lifetime_sub(
 machine find_scoped_lifetime(
     scoped: @[ScopedLifetimeRow],
     spelling_id: u32,
-    idx: u64
+    index: u64
 ) -> LifetimeCopyDecision
-    requires idx <= scoped.length
-    terminates by scoped.length - idx
+    requires index <= scoped.length
+    terminates by scoped.length - index
 {
-    match idx >= scoped.length {
-        true -> LifetimeCopyDecision { kind: LifetimeCopyKind::KeepOriginal, actual_id: 0u32 },
+    match index >= scoped.length {
+        true -> LifetimeCopyDecision { .. },
         false -> {
-            let row: ScopedLifetimeRow = scoped[idx];
+            let row: ScopedLifetimeRow = scoped[index];
             match row.spelling_id == spelling_id {
                 true -> LifetimeCopyDecision {
                         kind: LifetimeCopyKind::ScopedLifetime,
                         actual_id: row.actual_id
                     },
-                false -> find_scoped_lifetime(scoped, spelling_id, idx + 1u64)
+                false -> find_scoped_lifetime(scoped, spelling_id, index + 1u64)
             }
         }
     }
 }
 
 public machine decide_lifetime_copy(
-    site_start: u32,
-    site_end: u32,
+    site: |relocation|::SyntaxSourceSpan,
     spelling_id: u32,
-    exact_subs: @[LifetimeSubRow],
+    exact_substitutions: @[LifetimeSubRow],
     scoped: @[ScopedLifetimeRow]
 ) -> LifetimeCopyDecision {
-    match exact_subs.length == 0u64 && scoped.length == 0u64 {
-        true -> LifetimeCopyDecision { kind: LifetimeCopyKind::KeepOriginal, actual_id: 0u32 },
+    match exact_substitutions.length == 0u64 && scoped.length == 0u64 {
+        true -> LifetimeCopyDecision { .. },
         false -> {
-            let exact: LifetimeCopyDecision = find_exact_lifetime_sub(exact_subs, site_start, site_end, spelling_id, 0u64);
+            let exact: LifetimeCopyDecision = find_exact_lifetime_substitution(exact_substitutions, site, spelling_id, 0u64);
             match exact.kind {
                 LifetimeCopyKind::ExactSubstitution -> exact,
                 _ -> find_scoped_lifetime(scoped, spelling_id, 0u64)
@@ -148,12 +147,8 @@ public machine plan_call_acknowledgement_update(
 }
 
 public machine source_span_needs_cow_write(
-    current_source: u32,
-    current_start: u32,
-    current_end: u32,
-    next_source: u32,
-    next_start: u32,
-    next_end: u32
+    current: |relocation|::SyntaxSourceSpan,
+    next: |relocation|::SyntaxSourceSpan
 ) -> bool {
-    current_source != next_source || current_start != next_start || current_end != next_end
+    !|relocation|::same_source_span(current, next)
 }
