@@ -42,5 +42,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural-and-progress" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vec256-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vector-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/operation-evidence" }));
     _ = builder.tests.group::<|test|::SelectedRewritesTests::run>();
 }

@@ -3,7 +3,7 @@
 use module_catalog.omg as catalog;
 use semantic_prefix.omg as prefix;
 use provider_and_schema_catalog.omg as providers;
-use service_schema_wire/service_schema_wire.omg as wire;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
 
 public machine validate_references(
     bytes: @[u8],

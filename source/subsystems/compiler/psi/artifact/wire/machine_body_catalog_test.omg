@@ -5,11 +5,11 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg;
-use machine_wire/machine_wire.omg as mw;
-use block_wire/block_wire.omg as bw;
-use terminator_wire/terminator_wire.omg as tw;
-use structural_place_wire/structural_place_wire.omg as spw;
-use structural_result_wire/structural_result_wire.omg as srw;
+use {psi_wire_machine_wire}/machine_wire.omg as mw;
+use {psi_wire_block_wire}/block_wire.omg as bw;
+use {psi_wire_terminator_wire}/terminator_wire.omg as tw;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as spw;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as srw;
 
 public trait MachineBodyCatalogTests {
     machine run()

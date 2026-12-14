@@ -8,8 +8,9 @@ machine build(
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/structural_field_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/structural_type_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/declaration-encoding" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "byte-sequences" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory-extents" }));

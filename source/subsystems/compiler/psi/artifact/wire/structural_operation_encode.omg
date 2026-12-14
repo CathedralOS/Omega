@@ -12,7 +12,7 @@ use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/structural_fields.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use structural_place_wire/structural_place_wire.omg as operands;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_AS_U64: u64 = 4294967295u64;

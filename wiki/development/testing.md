@@ -372,6 +372,28 @@ crates only reach each other via `Cargo.toml`, dependency edges enforce the
 firewall without item-level audits ([dependency rules](../../tools/xtask/src/boundary.rs)
 · [transitive graph checks](../../tools/xtask/src/boundary/linear_pipeline.rs)).
 
+Both modes also parse the Omega files under `source/subsystems/` and report
+file, manifest, import and registration counts.
+Each Omega file needs a subsystem owner and an enclosing `build.omg`.
+A named import must resolve through a direct registration of that package.
+The audit checks the imported file, its stage, reachable package roots, cycles
+and forbidden dependency chains. For example, after registering
+`representations` as a package, the lexer imports
+`{source_to_psi_representations}/ingest.omg` so the parent and child do not
+both claim the same file.
+
+The two compiler roots expose `source_to_psi_envelope.omg` and
+`psi_to_native_envelope.omg` to check their registered children. This
+permission applies to direct registrations under the declared directories
+of that compiler half. Stage and driver imports retain their own rules.
+
+The [repository audit](../../tools/xtask/src/boundary/source_graph.rs)
+recognizes direct local and bundled dependency calls in the Build entry,
+including simple immutable bindings. It reports registrations it cannot
+resolve. The checker does not execute authored Build code or evaluate arbitrary
+expressions. Run `omega build --compare-tests` on the affected package to
+verify what Build actually activates and how its tests execute.
+
 `mbx nextest run --workspace --lib --no-fail-fast` runs all portable library
 tests without retries (`--no-fail-fast` is mandatory); platform integration tests
 run separately and explicitly skip when unsupported. Report scoped runs as

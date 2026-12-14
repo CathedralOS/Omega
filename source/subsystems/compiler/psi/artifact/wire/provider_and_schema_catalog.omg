@@ -20,8 +20,8 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/invocations.omg;
-use service_schema_wire/service_schema_wire.omg as schema_wire;
-use external_provider_wire/external_provider_wire.omg as external_wire;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema_wire;
+use {psi_wire_external_provider_wire}/external_provider_wire.omg as external_wire;
 
 const ORDER_LESS: u8 = 0u8;
 const ORDER_EQUAL: u8 = 1u8;

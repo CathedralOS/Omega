@@ -3,7 +3,7 @@ use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use structural_stores.omg as stores;
-use storage_operations/storage_operations.omg as so;
+use {psi_wire_storage_operations}/storage_operations.omg as so;
 
 public trait StructuralStoreTests {
     machine run()

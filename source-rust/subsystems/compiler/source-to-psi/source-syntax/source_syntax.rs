@@ -13,6 +13,75 @@ pub struct ParsedText<'text> {
     pub syntax: SyntaxTrees,
 }
 
+/// A file import from a parsed module, with its package qualifier kept
+/// separate from the path resolved relative to that package.
+pub struct FileImport<'source> {
+    pub span: Span,
+    pub package: Option<&'source str>,
+    pub alias: &'source str,
+    pub path: String,
+}
+
+impl ParsedText<'_> {
+    /// Spans of unconditional calls in the entry state. A nested
+    /// expression or call in another machine cannot establish a direct row.
+    pub fn entry_call_spans(&self, machine_name: &str) -> Vec<Span> {
+        use syntax_trees::{expression::ExpressionNode, item::Item, statement::StatementNode};
+        let syntax = &self.syntax;
+        let mut targets = Vec::new();
+        for item in syntax.root_items() {
+            let Item::Machine(machine) = item else {
+                continue;
+            };
+            if machine.attached_data.is_some() || machine.name.as_str(syntax) != machine_name {
+                continue;
+            }
+            let Some(&entry) = syntax.items.state_handles(machine.states).first() else {
+                continue;
+            };
+            for &handle in syntax
+                .items
+                .statements(syntax.items.state(entry).statements)
+            {
+                let expression = match syntax.statements.statement(handle) {
+                    StatementNode::Call(statement) => statement.expression,
+                    StatementNode::LocalData(local) if local.initial_value.is_valid() => {
+                        local.initial_value
+                    }
+                    _ => continue,
+                };
+                if let ExpressionNode::Call(_) = syntax.expressions.expression(expression) {
+                    targets.push(syntax.expressions.source_span(expression).span);
+                }
+            }
+        }
+        targets
+    }
+
+    pub fn imports(&self) -> impl Iterator<Item = FileImport<'_>> {
+        let syntax = &self.syntax;
+        syntax.root_items().filter_map(move |item| {
+            let syntax_trees::item::Item::Use(import) = item else {
+                return None;
+            };
+            let mut path = String::new();
+            for component in syntax.items.identifier_path_members(import.components) {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(component.as_str(syntax));
+            }
+            path.push_str(".omg");
+            Some(FileImport {
+                span: import.span.span,
+                alias: import.alias.as_str(syntax),
+                package: import.root.as_ref().map(|root| root.as_str(syntax)),
+                path,
+            })
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum SourceParseError {
     Lex { message: String, span: Span },
