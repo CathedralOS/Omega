@@ -70,22 +70,26 @@ public machine select_boundary_effect_dispatch(
 public machine classify_boundary_effect_completion(
     completion_input: BoundaryCompletionInput
 ) -> u8 {
-    match completion_input.returned_kind == RETURNED_EFFECT_CRASH {
-        true -> COMPLETION_ACTION_YIELD_CRASH,
+    match completion_input.returned_kind > RETURNED_EFFECT_CAPTURED_REFERENCE {
+        true -> COMPLETION_ACTION_MALFORMED,
         false ->
-            match completion_input.returned_kind == RETURNED_EFFECT_REFERENCE && !completion_input.is_provider_reference && !completion_input.has_invocation_owned_region {
-                true -> COMPLETION_ACTION_REJECT_UNSUPPORTED,
+            match completion_input.returned_kind == RETURNED_EFFECT_CRASH {
+                true -> COMPLETION_ACTION_YIELD_CRASH,
                 false ->
-                    match completion_input.has_capture_candidate && completion_input.returned_kind != RETURNED_EFFECT_CAPTURED_REFERENCE {
+                    match completion_input.returned_kind == RETURNED_EFFECT_REFERENCE && !completion_input.is_provider_reference && !completion_input.has_invocation_owned_region {
                         true -> COMPLETION_ACTION_REJECT_UNSUPPORTED,
                         false ->
-                            match completion_input.returned_kind == RETURNED_EFFECT_CAPTURED_REFERENCE {
-                                true ->
-                                    match completion_input.reference_result_expected {
-                                        true -> COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE,
-                                        false -> COMPLETION_ACTION_MALFORMED
-                                    },
-                                false -> COMPLETION_ACTION_COMMIT_NORMAL
+                            match completion_input.has_capture_candidate && completion_input.returned_kind != RETURNED_EFFECT_CAPTURED_REFERENCE {
+                                true -> COMPLETION_ACTION_REJECT_UNSUPPORTED,
+                                false ->
+                                    match completion_input.returned_kind == RETURNED_EFFECT_CAPTURED_REFERENCE {
+                                        true ->
+                                            match completion_input.reference_result_expected {
+                                                true -> COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE,
+                                                false -> COMPLETION_ACTION_MALFORMED
+                                            },
+                                        false -> COMPLETION_ACTION_COMMIT_NORMAL
+                                    }
                             }
                     }
             }

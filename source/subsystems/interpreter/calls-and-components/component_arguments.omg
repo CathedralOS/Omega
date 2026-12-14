@@ -504,12 +504,16 @@ machine insert_sorted_qualification_loop(
         },
         false -> {
             let existing: u64 = target.qualifications[scan_index];
-            match domain_value < existing {
-                true -> {
-                    target.qualifications[scan_index] = domain_value;
-                    insert_sorted_qualification_loop(target, existing, scan_index + 1u64)
-                },
-                false -> insert_sorted_qualification_loop(target, domain_value, scan_index + 1u64)
+            match domain_value == existing {
+                true -> {},
+                false ->
+                    match domain_value < existing {
+                        true -> {
+                            target.qualifications[scan_index] = domain_value;
+                            insert_sorted_qualification_loop(target, existing, scan_index + 1u64)
+                        },
+                        false -> insert_sorted_qualification_loop(target, domain_value, scan_index + 1u64)
+                    }
             }
         }
     }
@@ -525,20 +529,24 @@ machine remap_qualifications_loop(
     requires qual_index <= MAX_QUALIFICATIONS_PER_ARG
     terminates by MAX_QUALIFICATIONS_PER_ARG - qual_index
 {
-    match qual_index >= argument.qualification_count || qual_index >= MAX_QUALIFICATIONS_PER_ARG {
-        true -> true,
-        false -> {
-            let source_domain: u64 = argument.qualifications[qual_index];
-            let map_slot: u64 = find_membership_destination_loop(request, argument_index, source_domain, 0u64);
-            match map_slot >= MAX_MEMBERSHIP_MAPS {
-                true -> false,
+    match argument.qualification_count > MAX_QUALIFICATIONS_PER_ARG {
+        true -> false,
+        false ->
+            match qual_index >= argument.qualification_count || qual_index >= MAX_QUALIFICATIONS_PER_ARG {
+                true -> true,
                 false -> {
-                    let destination_domain: u64 = request.membership_maps[map_slot].destination_domain;
-                    insert_sorted_qualification_loop(output, destination_domain, 0u64);
-                    remap_qualifications_loop(request, argument, argument_index, qual_index + 1u64, output)
+                    let source_domain: u64 = argument.qualifications[qual_index];
+                    let map_slot: u64 = find_membership_destination_loop(request, argument_index, source_domain, 0u64);
+                    match map_slot >= MAX_MEMBERSHIP_MAPS {
+                        true -> false,
+                        false -> {
+                            let destination_domain: u64 = request.membership_maps[map_slot].destination_domain;
+                            insert_sorted_qualification_loop(output, destination_domain, 0u64);
+                            remap_qualifications_loop(request, argument, argument_index, qual_index + 1u64, output)
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
@@ -643,7 +651,8 @@ machine validate_byte_input_overlaps_loop(
         false -> {
             let input: ComponentByteInputRecord = result.byte_inputs[scan_index];
             let current_range: ComponentByteRange = component_byte_input_range(@input);
-            match current_range.has_range && check_prior_byte_overlap_loop(@result.byte_inputs[..], current_range, scan_index, 0u64) {
+            let range_overflowed: bool = input.has_address && !current_range.has_range;
+            match range_overflowed || (current_range.has_range && check_prior_byte_overlap_loop(@result.byte_inputs[..], current_range, scan_index, 0u64)) {
                 true -> false,
                 false -> validate_byte_input_overlaps_loop(result, scan_index + 1u64)
             }
@@ -676,7 +685,8 @@ machine prepare_component_arguments_loop(
                     result.failing_argument_index = argument_index;
                 },
                 false ->
-                    match required.multiplicity != supplied.multiplicity || required.owns_linear_claim != is_linear || supplied.owns_linear_claim != is_linear {
+                    match required.multiplicity > MULTIPLICITY_LINEAR || supplied.multiplicity > MULTIPLICITY_LINEAR || required.multiplicity != supplied.multiplicity
+                            || required.owns_linear_claim != is_linear || supplied.owns_linear_claim != is_linear {
                         true -> {
                             result.status = ARG_PREP_MULTIPLICITY_MISMATCH;
                             result.failing_argument_index = argument_index;
@@ -992,9 +1002,11 @@ public machine prepare_component_arguments(
 ) -> PreparedComponentArguments {
     mutable result: PreparedComponentArguments;
     let linear_count: u64 = count_linear_parameters_loop(@request.supplied_parameters[..], request.supplied_parameter_count, 0u64, 0u64);
+    let counts_invalid: bool = request.entry_claim_count > MAX_ENTRY_CLAIMS || request.completion_receipt_count > MAX_ENTRY_CLAIMS || request.live_claim_count > MAX_LIVE_CLAIMS
+        || request.membership_map_count > MAX_MEMBERSHIP_MAPS || request.live_affine_count > MAX_AFFINE_FRONTIER;
     let arity_invalid: bool = request.receiver_parameter_count != request.supplied_parameter_count || request.argument_count != request.receiver_parameter_count
         || request.entry_parameter_count != request.argument_count || request.argument_count > MAX_COMPONENT_ARGUMENTS || request.content_entry_claim_count != 0u64
-        || request.entry_claim_count != linear_count;
+        || request.entry_claim_count != linear_count || counts_invalid;
     match arity_invalid {
         true -> {
             result.status = ARG_PREP_MALFORMED;
@@ -1034,6 +1046,24 @@ machine byte_place_already_bound_loop(
             match bindings.bound_byte_places[scan_index] == target_place {
                 true -> true,
                 false -> byte_place_already_bound_loop(bindings, target_place, scan_index + 1u64)
+            }
+    }
+}
+
+machine opaque_place_already_bound_loop(
+    bindings: @ChildComponentBindings,
+    target_place: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= bindings.lent_host_atom_count || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> false,
+        false ->
+            match bindings.lent_host_atom_places[scan_index] == target_place {
+                true -> true,
+                false -> opaque_place_already_bound_loop(bindings, target_place, scan_index + 1u64)
             }
     }
 }
@@ -1094,7 +1124,7 @@ machine install_opaque_inputs_loop(
                 true -> ARG_PREP_MALFORMED,
                 false -> {
                     let parameter: ComponentParameterSpec = entry_parameters[arg_index];
-                    match !access_is_reading_borrow(parameter.access) {
+                    match !access_is_reading_borrow(parameter.access) || opaque_place_already_bound_loop(child, parameter.place_id, 0u64) {
                         true -> ARG_PREP_MALFORMED,
                         false ->
                             match child.lent_host_atom_count >= MAX_COMPONENT_ARGUMENTS {
@@ -1121,28 +1151,37 @@ public machine establish_lent_inputs(
     entry_parameter_count: u64,
     child: @mutable ChildComponentBindings
 ) -> u8 {
-    match !prepared.lending && prepared.byte_input_count == 0u64 {
-        true -> ARG_PREP_OK,
+    match prepared.status != ARG_PREP_OK {
+        true -> prepared.status,
         false ->
-            match entry_parameter_count != prepared.prepared_count {
+            match prepared.prepared_count > MAX_COMPONENT_ARGUMENTS || prepared.byte_input_count > MAX_COMPONENT_ARGUMENTS || prepared.opaque_argument_count > MAX_COMPONENT_ARGUMENTS
+                    || entry_parameter_count > entry_parameters.length {
                 true -> ARG_PREP_MALFORMED,
-                false -> {
-                    let byte_status: u8 = install_byte_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, 0u64);
-                    match byte_status != ARG_PREP_OK {
-                        true -> byte_status,
-                        false -> {
-                            let opaque_status: u8 = install_opaque_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, 0u64);
-                            match opaque_status != ARG_PREP_OK {
-                                true -> opaque_status,
+                false ->
+                    match !prepared.lending && prepared.byte_input_count == 0u64 {
+                        true -> ARG_PREP_OK,
+                        false ->
+                            match entry_parameter_count != prepared.prepared_count {
+                                true -> ARG_PREP_MALFORMED,
                                 false -> {
-                                    child.established_empty_count = prepared.empty_argument_count;
-                                    child.established_scalar_count = prepared.scalar_argument_count;
-                                    ARG_PREP_OK
+                                    let byte_status: u8 = install_byte_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, 0u64);
+                                    match byte_status != ARG_PREP_OK {
+                                        true -> byte_status,
+                                        false -> {
+                                            let opaque_status: u8 = install_opaque_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, 0u64);
+                                            match opaque_status != ARG_PREP_OK {
+                                                true -> opaque_status,
+                                                false -> {
+                                                    child.established_empty_count = prepared.empty_argument_count;
+                                                    child.established_scalar_count = prepared.scalar_argument_count;
+                                                    ARG_PREP_OK
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
-                }
             }
     }
 }

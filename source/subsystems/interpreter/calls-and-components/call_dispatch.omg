@@ -67,12 +67,17 @@ public machine direct_call_role_matches(
     call_role: u64,
     op_result_role: u64
 ) -> u64 {
-    transition (call_role == op_result_role) {
-        true -> ROLE_OK,
+    transition (call_role > ROLE_STRUCTURAL || op_result_role > ROLE_STRUCTURAL) {
+        true -> ROLE_MALFORMED,
         false -> {
-            transition (call_role == ROLE_STRUCTURAL) {
-                true -> ROLE_MISSING_STRUCTURAL_RESULT,
-                false -> ROLE_MALFORMED
+            transition (call_role == op_result_role) {
+                true -> ROLE_OK,
+                false -> {
+                    transition (call_role == ROLE_STRUCTURAL) {
+                        true -> ROLE_MISSING_STRUCTURAL_RESULT,
+                        false -> ROLE_MALFORMED
+                    }
+                }
             }
         }
     }
