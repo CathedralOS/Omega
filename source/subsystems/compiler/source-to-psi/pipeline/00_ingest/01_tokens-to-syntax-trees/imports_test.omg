@@ -342,3 +342,23 @@ public machine test_machine_signature_qualifiers_belong_to_machine_name()
     check(attached.declaration.start == 72 && attached.declaration.end == 80);
     check(!parameter.in_machine_body && !returned.in_machine_body && !attached.in_machine_body);
 }
+
+public machine test_machine_head_and_signature_share_the_qualified_owner()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "public boundary machine [] |lib|::Table::at(x: |lib|::K) -> |lib|::V; use lib.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.import_count == 1 && file.roots.qualifiers.used == 3);
+    check(file.roots.imports[0].qualifiers.count == 3 && file.roots.imports[0].qualifiers.start.arena_index == 1);
+    let head: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+    let parameter: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+    let returned: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+    check(head.offset == 27 && parameter.offset == 47 && returned.offset == 60);
+    check(head.declaration.start == 27 && head.declaration.end == 43);
+    check(parameter.declaration.start == head.declaration.start && returned.declaration.end == head.declaration.end);
+    check(head.role in |page|::FileQualifierRole::Code && !head.in_machine_body);
+    check(|syntax|::parse_text("use lib.omg; machine |lib|::T::f() {} machine |lib|::() {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
+}

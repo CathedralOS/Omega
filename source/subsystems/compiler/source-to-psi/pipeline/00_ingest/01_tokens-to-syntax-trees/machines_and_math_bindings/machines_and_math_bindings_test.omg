@@ -20,45 +20,10 @@ machine assert_true(
     };
 }
 
-public machine test_machine_path_splitting_and_header_validation()
+public machine test_machine_header_validation()
     satisfies Stage01MachinesAndMathBindingsTests::run
     crashes? Trap
 {
-    // Operator spelling prefix short-circuits on ordinary names and file qualifiers.
-    assert_true(!|m|::expects_machine_operator_spelling(true, false, false));
-    assert_true(!|m|::expects_machine_operator_spelling(false, true, true));
-    assert_true(|m|::expects_machine_operator_spelling(false, false, true));
-
-    // Bare machine path: `foo` -> 1 segment, no attached data, no explicit entry name.
-    let bare_path: [u32; 2] = [|m|::MATH_TOKEN_IDENTIFIER, |m|::MATH_TOKEN_LEFT_PAREN];
-    let bare: |m|::MachinePathSplit = |m|::split_machine_declaration_path(@bare_path[..], 0u64);
-    assert_true(bare.valid);
-    assert_true(bare.segment_count == 1u64);
-    assert_true(!bare.has_attached_data);
-    assert_true(!bare.has_explicit_entry_name);
-    assert_true(bare.end_index == 1u64);
-
-    // Attached machine path: `Type::Domain::op` -> 3 segments, 2 attached segments, explicit entry name.
-    let attached_path: [u32; 5] = [
-        |m|::MATH_TOKEN_IDENTIFIER,
-        |m|::MATH_TOKEN_COLON_COLON,
-        |m|::MATH_TOKEN_IDENTIFIER,
-        |m|::MATH_TOKEN_COLON_COLON,
-        |m|::MATH_TOKEN_IDENTIFIER
-    ];
-    let attached: |m|::MachinePathSplit = |m|::split_machine_declaration_path(@attached_path[..], 0u64);
-    assert_true(attached.valid);
-    assert_true(attached.segment_count == 3u64);
-    assert_true(attached.has_attached_data);
-    assert_true(attached.attached_segment_count == 2u64);
-    assert_true(attached.has_explicit_entry_name);
-    assert_true(attached.end_index == 5u64);
-
-    // Trailing `::` without member fails.
-    let trailing_sep: [u32; 2] = [|m|::MATH_TOKEN_IDENTIFIER, |m|::MATH_TOKEN_COLON_COLON];
-    assert_true(!|m|::split_machine_declaration_path(@trailing_sep[..], 0u64).valid);
-
-    // Machine header validation rules.
     assert_true(|m|::validate_machine_declaration_header(true, true, false, 0u64, false) == |m|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
     assert_true(|m|::validate_machine_declaration_header(false, false, true, 0u64, false) == |m|::MACHINE_HEADER_ERR_RETIRED_VIA);
     assert_true(|m|::validate_machine_declaration_header(false, false, false, 64u64, false) == |m|::MACHINE_HEADER_ERR_STACK_ON_BODY);

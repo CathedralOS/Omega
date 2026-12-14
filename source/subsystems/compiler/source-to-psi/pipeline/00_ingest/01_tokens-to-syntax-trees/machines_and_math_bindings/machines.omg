@@ -17,6 +17,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 public data MachineResult [copy] {
     case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor);
     case Refused(refusal: |input|::ParseRefusal);
+    case Expected(site: |input|::ParserCursor, code: u8);
     case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool);
     case Signature(error: |callable|::Error, site: |input|::ParserCursor);
     case Statement(issue: |body|::Issue, site: |input|::ParserCursor);
@@ -45,10 +46,11 @@ public machine parse_machine(
     let initial: |declarations|::Machine = |declarations|::Machine { is_public: is_public, boundary: boundary, .. };
     transition {
         !|tokens|::compact_is_punctuation(head) || head == |input|::PUNCT_SEMICOLON ->
-            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, used),
+            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used),
         pos >= end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS -> MachineResult::Incomplete,
         // The two bars in a file-qualified path are not an operator binding.
-        head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[pos..end], 2) == head -> MachineResult::Incomplete,
+        head == |input|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[pos..end], 2) == head ->
+            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used),
         _ -> {
             let scanned: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling(source, @stream.kinds[pos..end], @stream.starts[pos..end + 1]);
             let count: u64 = scanned.tokens_consumed;
@@ -65,7 +67,7 @@ public machine parse_machine(
                     name.pos = |input|::skip_trivia_within(stream, pos + count, end);
                     mutable bound: |declarations|::Machine = initial;
                     bound.spelling = |semantics|::OperatorSpellingResult { found: true, op: scanned.spelling };
-                    parse_machine_path(source, page, parameters, table, stream, cursor, name, bound, generation, members, used, used)
+                    parse_machine_path(source, page, parameters, table, stream, cursor, name, bound, generation, members, used)
                 }
             }
         }
@@ -73,6 +75,32 @@ public machine parse_machine(
 }
 
 machine parse_machine_path(
+    source: @[u8],
+    page: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    header: |declarations|::Machine,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    first: u32
+) -> MachineResult
+    crashes? Trap
+{
+    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+        |input|::FileQualifierResult::Expected { site, code } -> MachineResult::Expected { site: site, code: code },
+        |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
+            mutable item: |declarations|::Machine = header;
+            item.file_qualifier = qualifier;
+            item.qualifier_offset = offset;
+            path_members(source, page, parameters, table, stream, start, rest, item, generation, members, first, first)
+        }
+    }
+}
+
+machine path_members(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
@@ -103,8 +131,7 @@ machine parse_machine_path(
                             let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                             transition |input|::cursor_code(stream, next) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
                                 true -> MachineResult::Incomplete,
-                                false ->
-                                    parse_machine_path(source, page, parameters, table, stream, start, next, header, generation, members, first, index + 1u32)
+                                false -> path_members(source, page, parameters, table, stream, start, next, header, generation, members, first, index + 1u32)
                             }
                         },
                         false -> {
