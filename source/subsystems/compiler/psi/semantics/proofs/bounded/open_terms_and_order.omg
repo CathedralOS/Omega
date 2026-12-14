@@ -313,7 +313,7 @@ machine nf_add_term(
     has_modulus: bool,
     modulus: i64
 ) {
-    match !f.ok || f.count > MAX_POLY_TERMS || coeff < -COEFF_LIMIT || coeff > COEFF_LIMIT {
+    match !f.ok || f.count > MAX_POLY_TERMS || m.len > MAX_MONOMIAL_VARS || coeff < -COEFF_LIMIT || coeff > COEFF_LIMIT {
         true -> {
             f.ok = false;
         },
@@ -348,53 +348,59 @@ machine nf_add_term(
         terminates by n - i
     {
         transition i < n {
-            true -> {
-                let ord: i8 = monomial_cmp(f.monomials[i], m);
-                match ord == 0i8 {
+            true ->
+                match f.monomials[i].len > MAX_MONOMIAL_VARS {
                     true -> {
-                        let cur: i64 = f.coeffs[i];
-                        match cur < -COEFF_LIMIT || cur > COEFF_LIMIT {
+                        f.ok = false;
+                    },
+                    _ -> {
+                        let ord: i8 = monomial_cmp(f.monomials[i], m);
+                        match ord == 0i8 {
                             true -> {
-                                f.ok = false;
-                            },
-                            _ -> {
-                                let sum: i64 = reduce_coeff(cur + rc, has_modulus, modulus);
-                                match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
+                                let cur: i64 = f.coeffs[i];
+                                match cur < -COEFF_LIMIT || cur > COEFF_LIMIT {
                                     true -> {
                                         f.ok = false;
-                                    },
-                                    _ ->
-                                        match sum == 0i64 {
-                                            true -> {
-                                                shift_left(f, i, n);
-                                                f.count = n - 1u64;
-                                            },
-                                            _ -> {
-                                                f.coeffs[i] = sum;
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    },
-                    _ ->
-                        match ord > 0i8 {
-                            true ->
-                                match n < MAX_POLY_TERMS {
-                                    true -> {
-                                        shift_right(f, n, i);
-                                        f.monomials[i] = m;
-                                        f.coeffs[i] = rc;
-                                        f.count = n + 1u64;
                                     },
                                     _ -> {
-                                        f.ok = false;
+                                        let sum: i64 = reduce_coeff(cur + rc, has_modulus, modulus);
+                                        match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
+                                            true -> {
+                                                f.ok = false;
+                                            },
+                                            _ ->
+                                                match sum == 0i64 {
+                                                    true -> {
+                                                        shift_left(f, i, n);
+                                                        f.count = n - 1u64;
+                                                    },
+                                                    _ -> {
+                                                        f.coeffs[i] = sum;
+                                                    }
+                                                }
+                                        }
                                     }
-                                },
-                            _ -> insert_or_merge(f, m, rc, has_modulus, modulus, i + 1u64, n)
+                                }
+                            },
+                            _ ->
+                                match ord > 0i8 {
+                                    true ->
+                                        match n < MAX_POLY_TERMS {
+                                            true -> {
+                                                shift_right(f, n, i);
+                                                f.monomials[i] = m;
+                                                f.coeffs[i] = rc;
+                                                f.count = n + 1u64;
+                                            },
+                                            _ -> {
+                                                f.ok = false;
+                                            }
+                                        },
+                                    _ -> insert_or_merge(f, m, rc, has_modulus, modulus, i + 1u64, n)
+                                }
                         }
-                }
-            },
+                    }
+                },
             _ ->
                 match n < MAX_POLY_TERMS {
                     true -> {
@@ -600,7 +606,10 @@ public machine nf_eq(
     {
         transition i < n {
             true ->
-                match a.coeffs[i] == b.coeffs[i] && monomial_cmp(a.monomials[i], b.monomials[i]) == 0i8 {
+                match a.monomials[i].len <= MAX_MONOMIAL_VARS && b.monomials[i].len <= MAX_MONOMIAL_VARS && a.coeffs[i] == b.coeffs[i] && monomial_cmp(
+                        a.monomials[i],
+                        b.monomials[i]
+                    ) == 0i8 {
                     true -> check_i(a, b, i + 1u64, n),
                     _ -> false
                 },

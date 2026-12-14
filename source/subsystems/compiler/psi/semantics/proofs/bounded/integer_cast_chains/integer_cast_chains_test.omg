@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -170,6 +169,75 @@ public machine test_param_width_and_cast_bound_conversion()
     };
     require_true(|icc|::check_integer_cast_bound_conversion(nch, root_b, target_ok));
     require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_b, target_strong));
+
+    // Unknown carrier kinds and invalid widths must be rejected by can_exact_cast_to.
+    let bad_kind_c: |icc|::CastCarrier = |icc|::CastCarrier { kind: 99u8, is_signed: false, bits: 8u32, param_id: 0u32 };
+    let bad_width_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 7u32,
+        param_id: 0u32
+    };
+    require_true(!|icc|::can_exact_cast_to(u32_c, bad_kind_c));
+    require_true(!|icc|::can_exact_cast_to(bad_kind_c, u8_c));
+    require_true(!|icc|::can_exact_cast_to(u32_c, bad_width_c));
+
+    // Fixed-width bound conversion must reject literals that do not fit the target carrier,
+    // while allowing a mathematical-integer conclusion with the same literal.
+    let root_1000: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u32_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 1000i64,
+            carrier: u32_c
+        }
+    };
+    let target_fixed_1000: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 1000i64,
+            carrier: u8_c
+        }
+    };
+    let math_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_UNBOUNDED,
+        is_signed: true,
+        bits: 0u32,
+        param_id: 0u32
+    };
+    let target_math_1000: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: true,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 1000i64,
+            carrier: math_c
+        }
+    };
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_1000, target_fixed_1000));
+    require_true(|icc|::check_integer_cast_bound_conversion(nch, root_1000, target_math_1000));
+
+    // Chains exceeding 16 steps must fail closed with ERR_CHAIN_TOO_LONG instead of dropping cycle-check entries.
+    mutable long_steps: [|icc|::CastStepAxiom; 17];
+    long_steps[0u64] = |icc|::CastStepAxiom {
+        axiom_idx: 0u32,
+        next_val_id: 2u32,
+        operand_val_id: 1u32,
+        source_carrier: u32_c,
+        target_carrier: u8_c,
+        is_exact_cast: true
+    };
+    let too_long: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u32_c, 18u32, @long_steps[..]);
+    require_true(!too_long.ok && too_long.err_code == |icc|::ERR_CHAIN_TOO_LONG);
 }
 
 public machine test_math_normalization_matching()

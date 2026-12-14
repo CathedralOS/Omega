@@ -198,6 +198,13 @@ public machine test_open_terms_polynomial_and_modulo()
     require_true(|ot|::monomial_cmp(m5, m4) > 0i8);
     require_true(|ot|::monomial_mul(m4, |ot|::monomial_empty()).ok);
     require_true(!|ot|::monomial_mul(m5, |ot|::monomial_empty()).ok);
+
+    // Over-length monomials must fail closed in nf_eq instead of comparing equal after clamping to 4.
+    mutable nf_bad_a: |ot|::NormalForm = |ot|::nf_empty();
+    nf_bad_a.count = 1u64;
+    nf_bad_a.monomials[0] = m5;
+    nf_bad_a.coeffs[0] = 1i64;
+    require_true(!|ot|::nf_eq(nf_bad_a, nf_bad_a));
 }
 
 public machine test_subtract_antitone_rules()
