@@ -333,36 +333,371 @@ machine argument_list(
 ) -> Result
     terminates by remaining
 {
-    transition take_argument(source, stream, cursor, generation, table, base) {
-        Taken::Invalid -> Result::Invalid,
-        Taken::Incomplete -> Result::Incomplete,
-        Taken::Next { rest } -> {
+    let allows_lifetime: bool = table.static_count == base;
+    let taken: Taken = take_argument(source, stream, cursor, generation, table, allows_lifetime);
+    let rest: |input|::ParserCursor = match taken {
+        Taken::Value { rest,.. } -> rest,
+        Taken::Lifetime { rest } -> rest,
+        _ -> cursor
+    };
+    let stored: bool = match taken {
+        Taken::Value { item,.. } -> |values|::insert_static_argument(table, generation, item).arena_index != 0,
+        _ -> true
+    };
+    transition {
+        taken in Taken::Invalid -> Result::Invalid,
+        taken in Taken::Incomplete || !stored -> Result::Incomplete,
+        taken in Taken::Lifetime && (|input|::cursor_code(stream, rest) == LESS || at_expression_arguments(stream, rest)) -> Result::Invalid,
+        |input|::cursor_code(stream, rest) == LESS || at_expression_arguments(stream, rest) ->
+            nested_arguments(source, stream, rest, generation, table, base, lifetime_base, invoked),
+        _ -> {
             let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
             let next: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
-            let code: u8 = |input|::cursor_code(stream, next);
             transition {
-                code == GREATER -> {
-                    let arguments: |rel|::PageHandleSpan = span(base, table.static_count, generation);
-                    let lifetimes: |rel|::PageHandleSpan = span(lifetime_base, table.lifetime_count, generation);
-                    transition {
-                        invoked -> Result::Call {
-                                items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
-                                opening: after_arguments
-                            },
-                        _ ->
-                            Result::Uninvoked {
-                                application: |values|::StaticSymbolApplication { arguments: arguments, lifetime_arguments: lifetimes, .. },
-                                end: |tokens|::stream_span(stream, next.pos).end as u64,
-                                after: after_arguments
-                            }
+                |input|::cursor_code(stream, next) == GREATER ->
+                    finish_list(
+                        stream,
+                        next,
+                        after_arguments,
+                        invoked,
+                        span(base, table.static_count, generation),
+                        span(lifetime_base, table.lifetime_count, generation)
+                    ),
+                comma && remaining > 0 -> argument_list(source, stream, next, after_arguments, generation, table, base, lifetime_base, invoked, remaining - 1),
+                _ -> Result::Invalid
+            }
+        }
+    }
+}
+
+machine finish_list(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    after: |input|::ParserCursor,
+    invoked: bool,
+    arguments: |rel|::PageHandleSpan,
+    lifetimes: |rel|::PageHandleSpan
+) -> Result {
+    transition invoked {
+        true -> Result::Call {
+                items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
+                opening: after
+            },
+        false ->
+            Result::Uninvoked {
+                application: |values|::StaticSymbolApplication { arguments: arguments, lifetime_arguments: lifetimes, .. },
+                end: |tokens|::stream_span(stream, closing.pos).end as u64,
+                after: after
+            }
+    }
+}
+
+// Keep flat lists on the direct append path. Only the first nested
+// application suspends an unfinished sibling list. Each suspended level
+// owns at least one name, so the argument page also bounds the depth.
+data ArgumentList [copy] {
+    first: u64;
+    lifetime_base: u32;
+    lifetime_end: u32;
+    owner_count: u64;
+}
+
+data Pending {
+    items: [|values|::StaticMachineArgument; 128];
+    count: u64;
+    parents: [ArgumentList; 128];
+    depth: u64;
+}
+
+data ArgumentStep [copy] {
+    case Read(cursor: |input|::ParserCursor, list: ArgumentList);
+    case Suffix(cursor: |input|::ParserCursor, list: ArgumentList);
+    case Stop(result: Result);
+}
+
+machine nested_arguments(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    base: u32,
+    lifetime_base: u32,
+    invoked: bool
+) -> Result {
+    mutable pending: Pending;
+    let end: u64 = table.static_count as u64;
+    let start: u64 = base as u64;
+    transition start < end && end <= table.static_arguments.length && end - start <= pending.items.length {
+        false -> Result::Incomplete,
+        true -> {
+            copy_arguments(@table.static_arguments[start..end], @mutable pending.items[0..end - start], 0);
+            pending.count = end - start;
+            table.static_count = base;
+            let list: ArgumentList = ArgumentList {
+                lifetime_base: lifetime_base,
+                lifetime_end: table.lifetime_count,
+                ..
+            };
+            let first: ArgumentStep = ArgumentStep::Suffix { cursor: cursor, list: list };
+            run_arguments(source, stream, generation, table, @mutable pending, first, invoked, 3 * |tokens|::COMPACT_MAX_TOKENS)
+        }
+    }
+}
+
+machine copy_arguments(
+    items: @[|values|::StaticMachineArgument],
+    destination: @mutable [|values|::StaticMachineArgument],
+    index: u64
+)
+    requires index <= items.length, items.length == destination.length
+    terminates by items.length - index
+{
+    transition index == items.length {
+        true -> {},
+        false -> {
+            destination[index] = items[index];
+            copy_arguments(items, destination, index + 1)
+        }
+    }
+}
+
+machine run_arguments(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    step: ArgumentStep,
+    invoked: bool,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    transition step {
+        ArgumentStep::Stop { result } -> result,
+        _ -> {
+            transition remaining > 0 {
+                false -> Result::Incomplete,
+                true -> {
+                    let next: ArgumentStep = match step {
+                        ArgumentStep::Read { cursor, list } -> read_argument(source, stream, cursor, generation, table, pending, list),
+                        ArgumentStep::Suffix { cursor, list } -> argument_suffix(stream, cursor, generation, table, pending, list, invoked),
+                        _ -> step
+                    };
+                    run_arguments(source, stream, generation, table, pending, next, invoked, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine read_argument(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList
+) -> ArgumentStep {
+    let slot: u64 = pending.count;
+    transition take_argument(source, stream, cursor, generation, table, slot == list.first) {
+        Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
+        Taken::Incomplete -> ArgumentStep::Stop { result: Result::Incomplete },
+        Taken::Lifetime { rest } -> {
+            mutable current: ArgumentList = list;
+            current.lifetime_end = table.lifetime_count;
+            ArgumentStep::Suffix { cursor: rest, list: current }
+        },
+        Taken::Value { item, rest } -> {
+            transition slot < pending.items.length {
+                false -> ArgumentStep::Stop { result: Result::Incomplete },
+                true -> {
+                    pending.items[slot] = item;
+                    pending.count = slot + 1;
+                    ArgumentStep::Suffix { cursor: rest, list: list }
+                }
+            }
+        }
+    }
+}
+
+// Members after an application belong to that argument, never to its
+// sibling span. Publish from the last member back towards the root.
+machine link_members(
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    owner_count: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        owner_count == 0 || count == owner_count -> true,
+        count < 2 || count > pending.items.length -> false,
+        _ -> {
+            transition pending.items[count - 2] {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    let member: |rel|::PageHandle = |values|::insert_static_argument(table, generation, pending.items[count - 1]);
+                    mutable linked: |values|::StaticSymbolApplication = application;
+                    linked.member = member;
+                    pending.items[count - 2] = |values|::StaticMachineArgument::Name { path: path, application: linked };
+                    pending.count = count - 1;
+                    transition member.arena_index == 0 {
+                        true -> false,
+                        false -> link_members(pending, table, generation, owner_count, count - 1)
                     }
                 },
-                comma && remaining > 0 -> argument_list(source, stream, next, after_arguments, generation, table, base, lifetime_base, invoked, remaining - 1),
-                code == LESS || at_expression_arguments(stream, next) -> Result::Incomplete,
-                _ -> Result::Invalid
+                _ -> false
+            }
+        }
+    }
+}
+
+// In argument position both Name<T> and Name::<T> apply the name.
+// After the list only a path member can extend this same argument.
+machine extend_argument(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    lifetime_base: u32
+) -> ArgumentStep {
+    let count: u64 = pending.count;
+    let depth: u64 = pending.depth;
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        count <= list.first || count > pending.items.length -> ArgumentStep::Stop { result: Result::Invalid },
+        _ -> {
+            transition pending.items[count - 1] {
+                |values|::StaticMachineArgument::Name { application,.. } -> {
+                    let applied: bool = |values|::has_application(application);
+                    let head: u8 = |input|::cursor_code(stream, after);
+                    transition {
+                        |input|::at_path_member(stream, cursor) -> {
+                            transition applied && (|tokens|::compact_is_identifier_for_parser(head) || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE) {
+                                false -> ArgumentStep::Stop { result: Result::Invalid },
+                                true -> {
+                                    mutable chain: ArgumentList = list;
+                                    match chain.owner_count == 0 {
+                                        true -> {
+                                            chain.owner_count = count;
+                                        },
+                                        false -> {}
+                                    };
+                                    ArgumentStep::Read { cursor: after, list: chain }
+                                }
+                            }
+                        },
+                        applied -> ArgumentStep::Stop { result: Result::Invalid },
+                        depth >= pending.parents.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                        _ -> {
+                            let first: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == LESS {
+                                true -> after,
+                                false -> |input|::cursor_advance(stream, after)
+                            };
+                            pending.parents[depth] = list;
+                            pending.depth = depth + 1;
+                            ArgumentStep::Read {
+                                cursor: first,
+                                list: ArgumentList {
+                                    first: count,
+                                    lifetime_base: lifetime_base,
+                                    lifetime_end: lifetime_base,
+                                    ..
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        }
+    }
+}
+
+machine argument_suffix(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    invoked: bool
+) -> ArgumentStep {
+    let count: u64 = pending.count;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == LESS || code == |input|::PUNCT_COLON_COLON -> extend_argument(stream, cursor, pending, list, table.lifetime_count),
+        code == |input|::PUNCT_LEFT_PAREN -> ArgumentStep::Stop { result: Result::Incomplete },
+        !link_members(pending, table, generation, list.owner_count, count) -> ArgumentStep::Stop { result: Result::Incomplete },
+        _ -> {
+            let closing: |input|::ParserCursor = match code == |input|::PUNCT_COMMA {
+                true -> |input|::cursor_advance(stream, cursor),
+                false -> cursor
+            };
+            transition {
+                |input|::cursor_code(stream, closing) == GREATER -> close_arguments(stream, closing, generation, table, pending, list, invoked),
+                code == |input|::PUNCT_COMMA -> {
+                    mutable next: ArgumentList = list;
+                    next.owner_count = 0;
+                    ArgumentStep::Read { cursor: closing, list: next }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        }
+    }
+}
+
+machine close_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    invoked: bool
+) -> ArgumentStep {
+    let first: u64 = list.first;
+    let end: u64 = pending.count;
+    let base: u64 = table.static_count as u64;
+    let depth: u64 = pending.depth;
+    transition first <= end && end <= pending.items.length && base <= table.static_arguments.length && end - first <= table.static_arguments.length - base
+            && end - first <= 4294967295 - base {
+        false -> ArgumentStep::Stop { result: Result::Incomplete },
+        true -> {
+            let limit: u64 = base + (end - first);
+            copy_arguments(@pending.items[first..end], @mutable table.static_arguments[base..limit], 0);
+            pending.count = first;
+            table.static_count = limit as u32;
+            let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
+            let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
+            transition {
+                depth == 0 -> ArgumentStep::Stop {
+                        result: finish_list(stream, closing, after, invoked, arguments, lifetimes)
+                    },
+                depth <= pending.parents.length && first > 0 -> {
+                    transition pending.items[first - 1] {
+                        |values|::StaticMachineArgument::Name { path,.. } -> {
+                            let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
+                                arguments: arguments,
+                                lifetime_arguments: lifetimes,
+                                ..
+                            };
+                            pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
+                            pending.depth = depth - 1;
+                            ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
+                        },
+                        _ -> ArgumentStep::Stop { result: Result::Invalid }
+                    }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Incomplete }
             }
         }
     }
@@ -383,7 +718,8 @@ machine span(
 }
 
 data Taken [copy] {
-    case Next(rest: |input|::ParserCursor);
+    case Lifetime(rest: |input|::ParserCursor);
+    case Value(item: |values|::StaticMachineArgument, rest: |input|::ParserCursor);
     case Invalid;
     case Incomplete;
 }
@@ -394,14 +730,14 @@ machine take_argument(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    base: u32
+    allows_lifetime: bool
 ) -> Taken {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == APOSTROPHE -> {
             let slot: u32 = table.lifetime_count;
             transition {
-                table.static_count != base -> Taken::Invalid,
+                !allows_lifetime -> Taken::Invalid,
                 slot >= 4294967295u32 || (slot as u64) >= table.lifetimes.length -> Taken::Incomplete,
                 _ -> {
                     transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
@@ -409,7 +745,7 @@ machine take_argument(
                         |input|::IdentifierResult::Taken { member, rest } -> {
                             table.lifetimes[slot as u64] = member;
                             table.lifetime_count = slot + 1u32;
-                            Taken::Next { rest: rest }
+                            Taken::Lifetime { rest: rest }
                         }
                     }
                 }
@@ -418,7 +754,10 @@ machine take_argument(
         code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
             transition |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Taken { value, digits, rest } ->
-                    append(table, generation, |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits }, rest),
+                    Taken::Value {
+                        item: |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits },
+                        rest: rest
+                    },
                 _ -> Taken::Invalid
             }
         },
@@ -429,8 +768,11 @@ machine take_argument(
                 |paths|::PathResult::Full -> Taken::Incomplete,
                 |paths|::PathResult::Parsed { name, members, rest } -> {
                     transition members.start.arena_index == 0 {
-                        false -> append(table, generation, |values|::StaticMachineArgument::Name { path: members,.. }, rest),
-                        true -> projection(stream, rest, generation, table, name)
+                        false -> Taken::Value {
+                                item: |values|::StaticMachineArgument::Name { path: members, .. },
+                                rest: rest
+                            },
+                        true -> projection(stream, rest, generation, name)
                     }
                 }
             }
@@ -438,29 +780,18 @@ machine take_argument(
     }
 }
 
-machine append(
-    table: @mutable |values|::ExpressionTable,
-    generation: u32,
-    item: |values|::StaticMachineArgument,
-    rest: |input|::ParserCursor
-) -> Taken {
-    let handle: |rel|::PageHandle = |values|::insert_static_argument(table, generation, item);
-    transition handle.arena_index == 0 {
-        true -> Taken::Incomplete,
-        false -> Taken::Next { rest: rest }
-    }
-}
-
 machine projection(
     stream: @|tokens|::CompactTokenStream,
     dot: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |values|::ExpressionTable,
     term: |ids|::Identifier
 ) -> Taken {
     transition |input|::take_identifier(stream, |input|::cursor_advance(stream, dot), generation) {
         |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
         |input|::IdentifierResult::Taken { member, rest } ->
-            append(table, generation, |values|::StaticMachineArgument::EvidenceProjection { term: term, member: member }, rest)
+            Taken::Value {
+                item: |values|::StaticMachineArgument::EvidenceProjection { term: term, member: member },
+                rest: rest
+            }
     }
 }
