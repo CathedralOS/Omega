@@ -8,6 +8,7 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
@@ -34,6 +35,12 @@ data Reason [copy] {
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
+    case StatementExpression(issue: |body|::Issue);
+    case BareArrow;
+    case RetiredTrap;
+    case RetiredRelax;
+    case RetiredSpawn;
+    case RetiredIf;
     case MachineClause(issue: |clauses|::Issue);
     case Identifier;
     case Import(status: |imports|::ImportStatus);
@@ -513,6 +520,19 @@ public machine error_message(
                 "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`"
             ),
         Reason::MachineClause { issue } -> clause_message(source, issue, out),
+        Reason::RetiredTrap -> |src|::append_bytes(out, 0, "statement `trap` is retired; write `crash Trap;` and publish a covering `crashes Trap` route"),
+        Reason::RetiredRelax ->
+            |src|::append_bytes(out, 0, "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit"),
+        Reason::RetiredSpawn ->
+            |src|::append_bytes(out, 0, "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`"),
+        Reason::RetiredIf ->
+            |src|::append_bytes(
+                out,
+                0,
+                "the `if` statement is retired; dispatch is `transition <guard> { true -> ..., _ -> ... }` (every arm set must provably cover all cases)"
+            ),
+        Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
+        Reason::StatementExpression { issue } -> |src|::append_bytes(out, 0, |body|::expression_message(issue)),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
@@ -609,5 +629,22 @@ public machine parameter_error(
         |callable|::Error::RetiredSelf -> here(stream, cursor, Reason::RetiredSelf),
         |callable|::Error::DuplicateErased -> here(stream, cursor, Reason::DuplicateErased),
         |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name })
+    }
+}
+
+public machine statement_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: |body|::Issue
+) -> ParseError {
+    match issue {
+        |body|::Issue::Expected { code } -> token(stream, cursor, code),
+        |body|::Issue::UnknownCause { name } -> here(stream, cursor, Reason::MachineClause { issue: |clauses|::Issue::UnknownCause { name: name } }),
+        |body|::Issue::Expression { .. } -> here(stream, cursor, Reason::StatementExpression { issue: issue }),
+        |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
+        |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),
+        |body|::Issue::RetiredRelax -> here(stream, cursor, Reason::RetiredRelax),
+        |body|::Issue::RetiredSpawn -> here(stream, cursor, Reason::RetiredSpawn),
+        |body|::Issue::RetiredIf -> here(stream, cursor, Reason::RetiredIf)
     }
 }

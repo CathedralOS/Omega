@@ -1,0 +1,261 @@
+// statements/sequence.rs and statements/parse.rs. Stop at the body delimiter
+// and leave nested machine declarations to the declaration parser.
+use statements.omg as dispatch;
+use {source_parser_expressions}/parse.omg as expressions;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {stage01_contracts}/effects_and_clauses.omg as effects;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case Expected(code: u8);
+    case UnknownCause(name: |tokens|::TokenSpan);
+    case Expression(error: |expressions|::ExpressionError);
+    case BareArrow;
+    case RetiredTrap;
+    case RetiredRelax;
+    case RetiredSpawn;
+    case RetiredIf;
+}
+
+public data Result [copy] {
+    case Parsed(handles: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
+    case Refused(issue: Issue, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse_statements(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let first: u32 = table.statements.count;
+    let expressions_before: u64 = table.expressions.count;
+    let target: u32 = table.statements.target_count;
+    let parsed: Result = sequence(source, stream, cursor, generation, table, first, first);
+    match parsed {
+        Result::Parsed { .. } -> {},
+        _ -> {
+            table.statements.count = first;
+            table.expressions.count = expressions_before;
+            table.statements.target_count = target;
+        }
+    };
+    parsed
+}
+
+machine sequence(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    first: u32,
+    index: u32
+) -> Result
+    requires first <= index
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            let handles: |spans|::PageHandleSpan = match index > first && first < 4294967295u32 {
+                true -> |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                        count: index - first
+                    },
+                false -> |spans|::PageHandleSpan { .. }
+            };
+            Result::Parsed { handles: handles, rest: cursor }
+        },
+        cursor.pos == cursor.end -> Result::Refused {
+                issue: Issue::Expression { error: |expressions|::ExpressionError::ExpectedExpression },
+                site: cursor
+            },
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> Result::Refused { issue: Issue::BareArrow, site: cursor },
+        cursor.pos >= cursor.end || cursor.end > stream.kinds.length -> Result::Incomplete,
+        _ -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let word: @[u8] = |text|::spelling(source, span);
+            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[cursor.pos + 1..cursor.end]);
+            transition kind {
+                |dispatch|::STATEMENT_WORD_RETIRED_TRAP -> Result::Refused { issue: Issue::RetiredTrap, site: cursor },
+                |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> Result::Refused { issue: Issue::RetiredRelax, site: cursor },
+                |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> Result::Refused { issue: Issue::RetiredSpawn, site: cursor },
+                |dispatch|::STATEMENT_WORD_RETIRED_IF -> Result::Refused { issue: Issue::RetiredIf, site: cursor },
+                |dispatch|::STATEMENT_WORD_CRASH -> {
+                    transition parse_crash(source, stream, cursor, generation) {
+                        CrashStep::Invalid { issue, site } -> Result::Refused { issue: issue, site: site },
+                        CrashStep::Parsed { cause, rest } -> {
+                            transition index < 4294967295u32 && append_transition(
+                                    @mutable table.statements,
+                                    generation,
+                                    keyword_site(cursor, span),
+                                    |flow|::TransitionTargetNode::Terminal,
+                                    |flow|::TransitionExit::Crash { cause: cause }
+                                ) {
+                                true -> sequence(source, stream, rest, generation, table, first, index + 1u32),
+                                false -> Result::Incomplete
+                            }
+                        }
+                    }
+                },
+                |dispatch|::STATEMENT_WORD_EXPRESSION -> {
+                    transition expression_statement(source, stream, cursor, generation, table) {
+                        ExpressionStep::Stop { result } -> result,
+                        ExpressionStep::Parsed { rest } -> {
+                            transition index < 4294967295u32 {
+                                true -> sequence(source, stream, rest, generation, table, first, index + 1u32),
+                                false -> Result::Incomplete
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Incomplete
+            }
+        }
+    }
+}
+
+data CrashStep [copy] {
+    case Parsed(cause: u32, rest: |input|::ParserCursor);
+    case Invalid(issue: Issue, site: |input|::ParserCursor);
+}
+
+machine parse_crash(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> CrashStep {
+    let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition |input|::take_identifier(stream, name, generation) {
+        |input|::IdentifierResult::Refused { .. } -> CrashStep::Invalid {
+                issue: Issue::Expected { code: |tokens|::KIND_IDENTIFIER },
+                site: name
+            },
+        |input|::IdentifierResult::Taken { rest,.. } -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+            let cause: u32 = |effects|::classify_crash_cause(|text|::spelling(source, span));
+            transition {
+                cause == |effects|::CRASH_CAUSE_UNKNOWN -> CrashStep::Invalid { issue: Issue::UnknownCause { name: span }, site: rest },
+                |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
+                    CrashStep::Invalid {
+                        issue: Issue::Expected { code: |input|::PUNCT_SEMICOLON },
+                        site: rest
+                    },
+                _ -> CrashStep::Parsed { cause: cause, rest: |input|::cursor_advance(stream, rest) }
+            }
+        }
+    }
+}
+
+machine keyword_site(
+    cursor: |input|::ParserCursor,
+    span: |tokens|::TokenSpan
+) -> |spans|::SyntaxSourceSpan {
+    |spans|::SyntaxSourceSpan {
+        source_id: cursor.source_id as u64,
+        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    }
+}
+
+data ExpressionStep [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case Stop(result: Result);
+}
+
+// A semicolon records an expression statement. A closing brace instead
+// passes the expression to a value transition and stays on the cursor.
+machine expression_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> ExpressionStep {
+    transition |expressions|::parse_expression_handle(source, stream, cursor, generation, @mutable table.expressions) {
+        |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+        |expressions|::ExpressionResult::Refused { error, site } ->
+            ExpressionStep::Stop {
+                result: Result::Refused { issue: Issue::Expression { error: error }, site: site }
+            },
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let index: u32 = table.statements.count;
+            let id: u64 = handle.arena_index as u64;
+            let tail: u8 = |dispatch|::classify_statement_tail(code, false);
+            transition {
+                tail == |dispatch|::STATEMENT_TAIL_BARE_VALUE_TRANSITION && id > 0 && id <= table.expressions.spans.length -> {
+                    let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1];
+                    let target: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
+                    transition append_transition(@mutable table.statements, generation, span, target, |flow|::TransitionExit::Ordinary) {
+                        true -> ExpressionStep::Parsed { rest: rest },
+                        false -> ExpressionStep::Stop { result: Result::Incomplete }
+                    }
+                },
+                tail != |dispatch|::STATEMENT_TAIL_SEMICOLON -> ExpressionStep::Stop { result: Result::Incomplete },
+                code != |input|::PUNCT_SEMICOLON ->
+                    ExpressionStep::Stop {
+                        result: Result::Refused {
+                            issue: Issue::Expected { code: |input|::PUNCT_SEMICOLON },
+                            site: rest
+                        }
+                    },
+                (index as u64) < table.statements.statements.length && index < 4294967295u32 -> {
+                    table.statements.statements[index as u64] = |flow|::StatementNode::Expression { expression: handle };
+                    table.statements.count = index + 1u32;
+                    ExpressionStep::Parsed { rest: |input|::cursor_advance(stream, rest) }
+                },
+                _ -> ExpressionStep::Stop { result: Result::Incomplete }
+            }
+        }
+    }
+}
+
+machine append_transition(
+    table: @mutable |flow|::StatementTable,
+    generation: u32,
+    span: |spans|::SyntaxSourceSpan,
+    node: |flow|::TransitionTargetNode,
+    exit: |flow|::TransitionExit
+) -> bool {
+    let index: u32 = table.count;
+    let target: u32 = table.target_count;
+    transition (index as u64) < table.statements.length && (target as u64) < table.targets.length && index < 4294967295u32 && target < 4294967295u32 {
+        false -> false,
+        true -> {
+            let value: |flow|::TableTransition = |flow|::TableTransition {
+                target: |spans|::PageHandle { arena_index: target + 1u32, generation: generation },
+                guard: |flow|::TransitionGuardNode::Always,
+                exit: exit,
+                ends_dispatch: true,
+                source_span: span,
+                ..
+            };
+            table.targets[target as u64] = node;
+            table.statements[index as u64] = |flow|::StatementNode::Transition { value: value };
+            table.target_count = target + 1u32;
+            table.count = index + 1u32;
+            true
+        }
+    }
+}
+
+public machine expression_message(
+    issue: Issue
+) -> @[u8] {
+    match issue {
+        Issue::Expression { error } -> |expressions|::error_message(error),
+        _ -> ""
+    }
+}

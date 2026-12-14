@@ -240,6 +240,7 @@ machine parse_input_items(
                                 }
                             }
                         },
+                        |machines|::MachineResult::Statement { issue, site } -> ParseResult::Refused { error: |expected|::statement_error(stream, site, issue) },
                         |machines|::MachineResult::Signature { error, site } -> ParseResult::Refused { error: |expected|::parameter_error(stream, site, error) },
                         |machines|::MachineResult::InvalidClause { issue, site } -> ParseResult::Refused { error: |expected|::machine_clause(issue, site) },
                         |machines|::MachineResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },

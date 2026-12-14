@@ -3,6 +3,8 @@ use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/expressions/values.omg;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 
 public trait MachineTests {
@@ -65,10 +67,10 @@ public machine test_machine_sequence_and_unparsed_input()
     check(text.roots.count == 2 && text.roots.used == 2);
     check(|syntax|::parse_text("machine self() {}", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.count == 0 && text.roots.used == 0);
-    check(|syntax|::parse_text("machine f() {} machine g(x: u8) { x }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() {} machine g(x: u8) { x + 1 }", @mutable text) in |syntax|::ParseResult::Incomplete);
     check(text.roots.count == 0 && text.roots.used == 0);
-    check(|syntax|::parse_text("machine f() { bad; }", @mutable text) in |syntax|::ParseResult::Incomplete);
-    check(|syntax|::parse_text("machine f() {", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { work(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() {", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() {} use a.omg; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
 }
 
@@ -214,4 +216,131 @@ public machine test_parameter_refusal_rolls_back_the_file()
     check(|syntax|::parse_text("machine f(a: u8,) {}", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f(@write x: u8, mutable: u8) {}", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.parameters.used == 2 && text.roots.parameters.items[0].is_mutable && !text.roots.parameters.items[1].is_mutable);
+}
+
+public machine test_crash_statement_ranges_and_terminal_targets()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let source: @[u8] = "machine a() { crash /* cause */ Trap; crash Abort; } machine b() { crash Trap; }";
+    check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 2 && text.roots.tables.statements.count == 3 && text.roots.tables.statements.target_count == 3);
+    match text.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.statements.start.arena_index == 1 && declaration.statements.start.generation == 1 && declaration.statements.count == 2);
+            check(!declaration.bodyless && declaration.span.span.end == 52);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.statements.start.arena_index == 3 && declaration.statements.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.tables.statements.statements[0] {
+        |flow|::StatementNode::Transition { value } -> {
+            check(value.guard in |flow|::TransitionGuardNode::Always);
+            check(value.ends_dispatch && value.subject_count == 0 && value.continuation.arena_index == 0);
+            check(value.target.arena_index == 1 && value.target.generation == 1);
+            check(value.source_span.span.start == 14 && value.source_span.span.end == 19);
+            match value.exit {
+                |flow|::TransitionExit::Crash { cause } -> {
+                    check(cause == |effects|::CRASH_CAUSE_TRAP);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.tables.statements.targets[0] in |flow|::TransitionTargetNode::Terminal);
+    match text.roots.tables.statements.statements[1] {
+        |flow|::StatementNode::Transition { value } -> {
+            check(value.target.arena_index == 2);
+            match value.exit {
+                |flow|::TransitionExit::Crash { cause } -> {
+                    check(cause == |effects|::CRASH_CAUSE_ABORT);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_body_refusals_and_partial_transition_cleanup()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine a() { crash Trap; } machine b() { crash Nope; }", @mutable text) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 52 && error.end == 53);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
+    check(|syntax|::parse_text("machine a() { crash Trap; work(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
+    check(|syntax|::parse_text("machine f() { spawn /* gap */ { work(); } }", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { spawn(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { crash Trap }", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { crash Trap;", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { crash Trap; }", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.tables.statements.count == 1 && text.roots.tables.statements.target_count == 1);
+}
+
+public machine test_expression_statement_and_value_target()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f(x: u8) -> u8 { true; 42; x }", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.tables.expressions.count == 3);
+    check(text.roots.tables.statements.count == 3 && text.roots.tables.statements.target_count == 1);
+    check(text.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Boolean);
+    check(text.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Integer);
+    check(text.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Name);
+    match text.roots.tables.statements.statements[1] {
+        |flow|::StatementNode::Expression { expression } -> {
+            check(expression.arena_index == 2 && expression.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.tables.statements.statements[2] {
+        |flow|::StatementNode::Transition { value } -> {
+            check(value.exit in |flow|::TransitionExit::Ordinary);
+            check(value.target.arena_index == 1 && value.source_span.span.start == 35 && value.source_span.span.end == 36);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.tables.statements.targets[0] {
+        |flow|::TransitionTargetNode::Value { expression } -> {
+            check(expression.arena_index == 3 && expression.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { x; 123abc }", @mutable text) in |syntax|::ParseResult::Parse);
+    check(text.roots.tables.expressions.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
 }
