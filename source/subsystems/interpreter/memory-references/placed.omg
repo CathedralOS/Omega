@@ -960,12 +960,12 @@ public machine dispatch_access_boundary(
                                                 structural_value_type: 0u64
                                             },
                                         false -> {
+                                            let valid_accessor_kind: bool = slot.accessor_kind <= ACCESSOR_SWAP;
                                             let required_access: u8 = accessor_required_structural_access(slot.accessor_kind);
-                                            let contract_ok: bool = backing_valid && first_argument_access == required_access && |origin_backings|::access_covers(
-                                                captured.access,
-                                                required_access
-                                            ) && captured.carrier == slot.carrier && captured.has_selected_field && captured.selected_field == slot.access_slot
-                                                && has_first_parameter && presentation_type == first_parameter_type;
+                                            let contract_ok: bool = valid_accessor_kind && backing_valid && first_argument_access == required_access
+                                                && |origin_backings|::access_covers(captured.access, required_access) && captured.carrier == slot.carrier
+                                                && captured.has_selected_field && captured.selected_field == slot.access_slot && has_first_parameter
+                                                && presentation_type == first_parameter_type;
                                             transition (!contract_ok) {
                                                 true ->
                                                     AccessBoundaryDispatchResult {

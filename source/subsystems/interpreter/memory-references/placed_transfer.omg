@@ -176,12 +176,13 @@ public machine validate_placed_transfer_geometry(
                 false -> {
                     let region_end: u64 = region_byte_offset + layout_size;
                     let region_bad: bool = selected_structural_type != value_type || region_is_scalar || layout_size == 0u64 || region_byte_length != layout_size
-                        || region_end > reference.source_byte_length;
+                        || region_end > reference.source_byte_length || reference.byte_offset > |placed|::PLACED_U64_MAX - region_end;
                     transition (region_bad) {
                         true -> |placed|::PLACED_ERR_MALFORMED,
                         false -> {
                             let unit_bytes: u64 = (source_row.transfer_width_bits / 8u16) as u64;
-                            transition (!slot.has_field_region || slot.observation != |placed|::OBSERVATION_STABLE || unit_bytes == 0u64) {
+                            transition (!slot.has_field_region || slot.observation != |placed|::OBSERVATION_STABLE || source_row.transfer_width_bits % 8u16 != 0u16
+                                    || unit_bytes == 0u64) {
                                 true -> |placed|::PLACED_ERR_MALFORMED,
                                 false -> {
                                     transition (slot.region_byte_offset > |placed|::PLACED_U64_MAX - slot.region_byte_length) {
