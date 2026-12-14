@@ -577,8 +577,8 @@ machine chain_operand(
             let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
             // The statement parser diagnoses a missing semicolon at the
-            // next bare identifier. A suffix or infix still owns its token.
-            let adjacent: bool = (stack.goal in Goal::Expression) && code == |tokens|::KIND_IDENTIFIER && next.infix.precedence == 0;
+            // next name or consumes a nested declaration after a result.
+            let adjacent: bool = (stack.goal in Goal::Expression) && |tokens|::compact_is_identifier_for_parser(code) && next.infix.precedence == 0;
             transition depth == stack.base && (adjacent || stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
                 true -> Step::Stop {

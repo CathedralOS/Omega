@@ -31,7 +31,7 @@ public data MachineResult [copy] {
     case Incomplete;
 }
 
-public machine parse_machine(
+public machine parse_machine_prefix(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
@@ -230,13 +230,12 @@ machine parse_body(
     transition {
         code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, |spans|::SyntaxSpan { .. }),
         code == |input|::PUNCT_LEFT_BRACE -> {
-            transition |body|::parse_statements(source, stream, next, declaration.path.start.generation, table) {
+            transition |body|::parse_statements(source, stream, next, declaration.path.start.generation, declaration.return_type.arena_index != 0, table) {
                 |body|::Result::Parsed { handles, rest } -> {
                     mutable item: |declarations|::Machine = declaration;
                     item.statements = handles;
-                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after);
-                    finish(stream, start, after, item, |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 })
+                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
+                    finish(stream, start, rest, item, |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 })
                 },
                 |body|::Result::Refused { issue, site } -> MachineResult::Statement { issue: issue, site: site },
                 |body|::Result::Incomplete -> MachineResult::Incomplete

@@ -1,6 +1,7 @@
 // statements/sequence.rs and statements/parse.rs. Stop at the body delimiter
 // and leave nested machine declarations to the declaration parser.
 use statements.omg as dispatch;
+use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use transition_blocks.omg as blocks;
 use proof_outputs.omg;
 use pattern_fields.omg;
@@ -57,6 +58,7 @@ public machine parse_statements(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    requires_result: bool,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
@@ -72,6 +74,7 @@ public machine parse_statements(
     let blocks: u32 = table.statements.block_count;
     mutable stack: SequenceStack;
     stack.depth = 0;
+    stack.requires_result = requires_result;
     stack.pending.count = 0;
     stack.published = first;
     stack.site = cursor;
@@ -124,6 +127,7 @@ data Block [copy] {
 }
 
 data SequenceStack {
+    requires_result: bool;
     pending: |blocks|::Pending;
     published: u32;
     site: |input|::ParserCursor;
@@ -160,7 +164,14 @@ machine sequence(
             let next: ExpressionStep = match step {
                 ExpressionStep::Read { cursor } -> {
                     stack.site = cursor;
-                    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE {
+                    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE || (stack.depth == 0 && at_member(
+                            source,
+                            stream,
+                            cursor,
+                            stack,
+                            first,
+                            @table.statements
+                        )) {
                         true -> close_scope(source, stream, generation, table, stack, first, cursor),
                         false -> statement(source, stream, cursor, generation, table, @mutable stack.pending, stack.depth > 0)
                     }
@@ -170,6 +181,47 @@ machine sequence(
                 _ -> step
             };
             sequence(source, stream, generation, table, stack, first, next, remaining - 1)
+        }
+    }
+}
+
+machine starts_machine(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    transition cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        false -> false,
+        true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], cursor.pos)
+    }
+}
+
+// A result named "boundary" before a machine is still a value. Once
+// the preceding statement has completed the body, it is a modifier.
+machine at_member(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    stack: @SequenceStack,
+    first: u32,
+    statements: @|flow|::StatementTable
+) -> bool {
+    transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        false -> false,
+        true -> {
+            let member: u8 = |bodies|::classify_machine_body_member_start(source, stream, cursor.pos, cursor.end);
+            let end: u64 = statements.count as u64;
+            transition {
+                member == |bodies|::BODY_MEMBER_STATEMENT -> false,
+                !stack.requires_result || |input|::cursor_code(stream, cursor) != |tokens|::KIND_IDENTIFIER -> true,
+                |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> true,
+                statements.handle_count > first && end > 0 && end <= statements.statements.length -> {
+                    let previous: |flow|::StatementNode = statements.statements[end - 1];
+                    ((previous in |flow|::StatementNode::Dispatch) || (previous in |flow|::StatementNode::Transition) || (previous in |flow|::StatementNode::Expression))
+                        && starts_machine(source, stream, cursor)
+                },
+                _ -> false
+            }
         }
     }
 }
@@ -767,7 +819,7 @@ machine expression_statement(
                 }
             },
         false -> {
-            transition |dispatch|::classify_statement_tail(code, false) {
+            transition |dispatch|::classify_statement_tail(code, starts_machine(source, stream, rest)) {
                 |dispatch|::StatementTail::BareValue -> {
                     transition id > 0 && id <= table.expressions.spans.length {
                         false -> ExpressionStep::Stop { result: Result::Incomplete },

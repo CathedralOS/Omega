@@ -64,6 +64,7 @@ public data Machine [copy] {
     is_public: bool;
     bodyless: bool;
     statements: |spans|::PageHandleSpan;
+    nested_machines: |spans|::PageHandleSpan;
     terminates_guarantee: bool;
     ranking_subjects: |spans|::PageHandleSpan;
     ranking_view: |spans|::PageHandleSpan;
@@ -88,7 +89,7 @@ public data TraitDefinition [copy] {
     span: |spans|::SyntaxSourceSpan;
 }
 
-public data StateSignaturePage {
+public data MachinePage {
     items: [Machine; 128];
     used: u32;
 }

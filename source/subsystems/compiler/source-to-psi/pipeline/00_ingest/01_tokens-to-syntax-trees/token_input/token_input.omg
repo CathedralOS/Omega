@@ -562,3 +562,17 @@ public machine take_reference_access(
     };
     ReferenceAccess { mode: access, rest: rest }
 }
+
+// parse_item applies visibility to the declaration after all public prefixes.
+public machine skip_public(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    remaining: u64
+) -> ParserCursor
+    terminates by remaining
+{
+    transition remaining > 0 && cursor_code(stream, cursor) == |cm|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
+        true -> skip_public(stream, cursor_advance(stream, cursor), remaining - 1),
+        false -> cursor
+    }
+}
