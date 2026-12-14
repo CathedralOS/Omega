@@ -633,6 +633,8 @@ public machine test_branch_flip_inversions_and_resolved_controls()
     require_ok(|bflip|::family_for_predicate(|bflip|::PRED_I64_GREATER_OR_EQUAL_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL);
     require_ok(|bflip|::family_for_predicate(|bflip|::PRED_U64_LESS_OR_EQUAL_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL);
     require_ok(|bflip|::family_for_predicate(|bflip|::PRED_U64_GREATER_THAN_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN);
+    require_ok(|bflip|::invert_predicate(10u8) == |bflip|::PRED_INVALID);
+    require_ok(|bflip|::family_for_predicate(10u8) == |bflip|::FAMILY_INVALID);
 
     // 2. x86-64 near rel32 (0x0f 0x82 <-> 0x0f 0x83) + short rel8 (0x72 <-> 0x73) inversion.
     let x86_near_lt: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
@@ -665,6 +667,9 @@ public machine test_branch_flip_inversions_and_resolved_controls()
     require_ok(x86_flipped.alternatives.baseline.alternative_family == |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL);
     require_ok(x86_flipped.alternatives.baseline.bytes[0u64] == 0x0fu8 && x86_flipped.alternatives.baseline.bytes[1u64] == 0x83u8);
     require_ok(x86_flipped.alternatives.has_shortened && x86_flipped.alternatives.shortened.bytes[0u64] == 0x73u8);
+
+    // Unknown flipped_predicate fails closed instead of forging FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN.
+    require_ok(!|bflip|::invert_control_alternatives(|bflip|::ARCH_X86_64, x86_ctrl, 10u8).some);
 
     // Malformed x86-64 opcode rejected.
     let bad_x86: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
