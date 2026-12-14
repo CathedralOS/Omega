@@ -573,9 +573,11 @@ machine chain_operand(
         _ -> {
             let index: u64 = right.arena_index as u64;
             let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
+            // The fact list owns a stray label separator after a complete operand.
+            let fact_colon: bool = (stack.goal in Goal::ProofFact) && code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
-                || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
+                || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW) || fact_colon;
             // The statement parser diagnoses a missing semicolon at the
             // next name or consumes a nested declaration after a result.
             let adjacent: bool = (stack.goal in Goal::Expression) && |tokens|::compact_is_identifier_for_parser(code) && next.infix.precedence == 0;

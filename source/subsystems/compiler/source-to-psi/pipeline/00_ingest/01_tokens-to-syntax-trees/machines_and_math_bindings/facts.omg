@@ -2,6 +2,7 @@
 // the final semicolon belong to the machine. Only commas separate facts.
 use ranking.omg;
 use {compiler_foundation}/numerics/arithmetic.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_expressions}/operators.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types.omg;
@@ -21,6 +22,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
+    case ExpectedSeparator(site: |input|::ParserCursor);
     case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
     case NamedRequires;
     case MissingTerminator;
@@ -152,7 +154,8 @@ machine parse_fact_list(
                         false -> parse_fact_list(source, stream, next, generation, page, table, remaining - 1)
                     }
                 },
-                _ -> Result::Incomplete
+                |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> Result::Incomplete,
+                _ -> Result::ExpectedSeparator { site: rest }
             }
         },
         _ -> parsed
@@ -403,6 +406,40 @@ machine binary(
     }
 }
 
+// contracts/facts.rs::parse_fact_list. One trailing identifier calls
+// a predicate on the complete subject. The clause or comma stays put.
+machine expression_fact(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    handle: |spans|::PageHandle,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    transition !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) || boundary_at(source, stream, rest) {
+        true -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest),
+        false -> {
+            transition |input|::take_identifier(stream, rest, handle.generation) {
+                |input|::IdentifierResult::Refused { .. } -> Result::Incomplete,
+                |input|::IdentifierResult::Taken { member, rest as next } -> {
+                    let call: |values|::TableCallExpression = |values|::TableCallExpression {
+                        receiver: handle,
+                        target: member,
+                        operational_acknowledgement: |semantics|::ack_default(),
+                        ..
+                    };
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Call { value: call };
+                    let value: |spans|::PageHandle = |values|::insert(table, handle.generation, |spans|::SyntaxSourceSpan { .. }, node);
+                    transition value.arena_index == 0 {
+                        true -> Result::Incomplete,
+                        false -> append(page, |syntax|::ProofFact::Expression { value: value }, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine parse_fact(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -419,7 +456,7 @@ machine parse_fact(
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
             transition |keywords|::lexeme_equals(word, "in") {
-                false -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest),
+                false -> expression_fact(source, stream, rest, handle, page, @mutable table.expressions),
                 true -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     transition classify(source, stream, start, generation, false, false, |tokens|::COMPACT_MAX_TOKENS) {
