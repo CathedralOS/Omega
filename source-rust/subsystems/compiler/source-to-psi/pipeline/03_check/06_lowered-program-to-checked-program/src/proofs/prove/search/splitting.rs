@@ -947,6 +947,7 @@ impl<'a> Prover<'a> {
             .resize(assumptions.local.len() + assumptions.scoped_depth, &TRUTH);
         assumptions.scoped_depth = 0;
         assumptions.local.push(premise);
+        crate::known::Fact::share_proof_cells(&mut self.facts);
         let mut branch = Prover::prepare(
             self.context,
             assumptions,

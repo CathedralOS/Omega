@@ -407,7 +407,7 @@ fn application_transport_keeps_the_available_equation_prefix_and_carrier() {
         ScalarTerm::Boolean(true),
     );
     let facts = [Fact {
-        cached_proof: Arc::new(OnceLock::new()),
+        proof_cell: ProofCell::new(),
         proposition: Cow::Borrowed(&proposition),
         origin: Origin::Assumption(0),
         axiom: None,
@@ -729,13 +729,14 @@ fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumpt
     let transported = Proposition::LessOrEqual(input_term.clone(), lit(5));
 
     let mut root = BranchPreparation::new(None);
-    let parent = Known::prepare(
+    let mut parent = Known::prepare(
         &context,
         base_assumptions.iter(),
         &axioms,
         &values,
         Some(&mut root),
     );
+    Fact::share_proof_cells(&mut parent.facts);
 
     let left_assumption = Proposition::LessOrEqual(extra_term.clone(), lit(1));
     let mut left_prep = BranchPreparation::new(Some((
