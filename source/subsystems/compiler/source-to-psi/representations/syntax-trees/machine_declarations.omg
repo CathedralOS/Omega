@@ -5,22 +5,32 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use relocation.omg as spans;
 use identifiers.omg as ids;
 
-// Operational keyword sites share one source-ordered page per parsed file.
+// Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
     case TerminatesQuestion;
     case ReachesNone;
     case Suspends;
     case Blocks;
+    case Requires;
+    case Ensures;
     case Crashes(cause: u32, modality: u8);
+}
+
+public data ProofFact [copy] {
+    case Expression(value: |spans|::PageHandle);
 }
 
 public data OperationalClause [copy] {
     kind: ClauseKind;
     keyword: |spans|::SyntaxSourceSpan;
+    facts: |spans|::PageHandleSpan;
 }
 
 public data ClausePage {
     items: [OperationalClause; 128];
+    facts: [ProofFact; 128];
+    fact_spans: [|spans|::SyntaxSourceSpan; 128];
+    fact_count: u32;
     used: u32;
 }
 

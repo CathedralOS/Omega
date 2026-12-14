@@ -57,6 +57,7 @@ public machine clear(
 {
     roots.count = 0;
     roots.clauses.used = 0;
+    roots.clauses.fact_count = 0;
     roots.parameters.used = 0;
     roots.used = 0;
     roots.import_count = 0;
@@ -299,6 +300,8 @@ machine parse_input_items(
                                 }
                             }
                         },
+                        |machines|::MachineResult::Expression { error, site } ->
+                            ParseResult::Refused { error: |expected|::expression_error(stream, site, error) },
                         |machines|::MachineResult::Statement { issue, site } -> ParseResult::Refused { error: |expected|::statement_error(stream, site, issue) },
                         |machines|::MachineResult::Expected { site, code } -> ParseResult::Refused { error: |expected|::token(stream, site, code) },
                         |machines|::MachineResult::InvalidOperator { site, symbol_end, policy } ->

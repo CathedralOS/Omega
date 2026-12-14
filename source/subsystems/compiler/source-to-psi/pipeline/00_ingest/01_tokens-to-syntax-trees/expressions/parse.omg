@@ -113,6 +113,7 @@ data Step [copy] {
 public data Goal [copy] {
     case Expression;
     case ConstInteger;
+    case ProofFact;
 }
 
 public machine parse_expression_handle(
@@ -371,7 +372,9 @@ machine chain_operand(
         false -> {
             let index: u64 = right.arena_index as u64;
             let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
-            transition depth == 0 && (stop || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
+            // At the outer level the contract parser owns the next word or body.
+            let end_fact: bool = (stack.goal in Goal::ProofFact) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code));
+            transition depth == 0 && (stop || end_fact || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
                 true -> Step::Stop {
                         result: ExpressionResult::Parsed { handle: right, rest: rest }
@@ -1004,7 +1007,7 @@ machine primary_identifier_head(
                         result: utf16_literal(stream, rest, span.start as u64, generation, table),
                         depth: depth
                     },
-                code == |input|::PUNCT_LEFT_BRACE -> begin_constructor(source, stream, rest, generation, table, stack, depth, member),
+                starts_constructor(code, stack, depth) -> begin_constructor(source, stream, rest, generation, table, stack, depth, member),
                 slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> Step::Stop { result: ExpressionResult::Incomplete },
                 _ -> {
                     table.path_members[slot as u64] = member;
@@ -1036,7 +1039,7 @@ machine primary_path_head(
                 result: ExpressionResult::Expected { code: expected, site: site }
             },
         |paths|::PathResult::Parsed { name, members, rest } -> {
-            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
+            transition starts_constructor(|input|::cursor_code(stream, rest), stack, depth) {
                 true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name),
                 false ->
                     Step::Value {
@@ -1046,6 +1049,14 @@ machine primary_path_head(
             }
         }
     }
+}
+
+machine starts_constructor(
+    code: u8,
+    stack: @ExpressionStack,
+    depth: u64
+) -> bool {
+    code == |input|::PUNCT_LEFT_BRACE && !((stack.goal in Goal::ProofFact) && outer_chain(stack, depth))
 }
 
 machine begin_constructor(

@@ -9,8 +9,13 @@ use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/machine_declarations.omg as syntax;
 use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/expressions/values.omg;
+use {source_parser_expressions}/parse.omg as expressions;
+use facts.omg;
 
 public data Issue [copy] {
+    case NamedRequires;
+    case MissingFactTerminator;
     case DuplicateTermination;
     case DuplicateSuspend;
     case DuplicateBlock;
@@ -29,6 +34,8 @@ public data Result [copy] {
     case Parsed(declaration: |syntax|::Machine, rest: |input|::ParserCursor);
     case Identifier(refusal: |input|::ParseRefusal);
     case Invalid(issue: Issue, site: |input|::SourceSpan);
+    case Expected(site: |input|::ParserCursor, code: u8);
+    case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
     case Incomplete;
 }
 
@@ -44,7 +51,8 @@ public machine parse_machine_clauses(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
-    page: @mutable |syntax|::ClausePage
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |values|::ExpressionTable
 ) -> Result
     crashes? Trap
 {
@@ -54,7 +62,7 @@ public machine parse_machine_clauses(
     item.suspend_modality = |semantics|::MODALITY_NEVER;
     item.block_modality = |semantics|::MODALITY_NEVER;
     let first: u32 = page.used;
-    scan(source, stream, cursor, item, page, first, first)
+    scan(source, stream, cursor, item, page, table, first, first)
 }
 
 machine scan(
@@ -63,6 +71,7 @@ machine scan(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
+    table: @mutable |values|::ExpressionTable,
     first: u32,
     index: u32
 ) -> Result
@@ -108,16 +117,44 @@ machine scan(
                     transition rest.pos > cursor.pos && index < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
-                            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-                            page.items[index as u64] = |syntax|::OperationalClause {
-                                kind: kind,
-                                keyword: |spans|::SyntaxSourceSpan {
-                                    source_id: cursor.source_id as u64,
-                                    span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                            let base: u32 = page.fact_count;
+                            let generation: u32 = declaration.path.start.generation;
+                            transition |facts|::parse_machine_facts(source, stream, rest, kind, generation, page, table) {
+                                |facts|::Result::Incomplete -> Result::Incomplete,
+                                |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                                |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
+                                |facts|::Result::NamedRequires ->
+                                    Result::Invalid {
+                                        issue: Issue::NamedRequires,
+                                        site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                    },
+                                |facts|::Result::MissingTerminator ->
+                                    Result::Invalid {
+                                        issue: Issue::MissingFactTerminator,
+                                        site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                    },
+                                |facts|::Result::Parsed { rest as next } -> {
+                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                                    let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
+                                        true ->
+                                            |spans|::PageHandleSpan {
+                                                start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
+                                                count: page.fact_count - base
+                                            },
+                                        false -> |spans|::PageHandleSpan { .. }
+                                    };
+                                    page.items[index as u64] = |syntax|::OperationalClause {
+                                        kind: kind,
+                                        facts: rows,
+                                        keyword: |spans|::SyntaxSourceSpan {
+                                            source_id: cursor.source_id as u64,
+                                            span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                                        }
+                                    };
+                                    page.used = index + 1u32;
+                                    scan(source, stream, next, item, page, table, first, index + 1u32)
                                 }
-                            };
-                            page.used = index + 1u32;
-                            scan(source, stream, rest, item, page, first, index + 1u32)
+                            }
                         }
                     }
                 }
@@ -186,6 +223,8 @@ machine take_clause(
             }
         },
         word == |effects|::CLAUSE_WORD_REACHES -> take_reaches(source, stream, after),
+        word == |effects|::CLAUSE_WORD_REQUIRES -> Step::Taken { kind: |syntax|::ClauseKind::Requires, rest: after },
+        word == |effects|::CLAUSE_WORD_ENSURES -> Step::Taken { kind: |syntax|::ClauseKind::Ensures, rest: after },
         word == |effects|::CLAUSE_WORD_CRASHES -> {
             item.declares_no_crash_route = false;
             take_crash(source, stream, rest, mode, item.path.start.generation)
