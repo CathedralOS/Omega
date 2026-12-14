@@ -46,6 +46,7 @@ public const GIT_ERR_NON_GIT_RESOLUTION: u8 = 2u8;
 public const GIT_ERR_PIN_DISAGREEMENT: u8 = 3u8;
 public const GIT_ERR_OFFLINE_NEEDS_FULL_COMMIT: u8 = 4u8;
 public const GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN: u8 = 5u8;
+public const GIT_ERR_INVALID_ACQUISITION: u8 = 6u8;
 
 // Accepted-source build activation statuses (`accepted.rs`).
 public const ADMIT_OK: u8 = 0u8;
@@ -406,7 +407,7 @@ machine check_missing_targets_nodes_loop(
             let nd: ClosureNode = nodes[idx];
             let miss: bool = match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
                 true -> check_missing_targets_edges_loop(nodes, node_count, edges, resolved_targets, nd.edges_start, 0u64, nd.edges_len),
-                false -> false
+                false -> true
             };
             match miss {
                 true -> true,
@@ -605,83 +606,119 @@ machine dfs_cycle_step_loop(
     requires sp <= MAX_NODES
     terminates by fuel
 {
-    transition sp == 0u64 || fuel == 0u64 {
+    transition sp == 0u64 {
         true -> 0u64,
         false -> {
-            let top_slot: u64 = sp - 1u64;
-            let cur: u64 = stack_node[top_slot];
-            let e_off: u64 = stack_edge[top_slot];
-            match cur >= node_count || cur >= MAX_NODES {
-                true -> 0u64,
-                false -> {
-                    let nd: ClosureNode = nodes[cur];
-                    match e_off >= nd.edges_len || nd.edges_start > edges.length || nd.edges_len > edges.length - nd.edges_start {
+            transition fuel == 0u64 {
+                true -> {
+                    let top_idx: u64 = stack_node[0u64];
+                    match top_idx < node_count {
                         true -> {
-                            color[cur] = 2u8;
-                            dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, top_slot, fuel - 1u64, cycle_out)
+                            cycle_out[0u64] = nodes[top_idx].key_id;
+                            1u64
                         },
+                        false -> 1u64
+                    }
+                },
+                false -> {
+                    let top_slot: u64 = sp - 1u64;
+                    let cur: u64 = stack_node[top_slot];
+                    let e_off: u64 = stack_edge[top_slot];
+                    match cur >= node_count || cur >= MAX_NODES {
+                        true -> 0u64,
                         false -> {
-                            stack_edge[top_slot] = e_off + 1u64;
-                            let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, nd.edges_start + e_off);
-                            match t_pos >= node_count || t_pos >= MAX_NODES {
-                                true ->
-                                    dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, sp, fuel - 1u64, cycle_out),
+                            let nd: ClosureNode = nodes[cur];
+                            match e_off >= nd.edges_len || nd.edges_start > edges.length || nd.edges_len > edges.length - nd.edges_start {
+                                true -> {
+                                    color[cur] = 2u8;
+                                    dfs_cycle_step_loop(
+                                        nodes,
+                                        node_count,
+                                        edges,
+                                        resolved_targets,
+                                        color,
+                                        stack_node,
+                                        stack_edge,
+                                        top_slot,
+                                        fuel - 1u64,
+                                        cycle_out
+                                    )
+                                },
                                 false -> {
-                                    let tc: u8 = color[t_pos];
-                                    match tc == 1u8 {
-                                        true -> {
-                                            let cstart: u64 = find_in_stack_loop(stack_node, 0u64, sp, t_pos);
-                                            match cstart < sp {
+                                    stack_edge[top_slot] = e_off + 1u64;
+                                    let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, nd.edges_start + e_off);
+                                    match t_pos >= node_count || t_pos >= MAX_NODES {
+                                        true ->
+                                            dfs_cycle_step_loop(
+                                                nodes,
+                                                node_count,
+                                                edges,
+                                                resolved_targets,
+                                                color,
+                                                stack_node,
+                                                stack_edge,
+                                                sp,
+                                                fuel - 1u64,
+                                                cycle_out
+                                            ),
+                                        false -> {
+                                            let tc: u8 = color[t_pos];
+                                            match tc == 1u8 {
                                                 true -> {
-                                                    let n_written: u64 = copy_cycle_keys_loop(
-                                                        nodes,
-                                                        node_count,
-                                                        stack_node,
-                                                        cstart,
-                                                        cstart,
-                                                        sp,
-                                                        cycle_out,
-                                                        0u64
-                                                    );
-                                                    cycle_out[n_written] = nodes[t_pos].key_id;
-                                                    n_written + 1u64
-                                                },
-                                                false -> 0u64
-                                            }
-                                        },
-                                        false ->
-                                            match tc == 0u8 && sp < MAX_NODES {
-                                                true -> {
-                                                    color[t_pos] = 1u8;
-                                                    stack_node[sp] = t_pos;
-                                                    stack_edge[sp] = 0u64;
-                                                    dfs_cycle_step_loop(
-                                                        nodes,
-                                                        node_count,
-                                                        edges,
-                                                        resolved_targets,
-                                                        color,
-                                                        stack_node,
-                                                        stack_edge,
-                                                        sp + 1u64,
-                                                        fuel - 1u64,
-                                                        cycle_out
-                                                    )
+                                                    let cstart: u64 = find_in_stack_loop(stack_node, 0u64, sp, t_pos);
+                                                    match cstart < sp {
+                                                        true -> {
+                                                            let n_written: u64 = copy_cycle_keys_loop(
+                                                                nodes,
+                                                                node_count,
+                                                                stack_node,
+                                                                cstart,
+                                                                cstart,
+                                                                sp,
+                                                                cycle_out,
+                                                                0u64
+                                                            );
+                                                            cycle_out[n_written] = nodes[t_pos].key_id;
+                                                            n_written + 1u64
+                                                        },
+                                                        false -> 0u64
+                                                    }
                                                 },
                                                 false ->
-                                                    dfs_cycle_step_loop(
-                                                        nodes,
-                                                        node_count,
-                                                        edges,
-                                                        resolved_targets,
-                                                        color,
-                                                        stack_node,
-                                                        stack_edge,
-                                                        sp,
-                                                        fuel - 1u64,
-                                                        cycle_out
-                                                    )
+                                                    match tc == 0u8 && sp < MAX_NODES {
+                                                        true -> {
+                                                            color[t_pos] = 1u8;
+                                                            stack_node[sp] = t_pos;
+                                                            stack_edge[sp] = 0u64;
+                                                            dfs_cycle_step_loop(
+                                                                nodes,
+                                                                node_count,
+                                                                edges,
+                                                                resolved_targets,
+                                                                color,
+                                                                stack_node,
+                                                                stack_edge,
+                                                                sp + 1u64,
+                                                                fuel - 1u64,
+                                                                cycle_out
+                                                            )
+                                                        },
+                                                        false ->
+                                                            dfs_cycle_step_loop(
+                                                                nodes,
+                                                                node_count,
+                                                                edges,
+                                                                resolved_targets,
+                                                                color,
+                                                                stack_node,
+                                                                stack_edge,
+                                                                sp,
+                                                                fuel - 1u64,
+                                                                cycle_out
+                                                            )
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -716,7 +753,11 @@ machine find_cycle_outer_loop(
                     color[idx] = 1u8;
                     stack_node[0u64] = idx;
                     stack_edge[0u64] = 0u64;
-                    let clen: u64 = dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, 1u64, 128u64, cycle_out);
+                    let dfs_fuel: u64 = match edges.length <= 1000000u64 {
+                        true -> MAX_NODES * 2u64 + edges.length + 1u64,
+                        false -> 1000000u64
+                    };
+                    let clen: u64 = dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, 1u64, dfs_fuel, cycle_out);
                     match clen > 0u64 {
                         true -> clen,
                         false -> find_cycle_outer_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, idx + 1u64, cycle_out)
@@ -738,7 +779,7 @@ public machine validate_package_closure(
 {
     let strictly_sorted: bool = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
     let m0: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, strictly_sorted, 0u32);
-    let m1: u32 = match root_role == ROLE_WORKSPACE {
+    let m1: u32 = match root_role != ROLE_PACKAGE && root_role != ROLE_APPLICATION {
         true -> m0 | ERR_BIT_INVALID_ROOT_ROLE,
         false -> m0
     };
@@ -1138,15 +1179,26 @@ public machine resolve_git_exact_revision(
                                                 acquisition: ACQ_OFFLINE
                                             },
                                         false ->
-                                            GitExactRevisionResult {
-                                                status: GIT_RES_EXACT,
-                                                commit_id: scan.commit_id,
-                                                has_tree: true,
-                                                tree_id: scan.tree_id,
-                                                acquisition: match offline {
-                                                    true -> ACQ_OFFLINE,
-                                                    false -> pin_acquisition
-                                                }
+                                            match !offline && pin_acquisition > ACQ_LOCKED_CACHE_ONLY {
+                                                true ->
+                                                    GitExactRevisionResult {
+                                                        status: GIT_ERR_INVALID_ACQUISITION,
+                                                        commit_id: 0u64,
+                                                        has_tree: false,
+                                                        tree_id: 0u64,
+                                                        acquisition: ACQ_OFFLINE
+                                                    },
+                                                false ->
+                                                    GitExactRevisionResult {
+                                                        status: GIT_RES_EXACT,
+                                                        commit_id: scan.commit_id,
+                                                        has_tree: true,
+                                                        tree_id: scan.tree_id,
+                                                        acquisition: match offline {
+                                                            true -> ACQ_OFFLINE,
+                                                            false -> pin_acquisition
+                                                        }
+                                                    }
                                             }
                                     },
                                 false ->

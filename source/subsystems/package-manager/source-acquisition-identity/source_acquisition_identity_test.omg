@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -436,6 +435,11 @@ public machine test_generic_git_port_and_rejection_rules()
     with_query.len = 41u64;
     let q_res: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(with_query);
     assert_true(q_res.err == |gl|::ERR_QUERY_OR_FRAGMENT);
+
+    // Overlong locator (> 64 bytes) fails closed rather than silently clamping.
+    mutable overlong_loc: |gl|::Str64 = str_github_https();
+    overlong_loc.len = 65u64;
+    assert_true(|gl|::parse_git_locator(overlong_loc).err == |gl|::ERR_MALFORMED_LOCATOR);
 }
 
 public machine test_git_object_id_and_zero_alloc_resolution()
@@ -587,6 +591,14 @@ public machine test_git_object_id_and_zero_alloc_resolution()
     // Mismatched algorithms rejected.
     let bad_mix: |ir|::ImmutableResolution = |ir|::immutable_resolution_git(oid1, oid256);
     assert_true(bad_mix.err == |ir|::ERR_GIT_FORMAT_MISMATCH);
+
+    // Invalid algorithm tag or mismatched byte_len fails closed as ERR_INVALID_GIT_OID.
+    mutable bad_alg: |ir|::GitObjectId = oid1;
+    bad_alg.algorithm = 99u64;
+    assert_true(|ir|::immutable_resolution_git(bad_alg, bad_alg).err == |ir|::ERR_INVALID_GIT_OID);
+    mutable bad_len: |ir|::GitObjectId = oid1;
+    bad_len.byte_len = 33u64;
+    assert_true(|ir|::immutable_resolution_git(oid1, bad_len).err == |ir|::ERR_INVALID_GIT_OID);
 
     // Matching SHA-1 commit & tree succeed with 0 heap allocs and exact 66-byte evidence.
     let ok_res: |ir|::ImmutableResolution = |ir|::immutable_resolution_git(oid1, oid1);

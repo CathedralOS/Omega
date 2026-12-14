@@ -163,6 +163,22 @@ public machine test_resolve_policy_decisions_and_refusals(
     let r_miss: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @miss_decs[..]);
     require_true(r_miss.error == |dec|::DECISION_ERR_MISSING_DECISION);
     require_true(|dec|::subject_eq(r_miss.error_subject, repl_subj));
+
+    // Invalid disposition tag -> DECISION_ERR_INVALID_DISPOSITION.
+    mutable bad_disp_decs: [|dec|::PackagePolicyDecision; 3] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: 99u8 },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_bad_disp: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @bad_disp_decs[..]);
+    require_true(r_bad_disp.error == |dec|::DECISION_ERR_INVALID_DISPOSITION);
+
+    // Unknown subject kind in spec -> DECISION_ERR_UNKNOWN_SUBJECT.
+    mutable bad_subj: |dec|::PackagePolicyDecisionSubject = row_req;
+    bad_subj.kind = 99u8;
+    mutable bad_specs: [|dec|::PackagePolicyChangeSubjectSpec; 1] = [|dec|::PackagePolicyChangeSubjectSpec { subject: bad_subj, requires_decision: true }];
+    let r_bad_subj: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @bad_specs[..], fp, @ok_decs[0u64..1u64]);
+    require_true(r_bad_subj.error == |dec|::DECISION_ERR_UNKNOWN_SUBJECT);
 }
 
 public machine test_compare_rows_replacements_and_budget(

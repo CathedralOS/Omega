@@ -36,8 +36,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -414,6 +413,23 @@ machine test_git_pins_and_offline_commit_policy(
         0u64
     );
     require_true(disagree.status == |cg|::GIT_ERR_PIN_DISAGREEMENT);
+
+    // Invalid pin_acquisition tag fails closed when online.
+    let bad_acq: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        true,
+        @bufs.pins[..],
+        1u64,
+        @bufs.update_keys[..],
+        0u64,
+        99u8,
+        false,
+        1u32,
+        10u32,
+        20u32,
+        @floating[..],
+        0u64
+    );
+    require_true(bad_acq.status == |cg|::GIT_ERR_INVALID_ACQUISITION);
 }
 
 // Test 3: Accepted-source build activation and mutable local graph matching (`accepted.rs`).
@@ -534,4 +550,37 @@ machine test_unsorted_node_reachability_returns_sorted_keys(
 
     let count: u64 = |cg|::reachable_packages(30u32, @bufs.nodes[..], 4u64, @bufs.edges[0u64..2u64], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
     require_true(count == 3u64 && bufs.reach_out[0u64] == 10u32 && bufs.reach_out[1u64] == 20u32 && bufs.reach_out[2u64] == 30u32);
+
+    // Unknown root_role and out-of-bounds node edge slice fail closed in validate_package_closure.
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 10u32,
+        resolution_hash: 100u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    let bad_role: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        10u32,
+        99u8,
+        @bufs.nodes[..],
+        1u64,
+        @bufs.edges[0u64..1u64],
+        @mutable bufs.cycle_out
+    );
+    require_true((bad_role.error_mask & |cg|::ERR_BIT_INVALID_ROOT_ROLE) != 0u32);
+
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 10u32,
+        resolution_hash: 100u64,
+        edges_start: 10u64,
+        edges_len: 1u64
+    };
+    let bad_edges: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        10u32,
+        |cg|::ROLE_PACKAGE,
+        @bufs.nodes[..],
+        1u64,
+        @bufs.edges[0u64..1u64],
+        @mutable bufs.cycle_out
+    );
+    require_true((bad_edges.error_mask & |cg|::ERR_BIT_MISSING_TARGET) != 0u32);
 }

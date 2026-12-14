@@ -101,8 +101,7 @@ machine sort_edge_slice_if_needed(
                 shift(nodes, node_count, edges, target_pos, i);
                 outer(nodes, node_count, edges, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -151,8 +150,7 @@ machine copy_edges(
             dst[i] = src[i];
             copy_edges(src, dst, count, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -282,64 +280,35 @@ public machine dependency_first_package_order_with_stats(
                                 },
                             _ -> {
                                 let node: PackageGraphNode = graph.nodes[pos];
-                                match c_off < node.edge_count && node.edge_start <= edge_count && c_off < edge_count - node.edge_start {
-                                    true -> {
-                                        stack_child[frame] = c_off + 1u64;
-                                        let e_idx: u64 = node.edge_start + c_off;
-                                        match e_idx < sorted_edges.length {
+                                match c_off < node.edge_count {
+                                    true ->
+                                        match node.edge_start <= edge_count && c_off < edge_count - node.edge_start {
                                             false -> PackageOrderStats {
                                                     status: ORDER_ERR_CAPACITY,
                                                     count: 0u64,
                                                     sorts_performed: sorts_performed
                                                 },
-                                            _ -> {
-                                                let target_pos: u64 = sorted_edges[e_idx];
-                                                match target_pos < pkg_count && target_pos < MAX_PACKAGES {
+                                            true -> {
+                                                stack_child[frame] = c_off + 1u64;
+                                                let e_idx: u64 = node.edge_start + c_off;
+                                                match e_idx < sorted_edges.length {
                                                     false -> PackageOrderStats {
-                                                            status: ORDER_ERR_INVALID_ROOT,
+                                                            status: ORDER_ERR_CAPACITY,
                                                             count: 0u64,
                                                             sorts_performed: sorts_performed
                                                         },
-                                                    _ ->
-                                                        match visited[target_pos] {
-                                                            true ->
-                                                                dfs_loop(
-                                                                    graph,
-                                                                    pkg_count,
-                                                                    edge_count,
-                                                                    sorted_edges,
-                                                                    visited,
-                                                                    stack_node,
-                                                                    stack_child,
-                                                                    top,
-                                                                    out_keys,
-                                                                    written,
-                                                                    steps + 1u64,
-                                                                    sorts_performed
-                                                                ),
+                                                    _ -> {
+                                                        let target_pos: u64 = sorted_edges[e_idx];
+                                                        match target_pos < pkg_count && target_pos < MAX_PACKAGES {
+                                                            false ->
+                                                                PackageOrderStats {
+                                                                    status: ORDER_ERR_INVALID_ROOT,
+                                                                    count: 0u64,
+                                                                    sorts_performed: sorts_performed
+                                                                },
                                                             _ ->
-                                                                match top < MAX_PACKAGES {
-                                                                    false ->
-                                                                        PackageOrderStats {
-                                                                            status: ORDER_ERR_CAPACITY,
-                                                                            count: 0u64,
-                                                                            sorts_performed: sorts_performed
-                                                                        },
-                                                                    _ -> {
-                                                                        let did_sort: bool = sort_node_edges_if_needed(
-                                                                            graph,
-                                                                            pkg_count,
-                                                                            edge_count,
-                                                                            sorted_edges,
-                                                                            target_pos
-                                                                        );
-                                                                        let next_sorts: u64 = match did_sort {
-                                                                            true -> inc_u64_sat(sorts_performed),
-                                                                            _ -> sorts_performed
-                                                                        };
-                                                                        visited[target_pos] = true;
-                                                                        stack_node[top] = target_pos;
-                                                                        stack_child[top] = 0u64;
+                                                                match visited[target_pos] {
+                                                                    true ->
                                                                         dfs_loop(
                                                                             graph,
                                                                             pkg_count,
@@ -348,19 +317,57 @@ public machine dependency_first_package_order_with_stats(
                                                                             visited,
                                                                             stack_node,
                                                                             stack_child,
-                                                                            top + 1u64,
+                                                                            top,
                                                                             out_keys,
                                                                             written,
                                                                             steps + 1u64,
-                                                                            next_sorts
-                                                                        )
-                                                                    }
+                                                                            sorts_performed
+                                                                        ),
+                                                                    _ ->
+                                                                        match top < MAX_PACKAGES {
+                                                                            false ->
+                                                                                PackageOrderStats {
+                                                                                    status: ORDER_ERR_CAPACITY,
+                                                                                    count: 0u64,
+                                                                                    sorts_performed: sorts_performed
+                                                                                },
+                                                                            _ -> {
+                                                                                let did_sort: bool = sort_node_edges_if_needed(
+                                                                                    graph,
+                                                                                    pkg_count,
+                                                                                    edge_count,
+                                                                                    sorted_edges,
+                                                                                    target_pos
+                                                                                );
+                                                                                let next_sorts: u64 = match did_sort {
+                                                                                    true -> inc_u64_sat(sorts_performed),
+                                                                                    _ -> sorts_performed
+                                                                                };
+                                                                                visited[target_pos] = true;
+                                                                                stack_node[top] = target_pos;
+                                                                                stack_child[top] = 0u64;
+                                                                                dfs_loop(
+                                                                                    graph,
+                                                                                    pkg_count,
+                                                                                    edge_count,
+                                                                                    sorted_edges,
+                                                                                    visited,
+                                                                                    stack_node,
+                                                                                    stack_child,
+                                                                                    top + 1u64,
+                                                                                    out_keys,
+                                                                                    written,
+                                                                                    steps + 1u64,
+                                                                                    next_sorts
+                                                                                )
+                                                                            }
+                                                                        }
                                                                 }
                                                         }
+                                                    }
                                                 }
                                             }
-                                        }
-                                    },
+                                        },
                                     _ ->
                                         match written < out_keys.length {
                                             false -> PackageOrderStats {

@@ -16,6 +16,7 @@ public const CUSTODY_OK: u8 = 0u8;
 public const CUSTODY_ERR_SOURCE_SNAPSHOT: u8 = 1u8;
 public const CUSTODY_ERR_SOURCE_SELECTION: u8 = 2u8;
 public const CUSTODY_ERR_MISSING_CUSTODY: u8 = 3u8;
+public const CUSTODY_ERR_CAPACITY: u8 = 4u8;
 
 public const MAX_REVIEWS: u64 = 32u64;
 public const MAX_CANDIDATES_PER_REVIEW: u64 = 8u64;
@@ -123,11 +124,10 @@ public machine review_set_occurrence(
     package_id: u32,
     purpose: u8
 ) -> OptReviewIndex {
-    let limit: u64 = match set.count <= MAX_REVIEWS {
-        true -> set.count,
-        _ -> MAX_REVIEWS
-    };
-    scan(set, limit, package_id, purpose, 0u64)
+    transition set.count > MAX_REVIEWS {
+        true -> OptReviewIndex { found: false, index: 0u64 },
+        false -> scan(set, set.count, package_id, purpose, 0u64)
+    }
 
     machine scan(
         set: @CompilerIssuedPackageReviewSet,
@@ -154,11 +154,10 @@ public machine custody_closure_find(
     closure: @SourceCustodyClosure,
     package_id: u32
 ) -> OptReviewIndex {
-    let limit: u64 = match closure.count <= MAX_CUSTODY_ENTRIES {
-        true -> closure.count,
-        _ -> MAX_CUSTODY_ENTRIES
-    };
-    scan(closure, limit, package_id, 0u64)
+    transition closure.count > MAX_CUSTODY_ENTRIES {
+        true -> OptReviewIndex { found: false, index: 0u64 },
+        false -> scan(closure, closure.count, package_id, 0u64)
+    }
 
     machine scan(
         closure: @SourceCustodyClosure,
@@ -190,7 +189,15 @@ public machine verify_selected_source_custody(
     scope_packages: @[u32],
     phase: u8
 ) -> CustodyVerifyResult {
-    check_loop(closure, compiling_package, scope_packages, phase, 0u64)
+    transition closure.count > MAX_CUSTODY_ENTRIES {
+        true -> CustodyVerifyResult {
+                status: CUSTODY_ERR_CAPACITY,
+                compiling_package: compiling_package,
+                source_package: 0u32,
+                phase: phase
+            },
+        false -> check_loop(closure, compiling_package, scope_packages, phase, 0u64)
+    }
 
     machine check_loop(
         closure: @SourceCustodyClosure,

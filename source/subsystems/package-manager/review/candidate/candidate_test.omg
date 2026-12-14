@@ -32,8 +32,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -267,6 +266,51 @@ public machine test_semantic_bindings_by_consumer_validation_and_grouping(
         @mutable bufs.table
     );
     assert_true(mis_res.status == |sb|::BIND_ERR_CONTEXT_MISMATCH && mis_res.consumer == 10u32);
+
+    // Unknown role tag fails closed with BIND_ERR_INVALID_CANDIDATE.
+    bufs.inputs[0u64].checked_context = prod_ctx;
+    bufs.inputs[0u64].binding.role = 99u8;
+    let bad_role_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..1u64],
+        @mutable bufs.table
+    );
+    assert_true(bad_role_res.status == |sb|::BIND_ERR_INVALID_CANDIDATE);
+
+    // Unknown purpose tag fails closed with BIND_ERR_CONTEXT_MISMATCH.
+    bufs.inputs[0u64].binding.role = |rs|::ROLE_CONSOLE;
+    bufs.inputs[0u64].checked_context.purpose = 99u8;
+    let bad_purp_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..1u64],
+        @mutable bufs.table
+    );
+    assert_true(bad_purp_res.status == |sb|::BIND_ERR_CONTEXT_MISMATCH);
+
+    // Overflowing custody closure count fails closed with BIND_ERR_CAPACITY and CUSTODY_ERR_CAPACITY.
+    bufs.inputs[0u64].checked_context = prod_ctx;
+    bufs.closure.count = |rs|::MAX_CUSTODY_ENTRIES + 1u64;
+    let ov_bind_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..1u64],
+        @mutable bufs.table
+    );
+    assert_true(ov_bind_res.status == |sb|::BIND_ERR_CAPACITY);
+    let ov_scope: [u32; 1] = [10u32];
+    let ov_cust: |rs|::CustodyVerifyResult = |rs|::verify_selected_source_custody(@bufs.closure, 10u32, @ov_scope[..], |rs|::PHASE_AFTER_COMPILATION);
+    assert_true(ov_cust.status == |rs|::CUSTODY_ERR_CAPACITY);
 }
 
 public machine test_candidate_semantic_binding_inputs_root_product_policy(
@@ -359,6 +403,11 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
     bufs.review_set.reviews[0u64].candidates[0u64].has_settled_permissions = false;
     let bad: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
     assert_true(bad.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad.consumer == 10u32 && bad.role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE);
+
+    // Exceeding MAX_REVIEWS fails closed with BIND_ERR_CAPACITY.
+    bufs.review_set.count = |rs|::MAX_REVIEWS + 1u64;
+    let ov_rev: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
+    assert_true(ov_rev.status == |sb|::BIND_ERR_CAPACITY);
 }
 
 public machine test_occurrence_handoff_custody_budget_and_service_audit_propagation(
