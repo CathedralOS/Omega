@@ -44,18 +44,21 @@ pub fn projected_callable(
     Vec<DescriptorPathSegment>,
 )> {
     let dense = path.len() >= 2 && structural_types_are_dense(&module.types.structural_types);
-    projected_callable_with_dense(module, root, path, dense)
+    let mut resolved = Vec::with_capacity(path.len());
+    let contract =
+        projected_callable_contract(module, root, path, dense, |step| resolved.push(step))?;
+    Some((contract, resolved))
 }
 
-fn projected_callable_with_dense(
+// Envelope validation only needs the contract. Emit steps as we walk so
+// only callers that keep the descriptor path need storage for it.
+fn projected_callable_contract(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
     path: &[NamedStep],
     dense_types: bool,
-) -> Option<(
-    semantic_vocabulary::CallableContractId,
-    Vec<DescriptorPathSegment>,
-)> {
+    mut record_step: impl FnMut(DescriptorPathSegment),
+) -> Option<semantic_vocabulary::CallableContractId> {
     if path.is_empty() {
         return None;
     }
@@ -63,7 +66,6 @@ fn projected_callable_with_dense(
     let mut current = Some(root);
     let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
     let mut leaf_scalar: Option<ScalarType> = None;
-    let mut resolved = Vec::with_capacity(path.len());
     for part in path {
         if leaf_scalar.is_some() {
             return None;
@@ -79,7 +81,7 @@ fn projected_callable_with_dense(
                 let field = crate::exactly_one::exactly_one(fields.iter(), |field| {
                     field.identity == identity && !field.relevance.is_erased()
                 })?;
-                resolved.push(DescriptorPathSegment::Field(field.id));
+                record_step(DescriptorPathSegment::Field(field.id));
                 match field.field_type {
                     StructuralFieldType::Structural(id) => current = Some(id),
                     StructuralFieldType::Scalar(scalar) => {
@@ -94,7 +96,7 @@ fn projected_callable_with_dense(
                 let case =
                     terminal_psi::structural_case_by_identity(owner.shape.sum_cases()?, identity)?;
                 case_fields = Some(case.fields.as_slice());
-                resolved.push(DescriptorPathSegment::Case(case.id));
+                record_step(DescriptorPathSegment::Case(case.id));
             }
             NamedStep::FixedIndex(index) if case_fields.is_none() => {
                 let StructuralTypeShape::FixedArray { element, length } = owner.shape else {
@@ -104,14 +106,14 @@ fn projected_callable_with_dense(
                     return None;
                 }
                 current = Some(element);
-                resolved.push(DescriptorPathSegment::FixedIndex(*index));
+                record_step(DescriptorPathSegment::FixedIndex(*index));
             }
             NamedStep::Referent if case_fields.is_none() => {
                 let StructuralTypeShape::Reference { referent, .. } = owner.shape else {
                     return None;
                 };
                 current = Some(referent);
-                resolved.push(DescriptorPathSegment::Referent);
+                record_step(DescriptorPathSegment::Referent);
             }
             NamedStep::Element if case_fields.is_none() => {
                 let element = match owner.shape {
@@ -120,7 +122,7 @@ fn projected_callable_with_dense(
                     _ => return None,
                 };
                 current = Some(element);
-                resolved.push(DescriptorPathSegment::AnyElement);
+                record_step(DescriptorPathSegment::AnyElement);
             }
             _ => return None,
         }
@@ -138,7 +140,7 @@ fn projected_callable_with_dense(
     let ScalarType::Callable(contract) = scalar else {
         return None;
     };
-    Some((contract, resolved))
+    Some(contract)
 }
 
 pub fn named_invocation_path(
@@ -309,7 +311,7 @@ fn validate_bounds(
                     projected_cursor += 1;
                 }
                 let root = structures[projected_structural_prefix].structural_type;
-                if projected_callable_with_dense(module, root, path, dense_types).is_none() {
+                if projected_callable_contract(module, root, path, dense_types, |_| {}).is_none() {
                     return Err("projected invocation does not name a callable field");
                 }
             }
@@ -794,6 +796,112 @@ mod tests {
         assert_eq!(check(ordered, &[7, 7], 1), authority_error);
         assert_eq!(check(ordered, &[19, 7], 1), authority_error);
         assert_eq!(check(&[], &[], 1), invocation_error);
+    }
+
+    #[test]
+    fn validation_and_descriptor_projection_agree_on_long_invocation_paths() {
+        use semantic_vocabulary::{PlaceId, StructuralTypeId};
+        use terminal_psi::{
+            ArrayExtent, ServiceDeclaration, StructuralAccess, StructuralMultiplicity,
+            StructuralTypeDeclaration, TerminalIdentityIndex,
+        };
+
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let service = ServiceId::new(1).unwrap();
+        module.interfaces.services.push(ServiceDeclaration {
+            id: service,
+            identity: TerminalIdentityIndex(1),
+            parents: Vec::new(),
+        });
+        let contract = CallableContractId::new((1 << 32) + 7).unwrap();
+        let type_id = |number| StructuralTypeId::new(number).unwrap();
+        const DEPTH: usize = 33;
+        for level in 0..=DEPTH {
+            let number = level as u64 + 1;
+            let shape = if level == DEPTH {
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract))
+            } else {
+                StructuralTypeShape::FixedArray {
+                    element: type_id(number + 1),
+                    length: ArrayExtent::Literal(1),
+                }
+            };
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    requires: Vec::new(),
+                    id: type_id(number),
+                    identity: TerminalIdentityIndex(number as u32),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: true,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    quotient_carrier: None,
+                    scalar_restriction: None,
+                    shape,
+                });
+        }
+        let parameters = [StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: type_id(1),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let check = |envelope: &TerminalCallableEnvelope| {
+            validate_callable_envelope(
+                &module,
+                envelope,
+                &[BoundaryParameterKind::Structural],
+                &[],
+                &parameters,
+            )
+        };
+        let mut path = vec![NamedStep::FixedIndex(0); DEPTH];
+        path[DEPTH - 1] = NamedStep::Element;
+        let (selected, descriptor) = projected_callable(&module, type_id(1), &path).unwrap();
+        assert_eq!(selected, contract);
+        assert_eq!(descriptor.len(), DEPTH);
+        assert_eq!(
+            named_invocation_path(&module, type_id(1), &descriptor).unwrap(),
+            path
+        );
+        let mut envelope = TerminalCallableEnvelope {
+            service_reach: vec![service],
+            invocations: vec![
+                TerminalCallableInvocation::Parameter(0),
+                TerminalCallableInvocation::Service(service),
+                TerminalCallableInvocation::ProjectedParameter { parameter: 0, path },
+            ],
+            suspends: false,
+            blocks: false,
+            termination: TerminalCallableTermination::NotGuaranteed,
+        };
+        assert_eq!(check(&envelope), Ok(()));
+        envelope.invocations.swap(0, 1);
+        assert_eq!(
+            check(&envelope),
+            Err("callable envelope has a repeated, unordered or unknown authority")
+        );
+        envelope.invocations.swap(0, 1);
+        let TerminalCallableInvocation::ProjectedParameter { path, .. } =
+            &mut envelope.invocations[2]
+        else {
+            unreachable!()
+        };
+        path[DEPTH - 1] = NamedStep::FixedIndex(1);
+        assert!(projected_callable(&module, type_id(1), path).is_none());
+        assert_eq!(
+            check(&envelope),
+            Err("projected invocation does not name a callable field")
+        );
     }
 
     #[test]

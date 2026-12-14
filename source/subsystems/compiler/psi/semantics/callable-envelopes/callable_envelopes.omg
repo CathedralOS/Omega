@@ -6,8 +6,6 @@
 // - `validate_envelope` (formal namespace, authority order, services, scalar/projected callables, premises)
 // - `callable_envelope_refines` (service reach, invocations, suspends, blocks, termination + premises)
 
-public const MAX_PATH: u64 = 16u64;
-
 public const SHAPE_RECORD: u32 = 0u32;
 public const SHAPE_SUM: u32 = 1u32;
 public const SHAPE_FIXED_ARRAY: u32 = 2u32;
@@ -25,17 +23,18 @@ public const FIELD_OTHER: u32 = 2u32;
 public const SCALAR_PLAIN: u32 = 0u32;
 public const SCALAR_CALLABLE: u32 = 1u32;
 
+// Keep the derived order of InvocationStep and SynchronousInvocation.
 public const STEP_FIELD: u32 = 0u32;
-public const STEP_CASE: u32 = 1u32;
-public const STEP_FIXED_INDEX: u32 = 2u32;
+public const STEP_FIXED_INDEX: u32 = 1u32;
+public const STEP_CASE: u32 = 2u32;
 public const STEP_REFERENT: u32 = 3u32;
 public const STEP_ELEMENT: u32 = 4u32;
 
 public const PARAM_SCALAR: u32 = 0u32;
 public const PARAM_STRUCTURAL: u32 = 1u32;
 
-public const INV_SERVICE: u32 = 0u32;
-public const INV_PARAMETER: u32 = 1u32;
+public const INV_PARAMETER: u32 = 0u32;
+public const INV_SERVICE: u32 = 1u32;
 public const INV_PROJECTED: u32 = 2u32;
 
 public const ENV_OK: u32 = 0u32;
@@ -64,7 +63,7 @@ public data StructuralFieldDecl [copy] {
     field_kind: u32;
     structural_target: u64;
     scalar_kind: u32;
-    callable_contract: u32;
+    callable_contract: u64;
 }
 
 public data StructuralCaseDecl [copy] {
@@ -84,19 +83,13 @@ public data StructuralTypeDecl [copy] {
     child_type: u64;
     array_length: u64;
     scalar_kind: u32;
-    callable_contract: u32;
+    callable_contract: u64;
 }
 
 public data PathStep [copy] {
     kind: u32;
     id_or_name: u64;
     index: u64;
-}
-
-public data ProjectedCallableHeader [copy] {
-    found: bool;
-    contract: u32;
-    len: u64;
 }
 
 public data NamedPathHeader [copy] {
@@ -300,7 +293,8 @@ machine unique_case_handle(
     }
 }
 
-/// 1:1 port of `callable_envelopes::projected_callable`.
+// On success write one descriptor step per input step and return the
+// callable contract ID. A zero ID means the projection failed.
 public machine projected_callable(
     types: @[StructuralTypeDecl],
     dense: bool,
@@ -311,286 +305,135 @@ public machine projected_callable(
     path_start: u64,
     path_len: u64,
     out_steps: @mutable [PathStep]
-) -> ProjectedCallableHeader {
-    match path_len == 0u64 || path_start > path.length || path_len > path.length - path_start || path_len > out_steps.length {
-        true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-        _ -> step_loop(types, dense, fields, cases, path, path_start, path_len, out_steps, 0u64, root, false, 0u64, 0u64, false, SCALAR_PLAIN, 0u32)
+) -> u64 {
+    transition {
+        path_len > out_steps.length -> 0u64,
+        _ -> projected_callable_contract(types, dense, fields, cases, root, path, path_start, path_len, out_steps)
+    }
+}
+
+// Validation passes an empty output slice. Only descriptor conversion
+// needs storage for the path.
+machine projected_callable_contract(
+    types: @[StructuralTypeDecl],
+    dense: bool,
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    root: u64,
+    steps: @[PathStep],
+    start: u64,
+    length: u64,
+    descriptor: @mutable [PathStep]
+) -> u64 {
+    transition {
+        length == 0u64 || start > steps.length -> 0u64,
+        length > steps.length - start -> 0u64,
+        _ -> walk(types, dense, fields, cases, root, @steps[start..start + length], descriptor, 0u64, 0u64)
     }
 
-    machine step_loop(
+    machine record_step(
+        descriptor: @mutable [PathStep],
+        index: u64,
+        step: PathStep
+    ) {
+        transition index < descriptor.length {
+            true -> {
+                descriptor[index] = step;
+            },
+            false -> {}
+        }
+    }
+
+    machine walk(
         types: @[StructuralTypeDecl],
         dense: bool,
         fields: @[StructuralFieldDecl],
         cases: @[StructuralCaseDecl],
-        path: @[PathStep],
-        path_start: u64,
-        path_len: u64,
-        out_steps: @mutable [PathStep],
-        step_idx: u64,
         current: u64,
-        in_case: bool,
-        payload_start: u64,
-        payload_length: u64,
-        has_leaf: bool,
-        leaf_kind: u32,
-        leaf_contract: u32
-    ) -> ProjectedCallableHeader
-        requires path_start <= path.length && path_len <= path.length - path_start && path_len <= out_steps.length && step_idx <= path_len
-        terminates by path_len - step_idx
+        path: @[PathStep],
+        descriptor: @mutable [PathStep],
+        index: u64,
+        payload: u64
+    ) -> u64
+        requires index <= path.length
+        terminates by path.length - index
     {
-        transition step_idx < path_len {
-            false ->
-                match in_case {
-                    true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                    _ ->
-                        match has_leaf {
-                            true ->
-                                match leaf_kind == SCALAR_CALLABLE {
-                                    true -> ProjectedCallableHeader { found: true, contract: leaf_contract, len: path_len },
-                                    _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
-                                },
-                            _ -> {
-                                let type_index: u64 = lookup_structural_type(types, dense, current);
-                                match type_index < types.length {
-                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                    _ -> {
-                                        let owner: StructuralTypeDecl = types[type_index];
-                                        match owner.shape == SHAPE_PRIMITIVE_SCALAR && owner.scalar_kind == SCALAR_CALLABLE {
-                                            true -> ProjectedCallableHeader {
-                                                    found: true,
-                                                    contract: owner.callable_contract,
-                                                    len: path_len
-                                                },
-                                            _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
+        let type_index: u64 = lookup_structural_type(types, dense, current);
+        transition {
+            type_index >= types.length || payload > cases.length -> 0u64,
+            _ -> {
+                let owner: StructuralTypeDecl = types[type_index];
+                transition {
+                    index == path.length ->
+                        match {
+                            payload == 0u64 && owner.shape == SHAPE_PRIMITIVE_SCALAR && owner.scalar_kind == SCALAR_CALLABLE -> owner.callable_contract,
+                            _ -> 0u64
+                        },
+                    _ -> {
+                        let step: PathStep = path[index];
+                        transition {
+                            step.kind == STEP_FIELD -> {
+                                let selected: u64 = match {
+                                    payload > 0u64 -> {
+                                        let variant: StructuralCaseDecl = cases[payload - 1u64];
+                                        unique_field_handle(fields, variant.fields_start, variant.fields_len, step.id_or_name, true, false)
+                                    },
+                                    has_direct_fields(owner.shape) ->
+                                        unique_field_handle(fields, owner.fields_start, owner.fields_len, step.id_or_name, true, false),
+                                    _ -> 0u64
+                                };
+                                transition selected > 0u64 && selected <= fields.length {
+                                    false -> 0u64,
+                                    true -> {
+                                        let field: StructuralFieldDecl = fields[selected - 1u64];
+                                        record_step(descriptor, index, PathStep { kind: STEP_FIELD, id_or_name: field.id,.. });
+                                        transition {
+                                            field.id == 0u64 -> 0u64,
+                                            field.field_kind == FIELD_STRUCTURAL ->
+                                                walk(types, dense, fields, cases, field.structural_target, path, descriptor, index + 1u64, 0u64),
+                                            index + 1u64 == path.length && field.field_kind == FIELD_SCALAR && field.scalar_kind == SCALAR_CALLABLE ->
+                                                field.callable_contract,
+                                            _ -> 0u64
                                         }
                                     }
                                 }
-                            }
-                        }
-                },
-            true ->
-                match has_leaf {
-                    true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                    _ -> {
-                        let part: PathStep = path[path_start + step_idx];
-                        let type_index: u64 = lookup_structural_type(types, dense, current);
-                        match type_index < types.length {
-                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
+                            },
+                            payload != 0u64 -> 0u64,
+                            step.kind == STEP_CASE -> {
+                                let selected: u64 = unique_case_handle(cases, owner, step.id_or_name, true);
+                                transition {
+                                    selected == 0u64 || selected > cases.length -> 0u64,
+                                    cases[selected - 1u64].id == 0u64 -> 0u64,
+                                    _ -> {
+                                        record_step(descriptor, index, PathStep { kind: STEP_CASE, id_or_name: cases[selected - 1u64].id,.. });
+                                        walk(types, dense, fields, cases, current, path, descriptor, index + 1u64, selected)
+                                    }
+                                }
+                            },
                             _ -> {
-                                let owner: StructuralTypeDecl = types[type_index];
-                                match part.kind == STEP_FIELD {
+                                let array: bool = owner.shape == SHAPE_FIXED_ARRAY;
+                                let allowed: bool = match {
+                                    step.kind == STEP_REFERENT -> owner.shape == SHAPE_REFERENCE,
+                                    step.kind == STEP_FIXED_INDEX -> array && step.index < owner.array_length,
+                                    step.kind == STEP_ELEMENT -> array || owner.shape == SHAPE_ELEMENT_VIEW,
+                                    _ -> false
+                                };
+                                transition allowed {
+                                    false -> 0u64,
                                     true -> {
-                                        let fields_start: u64 = match in_case {
-                                            true -> payload_start,
-                                            _ -> owner.fields_start
+                                        let offset: u64 = match step.kind == STEP_FIXED_INDEX {
+                                            true -> step.index,
+                                            false -> 0u64
                                         };
-                                        let fields_length: u64 = match in_case {
-                                            true -> payload_length,
-                                            _ -> owner.fields_len
-                                        };
-                                        let has_fields: bool = match in_case {
-                                            true -> true,
-                                            _ -> has_direct_fields(owner.shape)
-                                        };
-                                        match has_fields {
-                                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                            _ -> {
-                                                let field_handle: u64 = unique_field_handle(fields, fields_start, fields_length, part.id_or_name, true, false);
-                                                match field_handle > 0u64 && field_handle <= fields.length {
-                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                                    _ -> {
-                                                        let field: StructuralFieldDecl = fields[field_handle - 1u64];
-                                                        out_steps[step_idx] = PathStep { kind: STEP_FIELD, id_or_name: field.id, index: 0u64 };
-                                                        match field.field_kind == FIELD_STRUCTURAL {
-                                                            true ->
-                                                                step_loop(
-                                                                    types,
-                                                                    dense,
-                                                                    fields,
-                                                                    cases,
-                                                                    path,
-                                                                    path_start,
-                                                                    path_len,
-                                                                    out_steps,
-                                                                    step_idx + 1u64,
-                                                                    field.structural_target,
-                                                                    false,
-                                                                    0u64,
-                                                                    0u64,
-                                                                    false,
-                                                                    SCALAR_PLAIN,
-                                                                    0u32
-                                                                ),
-                                                            _ ->
-                                                                match field.field_kind == FIELD_SCALAR {
-                                                                    true ->
-                                                                        step_loop(
-                                                                            types,
-                                                                            dense,
-                                                                            fields,
-                                                                            cases,
-                                                                            path,
-                                                                            path_start,
-                                                                            path_len,
-                                                                            out_steps,
-                                                                            step_idx + 1u64,
-                                                                            0u64,
-                                                                            false,
-                                                                            0u64,
-                                                                            0u64,
-                                                                            true,
-                                                                            field.scalar_kind,
-                                                                            field.callable_contract
-                                                                        ),
-                                                                    _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    _ ->
-                                        match in_case {
-                                            true -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                            _ ->
-                                                match part.kind == STEP_CASE {
-                                                    true ->
-                                                        match has_cases(owner.shape) {
-                                                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                                            _ -> {
-                                                                let case_handle: u64 = unique_case_handle(cases, owner, part.id_or_name, true);
-                                                                match case_handle > 0u64 && case_handle <= cases.length {
-                                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                                                    _ -> {
-                                                                        let variant: StructuralCaseDecl = cases[case_handle - 1u64];
-                                                                        out_steps[step_idx] = PathStep { kind: STEP_CASE, id_or_name: variant.id, index: 0u64 };
-                                                                        step_loop(
-                                                                            types,
-                                                                            dense,
-                                                                            fields,
-                                                                            cases,
-                                                                            path,
-                                                                            path_start,
-                                                                            path_len,
-                                                                            out_steps,
-                                                                            step_idx + 1u64,
-                                                                            current,
-                                                                            true,
-                                                                            variant.fields_start,
-                                                                            variant.fields_len,
-                                                                            false,
-                                                                            SCALAR_PLAIN,
-                                                                            0u32
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                    _ ->
-                                                        match part.kind == STEP_FIXED_INDEX {
-                                                            true ->
-                                                                match owner.shape == SHAPE_FIXED_ARRAY && part.index < owner.array_length {
-                                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                                                    _ -> {
-                                                                        out_steps[step_idx] = PathStep {
-                                                                            kind: STEP_FIXED_INDEX,
-                                                                            id_or_name: 0u64,
-                                                                            index: part.index
-                                                                        };
-                                                                        step_loop(
-                                                                            types,
-                                                                            dense,
-                                                                            fields,
-                                                                            cases,
-                                                                            path,
-                                                                            path_start,
-                                                                            path_len,
-                                                                            out_steps,
-                                                                            step_idx + 1u64,
-                                                                            owner.child_type,
-                                                                            false,
-                                                                            0u64,
-                                                                            0u64,
-                                                                            false,
-                                                                            SCALAR_PLAIN,
-                                                                            0u32
-                                                                        )
-                                                                    }
-                                                                },
-                                                            _ ->
-                                                                match part.kind == STEP_REFERENT {
-                                                                    true ->
-                                                                        match owner.shape == SHAPE_REFERENCE {
-                                                                            false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                                                            _ -> {
-                                                                                out_steps[step_idx] = PathStep {
-                                                                                    kind: STEP_REFERENT,
-                                                                                    id_or_name: 0u64,
-                                                                                    index: 0u64
-                                                                                };
-                                                                                step_loop(
-                                                                                    types,
-                                                                                    dense,
-                                                                                    fields,
-                                                                                    cases,
-                                                                                    path,
-                                                                                    path_start,
-                                                                                    path_len,
-                                                                                    out_steps,
-                                                                                    step_idx + 1u64,
-                                                                                    owner.child_type,
-                                                                                    false,
-                                                                                    0u64,
-                                                                                    0u64,
-                                                                                    false,
-                                                                                    SCALAR_PLAIN,
-                                                                                    0u32
-                                                                                )
-                                                                            }
-                                                                        },
-                                                                    _ ->
-                                                                        match part.kind == STEP_ELEMENT {
-                                                                            true ->
-                                                                                match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
-                                                                                    false -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 },
-                                                                                    _ -> {
-                                                                                        out_steps[step_idx] = PathStep {
-                                                                                            kind: STEP_ELEMENT,
-                                                                                            id_or_name: 0u64,
-                                                                                            index: 0u64
-                                                                                        };
-                                                                                        step_loop(
-                                                                                            types,
-                                                                                            dense,
-                                                                                            fields,
-                                                                                            cases,
-                                                                                            path,
-                                                                                            path_start,
-                                                                                            path_len,
-                                                                                            out_steps,
-                                                                                            step_idx + 1u64,
-                                                                                            owner.child_type,
-                                                                                            false,
-                                                                                            0u64,
-                                                                                            0u64,
-                                                                                            false,
-                                                                                            SCALAR_PLAIN,
-                                                                                            0u32
-                                                                                        )
-                                                                                    }
-                                                                                },
-                                                                            _ -> ProjectedCallableHeader { found: false, contract: 0u32, len: 0u64 }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
+                                        record_step(descriptor, index, PathStep { kind: step.kind, index: offset,.. });
+                                        walk(types, dense, fields, cases, owner.child_type, path, descriptor, index + 1u64, 0u64)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
         }
     }
 }
@@ -974,32 +817,18 @@ machine service_reach_valid(
 }
 
 machine step_cmp(
-    a: PathStep,
-    b: PathStep
+    left: PathStep,
+    right: PathStep
 ) -> i32 {
-    match a.kind < b.kind {
-        true -> -1i32,
-        _ ->
-            match a.kind > b.kind {
-                true -> 1i32,
-                _ ->
-                    match a.id_or_name < b.id_or_name {
-                        true -> -1i32,
-                        _ ->
-                            match a.id_or_name > b.id_or_name {
-                                true -> 1i32,
-                                _ ->
-                                    match a.index < b.index {
-                                        true -> -1i32,
-                                        _ ->
-                                            match a.index > b.index {
-                                                true -> 1i32,
-                                                _ -> 0i32
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let named: bool = left.kind == STEP_FIELD || left.kind == STEP_CASE;
+    match {
+        left.kind < right.kind -> -1i32,
+        left.kind > right.kind -> 1i32,
+        named && left.id_or_name < right.id_or_name -> -1i32,
+        named && left.id_or_name > right.id_or_name -> 1i32,
+        left.kind == STEP_FIXED_INDEX && left.index < right.index -> -1i32,
+        left.kind == STEP_FIXED_INDEX && left.index > right.index -> 1i32,
+        _ -> 0i32
     }
 }
 
@@ -1212,7 +1041,7 @@ machine premise_seen_before(
     }
 }
 
-/// 1:1 port of `callable_envelopes::validate_bounds` / `validate_envelope`.
+/// Validate the published bounds without collecting descriptor paths.
 public machine validate_envelope(
     types: @[StructuralTypeDecl],
     fields: @[StructuralFieldDecl],
@@ -1227,8 +1056,7 @@ public machine validate_envelope(
     flags: EnvelopeFlags,
     premises: @[TerminationPremise],
     inv_pool: @[PathStep],
-    prem_pool: @[PathStep],
-    scratch_steps: @mutable [PathStep]
+    prem_pool: @[PathStep]
 ) -> u32 {
     let scalar_count: u64 = count_kind_before(order, order.length, PARAM_SCALAR);
     let struct_count: u64 = count_kind_before(order, order.length, PARAM_STRUCTURAL);
@@ -1239,7 +1067,7 @@ public machine validate_envelope(
                 true -> ENV_ERR_AUTHORITY_ORDER,
                 _ -> {
                     let dense: bool = types_are_dense(types);
-                    let inv_rc: u32 = check_invocations(
+                    let invocation_status: u32 = check_invocations(
                         types,
                         dense,
                         fields,
@@ -1250,11 +1078,10 @@ public machine validate_envelope(
                         struct_types,
                         invocations,
                         inv_pool,
-                        scratch_steps,
                         0u64
                     );
-                    match inv_rc != ENV_OK {
-                        true -> inv_rc,
+                    match invocation_status != ENV_OK {
+                        true -> invocation_status,
                         _ ->
                             match flags.terminates {
                                 false -> ENV_OK,
@@ -1273,142 +1100,69 @@ public machine validate_envelope(
         services: @[u32],
         order: @[u32],
         scalar_kinds: @[u32],
-        struct_types: @[u64],
+        structures: @[u64],
         invocations: @[EnvelopeInvocation],
-        inv_pool: @[PathStep],
-        scratch_steps: @mutable [PathStep],
-        idx: u64
+        paths: @[PathStep],
+        index: u64
     ) -> u32
-        requires idx <= invocations.length
-        terminates by invocations.length - idx
+        requires index <= invocations.length
+        terminates by invocations.length - index
     {
-        transition idx < invocations.length {
-            false -> ENV_OK,
-            true -> {
-                let inv: EnvelopeInvocation = invocations[idx];
-                match inv.kind == INV_SERVICE {
-                    true ->
-                        match service_declared(services, inv.target) {
-                            false -> ENV_ERR_UNKNOWN_SERVICE,
-                            _ ->
-                                check_invocations(
+        transition index == invocations.length {
+            true -> ENV_OK,
+            false -> {
+                let invocation: EnvelopeInvocation = invocations[index];
+                let position: u64 = invocation.target as u64;
+                let status: u32 = match {
+                    invocation.kind == INV_SERVICE ->
+                        match service_declared(services, invocation.target) {
+                            true -> ENV_OK,
+                            false -> ENV_ERR_UNKNOWN_SERVICE
+                        },
+                    invocation.kind == INV_PARAMETER ->
+                        match {
+                            position >= order.length -> ENV_ERR_FORMAL_ESCAPE,
+                            order[position] == PARAM_STRUCTURAL -> ENV_OK,
+                            _ -> {
+                                let lane: u64 = count_kind_before(order, position, PARAM_SCALAR);
+                                match {
+                                    lane >= scalar_kinds.length -> ENV_ERR_FORMAL_ESCAPE,
+                                    scalar_kinds[lane] != SCALAR_CALLABLE -> ENV_ERR_NON_CALLABLE_SCALAR,
+                                    _ -> ENV_OK
+                                }
+                            }
+                        },
+                    invocation.kind != INV_PROJECTED -> ENV_ERR_AUTHORITY_ORDER,
+                    position >= order.length -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
+                    order[position] != PARAM_STRUCTURAL -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
+                    _ -> {
+                        let lane: u64 = count_kind_before(order, position, PARAM_STRUCTURAL);
+                        match lane < structures.length {
+                            false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
+                            true -> {
+                                mutable no_output: [PathStep; 0] = [];
+                                let contract: u64 = projected_callable_contract(
                                     types,
                                     dense,
                                     fields,
                                     cases,
-                                    services,
-                                    order,
-                                    scalar_kinds,
-                                    struct_types,
-                                    invocations,
-                                    inv_pool,
-                                    scratch_steps,
-                                    idx + 1u64
-                                )
-                        },
-                    _ ->
-                        match inv.kind == INV_PARAMETER {
-                            true -> {
-                                let pos: u64 = inv.target as u64;
-                                match pos < order.length {
-                                    false -> ENV_ERR_FORMAL_ESCAPE,
-                                    _ ->
-                                        match order[pos] == PARAM_SCALAR {
-                                            true -> {
-                                                let lane: u64 = count_kind_before(order, pos, PARAM_SCALAR);
-                                                match lane < scalar_kinds.length {
-                                                    false -> ENV_ERR_FORMAL_ESCAPE,
-                                                    _ ->
-                                                        match scalar_kinds[lane] == SCALAR_CALLABLE {
-                                                            false -> ENV_ERR_NON_CALLABLE_SCALAR,
-                                                            _ ->
-                                                                check_invocations(
-                                                                    types,
-                                                                    dense,
-                                                                    fields,
-                                                                    cases,
-                                                                    services,
-                                                                    order,
-                                                                    scalar_kinds,
-                                                                    struct_types,
-                                                                    invocations,
-                                                                    inv_pool,
-                                                                    scratch_steps,
-                                                                    idx + 1u64
-                                                                )
-                                                        }
-                                                }
-                                            },
-                                            _ ->
-                                                check_invocations(
-                                                    types,
-                                                    dense,
-                                                    fields,
-                                                    cases,
-                                                    services,
-                                                    order,
-                                                    scalar_kinds,
-                                                    struct_types,
-                                                    invocations,
-                                                    inv_pool,
-                                                    scratch_steps,
-                                                    idx + 1u64
-                                                )
-                                        }
+                                    structures[lane],
+                                    paths,
+                                    invocation.path_start,
+                                    invocation.path_len,
+                                    @mutable no_output[..]
+                                );
+                                match contract == 0u64 {
+                                    true -> ENV_ERR_PROJECTED_NOT_CALLABLE,
+                                    false -> ENV_OK
                                 }
-                            },
-                            _ ->
-                                match inv.kind == INV_PROJECTED {
-                                    true -> {
-                                        let pos: u64 = inv.target as u64;
-                                        match pos < order.length {
-                                            false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
-                                            _ ->
-                                                match order[pos] == PARAM_STRUCTURAL {
-                                                    false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
-                                                    _ -> {
-                                                        let lane: u64 = count_kind_before(order, pos, PARAM_STRUCTURAL);
-                                                        match lane < struct_types.length {
-                                                            false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
-                                                            _ -> {
-                                                                let proj: ProjectedCallableHeader = projected_callable(
-                                                                    types,
-                                                                    dense,
-                                                                    fields,
-                                                                    cases,
-                                                                    struct_types[lane],
-                                                                    inv_pool,
-                                                                    inv.path_start,
-                                                                    inv.path_len,
-                                                                    scratch_steps
-                                                                );
-                                                                match proj.found {
-                                                                    false -> ENV_ERR_PROJECTED_NOT_CALLABLE,
-                                                                    _ ->
-                                                                        check_invocations(
-                                                                            types,
-                                                                            dense,
-                                                                            fields,
-                                                                            cases,
-                                                                            services,
-                                                                            order,
-                                                                            scalar_kinds,
-                                                                            struct_types,
-                                                                            invocations,
-                                                                            inv_pool,
-                                                                            scratch_steps,
-                                                                            idx + 1u64
-                                                                        )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                    },
-                                    _ -> ENV_ERR_AUTHORITY_ORDER
-                                }
+                            }
                         }
+                    }
+                };
+                transition status == ENV_OK {
+                    false -> status,
+                    true -> check_invocations(types, dense, fields, cases, services, order, scalar_kinds, structures, invocations, paths, index + 1u64)
                 }
             }
         }
