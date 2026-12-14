@@ -11,9 +11,14 @@ Unit tests for Stage 03 declaration lowering (`canonical_stage03_collect_declara
 2. Fail-closed negative twins for domain predicates, unlinked/non-op boundary
    members, unsupported boundary parameter/return types, boundary contracts,
    orphan `FLAG_BOUNDARY_OP` decls, boundary crashes/suspends/unlowered reaches,
-   erased record fields, unsupported field types (slice, array, float), non-data
-   domain carriers, data `dropped by` cleanup, alias domains, and unlowered
-   boundary parent closure gaps.
+   erased record fields, unsupported field types (bare slice/array sentinels,
+   never), non-data domain carriers, data `dropped by` cleanup, alias domains,
+   and unlowered boundary parent closure gaps.
+3. Slice B declaration & type-system closure: concrete monomorphized `DECL_DATA`
+   records/sums, transitive `{omega}` `DECL_DATA` admission, float (`f32`/`f64`)
+   and `address` fields, deduplicated fixed arrays/borrows/slices, domain-
+   qualified types (`TYK_QUAL` and `TY_QUAL_BASE`), linear/affine cleanup flags,
+   and fail-closed negative twins.
 */
 
 use {compiler_foundation}/program.omg as arena;
@@ -25,6 +30,7 @@ use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
+use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
 use {psi_artifact_codec}/canonical_publish.omg as canon;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as env;
@@ -710,9 +716,9 @@ public machine test_stage03_declarations_negative_twins(
     ws.prog.params[1].type_id = |psi|::TY_SLICE;
     expect_collect_refused(ws, @src[..]);
 
-    // Negative twin 2d: Boundary method with unsupported return type (TY_F64) fails closed.
+    // Negative twin 2d: Boundary method with unsupported return type (TY_NEVER) fails closed.
     setup_full_program(ws);
-    ws.prog.callables.ret_ty[12] = |psi|::TY_F64;
+    ws.prog.callables.ret_ty[12] = |psi|::TY_NEVER;
     expect_collect_refused(ws, @src[..]);
 
     // Negative twin 2e: Boundary method with contracts (req_count > 0) fails closed.
@@ -745,7 +751,7 @@ public machine test_stage03_declarations_negative_twins(
     ws.prog.member_flags[1] = |arena|::MEMBER_ERASED;
     expect_collect_refused(ws, @src[..]);
 
-    // Negative twin 4a/4b/4c: DECL_DATA with unsupported field types (slice, array, float) fail closed.
+    // Negative twin 4a/4b/4c: DECL_DATA with unsupported field types (bare slice/array sentinels, never) fail closed.
     setup_full_program(ws);
     ws.prog.members[1].type_id = |psi|::TY_SLICE;
     expect_collect_refused(ws, @src[..]);
@@ -755,7 +761,7 @@ public machine test_stage03_declarations_negative_twins(
     expect_collect_refused(ws, @src[..]);
 
     setup_full_program(ws);
-    ws.prog.members[1].type_id = |psi|::TY_F64;
+    ws.prog.members[1].type_id = |psi|::TY_NEVER;
     expect_collect_refused(ws, @src[..]);
 
     // Negative twin 5: DECL_DOMAIN with non-DECL_DATA carrier (scalar u64) fails closed.
@@ -1346,4 +1352,827 @@ public machine test_stage03_root_reach_negative_twins(
         @mutable ws.artifact[..]
     );
     require_true(!fail_dep.ok && !ws.module.ok);
+}
+
+machine slice_b_source(
+) -> [u8; 124] {
+    // Byte offsets:
+    //   0..8   "main.omg"    9..17  "core.omg"  18..22  "main"     23..28 "Point"
+    //  29..32  "Box"        33..39  "Option"    40..44  "None"     45..49 "Some"
+    //  50..55  "Token"      56..60  "Hold"      61..68  "OmegaIn"  69..77 "OmegaOut"
+    //  78..87  "OmegaSkip"  88..94  "Bundle"    95..100 "Valid"
+    // 101..102 "a"  103..104 "b"  105..106 "c"  107..108 "d"  109..110 "e"  111..112 "f"
+    // 113..114 "g"  115..116 "h"  117..118 "i"  119..120 "j"  121..122 "k"  123..124 "v"
+    let s: [u8; 124] = "main.omg core.omg main Point Box Option None Some Token Hold OmegaIn OmegaOut OmegaSkip Bundle Valid a b c d e f g h i j k v";
+    s
+}
+
+machine setup_slice_b_program(
+    ws: @mutable CanonicalModuleWorkspace
+) {
+    |arena|::reset_program(@mutable ws.prog);
+    |arena|::reset_providers(@mutable ws.prov, 1u8);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+
+    ws.prog.file_count = 2u64;
+    ws.prog.files[1] = |ptab|::SourceFile {
+        path_start: 0u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 124u64
+    };
+    ws.prog.files[2] = |ptab|::SourceFile {
+        path_start: 9u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 124u64
+    };
+    ws.prog.mods.dirty = 1u8;
+    ws.prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    ws.prog.mods.file_pkg_id[2] = |arena|::PKG_OMEGA;
+    ws.prog.mods.package_key_count = 1u64;
+    let owner: [u8; 32] = "fedcba9876543210fedcba9876543210";
+    ws.prog.mods.package_keys[0] = owner;
+
+    // Interned compound types at slots 32..=40:
+    //   32, 33: two identical `[u8; 16]` arrays (must deduplicate to one synthetic FixedArray)
+    //   34, 35, 36: `@Point`, `@mutable Point`, `@write Point`
+    //   37, 38: two identical `@[u8]` slices (must deduplicate to one synthetic ElementView)
+    //   39: `@mutable [u8]`
+    //   40: `Point in Valid` (`TYK_QUAL` carrying user domain bit 4)
+    ws.prog.types[32] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_ARRAY,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_U8,
+        decl_id: 0u64,
+        array_len: 16u64,
+        bit_width: 0u64,
+        byte_size: 16u64,
+        align: 1u64
+    };
+    ws.prog.types[33] = ws.prog.types[32];
+    ws.prog.types[34] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_BORROW,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_DATA_BASE + 4u16,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 8u64,
+        align: 8u64
+    };
+    ws.prog.types[35] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_BORROW,
+        flags: |arena|::TYF_MUT,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_AFFINE,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_DATA_BASE + 4u16,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 8u64,
+        align: 8u64
+    };
+    ws.prog.types[36] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_BORROW,
+        flags: |arena|::TYF_WRITE,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_AFFINE,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_DATA_BASE + 4u16,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 8u64,
+        align: 8u64
+    };
+    ws.prog.types[37] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_SLICE,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_U8,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 16u64,
+        align: 8u64
+    };
+    ws.prog.types[38] = ws.prog.types[37];
+    ws.prog.types[39] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_SLICE,
+        flags: |arena|::TYF_MUT,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_AFFINE,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_U8,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 16u64,
+        align: 8u64
+    };
+    ws.prog.types[40] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_QUAL,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_DATA_BASE + 4u16,
+        decl_id: 0u64,
+        array_len: |arena|::bit_u64(4u8),
+        bit_width: 0u64,
+        byte_size: 24u64,
+        align: 8u64
+    };
+    ws.prog.type_count = 40u64;
+
+    // QualTypeEntry 1: `u32 in Wrapping` (referenced as `TY_QUAL_BASE + 1`).
+    ws.prog.qual_types[1] = |ptab|::QualTypeEntry {
+        base_ty: |psi|::TY_U32,
+        domain_mask: |ptab|::DOM_MASK_WRAPPING,
+        cleanup_decl: 0u64
+    };
+    ws.prog.qual_type_count = 1u64;
+
+    // Members 1..=21:
+    ws.prog.members[1] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_F32,
+        name_start: 101u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[2] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_DATA_BASE + 1u16,
+        name_start: 101u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[3] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_F32,
+        name_start: 101u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[4] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_F64,
+        name_start: 103u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[5] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_ADDRESS,
+        name_start: 105u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[6] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_F32,
+        name_start: 123u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[7] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_F64,
+        name_start: 123u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[8] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_ADDRESS,
+        name_start: 123u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[9] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 101u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[10] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_DATA_BASE + 11u16,
+        name_start: 101u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[11] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 32u16,
+        name_start: 101u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[12] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 33u16,
+        name_start: 103u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[13] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 34u16,
+        name_start: 105u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[14] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 35u16,
+        name_start: 107u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[15] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 36u16,
+        name_start: 109u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[16] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 37u16,
+        name_start: 111u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[17] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 38u16,
+        name_start: 113u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[18] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 39u16,
+        name_start: 115u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[19] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 40u16,
+        name_start: 117u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[20] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_QUAL_BASE + 1u16,
+        name_start: 119u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[21] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_DATA_BASE + 2u16,
+        name_start: 121u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.member_count = 21u64;
+
+    // Variants 1..=2 for monomorphized sum Option#mono10.
+    ws.prog.variants[1] = |ptab|::Variant {
+        tag: 0u8,
+        uninhabited: 0u8,
+        name_start: 40u64,
+        name_len: 4u64,
+        first_field: 0u64,
+        field_count: 0u64,
+        payload_size: 0u64,
+        payload_align: 1u64
+    };
+    ws.prog.variants[2] = |ptab|::Variant {
+        tag: 1u8,
+        uninhabited: 0u8,
+        name_start: 45u64,
+        name_len: 4u64,
+        first_field: 8u64,
+        field_count: 1u64,
+        payload_size: 8u64,
+        payload_align: 8u64
+    };
+    ws.prog.variant_count = 2u64;
+
+    // Decl 1: `{omega}` OmegaIn (transitively referenced by OmegaOut -> must be admitted as id 1).
+    ws.prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 2u64,
+        name_start: 61u64,
+        name_len: 7u64,
+        first_member: 1u64,
+        member_count: 1u64,
+        byte_size: 4u64,
+        align: 4u64,
+        ..
+    };
+    // Decl 2: `{omega}` OmegaOut (referenced by Bundle -> must be admitted as id 2).
+    ws.prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 2u64,
+        name_start: 69u64,
+        name_len: 8u64,
+        first_member: 2u64,
+        member_count: 1u64,
+        byte_size: 4u64,
+        align: 4u64,
+        ..
+    };
+    // Decl 3: `{omega}` OmegaSkip (unreferenced, even carries req_count=1 -> must stay skipped).
+    ws.prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 2u64,
+        name_start: 78u64,
+        name_len: 9u64,
+        req_count: 1u64,
+        ..
+    };
+    // Decl 4: Point [copy] { a: f32; b: f64; c: address; } -> id 3.
+    ws.prog.decls[4] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 23u64,
+        name_len: 5u64,
+        first_member: 3u64,
+        member_count: 3u64,
+        byte_size: 24u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 5: Valid domain on Point (bit 4 -> structural domain id 1).
+    ws.prog.decls[5] = |ptab|::Decl {
+        kind: |arena|::DECL_DOMAIN,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 95u64,
+        name_len: 5u64,
+        const_val: 4u64,
+        ..
+    };
+    ws.prog.domains[4] = |ptab|::DomainEntry {
+        decl_id: 5u64,
+        carrier_ty: |psi|::TY_DATA_BASE + 4u16,
+        parent_bit: 0u8,
+        is_alias: 0u8,
+        ancestor_mask: |arena|::bit_u64(4u8),
+        ..
+    };
+    ws.prog.domain_count = 4u64;
+
+    // Decl 6: Generic template Box<T> (FLAG_GENERIC_TEMPLATE -> must stay skipped).
+    ws.prog.decls[6] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_GENERIC_TEMPLATE | |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 29u64,
+        name_len: 3u64,
+        gparam_count: 1u64,
+        ..
+    };
+    // Decl 7: Concrete monomorphized Box<f32> (mono_origin_decl=6, gparam_count=1 -> id 4).
+    ws.prog.decls[7] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 29u64,
+        name_len: 3u64,
+        first_member: 6u64,
+        member_count: 1u64,
+        gparam_count: 1u64,
+        mono_origin_decl: 6u64,
+        mono_id: 1u64,
+        byte_size: 4u64,
+        align: 4u64,
+        ..
+    };
+    // Decl 8: Second concrete monomorphized Box<f64> (mono_origin_decl=6 -> id 5, distinct identity).
+    ws.prog.decls[8] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 29u64,
+        name_len: 3u64,
+        first_member: 7u64,
+        member_count: 1u64,
+        gparam_count: 1u64,
+        mono_origin_decl: 6u64,
+        mono_id: 2u64,
+        byte_size: 8u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 9: Generic template sum Option<T> (FLAG_GENERIC_TEMPLATE | FLAG_IS_SUM -> skipped).
+    ws.prog.decls[9] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_GENERIC_TEMPLATE | |arena|::FLAG_IS_SUM,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        name_start: 33u64,
+        name_len: 6u64,
+        gparam_count: 1u64,
+        ..
+    };
+    // Decl 10: Concrete monomorphized sum Option<address> (mono_origin_decl=9 -> id 6).
+    ws.prog.decls[10] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_IS_SUM,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        name_start: 33u64,
+        name_len: 6u64,
+        first_member: 1u64,
+        member_count: 2u64,
+        gparam_count: 1u64,
+        mono_origin_decl: 9u64,
+        mono_id: 3u64,
+        byte_size: 16u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 11: Linear leaf Token [linear] { a: u64 } -> id 7 (owns_linear_claim=true).
+    ws.prog.decls[11] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_LINEAR,
+        file_id: 1u64,
+        name_start: 50u64,
+        name_len: 5u64,
+        first_member: 9u64,
+        member_count: 1u64,
+        byte_size: 8u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 12: Linear wrapper Hold [linear] { a: Token } -> id 8 (owns_linear_claim=false).
+    ws.prog.decls[12] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_LINEAR,
+        file_id: 1u64,
+        name_start: 56u64,
+        name_len: 4u64,
+        first_member: 10u64,
+        member_count: 1u64,
+        byte_size: 8u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 13: Bundle (affine record exercising arrays, borrows, slices, qual types, {omega} data) -> id 9.
+    ws.prog.decls[13] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        name_start: 88u64,
+        name_len: 6u64,
+        first_member: 11u64,
+        member_count: 11u64,
+        byte_size: 128u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 14: main() -> u64 { 42 }.
+    ws.prog.decls[14] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_HAS_BODY,
+        file_id: 1u64,
+        name_start: 18u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.decl_count = 14u64;
+    ws.prog.ok = true;
+
+    ws.ir.decl_id = 14u64;
+    ws.ir.ret_type = |psi|::TY_U64;
+    let v1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_U64,
+            dst: v1,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 42u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_U64,
+            dst: 0u64,
+            arg0: v1,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 2u64, term_inst: 2u64 }, 0u64);
+    ws.ir.ok = true;
+}
+
+public machine test_stage03_slice_b_types_and_omega_data(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 124] = slice_b_source();
+    setup_slice_b_program(ws);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+
+    // 9 declared types + 7 deduplicated synthetic types ($prim::u8, $arr, 3x $ref, 2x $view) = 16 total.
+    require_true(ws.module.decl_type_count == 9u64 && ws.module.input.structural_type_count == 16u64);
+    // Verify deduplication directly on Bundle's fields: a & b share id 11, f & g share id 15.
+    let bundle_ff: u64 = ws.module.input.structural_types[8].first_field;
+    require_true(bundle_ff <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS - 11u64);
+    match bundle_ff <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS - 11u64 {
+        true -> {
+            require_true(
+                match ws.module.input.structural_fields[bundle_ff].field_type {
+                    |sfield|::FieldType::Structural { type_id } -> type_id == 11u64,
+                    _ -> false
+                }
+            );
+            require_true(
+                match ws.module.input.structural_fields[bundle_ff + 1u64].field_type {
+                    |sfield|::FieldType::Structural { type_id } -> type_id == 11u64,
+                    _ -> false
+                }
+            );
+            require_true(
+                match ws.module.input.structural_fields[bundle_ff + 5u64].field_type {
+                    |sfield|::FieldType::Structural { type_id } -> type_id == 15u64,
+                    _ -> false
+                }
+            );
+            require_true(
+                match ws.module.input.structural_fields[bundle_ff + 6u64].field_type {
+                    |sfield|::FieldType::Structural { type_id } -> type_id == 15u64,
+                    _ -> false
+                }
+            );
+            // Field i (`Point in Valid`) unwraps to Point (id 3); field k (`OmegaOut`) resolves to id 2.
+            require_true(
+                match ws.module.input.structural_fields[bundle_ff + 8u64].field_type {
+                    |sfield|::FieldType::Structural { type_id } -> type_id == 3u64,
+                    _ -> false
+                }
+            );
+            require_true(
+                match ws.module.input.structural_fields[bundle_ff + 10u64].field_type {
+                    |sfield|::FieldType::Structural { type_id } -> type_id == 2u64,
+                    _ -> false
+                }
+            );
+        },
+        _ -> require_true(false)
+    };
+
+    append_main_checked(ws, @src[..], 14u64);
+    let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        14u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let art_len: u64 = pub_res.written;
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    match art_len <= 16384u64 {
+        true -> {
+            let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
+            require_true(env_res.status == |env|::ENV_OK);
+            let sem_start: u64 = env_res.slices.semantic_start;
+            let sem_len: u64 = env_res.slices.semantic_len;
+            require_true(sem_start <= art_len && sem_len <= art_len - sem_start);
+            match sem_start <= art_len && sem_len <= art_len - sem_start {
+                true -> {
+                    let semantic: @[u8] = @ws.artifact[sem_start..sem_start + sem_len];
+                    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        semantic,
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(decoded.status == 0u8);
+                    require_true(decoded.counts.structural_type_count == 16u64);
+                    require_true(decoded.counts.native_layout_record_count == 8u64);
+                    require_true(decoded.counts.structural_domain_count == 1u64);
+                    require_true(decoded.counts.machine_count == 1u64);
+
+                    // Verify transitive {omega} data admission and skipping of OmegaSkip.
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[0].header.identity,
+                        "core.omg::OmegaIn"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[1].header.identity,
+                        "core.omg::OmegaOut"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[2].header.identity,
+                        "main.omg::Point"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[3].header.identity,
+                        "main.omg::Box#mono7"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[4].header.identity,
+                        "main.omg::Box#mono8"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[5].header.identity,
+                        "main.omg::Option#mono10"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[6].header.identity,
+                        "main.omg::Token"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[7].header.identity,
+                        "main.omg::Hold"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[8].header.identity,
+                        "main.omg::Bundle"
+                    );
+
+                    // Linear leaf vs linear wrapper vs copy/affine cleanup flags.
+                    require_true(ws.tables.structural_types[2].header.multiplicity == 1u8 && !ws.tables.structural_types[2].header.owns_linear_claim
+                        && ws.tables.structural_types[2].header.no_code_affine_cleanup && ws.tables.structural_types[2].header.descriptor_cleanup);
+                    require_true(ws.tables.structural_types[5].header.shape.shape_tag == |stype|::TAG_SUM && ws.tables.structural_types[5].case_count == 2u64);
+                    require_true(ws.tables.structural_types[6].header.multiplicity == 3u8 && ws.tables.structural_types[6].header.owns_linear_claim
+                        && !ws.tables.structural_types[6].header.no_code_affine_cleanup && !ws.tables.structural_types[6].header.descriptor_cleanup);
+                    require_true(ws.tables.structural_types[7].header.multiplicity == 3u8 && !ws.tables.structural_types[7].header.owns_linear_claim
+                        && !ws.tables.structural_types[7].header.no_code_affine_cleanup && !ws.tables.structural_types[7].header.descriptor_cleanup);
+
+                    // Synthetic types (ids 10..=16): primitive u8, fixed array, 3 references, 2 element views.
+                    require_true(ws.tables.structural_types[9].header.type_id == 10u64 && ws.tables.structural_types[9].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
+                    require_true(ws.tables.structural_types[10].header.type_id == 11u64 && ws.tables.structural_types[10].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY
+                        && ws.tables.structural_types[10].target_type == 10u64);
+                    require_true(ws.tables.structural_types[11].header.type_id == 12u64 && ws.tables.structural_types[11].header.shape.shape_tag == |stype|::TAG_REFERENCE
+                        && ws.tables.structural_types[11].target_type == 3u64 && ws.tables.structural_types[11].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+                        && ws.tables.structural_types[11].header.multiplicity == 1u8);
+                    require_true(ws.tables.structural_types[12].header.type_id == 13u64 && ws.tables.structural_types[12].header.shape.shape_tag == |stype|::TAG_REFERENCE
+                        && ws.tables.structural_types[12].target_type == 3u64 && ws.tables.structural_types[12].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW
+                        && ws.tables.structural_types[12].header.multiplicity == 2u8);
+                    require_true(ws.tables.structural_types[13].header.type_id == 14u64 && ws.tables.structural_types[13].header.shape.shape_tag == |stype|::TAG_REFERENCE
+                        && ws.tables.structural_types[13].target_type == 3u64 && ws.tables.structural_types[13].target_access == |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW
+                        && ws.tables.structural_types[13].header.multiplicity == 2u8);
+                    require_true(ws.tables.structural_types[14].header.type_id == 15u64 && ws.tables.structural_types[14].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW
+                        && ws.tables.structural_types[14].target_type == 10u64 && ws.tables.structural_types[14].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+                        && ws.tables.structural_types[14].header.multiplicity == 1u8);
+                    require_true(ws.tables.structural_types[15].header.type_id == 16u64 && ws.tables.structural_types[15].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW
+                        && ws.tables.structural_types[15].target_type == 10u64 && ws.tables.structural_types[15].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW
+                        && ws.tables.structural_types[15].header.multiplicity == 2u8);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+}
+
+public machine test_stage03_slice_b_negative_twins(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 124] = slice_b_source();
+
+    // Negative twin 1: field referencing uninstantiated generic template DECL_DATA fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.members[11].type_id = |psi|::TY_DATA_BASE + 6u16;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2: zero-length TYK_ARRAY fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[32].array_len = 0u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 3: corrupt TYK_ARRAY with missing element type fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[32].elem_ty = 0u16;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 4: non-linear TYK_ARRAY containing linear element fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[32].elem_ty = |psi|::TY_DATA_BASE + 11u16;
+    ws.prog.types[32].copy_kind = |arena|::COPY_COPY;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 5: TYK_BORROW with missing referent fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[34].elem_ty = 0u16;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 6: TYK_BORROW targeting uninstantiated generic template fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[34].elem_ty = |psi|::TY_DATA_BASE + 6u16;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 7: TYK_SLICE with invalid combined mut+write flags fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[37].flags = |arena|::TYF_MUT | |arena|::TYF_WRITE;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 8: TYK_QUAL referencing an unlowered user domain bit fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[40].array_len = |arena|::bit_u64(9u8);
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 9: TY_QUAL_BASE with conflicting numeric policy bits fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.qual_types[1].domain_mask = |ptab|::DOM_MASK_WRAPPING | |ptab|::DOM_MASK_SATURATING;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 10: TY_QUAL_BASE with non-zero cleanup_decl fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.qual_types[1].cleanup_decl = 14u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 11: non-linear record carrying a linear field fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.members[11].type_id = |psi|::TY_DATA_BASE + 11u16;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 12: unsupported field type kind (TYK_SIMD) fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.types[32].kind = |arena|::TYK_SIMD;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 13: corrupt monomorphized DECL_DATA pointing mono_origin_decl at non-DECL_DATA fails closed.
+    setup_slice_b_program(ws);
+    ws.prog.decls[7].mono_origin_decl = 14u64;
+    expect_collect_refused(ws, @src[..]);
 }
