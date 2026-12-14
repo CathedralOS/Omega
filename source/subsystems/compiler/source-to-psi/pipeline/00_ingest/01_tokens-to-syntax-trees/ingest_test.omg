@@ -108,6 +108,36 @@ machine parse_import(
     |imports|::parse_use_item(source, stream, |input|::cursor_advance(stream, first), @mutable members[..], 0u32, 1u32)
 }
 
+public machine test_expected_token_describes_compact_kinds()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    describe(@mutable stream, "0xFFu8", "expected identifier, found numeric literal `0xFFu8`");
+    describe(@mutable stream, "1.25e2f64", "expected identifier, found numeric literal `1.25e2f64`");
+    describe(@mutable stream, "\"text\"", "expected identifier, found string literal");
+    describe(@mutable stream, " ", "expected identifier, found whitespace");
+    describe(@mutable stream, "// note", "expected identifier, found line comment");
+    describe(@mutable stream, "/* note */", "expected identifier, found block comment");
+
+    machine describe(
+        stream: @mutable |tokens|::CompactTokenStream,
+        source: @[u8],
+        message: @[u8]
+    )
+        crashes? Trap
+    {
+        _ = lex(source, stream);
+        check(stream.token_len == 1);
+        // Inspect the raw token before the semantic cursor skips trivia.
+        let cursor: |input|::ParserCursor = |input|::ParserCursor { end: stream.token_len, .. };
+        let error: |expected|::ParseError = |expected|::token(stream, cursor, |tokens|::KIND_IDENTIFIER);
+        mutable bytes: [u8; 96];
+        let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+        check(|keywords|::lexeme_equals(@bytes[..size], message));
+    }
+}
+
 public machine test_missing_import_component()
     satisfies IngestTests::run
     crashes? Trap

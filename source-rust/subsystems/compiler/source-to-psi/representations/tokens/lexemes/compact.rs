@@ -93,7 +93,7 @@ impl CompactTokenKind {
     /// Decodes integer literal metadata directly without going through [`TokenKind`].
     #[inline(always)]
     pub const fn decode_integer_literal_kind(self) -> Option<IntegerLiteralKind> {
-        if self.0 >= Self::INT_BASE && self.0 < Self::FLOAT_BASE {
+        if self.is_integer() {
             let literal_flags = self.0 - Self::INT_BASE;
             Some(IntegerLiteralKind {
                 base: BASES[(literal_flags >> 2) as usize],
@@ -108,7 +108,7 @@ impl CompactTokenKind {
     /// Decodes float literal metadata directly without going through [`TokenKind`].
     #[inline(always)]
     pub const fn decode_float_literal_kind(self) -> Option<FloatLiteralKind> {
-        if self.0 >= Self::FLOAT_BASE && self.0 < Self::COUNT {
+        if self.is_float() {
             let literal_flags = self.0 - Self::FLOAT_BASE;
             Some(FloatLiteralKind {
                 has_exponent: (literal_flags & 4) != 0,
@@ -398,32 +398,18 @@ const DECODE_TOKEN_KIND: [TokenKind; 256] = {
         punctuation_index += 1;
     }
 
-    let mut numeric_base_index = 0;
-    while numeric_base_index < BASES.len() {
-        let mut integer_flags = 0u8;
-        while integer_flags < 4 {
-            token_kinds_by_tag[CompactTokenKind::INT_BASE as usize
-                + (numeric_base_index << 2)
-                + integer_flags as usize] =
-                TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
-                    base: BASES[numeric_base_index],
-                    empty_digits: (integer_flags & 2) != 0,
-                    has_suffix: (integer_flags & 1) != 0,
-                }));
-            integer_flags += 1;
-        }
-        numeric_base_index += 1;
-    }
-
-    let mut float_flags = 0u8;
-    while float_flags < CompactTokenKind::FLOAT_COUNT {
-        token_kinds_by_tag[CompactTokenKind::FLOAT_BASE as usize + float_flags as usize] =
-            TokenKind::NumericLiteral(NumericLiteralKind::Float(FloatLiteralKind {
-                has_exponent: (float_flags & 4) != 0,
-                empty_exponent: (float_flags & 2) != 0,
-                has_suffix: (float_flags & 1) != 0,
-            }));
-        float_flags += 1;
+    // Build the full lookup from the same metadata used by the parser's
+    // direct decoders. This loop runs at compile time.
+    let mut code = CompactTokenKind::INT_BASE;
+    while code < CompactTokenKind::COUNT {
+        let compact = CompactTokenKind(code);
+        let literal = if let Some(integer) = compact.decode_integer_literal_kind() {
+            NumericLiteralKind::Integer(integer)
+        } else {
+            NumericLiteralKind::Float(compact.decode_float_literal_kind().unwrap())
+        };
+        token_kinds_by_tag[code as usize] = TokenKind::NumericLiteral(literal);
+        code += 1;
     }
 
     token_kinds_by_tag
@@ -521,7 +507,9 @@ mod tests {
         for code in next_code..=u8::MAX {
             let unused = CompactTokenKind(code);
             assert!(!unused.is_numeric());
+            assert!(!unused.is_integer());
             assert!(!unused.is_float());
+            assert_eq!(unused.decode_integer_literal_kind(), None);
             assert_eq!(unused.decode_float_literal_kind(), None);
         }
     }

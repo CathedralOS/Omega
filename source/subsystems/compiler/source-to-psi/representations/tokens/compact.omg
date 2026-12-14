@@ -41,23 +41,39 @@ public const NUM_BASE_DECIMAL: u8 = 2u8;
 public const NUM_BASE_HEXADECIMAL: u8 = 3u8;
 
 public const TAG_INVALID: u8 = 255u8;
-public const TAG_IDENTIFIER: u8 = 0u8;
-public const TAG_STRING_LITERAL: u8 = 1u8;
-public const TAG_WHITESPACE: u8 = 2u8;
-public const TAG_COMMENT_LINE: u8 = 3u8;
-public const TAG_COMMENT_BLOCK: u8 = 4u8;
-public const TAG_KEYWORD: u8 = 5u8;
-public const TAG_PUNCTUATION: u8 = 6u8;
-public const TAG_INT_LITERAL: u8 = 7u8;
-public const TAG_FLOAT_LITERAL: u8 = 8u8;
 
-public data DecodedTokenKind [copy] {
-    tag: u8;
-    sub_id: u8;
-    num_base: u8;
-    flag_a: bool;
-    flag_b: bool;
-    flag_c: bool;
+// These views are decoded on demand. The token stream stores only the code.
+public data IntegerLiteralKind [copy] {
+    base: u8;
+    empty_digits: bool;
+    has_suffix: bool;
+}
+
+public data FloatLiteralKind [copy] {
+    has_exponent: bool;
+    empty_exponent: bool;
+    has_suffix: bool;
+}
+
+public data NumericLiteralKind [copy] {
+    case Integer(integer: IntegerLiteralKind);
+    case Float(float: FloatLiteralKind);
+}
+
+public data CommentKind [copy] {
+    case Line;
+    case Block;
+}
+
+public data TokenKind [copy] {
+    case Invalid;
+    case Identifier;
+    case NumericLiteral(literal: NumericLiteralKind);
+    case StringLiteral;
+    case Keyword(keyword: u8);
+    case Punctuation(punctuation: u8);
+    case Whitespace;
+    case Comment(kind: CommentKind);
 }
 
 public data TokenSpan [copy] {
@@ -255,15 +271,15 @@ public machine compact_encode_int(
     match base < 4u8 {
         false -> TAG_INVALID,
         _ -> {
-            let e: u8 = match empty_digits {
+            let empty_digits_bit: u8 = match empty_digits {
                 true -> 2u8,
                 _ -> 0u8
             };
-            let s: u8 = match has_suffix {
+            let suffix_bit: u8 = match has_suffix {
                 true -> 1u8,
                 _ -> 0u8
             };
-            INT_BASE + base * 4u8 + e + s
+            INT_BASE + base * 4u8 + empty_digits_bit + suffix_bit
         }
     }
 }
@@ -273,116 +289,92 @@ public machine compact_encode_float(
     empty_exponent: bool,
     has_suffix: bool
 ) -> u8 {
-    let h: u8 = match has_exponent {
+    let exponent_bit: u8 = match has_exponent {
         true -> 4u8,
         _ -> 0u8
     };
-    let e: u8 = match empty_exponent {
+    let empty_exponent_bit: u8 = match empty_exponent {
         true -> 2u8,
         _ -> 0u8
     };
-    let s: u8 = match has_suffix {
+    let suffix_bit: u8 = match has_suffix {
         true -> 1u8,
         _ -> 0u8
     };
-    FLOAT_BASE + h + e + s
+    FLOAT_BASE + exponent_bit + empty_exponent_bit + suffix_bit
+}
+
+public machine decode_integer_literal_kind(
+    code: u8
+) -> IntegerLiteralKind
+    requires code >= INT_BASE && code < FLOAT_BASE
+{
+    let flags: u8 = code - INT_BASE;
+    IntegerLiteralKind {
+        base: flags / 4u8,
+        empty_digits: (flags & 2u8) != 0u8,
+        has_suffix: (flags & 1u8) != 0u8
+    }
+}
+
+public machine decode_float_literal_kind(
+    code: u8
+) -> FloatLiteralKind
+    requires code >= FLOAT_BASE && code < COMPACT_KIND_COUNT
+{
+    let flags: u8 = code - FLOAT_BASE;
+    FloatLiteralKind {
+        has_exponent: (flags & 4u8) != 0u8,
+        empty_exponent: (flags & 2u8) != 0u8,
+        has_suffix: (flags & 1u8) != 0u8
+    }
 }
 
 public machine compact_decode(
     code: u8
-) -> DecodedTokenKind {
-    match code < KEYWORD_BASE {
-        true -> DecodedTokenKind {
-                tag: code,
-                sub_id: 0u8,
-                num_base: 0u8,
-                flag_a: false,
-                flag_b: false,
-                flag_c: false
+) -> TokenKind {
+    transition {
+        code == KIND_IDENTIFIER -> TokenKind::Identifier,
+        code == KIND_STRING_LITERAL -> TokenKind::StringLiteral,
+        code == KIND_WHITESPACE -> TokenKind::Whitespace,
+        code == KIND_COMMENT_LINE -> TokenKind::Comment { kind: CommentKind::Line },
+        code == KIND_COMMENT_BLOCK -> TokenKind::Comment { kind: CommentKind::Block },
+        code >= KEYWORD_BASE && code < PUNCT_BASE -> TokenKind::Keyword { keyword: code - KEYWORD_BASE },
+        code >= PUNCT_BASE && code < INT_BASE -> TokenKind::Punctuation { punctuation: code - PUNCT_BASE },
+        code >= INT_BASE && code < FLOAT_BASE ->
+            TokenKind::NumericLiteral {
+                literal: NumericLiteralKind::Integer { integer: decode_integer_literal_kind(code) }
             },
-        _ ->
-            match code < PUNCT_BASE {
-                true -> DecodedTokenKind {
-                        tag: TAG_KEYWORD,
-                        sub_id: code - KEYWORD_BASE,
-                        num_base: 0u8,
-                        flag_a: false,
-                        flag_b: false,
-                        flag_c: false
-                    },
-                _ ->
-                    match code < INT_BASE {
-                        true -> DecodedTokenKind {
-                                tag: TAG_PUNCTUATION,
-                                sub_id: code - PUNCT_BASE,
-                                num_base: 0u8,
-                                flag_a: false,
-                                flag_b: false,
-                                flag_c: false
-                            },
-                        _ ->
-                            match code < FLOAT_BASE {
-                                true -> {
-                                    let f: u8 = code - INT_BASE;
-                                    DecodedTokenKind {
-                                        tag: TAG_INT_LITERAL,
-                                        sub_id: 0u8,
-                                        num_base: f / 4u8,
-                                        flag_a: ((f / 2u8) % 2u8) != 0u8,
-                                        flag_b: (f % 2u8) != 0u8,
-                                        flag_c: false
-                                    }
-                                },
-                                _ ->
-                                    match code < COMPACT_KIND_COUNT {
-                                        true -> {
-                                            let f: u8 = code - FLOAT_BASE;
-                                            DecodedTokenKind {
-                                                tag: TAG_FLOAT_LITERAL,
-                                                sub_id: 0u8,
-                                                num_base: 0u8,
-                                                flag_a: (f / 4u8) != 0u8,
-                                                flag_b: ((f / 2u8) % 2u8) != 0u8,
-                                                flag_c: (f % 2u8) != 0u8
-                                            }
-                                        },
-                                        _ -> DecodedTokenKind {
-                                                tag: TAG_INVALID,
-                                                sub_id: 0u8,
-                                                num_base: 0u8,
-                                                flag_a: false,
-                                                flag_b: false,
-                                                flag_c: false
-                                            }
-                                    }
-                            }
-                    }
-            }
+        code >= FLOAT_BASE && code < COMPACT_KIND_COUNT ->
+            TokenKind::NumericLiteral {
+                literal: NumericLiteralKind::Float { float: decode_float_literal_kind(code) }
+            },
+        _ -> TokenKind::Invalid
     }
 }
 
 public machine compact_reencode(
-    d: DecodedTokenKind
+    token: TokenKind
 ) -> u8 {
-    match d.tag < KEYWORD_BASE {
-        true -> d.tag,
-        _ ->
-            match d.tag == TAG_KEYWORD {
-                true -> compact_encode_keyword(d.sub_id),
-                _ ->
-                    match d.tag == TAG_PUNCTUATION {
-                        true -> compact_encode_punctuation(d.sub_id),
-                        _ ->
-                            match d.tag == TAG_INT_LITERAL {
-                                true -> compact_encode_int(d.num_base, d.flag_a, d.flag_b),
-                                _ ->
-                                    match d.tag == TAG_FLOAT_LITERAL {
-                                        true -> compact_encode_float(d.flag_a, d.flag_b, d.flag_c),
-                                        _ -> TAG_INVALID
-                                    }
-                            }
-                    }
+    transition token {
+        TokenKind::Invalid -> TAG_INVALID,
+        TokenKind::Identifier -> KIND_IDENTIFIER,
+        TokenKind::StringLiteral -> KIND_STRING_LITERAL,
+        TokenKind::Whitespace -> KIND_WHITESPACE,
+        TokenKind::Comment { kind } -> {
+            transition kind {
+                CommentKind::Line -> KIND_COMMENT_LINE,
+                CommentKind::Block -> KIND_COMMENT_BLOCK
             }
+        },
+        TokenKind::Keyword { keyword } -> compact_encode_keyword(keyword),
+        TokenKind::Punctuation { punctuation } -> compact_encode_punctuation(punctuation),
+        TokenKind::NumericLiteral { literal } -> {
+            transition literal {
+                NumericLiteralKind::Integer { integer } -> compact_encode_int(integer.base, integer.empty_digits, integer.has_suffix),
+                NumericLiteralKind::Float { float } -> compact_encode_float(float.has_exponent, float.empty_exponent, float.has_suffix)
+            }
+        }
     }
 }
 

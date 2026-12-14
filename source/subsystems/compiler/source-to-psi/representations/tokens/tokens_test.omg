@@ -165,10 +165,10 @@ public machine test_token_stream_storage_and_equality(
     bufs.stream_b.decoded_bytes[1] = 128u8;
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
 
-    let integer: |tokens|::DecodedTokenKind = |tokens|::compact_decode(|tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true));
-    require_true(integer.tag == |tokens|::TAG_INT_LITERAL && integer.num_base == |tokens|::NUM_BASE_HEXADECIMAL && !integer.flag_a && integer.flag_b);
-    let float: |tokens|::DecodedTokenKind = |tokens|::compact_decode(|tokens|::compact_encode_float(true, false, true));
-    require_true(float.tag == |tokens|::TAG_FLOAT_LITERAL && float.flag_a && !float.flag_b && float.flag_c);
+    let integer: |tokens|::IntegerLiteralKind = |tokens|::decode_integer_literal_kind(109u8);
+    require_true(integer.base == |tokens|::NUM_BASE_HEXADECIMAL && !integer.empty_digits && integer.has_suffix);
+    let float: |tokens|::FloatLiteralKind = |tokens|::decode_float_literal_kind(117u8);
+    require_true(float.has_exponent && !float.empty_exponent && float.has_suffix);
     require_true(|tokens|::compact_is_trivia(|tokens|::KIND_COMMENT_LINE));
     require_true(!|tokens|::compact_is_trivia(bufs.stream_a.kinds[0]));
 }

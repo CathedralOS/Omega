@@ -316,15 +316,22 @@ machine expected_name(
 }
 
 machine describe_token(
-    code: u8
+    token: |tokens|::TokenKind
 ) -> @[u8] {
-    let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(code);
-    transition kind.tag {
-        |tokens|::TAG_IDENTIFIER -> "identifier",
-        |tokens|::TAG_KEYWORD -> "keyword",
-        |tokens|::TAG_PUNCTUATION -> "punctuation",
-        |tokens|::TAG_STRING_LITERAL -> "string literal",
-        _ -> "numeric literal"
+    transition token {
+        |tokens|::TokenKind::Identifier -> "identifier",
+        |tokens|::TokenKind::Keyword { .. } -> "keyword",
+        |tokens|::TokenKind::Punctuation { .. } -> "punctuation",
+        |tokens|::TokenKind::StringLiteral -> "string literal",
+        |tokens|::TokenKind::NumericLiteral { .. } -> "numeric literal",
+        |tokens|::TokenKind::Whitespace -> "whitespace",
+        |tokens|::TokenKind::Comment { kind } -> {
+            transition kind {
+                |tokens|::CommentKind::Line -> "line comment",
+                |tokens|::CommentKind::Block -> "block comment"
+            }
+        },
+        |tokens|::TokenKind::Invalid -> "token"
     }
 }
 
@@ -338,14 +345,14 @@ machine append_expected(
 {
     transition reason {
         Reason::Token { code } -> {
-            let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(code);
-            transition kind.tag == |tokens|::TAG_PUNCTUATION {
-                false -> |src|::append_bytes(out, used, describe_token(code)),
-                true -> {
-                    let a: u64 = |src|::append_bytes(out, used, "`");
-                    let b: u64 = |src|::append_bytes(out, a, |punct|::punctuation_lexeme(kind.sub_id));
-                    |src|::append_bytes(out, b, "`")
-                }
+            let kind: |tokens|::TokenKind = |tokens|::compact_decode(code);
+            transition kind {
+                |tokens|::TokenKind::Punctuation { punctuation } -> {
+                    let opening: u64 = |src|::append_bytes(out, used, "`");
+                    let spelling: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
+                    |src|::append_bytes(out, spelling, "`")
+                },
+                _ -> |src|::append_bytes(out, used, describe_token(kind))
             }
         },
         _ -> |src|::append_bytes(out, used, expected_name(reason))
@@ -362,16 +369,19 @@ machine expected_token(
     transition {
         error.found == |tokens|::TAG_INVALID -> |src|::append_bytes(out, 0, "expected token, found EOF"),
         error.start <= error.end && error.end <= source.length -> {
-            let a: u64 = |src|::append_bytes(out, 0, "expected ");
-            let b: u64 = append_expected(out, a, error.reason);
-            let c: u64 = |src|::append_bytes(out, b, ", found ");
-            let d: u64 = |src|::append_bytes(out, c, describe_token(error.found));
-            transition error.found == |tokens|::KIND_STRING_LITERAL {
-                true -> d,
-                false -> {
-                    let e: u64 = |src|::append_bytes(out, d, " `");
-                    let f: u64 = |src|::append_bytes(out, e, @source[error.start..error.end]);
-                    |src|::append_bytes(out, f, "`")
+            let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
+            let expected: u64 = append_expected(out, prefix, error.reason);
+            let separator: u64 = |src|::append_bytes(out, expected, ", found ");
+            let found: |tokens|::TokenKind = |tokens|::compact_decode(error.found);
+            let description: u64 = |src|::append_bytes(out, separator, describe_token(found));
+            transition found {
+                |tokens|::TokenKind::StringLiteral -> description,
+                |tokens|::TokenKind::Whitespace -> description,
+                |tokens|::TokenKind::Comment { .. } -> description,
+                _ -> {
+                    let opening: u64 = |src|::append_bytes(out, description, " `");
+                    let spelling: u64 = |src|::append_bytes(out, opening, @source[error.start..error.end]);
+                    |src|::append_bytes(out, spelling, "`")
                 }
             }
         },
