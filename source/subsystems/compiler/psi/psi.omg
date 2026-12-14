@@ -1684,6 +1684,7 @@ public const OP_BYTE_OBS: u8 = 177; // dst = ValId (TY_BOOL), arg0 = slice ValId
 public const OP_MATH_APP: u8 = 178; // INST_ERASED: dst = ValId (TY_BOOL), arg0 = DECL_MATH_DEF DeclId, arg1 = first_call_arg, imm = arg_count
 public const OP_FSQRT: u8 = 180; // same-width binary32/binary64 square root, nearest-even
 public const OP_INT_BIT_OP: u8 = 179; // dst = ValId (TY_U64|TY_U32), arg0 = ValId (same width), imm = BITOP_* (0=ctz, 1=clz, 2=bswap)
+public const OP_HAVOC_INT: u8 = 181; // INST_ERASED: fresh ValId spanning the entire unsigned register type, no inputs
 
 // Scalar integer bit-count / byte-order / rotate opcodes for OP_INT_BIT_OP (matches wire tag 155):
 public const BITOP_CTZ: u64 = 0; // trailing_zeros_u64 / trailing_zeros_u32
