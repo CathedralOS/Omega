@@ -297,6 +297,7 @@ fn encode_x86_template(template: X86Template, bytes: &mut Vec<u8>) {
         WriteArguments => &[
             0x4c, 0x8d, 0x4c, 0x24, 48, 0x48, 0xc7, 0x44, 0x24, 32, 0, 0, 0, 0,
         ],
+        WindowsExitStatusZero => &[0x31, 0xc9], // xor ecx, ecx
         ReturnZero => &[0x31, 0xc0, 0xc3],
         Return => &[0xc3],
         LinuxExitZero => &[0x31, 0xff, 0xb8, 0xe7, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b],
@@ -335,6 +336,7 @@ fn encode_a64_template(template: A64Template, bytes: &mut Vec<u8>) {
         ],
         SaveLoaderFrame => &[0xa9bf_7bfd, 0x9100_03fd],
         RestoreLoaderFrame => &[0xa8c1_7bfd],
+        WindowsExitStatusZero => &[0x5280_0000], // mov w0, #0
         ReturnZero => &[0x5280_0000, 0xd65f_03c0],
         LinuxExitZero => &[0xd280_0000, 0xd280_0bc8, 0xd400_0001, 0xd420_0000],
         WindowsSaveLoaderStack => &[0x9100_03ea, 0xf900_012a, 0xd104_03ff],

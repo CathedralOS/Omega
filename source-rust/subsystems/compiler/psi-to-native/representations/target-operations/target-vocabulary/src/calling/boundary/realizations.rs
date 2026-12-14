@@ -139,6 +139,12 @@ impl CompilerImport {
         }
     }
 
+    pub fn process_exit_for_target(target: target::NativeTarget) -> Option<Self> {
+        [Self::WindowsProcessExit, Self::WindowsArm64ProcessExit]
+            .into_iter()
+            .find(|import| import.target().native_target() == target)
+    }
+
     pub const fn target(self) -> target::TargetProfile {
         match self {
             Self::WindowsProcessExit => target::TargetProfile::WindowsX64,

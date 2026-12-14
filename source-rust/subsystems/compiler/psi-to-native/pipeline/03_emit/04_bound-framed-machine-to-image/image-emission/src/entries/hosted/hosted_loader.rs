@@ -12,10 +12,9 @@ pub(crate) fn matches_entry(
     bytes: &[u8],
 ) -> bool {
     if target.architecture == target::Architecture::Aarch64 {
-        // Darwin and Windows call the entry and take its returned status.
-        let returns =
-            target == NativeTarget::macos_arm64() || target == NativeTarget::windows_arm64();
-        let (prefix, suffix): (&[u32], &[u32]) = if returns {
+        let (prefix, suffix): (&[u32], &[u32]) = if target == NativeTarget::windows_arm64() {
+            (&[0xa9bf_7bfd, 0x9100_03fd], &[0x5280_0000, 0x9400_0000])
+        } else if target == NativeTarget::macos_arm64() {
             (
                 &[0xa9bf_7bfd, 0x9100_03fd],
                 &[0xa8c1_7bfd, 0x5280_0000, 0xd65f_03c0],
@@ -55,10 +54,7 @@ pub(crate) fn matches_entry(
     let (prefix, suffix): (&[u8], &[u8]) = if target == NativeTarget::linux_x64() {
         (&[], LINUX_X64_EXIT_ZERO)
     } else if target == NativeTarget::windows_x64() {
-        (
-            &[0x48, 0x83, 0xec, 40],
-            &[0x48, 0x83, 0xc4, 40, 0x31, 0xc0, 0xc3],
-        )
+        (&[0x48, 0x83, 0xec, 40], &[0x31, 0xc9, 0xe8, 0, 0, 0, 0])
     } else if target == NativeTarget::macos_x64() {
         (
             &[0x48, 0x83, 0xec, 8],

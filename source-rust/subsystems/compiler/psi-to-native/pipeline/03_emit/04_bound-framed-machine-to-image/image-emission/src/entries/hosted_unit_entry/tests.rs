@@ -16,6 +16,12 @@ fn placed_hosted_code(
             EntrySymbol::Body => entry,
             EntrySymbol::Scratch => scratch,
             EntrySymbol::StackTop => stack_top,
+            // The loader checker sees the exit call before image relocation.
+            EntrySymbol::Import(0)
+                if mode == machine_code::hosted_entry::HostedEntryMode::LoaderStack =>
+            {
+                continue;
+            }
             _ => panic!("unexpected unit entry address"),
         };
         let origin = address + fixup.offset as u64;

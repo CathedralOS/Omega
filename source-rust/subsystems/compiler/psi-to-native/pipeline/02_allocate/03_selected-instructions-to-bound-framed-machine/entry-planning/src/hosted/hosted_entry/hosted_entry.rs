@@ -39,7 +39,7 @@ pub fn plan_hosted_entry(
         _ => 0,
     };
     match mode {
-        HostedEntryMode::LoaderStack => plan_loader(target, &mut operations)?,
+        HostedEntryMode::LoaderStack => plan_loader(target, &mut operations, &mut imports)?,
         HostedEntryMode::LinuxArguments => {
             operations.push(if target == NativeTarget::linux_x64() {
                 Operation::X86Fixed(X86Template::LinuxArgumentViews)
@@ -48,7 +48,7 @@ pub fn plan_hosted_entry(
             } else {
                 return Err("kernel argument views require the Linux initial-stack ABI");
             });
-            plan_loader(target, &mut operations)?;
+            plan_loader(target, &mut operations, &mut imports)?;
         }
         HostedEntryMode::OwnedStack if target.architecture == Architecture::X86_64 => {
             reference(
@@ -162,14 +162,44 @@ fn reference(
     });
 }
 
-/// The Linux kernel enters an ELF program with no return address, so it must
-/// exit by system call. The Darwin and Windows loaders call the entry as a
-/// function and take its returned value as the exit status.
+/// Linux enters an ELF program with no return address.
 fn returns_to_loader(target: NativeTarget) -> bool {
     target.object_format != ObjectFormat::Elf
 }
 
-fn plan_loader(target: NativeTarget, ops: &mut Vec<Operation>) -> Result<(), &'static str> {
+fn plan_loader(
+    target: NativeTarget,
+    ops: &mut Vec<Operation>,
+    imports: &mut Vec<target::NormalizedForeignLocator>,
+) -> Result<(), &'static str> {
+    // A foreign call can leave Windows worker threads running. Returning from
+    // the raw PE entry ends only this thread. Exit after the body has cleaned up.
+    if let Some(exit) = target_vocabulary::CompilerImport::process_exit_for_target(target) {
+        let (frame, status) = if target.architecture == Architecture::X86_64 {
+            // Reuse the aligned call frame and shadow space for both calls.
+            (
+                Operation::X86Stack {
+                    bytes: 40,
+                    release: false,
+                },
+                Operation::X86Fixed(X86Template::WindowsExitStatusZero),
+            )
+        } else {
+            (
+                Operation::A64Fixed(A64Template::SaveLoaderFrame),
+                Operation::A64Fixed(A64Template::WindowsExitStatusZero),
+            )
+        };
+        let destination = EntrySymbol::Import(imports.len());
+        imports.push(exit.locator().clone());
+        ops.extend([
+            frame,
+            Operation::Call(EntrySymbol::Body),
+            status,
+            Operation::Call(destination),
+        ]);
+        return Ok(());
+    }
     if target.architecture == Architecture::Aarch64 {
         let returning = returns_to_loader(target);
         if returning {
@@ -183,9 +213,7 @@ fn plan_loader(target: NativeTarget, ops: &mut Vec<Operation>) -> Result<(), &'s
             ops.push(Operation::A64Fixed(A64Template::LinuxExitZero));
         }
     } else {
-        let bytes = if target == NativeTarget::windows_x64() {
-            40
-        } else if target == NativeTarget::macos_x64() {
+        let bytes = if target == NativeTarget::macos_x64() {
             8
         } else {
             0
@@ -760,6 +788,10 @@ fn x86_template_effects(
             writes.push(R::X86R9);
             add_state(used, S::StackPointer);
         }
+        WindowsExitStatusZero => {
+            writes.push(R::X86Rcx);
+            add_state(clobbered, S::Flags);
+        }
         ReturnZero => {
             reads.extend([R::X86Rax, R::X86Rsp]);
             writes.extend([R::X86Rax, R::X86Rsp]);
@@ -865,6 +897,7 @@ fn a64_template_effects(
             add_state(used, S::StackPointer);
             add_state(clobbered, S::StackPointer);
         }
+        WindowsExitStatusZero => writes.push(R::Aarch64X(0)),
         ReturnZero => {
             writes.push(x(0));
             reads.push(x(30));

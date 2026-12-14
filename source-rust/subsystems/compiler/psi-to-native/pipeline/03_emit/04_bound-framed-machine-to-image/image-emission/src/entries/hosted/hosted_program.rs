@@ -42,6 +42,31 @@ pub(crate) struct PreparedEntryShim {
     pub shim: hosted_unit_entry::EntryShim,
 }
 
+pub(crate) fn install_import(
+    object: &mut native_object::ObjectPlan,
+    locator: &target::NormalizedForeignLocator,
+) -> ObjectSymbolHandle {
+    let existing = native_object::object_symbol_handle_by_foreign_locator(object, locator);
+    if object.layout.symbols.is_valid(existing) {
+        return existing;
+    }
+    let symbol = object.layout.symbols.insert(native_object::SymbolPlan {
+        name: native_object::normalized_foreign_import_symbol_name(locator),
+        section: native_object::SymbolSection::None,
+        offset: 0,
+        size: 0,
+        kind: native_object::SymbolKind::Import,
+    });
+    object
+        .layout
+        .normalized_imports
+        .push(native_object::NormalizedImportPlan {
+            symbol,
+            locator: locator.clone().into(),
+        });
+    symbol
+}
+
 pub(crate) fn prepare_shim(
     artifact: &crate::ObjectArtifact,
 ) -> Result<Option<PreparedEntryShim>, Diagnostic> {
@@ -63,30 +88,11 @@ pub(crate) fn prepare_shim(
         }
         _ => return Err(invalid()),
     };
-    let mut imports = Vec::with_capacity(code.imports.len());
-    for locator in &code.imports {
-        let existing = native_object::object_symbol_handle_by_foreign_locator(&object, locator);
-        let symbol = if object.layout.symbols.is_valid(existing) {
-            existing
-        } else {
-            let symbol = object.layout.symbols.insert(native_object::SymbolPlan {
-                name: native_object::normalized_foreign_import_symbol_name(locator),
-                section: native_object::SymbolSection::None,
-                offset: 0,
-                size: 0,
-                kind: native_object::SymbolKind::Import,
-            });
-            object
-                .layout
-                .normalized_imports
-                .push(native_object::NormalizedImportPlan {
-                    symbol,
-                    locator: locator.clone().into(),
-                });
-            symbol
-        };
-        imports.push(symbol);
-    }
+    let imports: Vec<_> = code
+        .imports
+        .iter()
+        .map(|locator| install_import(&mut object, locator))
+        .collect();
     let destination = |symbol: EntrySymbol| -> Result<ObjectSymbolHandle, Diagnostic> {
         Ok(match symbol {
             EntrySymbol::Body => artifact.entry_function().symbol,
