@@ -76,8 +76,8 @@ impl<'a> Prover<'a> {
             self.facts[index].proof_arc(&self.facts)
         } else {
             Arc::new(
-                self.reflexive(target.clone())
-                    .or_else(|| self.closed(target.clone()))
+                self.reflexive_ref(&target)
+                    .or_else(|| self.closed_ref(&target))
                     .or_else(|| {
                         (!closed_only)
                             .then(|| self.prove_direct_subgoal(&target).ok())
@@ -282,8 +282,8 @@ impl<'a> Prover<'a> {
             // all fixed to literals arrives here closed and not yet
             // decided. The kernel evaluates it.
             Arc::new(
-                self.reflexive(target.clone())
-                    .or_else(|| self.closed(target.clone()))
+                self.reflexive_ref(&target)
+                    .or_else(|| self.closed_ref(&target))
                     .or_else(|| self.equivalent_integer_equality(&target))
                     .or_else(|| {
                         (!self.floor_only())
@@ -427,7 +427,7 @@ impl<'a> Prover<'a> {
                     return false;
                 };
                 conclusion.same_commutative_predicate(&opposite)
-                    && self.closed(premise.as_ref().clone()).is_some()
+                    && self.closed_ref(premise.as_ref()).is_some()
             })
     }
 
@@ -464,11 +464,31 @@ impl<'a> Prover<'a> {
         })
     }
 
+    pub(in crate::proofs::prove) fn closed_ref(
+        &self,
+        proposition: &Proposition,
+    ) -> Option<ProofNode> {
+        let judgment = self.closed_judgment(proposition)?;
+        decide_primitive(self.context, proposition, judgment)
+            .ok()
+            .map(|()| primitive(proposition.clone(), judgment))
+    }
+
     pub(in crate::proofs::prove) fn closed(&self, proposition: Proposition) -> Option<ProofNode> {
         if matches!(proposition, Proposition::IntegerIeeeFloatExact { .. }) {
             return proof_admission::check_integer_float_exact(self.context, &proposition)
                 .ok()
                 .map(|()| node(proposition, ProofRule::IntegerFloatExact));
+        }
+        let judgment = self.closed_judgment(&proposition)?;
+        decide_primitive(self.context, &proposition, judgment)
+            .ok()
+            .map(|()| primitive(proposition, judgment))
+    }
+
+    fn closed_judgment(&self, proposition: &Proposition) -> Option<PrimitiveJudgment> {
+        if is_open_leaf_scalar_relation(proposition) {
+            return None;
         }
         let integer_conversion = |proposition: &Proposition| {
             matches!(
@@ -476,12 +496,12 @@ impl<'a> Prover<'a> {
                 Proposition::FloatIntegerConversion(_) | Proposition::IeeeFloatIntegerExact { .. }
             )
         };
-        let judgment = if integer_conversion(&proposition)
-            || matches!(&proposition, Proposition::Implication { premise, conclusion } if **conclusion == Proposition::Falsehood && integer_conversion(premise))
+        let judgment = if integer_conversion(proposition)
+            || matches!(proposition, Proposition::Implication { premise, conclusion } if **conclusion == Proposition::Falsehood && integer_conversion(premise))
         {
             PrimitiveJudgment::ClosedFloatIntegerRelation
         } else if matches!(proposition, Proposition::ScalarIeeeFloatComparison { .. })
-            || matches!(&proposition, Proposition::Implication { premise, conclusion }
+            || matches!(proposition, Proposition::Implication { premise, conclusion }
                 if **conclusion == Proposition::Falsehood && matches!(**premise, Proposition::ScalarIeeeFloatComparison { .. }))
         {
             PrimitiveJudgment::ClosedIeeeFloatRelation
@@ -489,13 +509,11 @@ impl<'a> Prover<'a> {
             PrimitiveJudgment::ClosedIntegerRelation
         };
         if self.floor_only()
-            && !ordering::premise_order::floor_allows_closed_comparison(&proposition)
+            && !ordering::premise_order::floor_allows_closed_comparison(proposition)
         {
             return None;
         }
-        decide_primitive(self.context, &proposition, judgment)
-            .ok()
-            .map(|()| primitive(proposition, judgment))
+        Some(judgment)
     }
 
     pub(in crate::proofs::prove) fn closed_math_le(
@@ -541,10 +559,29 @@ impl<'a> Prover<'a> {
         ))
     }
 
+    pub(in crate::proofs::prove) fn reflexive_ref(
+        &self,
+        proposition: &Proposition,
+    ) -> Option<ProofNode> {
+        if !is_syntactically_reflexive(proposition) {
+            return None;
+        }
+        decide_primitive(
+            self.context,
+            proposition,
+            PrimitiveJudgment::ReflexiveEquality,
+        )
+        .ok()
+        .map(|()| primitive(proposition.clone(), PrimitiveJudgment::ReflexiveEquality))
+    }
+
     pub(in crate::proofs::prove) fn reflexive(
         &self,
         proposition: Proposition,
     ) -> Option<ProofNode> {
+        if !is_syntactically_reflexive(&proposition) {
+            return None;
+        }
         decide_primitive(
             self.context,
             &proposition,
@@ -552,5 +589,71 @@ impl<'a> Prover<'a> {
         )
         .ok()
         .map(|()| primitive(proposition, PrimitiveJudgment::ReflexiveEquality))
+    }
+}
+
+/// Fast O(1) syntactic reject for distinct leaf relations that contain a free
+/// `Value` or `MathValue` and therefore can never satisfy `ClosedIntegerRelation`
+/// (reflexive `x <= x` / `x == x` stays eligible for constant-difference evaluation).
+#[inline]
+fn is_open_leaf_scalar_relation(proposition: &Proposition) -> bool {
+    let simple_leaf = |term: &ScalarTerm| {
+        matches!(
+            term,
+            ScalarTerm::Value { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::IeeeFloatLiteral(_)
+        )
+    };
+    let math_leaf = |term: &IntegerMathTerm| {
+        matches!(
+            term,
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+        )
+    };
+    match proposition {
+        Proposition::LessOrEqual(left, right)
+        | Proposition::LessThan(left, right)
+        | Proposition::Equal(left, right) => {
+            if !simple_leaf(left) || !simple_leaf(right) {
+                return false;
+            }
+            match (left, right) {
+                (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) => a != b,
+                (ScalarTerm::Value { .. }, _) | (_, ScalarTerm::Value { .. }) => true,
+                _ => false,
+            }
+        }
+        Proposition::IntegerMathLessOrEqual(left, right)
+        | Proposition::IntegerMathLessThan(left, right)
+        | Proposition::IntegerMathEqual(left, right) => {
+            if !math_leaf(left) || !math_leaf(right) {
+                return false;
+            }
+            match (left, right) {
+                (
+                    IntegerMathTerm::MathValue { value: a, .. },
+                    IntegerMathTerm::MathValue { value: b, .. },
+                ) => a != b,
+                (IntegerMathTerm::MathValue { .. }, _) | (_, IntegerMathTerm::MathValue { .. }) => {
+                    true
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+#[inline]
+fn is_syntactically_reflexive(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::Equal(left, right) => left == right,
+        Proposition::IntegerMathEqual(left, right) => left == right,
+        Proposition::ContentConservation(conservation) => {
+            conservation.left() == conservation.right()
+        }
+        _ => false,
     }
 }

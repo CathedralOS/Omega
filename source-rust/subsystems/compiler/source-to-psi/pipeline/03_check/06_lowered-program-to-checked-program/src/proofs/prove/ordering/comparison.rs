@@ -37,9 +37,25 @@ pub(in crate::proofs::prove) enum CompoundOrderOrient {
 }
 
 impl<'a> Prover<'a> {
-    /// Prove an integer comparison from a known order or bounds on its operands.
+    #[cfg(test)]
     pub(in crate::proofs::prove) fn compare(
         &mut self,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        strict: bool,
+    ) -> Result<ProofNode, Unproven> {
+        let goal = if strict {
+            Proposition::LessThan(left.clone(), right.clone())
+        } else {
+            Proposition::LessOrEqual(left.clone(), right.clone())
+        };
+        self.compare_goal(&goal, left, right, strict)
+    }
+
+    /// Prove an integer comparison from a known order or bounds on its operands.
+    pub(in crate::proofs::prove) fn compare_goal(
+        &mut self,
+        goal: &Proposition,
         left: &ScalarTerm,
         right: &ScalarTerm,
         strict: bool,
@@ -48,7 +64,9 @@ impl<'a> Prover<'a> {
             return Err("order of non-integers");
         };
         if !strict
-            && let Some(fact) = self.exact_fact(&Proposition::LessThan(left.clone(), right.clone()))
+            && let Some(fact) =
+                self.exact_facts
+                    .find_less_than(&self.facts, left, right, self.activity)
         {
             return weaken_arc(self.facts[fact].proof_arc(&self.facts));
         }
@@ -70,34 +88,24 @@ impl<'a> Prover<'a> {
                 .saturating_subtract_order(left, right, strict)
                 .or_else(|| {
                     (!strict)
-                        .then(|| {
-                            self.guarded_saturating_cancellation(&Proposition::LessOrEqual(
-                                left.clone(),
-                                right.clone(),
-                            ))
-                        })
+                        .then(|| self.guarded_saturating_cancellation(goal))
                         .flatten()
                 })
         {
             return Ok(proof);
         }
-        let carrier_order = if strict {
-            Proposition::LessThan(left.clone(), right.clone())
-        } else {
-            Proposition::LessOrEqual(left.clone(), right.clone())
-        };
         if let Some(proof) = self
-            .relative_wrapping_order(right, left, &carrier_order)
-            .or_else(|| self.relative_wrapping_order(left, right, &carrier_order))
+            .relative_wrapping_order(right, left, goal)
+            .or_else(|| self.relative_wrapping_order(left, right, goal))
         {
             return Ok(proof);
         }
         if let Some(proof) = self
-            .positive_difference(&carrier_order)
-            .or_else(|| self.unfolded_arithmetic_order(&carrier_order))
+            .positive_difference(goal)
+            .or_else(|| self.unfolded_arithmetic_order(goal))
             .or_else(|| {
                 (!self.floor_only())
-                    .then(|| self.guarded_wrapping_order(&carrier_order, left, right))
+                    .then(|| self.guarded_wrapping_order(goal, left, right))
                     .flatten()
             })
         {

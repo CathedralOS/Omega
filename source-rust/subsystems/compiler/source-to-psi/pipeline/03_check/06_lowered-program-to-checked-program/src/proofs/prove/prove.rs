@@ -1447,7 +1447,7 @@ impl<'a> Prover<'a> {
                 .saturating_add(
                     exact_facts
                         .positions
-                        .partition_point(|(key, _)| key.is_none()),
+                        .partition_point(|(key, _)| key.is_fallback()),
                 );
         }
         let bound_facts = BoundFacts::new(&facts, &definitions);
@@ -1857,6 +1857,25 @@ impl<'a> Prover<'a> {
         };
         self.remaining_steps = remaining;
         let depth = self.active_goals.len();
+        // Discharge direct hits without cloning `goal` into `active_goals`.
+        if let Some(index) = self.exact_fact(goal) {
+            if depth == 0 {
+                self.found_scalar_counterexample = false;
+            }
+            return Ok(self.facts[index].proof(&self.facts));
+        }
+        if let Some(index) = self.exact_facts.falsehood_fact() {
+            if depth == 0 {
+                self.found_scalar_counterexample = false;
+            }
+            return Ok(ex_falso(self.facts[index].proof(&self.facts), goal));
+        }
+        if matches!(goal, Proposition::Truth) {
+            if depth == 0 {
+                self.found_scalar_counterexample = false;
+            }
+            return Ok(primitive(Proposition::Truth, PrimitiveJudgment::Truth));
+        }
         let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
         let saved_case_exhausted = std::mem::replace(&mut self.subgoal_case_exhausted, false);
@@ -1936,7 +1955,7 @@ impl<'a> Prover<'a> {
                 } else {
                     Proposition::LessThan(right.clone(), left.clone())
                 };
-                self.closed(opposite.clone())
+                self.closed_ref(&opposite)
                     .or_else(|| self.landed_transport(&opposite, true))
                     .is_some()
             }
@@ -1950,7 +1969,7 @@ impl<'a> Prover<'a> {
                 ]
                 .into_iter()
                 .any(|opposite| {
-                    self.closed(opposite.clone())
+                    self.closed_ref(&opposite)
                         .or_else(|| self.landed_transport(&opposite, true))
                         .is_some()
                 })

@@ -171,14 +171,66 @@ enum Origin {
     },
 }
 
+/// Proof-node cell for a `Fact`: stays inline for ordinary non-splitting
+/// provers (zero heap allocation) and promotes in one shared slab when a
+/// prover forks split branches so sibling arms share identical `Arc<ProofNode>`
+/// pointers.
+#[derive(Debug)]
+pub(super) enum ProofCell {
+    Inline(OnceLock<Arc<ProofNode>>),
+    Shared {
+        table: Arc<[OnceLock<Arc<ProofNode>>]>,
+        slot: usize,
+    },
+}
+
+impl ProofCell {
+    pub(super) fn new() -> Self {
+        Self::Inline(OnceLock::new())
+    }
+
+    fn lock(&self) -> &OnceLock<Arc<ProofNode>> {
+        match self {
+            Self::Inline(cell) => cell,
+            Self::Shared { table, slot } => &table[*slot],
+        }
+    }
+
+    fn clone_shared(&self) -> Option<Self> {
+        match self {
+            Self::Inline(_) => None,
+            Self::Shared { table, slot } => Some(Self::Shared {
+                table: Arc::clone(table),
+                slot: *slot,
+            }),
+        }
+    }
+
+    fn shares_with(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Shared {
+                    table: left,
+                    slot: left_slot,
+                },
+                Self::Shared {
+                    table: right,
+                    slot: right_slot,
+                },
+            ) => left_slot == right_slot && Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+}
+
 /// One hypothesis or conjunct, with enough origin to reconstruct its proof.
 #[derive(Debug)]
 pub(crate) struct Fact<'source> {
     proposition: Cow<'source, Proposition>,
     origin: Origin,
     /// Conjuncts, derived transport chains, and inherited branch facts share
-    /// one cached `Arc<ProofNode>` cell so proof materialization stays linear.
-    cached_proof: Arc<OnceLock<Arc<ProofNode>>>,
+    /// one `OnceLock<Arc<ProofNode>>` slot so proof materialization stays linear.
+    proof_cell: ProofCell,
     /// The index of a whole semantic axiom, cited by definition-bound rules.
     pub(crate) axiom: Option<usize>,
 }
@@ -210,12 +262,45 @@ impl Fact<'_> {
         &self.proposition
     }
 
-    pub(super) fn share_cache_with(&mut self, parent: &Fact<'_>) {
-        self.cached_proof = Arc::clone(&parent.cached_proof);
+    pub(crate) fn share_proof_cells(facts: &mut [Fact<'_>]) {
+        let inline_count = facts
+            .iter()
+            .filter(|fact| matches!(fact.proof_cell, ProofCell::Inline(_)))
+            .count();
+        if inline_count == 0 {
+            return;
+        }
+        let mut cells: Vec<OnceLock<Arc<ProofNode>>> = Vec::with_capacity(inline_count);
+        for fact in facts.iter() {
+            if let ProofCell::Inline(existing) = &fact.proof_cell {
+                let next = OnceLock::new();
+                if let Some(proof) = existing.get() {
+                    let _ = next.set(Arc::clone(proof));
+                }
+                cells.push(next);
+            }
+        }
+        let table: Arc<[OnceLock<Arc<ProofNode>>]> = Arc::from(cells);
+        let mut slot = 0usize;
+        for fact in facts.iter_mut() {
+            if matches!(fact.proof_cell, ProofCell::Inline(_)) {
+                fact.proof_cell = ProofCell::Shared {
+                    table: Arc::clone(&table),
+                    slot,
+                };
+                slot += 1;
+            }
+        }
     }
 
-    pub(super) fn shares_cache_with(&self, parent: &Fact<'_>) -> bool {
-        Arc::ptr_eq(&self.cached_proof, &parent.cached_proof)
+    pub(super) fn share_proof_cell_with(&mut self, parent: &Fact<'_>) {
+        if let Some(shared) = parent.proof_cell.clone_shared() {
+            self.proof_cell = shared;
+        }
+    }
+
+    pub(super) fn shares_proof_cell_with(&self, parent: &Fact<'_>) -> bool {
+        self.proof_cell.shares_with(&parent.proof_cell)
     }
 
     /// The same premise can have several transported disjunctions. A branch
@@ -322,7 +407,8 @@ impl Fact<'_> {
         facts: &[Fact],
         work: &mut FactProofWork,
     ) -> Arc<ProofNode> {
-        self.cached_proof
+        self.proof_cell
+            .lock()
             .get_or_init(|| Arc::new(self.proof_with_work(facts, work)))
             .clone()
     }
@@ -640,7 +726,7 @@ fn flatten<'input, 'source>(
     }
     let parent = facts.len();
     facts.push(Fact {
-        cached_proof: Arc::new(OnceLock::new()),
+        proof_cell: ProofCell::new(),
         proposition: retain(proposition),
         origin,
         axiom,
@@ -648,6 +734,52 @@ fn flatten<'input, 'source>(
     // Keep the original children-before-parent search order. Parent references
     // point forward until this batch completes; no consumer sees pending
     // origins. One scratch stack serves all conjunctions, including nesting.
+    for (conjunct, child) in conjuncts.drain(first..).enumerate() {
+        facts[child].origin = Origin::Conjunction { parent, conjunct };
+    }
+    parent
+}
+
+/// Move an already-owned proposition into `facts` without deep-cloning
+/// non-conjunction results (such as normalized disjunctions or implications).
+fn flatten_owned<'source>(
+    proposition: Proposition,
+    origin: Origin,
+    axiom: Option<usize>,
+    facts: &mut Vec<Fact<'source>>,
+    conjuncts: &mut Vec<usize>,
+) -> usize {
+    if !matches!(proposition, Proposition::Conjunction(_)) {
+        let parent = facts.len();
+        facts.push(Fact {
+            proof_cell: ProofCell::new(),
+            proposition: Cow::Owned(proposition),
+            origin,
+            axiom,
+        });
+        return parent;
+    }
+    let first = conjuncts.len();
+    if let Proposition::Conjunction(parts) = &proposition {
+        for part in parts {
+            let child = flatten(
+                part,
+                |derived| Cow::Owned(derived.clone()),
+                Origin::PendingConjunct,
+                None,
+                facts,
+                conjuncts,
+            );
+            conjuncts.push(child);
+        }
+    }
+    let parent = facts.len();
+    facts.push(Fact {
+        proof_cell: ProofCell::new(),
+        proposition: Cow::Owned(proposition),
+        origin,
+        axiom,
+    });
     for (conjunct, child) in conjuncts.drain(first..).enumerate() {
         facts[child].origin = Origin::Conjunction { parent, conjunct };
     }
@@ -855,7 +987,7 @@ impl<'source> Known<'source> {
                             facts.push(Fact {
                                 proposition,
                                 origin: Origin::Reflexivity,
-                                cached_proof: Arc::new(OnceLock::new()),
+                                proof_cell: ProofCell::new(),
                                 axiom: None,
                             });
                             index
@@ -868,7 +1000,7 @@ impl<'source> Known<'source> {
                                 facts.push(Fact {
                                     proposition,
                                     origin: Origin::Closed(Arc::new(proof)),
-                                    cached_proof: Arc::new(OnceLock::new()),
+                                    proof_cell: ProofCell::new(),
                                     axiom: None,
                                 });
                                 index
@@ -878,22 +1010,43 @@ impl<'source> Known<'source> {
                             }
                         }
                     };
-                    let conclusion = match facts[implication].proposition() {
-                        Proposition::Implication { conclusion, .. } => conclusion.as_ref().clone(),
+                    let conclusion = match &facts[implication].proposition {
+                        Cow::Borrowed(Proposition::Implication { conclusion, .. }) => {
+                            Cow::Borrowed(conclusion.as_ref())
+                        }
+                        Cow::Owned(Proposition::Implication { conclusion, .. }) => {
+                            Cow::Owned(conclusion.as_ref().clone())
+                        }
                         _ => unreachable!("pending implication remained an implication"),
                     };
                     let before = facts.len();
-                    flatten(
-                        &conclusion,
-                        |part| Cow::Owned(part.clone()),
-                        Origin::ImplicationElimination {
-                            implication,
-                            premise: premise_index,
-                        },
-                        None,
-                        &mut facts,
-                        &mut conjuncts,
-                    );
+                    match conclusion {
+                        Cow::Borrowed(borrowed) => {
+                            flatten(
+                                borrowed,
+                                Cow::Borrowed,
+                                Origin::ImplicationElimination {
+                                    implication,
+                                    premise: premise_index,
+                                },
+                                None,
+                                &mut facts,
+                                &mut conjuncts,
+                            );
+                        }
+                        Cow::Owned(owned) => {
+                            flatten_owned(
+                                owned,
+                                Origin::ImplicationElimination {
+                                    implication,
+                                    premise: premise_index,
+                                },
+                                None,
+                                &mut facts,
+                                &mut conjuncts,
+                            );
+                        }
+                    }
                     for (index, fact) in facts.iter().enumerate().skip(before) {
                         if has_disjunction_premise
                             || !matches!(fact.proposition(), Proposition::Disjunction(_))
@@ -940,7 +1093,7 @@ impl<'source> Known<'source> {
                 facts.push(Fact {
                     proposition: Cow::Owned(equality),
                     origin: Origin::TypedIntegerIdentity { premise: index },
-                    cached_proof: Arc::new(OnceLock::new()),
+                    proof_cell: ProofCell::new(),
                     axiom: None,
                 });
             }
@@ -959,7 +1112,7 @@ impl<'source> Known<'source> {
                 continue;
             }
             facts.push(Fact {
-                cached_proof: Arc::new(OnceLock::new()),
+                proof_cell: ProofCell::new(),
                 proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
@@ -1091,7 +1244,7 @@ impl<'source> Known<'source> {
             {
                 let symmetric = result.facts.len();
                 result.facts.push(Fact {
-                    cached_proof: Arc::new(OnceLock::new()),
+                    proof_cell: ProofCell::new(),
                     proposition: Cow::Owned(Proposition::Equal(right, left)),
                     origin: Origin::EqualitySymmetry { premise: index },
                     axiom: None,
@@ -1304,7 +1457,7 @@ impl<'source> Known<'source> {
             }
             if let Some(proposition) = integer_equality(fact.proposition()) {
                 self.facts.push(Fact {
-                    cached_proof: Arc::new(OnceLock::new()),
+                    proof_cell: ProofCell::new(),
                     proposition: Cow::Owned(proposition),
                     origin: Origin::IntegerEquality { premise: index },
                     axiom: None,
@@ -1369,7 +1522,7 @@ impl<'source> Known<'source> {
             let id = *right_id;
             let fact = self.facts.len();
             self.facts.push(Fact {
-                cached_proof: Arc::new(OnceLock::new()),
+                proof_cell: ProofCell::new(),
                 proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
@@ -1657,14 +1810,17 @@ impl<'source> Known<'source> {
                     .collect(),
             };
             let first = self.facts.len();
-            let result = flatten(
-                &transported,
-                |derived| Cow::Owned(derived.clone()),
-                origin,
-                None,
-                &mut self.facts,
-                conjuncts,
-            );
+            let result = match transported {
+                Cow::Owned(owned) => flatten_owned(owned, origin, None, &mut self.facts, conjuncts),
+                Cow::Borrowed(borrowed) => flatten(
+                    borrowed,
+                    |derived| Cow::Owned(derived.clone()),
+                    origin,
+                    None,
+                    &mut self.facts,
+                    conjuncts,
+                ),
+            };
             if let Some((parent_facts, parent_result)) = shared_parent {
                 let count = result + 1 - first;
                 if parent_result + 1 >= count {
@@ -1673,7 +1829,7 @@ impl<'source> Known<'source> {
                         let parent_fact = &parent_facts[parent_first + offset];
                         let child_fact = &mut self.facts[first + offset];
                         if child_fact.proposition() == parent_fact.proposition() {
-                            child_fact.share_cache_with(parent_fact);
+                            child_fact.share_proof_cell_with(parent_fact);
                         }
                     }
                 }
@@ -1698,13 +1854,12 @@ impl<'source> Known<'source> {
                     self.facts.push(Fact {
                         proposition: Cow::Owned(premise_prop),
                         origin: Origin::Closed(Arc::new(proof)),
-                        cached_proof: Arc::new(OnceLock::new()),
+                        proof_cell: ProofCell::new(),
                         axiom: None,
                     });
                     let emitted = self.facts.len();
-                    flatten(
-                        &conclusion,
-                        |part| Cow::Owned(part.clone()),
+                    flatten_owned(
+                        conclusion,
                         Origin::ImplicationElimination {
                             implication: derived,
                             premise: premise_index,

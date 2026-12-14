@@ -18,16 +18,23 @@ impl<'a> Prover<'a> {
                 .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
                 // `prove_structural` already tried `by_transport` for
-                // mathematical integer relations before returning `Err`.
+                // mathematical integer relations and non-address integer
+                // equalities before returning `Err`.
                 .or_else(|| {
-                    (!matches!(
-                        goal,
+                    let already_tried = match goal {
                         Proposition::IntegerMathLessOrEqual(..)
-                            | Proposition::IntegerMathEqual(..)
-                            | Proposition::IntegerMathLessThan(..)
-                    ))
-                    .then(|| self.by_transport(goal))
-                    .flatten()
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..) => true,
+                        Proposition::Equal(left, right) => {
+                            left.scalar_type() == right.scalar_type()
+                                && left
+                                    .scalar_type()
+                                    .as_integer()
+                                    .is_some_and(|integer| !integer.is_address())
+                        }
+                        _ => false,
+                    };
+                    (!already_tried).then(|| self.by_transport(goal)).flatten()
                 })
                 .ok_or(detail),
         };
@@ -50,7 +57,7 @@ impl<'a> Prover<'a> {
             };
             let bridge = Proposition::Equal(first.clone(), second.clone());
             let Some(bridge) = self
-                .closed(bridge.clone())
+                .closed_ref(&bridge)
                 .or_else(|| self.landed_transport(&bridge, true))
             else {
                 continue;
@@ -214,7 +221,7 @@ impl<'a> Prover<'a> {
                 },
             );
             let Some(proof) = self
-                .closed(relation.clone())
+                .closed_ref(&relation)
                 .or_else(|| self.landed_transport(&relation, true))
             else {
                 continue;
@@ -269,12 +276,6 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Result<ProofNode, Unproven> {
-        if let Some(index) = self.exact_fact(goal) {
-            return Ok(self.facts[index].proof(&self.facts));
-        }
-        if let Some(index) = self.exact_fact(&Proposition::Falsehood) {
-            return Ok(ex_falso(self.facts[index].proof(&self.facts), goal));
-        }
         if let Some(proof) = self
             .premise_order(goal)
             .or_else(|| self.order_through_cast(goal))
@@ -471,13 +472,14 @@ impl<'a> Prover<'a> {
                 self.case_exhaustion(goal).ok_or(last)
             }
             Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
-                if let Some(proof) = self.closed(goal.clone()) {
+                if let Some(proof) = self.closed_ref(goal) {
                     return Ok(proof);
                 }
                 // Carrier endpoints need no search through unrelated facts.
                 // The kernel checks the live value's exact type and endpoint.
-                if decide_primitive(self.context, goal, PrimitiveJudgment::IntegerCarrierBound)
-                    .is_ok()
+                if may_be_integer_carrier_bound(goal)
+                    && decide_primitive(self.context, goal, PrimitiveJudgment::IntegerCarrierBound)
+                        .is_ok()
                 {
                     return Ok(primitive(
                         goal.clone(),
@@ -485,15 +487,16 @@ impl<'a> Prover<'a> {
                     ));
                 }
                 let strict = matches!(goal, Proposition::LessThan(..));
-                self.compare(left, right, strict).or_else(|detail| {
-                    self.lowered_math_scalar_relation(goal)
-                        .or_else(|| {
-                            (!self.floor_only())
-                                .then(|| self.linear_order(goal))
-                                .flatten()
-                        })
-                        .ok_or(detail)
-                })
+                self.compare_goal(goal, left, right, strict)
+                    .or_else(|detail| {
+                        self.lowered_math_scalar_relation(goal)
+                            .or_else(|| {
+                                (!self.floor_only())
+                                    .then(|| self.linear_order(goal))
+                                    .flatten()
+                            })
+                            .ok_or(detail)
+                    })
             }
             Proposition::Equal(left, right) => {
                 if left == right {
@@ -502,16 +505,14 @@ impl<'a> Prover<'a> {
                         PrimitiveJudgment::ReflexiveEquality,
                     ));
                 }
-                let reversed = Proposition::Equal(right.clone(), left.clone());
-                if let Some(fact) = self
-                    .facts
-                    .iter()
-                    .find(|fact| fact.proposition() == &reversed)
-                    && let Ok(flipped) = flip(fact.proof(&self.facts))
+                if let Some(index) =
+                    self.exact_facts
+                        .find_reversed_equal(&self.facts, left, right, self.activity)
+                    && let Ok(flipped) = flip(self.facts[index].proof(&self.facts))
                 {
                     return Ok(flipped);
                 }
-                if let Some(proof) = self.closed(goal.clone()) {
+                if let Some(proof) = self.closed_ref(goal) {
                     return Ok(proof);
                 }
                 if left.scalar_type() != right.scalar_type()
@@ -532,6 +533,9 @@ impl<'a> Prover<'a> {
                 {
                     return Ok(proof);
                 }
+                if let Some(proof) = self.by_transport(goal) {
+                    return Ok(proof);
+                }
                 self.antisymmetry(
                     goal,
                     Proposition::LessOrEqual(left.clone(), right.clone()),
@@ -539,7 +543,7 @@ impl<'a> Prover<'a> {
                 )
             }
             Proposition::IntegerMathLessOrEqual(left, right) => {
-                if let Some(proof) = self.closed(goal.clone()) {
+                if let Some(proof) = self.closed_ref(goal) {
                     return Ok(proof);
                 }
                 let binders = self.width_binders();
@@ -600,8 +604,8 @@ impl<'a> Prover<'a> {
                 // step; only when no definition decides it does the prover
                 // build the two-sided order proof evidence.
                 if let Some(proof) = self
-                    .reflexive(goal.clone())
-                    .or_else(|| self.closed(goal.clone()))
+                    .reflexive_ref(goal)
+                    .or_else(|| self.closed_ref(goal))
                     .or_else(|| self.by_transport(goal))
                     .or_else(|| self.lifted_scalar_math_relation(goal))
                     .or_else(|| {
@@ -624,7 +628,7 @@ impl<'a> Prover<'a> {
                 )
             }
             Proposition::IntegerMathLessThan(left, right) => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .or_else(|| self.by_transport(goal))
                 .or_else(|| self.lifted_scalar_math_relation(goal))
                 .or_else(|| self.mathematical_bound_order(left, right, true))
@@ -665,14 +669,14 @@ impl<'a> Prover<'a> {
                     })
             }
             Proposition::IeeeFloatIntegerExact { .. } => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .or_else(|| self.float_integer_conversion(goal))
                 .ok_or("the live float facts do not establish an exact integer cast"),
             Proposition::FloatIntegerConversion(_) => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .ok_or("the integer conversion result relation is not established"),
             Proposition::ScalarIeeeFloatComparison { .. } => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .or_else(|| self.comparison_from_meanings(goal))
                 .or_else(|| self.ieee_float_order(goal))
                 .or_else(|| self.float_integer_conversion(goal))
@@ -682,15 +686,15 @@ impl<'a> Prover<'a> {
                 conclusion,
             } => self
                 .implication(premise, conclusion, goal)
-                .or_else(|error| self.closed(goal.clone()).ok_or(error)),
+                .or_else(|error| self.closed_ref(goal).ok_or(error)),
             Proposition::IsMere(_) => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .ok_or("cannot prove proposition requirement"),
             Proposition::Squash(_) | Proposition::Boxed(_) => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .ok_or("cannot prove squashed or boxed requirement"),
             Proposition::Universal { .. } => self
-                .closed(goal.clone())
+                .closed_ref(goal)
                 .ok_or("cannot prove `for every` requirement"),
             Proposition::PortWritten { port, byte } => self
                 .assembly_effect_by_equality(goal, |fact| match fact {
@@ -793,4 +797,54 @@ impl<'a> Prover<'a> {
         }
         None
     }
+}
+
+/// Fast O(1) syntactic filter matching `proof_admission`'s `IntegerCarrierBound`
+/// rules so non-endpoint scalar comparisons skip full `PropositionContext`
+/// validation inside `decide_primitive`.
+#[inline]
+fn may_be_integer_carrier_bound(goal: &Proposition) -> bool {
+    let Proposition::LessOrEqual(left, right) = goal else {
+        return false;
+    };
+    let (literal, value, lower) = match (left, right) {
+        (
+            literal @ (ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. }),
+            value @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
+        ) => (literal, value, true),
+        (
+            value @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
+            literal @ (ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. }),
+        ) => (literal, value, false),
+        _ => return false,
+    };
+    let Some(integer_type) = value.scalar_type().as_integer() else {
+        return false;
+    };
+    if let ScalarTerm::Integer {
+        scalar_type,
+        value: compact,
+    } = literal
+    {
+        if *scalar_type != integer_type {
+            return false;
+        }
+        return match integer_type.carrier() {
+            IntegerCarrier::Fixed => {
+                Some(*compact)
+                    == if lower {
+                        integer_type.minimum_value()
+                    } else {
+                        integer_type.maximum_value()
+                    }
+            }
+            IntegerCarrier::Address => lower && *compact == integer_type.zero(),
+            IntegerCarrier::Unbounded => {
+                lower
+                    && integer_type.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && *compact == integer_type.zero()
+            }
+        };
+    }
+    true
 }

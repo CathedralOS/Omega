@@ -1,24 +1,92 @@
 use super::super::*;
 
+#[inline]
+fn scalar_leaf(term: &ScalarTerm) -> bool {
+    matches!(
+        term,
+        ScalarTerm::Value { .. }
+            | semantic_vocabulary::scalar_integer_literal!()
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::IeeeFloatLiteral(_)
+    )
+}
+
+#[inline]
+fn scalar_head_id(term: &ScalarTerm) -> u64 {
+    match term {
+        ScalarTerm::Value { id, .. } => id.get(),
+        ScalarTerm::Application { application, .. } => application.get(),
+        _ => 0,
+    }
+}
+
+#[inline]
+fn math_head_id(term: &IntegerMathTerm) -> u64 {
+    match term {
+        IntegerMathTerm::MathValue { value, .. } => value.get(),
+        _ => 0,
+    }
+}
+
+#[inline]
+fn exact_fact_fallback_bucket(proposition: &Proposition) -> (u8, u64) {
+    match proposition {
+        Proposition::Truth => (0, 0),
+        Proposition::Falsehood => (1, 0),
+        Proposition::Equal(left, _) => (2, scalar_head_id(left)),
+        Proposition::LessThan(left, _) => (3, scalar_head_id(left)),
+        Proposition::LessOrEqual(left, _) => (4, scalar_head_id(left)),
+        Proposition::IntegerMathEqual(left, _) => (5, math_head_id(left)),
+        Proposition::IntegerMathLessThan(left, _) => (6, math_head_id(left)),
+        Proposition::IntegerMathLessOrEqual(left, _) => (7, math_head_id(left)),
+        Proposition::Conjunction(parts) => (8, parts.len() as u64),
+        Proposition::Disjunction(parts) => (9, parts.len() as u64),
+        Proposition::Implication { .. } => (10, 0),
+        Proposition::Atom(id) => (11, id.get()),
+        Proposition::DeclarationIdentity(_) => (12, 0),
+        Proposition::StructuralCaseMembership { .. } => (13, 0),
+        Proposition::ScalarIeeeFloatComparison { .. } => (14, 0),
+        Proposition::IeeeFloatComparison { .. } => (15, 0),
+        Proposition::FloatIntegerConversion(_) => (16, 0),
+        Proposition::IntegerIeeeFloatExact { .. } => (17, 0),
+        Proposition::IeeeFloatIntegerExact { .. } => (18, 0),
+        Proposition::ContentConservation(_) => (19, 0),
+        Proposition::CpuSupports(_) => (20, 0),
+        Proposition::IsMere(_) => (21, 0),
+        Proposition::Squash(_) => (22, 0),
+        Proposition::Boxed(_) => (23, 0),
+        Proposition::Universal { .. } => (24, 0),
+        Proposition::PortWritten { .. } => (25, 0),
+        Proposition::ModelSpecificWritten { .. } => (26, 0),
+    }
+}
+
+/// Key into `ExactFacts::positions`: non-hash-eligible facts stay partitioned by
+/// non-recursive variant/head tags without hashing any recursive terms, while
+/// leaf facts use their full hash.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::proofs::prove) enum ExactKey {
+    Fallback(u8, u64),
+    Hashed(u64),
+}
+
+impl ExactKey {
+    #[cfg(test)]
+    pub(in crate::proofs::prove) const fn is_fallback(self) -> bool {
+        matches!(self, Self::Fallback(..))
+    }
+}
+
 /// Hash only terms whose existing derived hash cannot recurse. Proposition's
 /// logical traversal is iterative, but scalar and mathematical terms still
-/// derive recursive Hash. Other forms keep exact equality in one fallback
-/// bucket. Equal propositions always make the same eligibility choice.
+/// derive recursive Hash. Other forms keep exact equality in variant-partitioned
+/// fallback buckets. Equal propositions always make the same eligibility choice.
 pub(in crate::proofs::prove) fn exact_fact_hash_eligible(proposition: &Proposition) -> bool {
-    let leaf = |term: &ScalarTerm| {
-        matches!(
-            term,
-            ScalarTerm::Value { .. }
-                | semantic_vocabulary::scalar_integer_literal!()
-                | ScalarTerm::Boolean(_)
-                | ScalarTerm::IeeeFloatLiteral(_)
-        )
-    };
     match proposition {
         Proposition::Truth | Proposition::Falsehood => true,
         Proposition::Equal(left, right)
         | Proposition::LessThan(left, right)
-        | Proposition::LessOrEqual(left, right) => leaf(left) && leaf(right),
+        | Proposition::LessOrEqual(left, right) => scalar_leaf(left) && scalar_leaf(right),
         _ => false,
     }
 }
@@ -96,7 +164,8 @@ impl ImplicationConclusions {
 /// answers that could cross a branch's premise context.
 pub(in crate::proofs::prove) struct ExactFacts<S = CandidateHash> {
     pub(in crate::proofs::prove) hash_builder: S,
-    pub(in crate::proofs::prove) positions: Vec<(Option<u64>, usize)>,
+    pub(in crate::proofs::prove) positions: Vec<(ExactKey, usize)>,
+    first_falsehood: Option<usize>,
 }
 
 impl ExactFacts {
@@ -110,8 +179,14 @@ impl<S: BuildHasher> ExactFacts<S> {
         let mut result = Self {
             hash_builder,
             positions: Vec::with_capacity(facts.len()),
+            first_falsehood: None,
         };
         for (ordinal, fact) in facts.iter().enumerate() {
+            if matches!(fact.proposition(), Proposition::Falsehood)
+                && result.first_falsehood.is_none()
+            {
+                result.first_falsehood = Some(ordinal);
+            }
             let key = result.key(fact.proposition());
             result.positions.push((key, ordinal));
         }
@@ -122,25 +197,39 @@ impl<S: BuildHasher> ExactFacts<S> {
         result
     }
 
-    pub(in crate::proofs::prove) fn key(&self, proposition: &Proposition) -> Option<u64> {
+    pub(in crate::proofs::prove) const fn falsehood_fact(&self) -> Option<usize> {
+        self.first_falsehood
+    }
+
+    pub(in crate::proofs::prove) fn key(&self, proposition: &Proposition) -> ExactKey {
         if exact_fact_hash_eligible(proposition) {
-            Some(self.hash_builder.hash_one(proposition))
+            let hash = match proposition {
+                Proposition::Truth => self.hash_builder.hash_one(0u8),
+                Proposition::Falsehood => self.hash_builder.hash_one(1u8),
+                Proposition::Equal(left, right) => self.hash_builder.hash_one((2u8, left, right)),
+                Proposition::LessThan(left, right) => {
+                    self.hash_builder.hash_one((3u8, left, right))
+                }
+                Proposition::LessOrEqual(left, right) => {
+                    self.hash_builder.hash_one((4u8, left, right))
+                }
+                _ => unreachable!("exact_fact_hash_eligible matched unexpected variant"),
+            };
+            ExactKey::Hashed(hash)
         } else {
-            None
+            let (tag, head) = exact_fact_fallback_bucket(proposition);
+            ExactKey::Fallback(tag, head)
         }
     }
 
-    pub(in crate::proofs::prove) fn find(
+    fn find_by_key(
         &self,
         facts: &[Fact],
-        goal: &Proposition,
+        key: ExactKey,
+        matches_goal: impl Fn(&Proposition) -> bool,
         activity: &mut ProofSearchActivity,
     ) -> Option<usize> {
-        let key = self.key(goal);
-        let start = match key {
-            None => 0,
-            Some(_) => self.positions.partition_point(|(stored, _)| *stored < key),
-        };
+        let start = self.positions.partition_point(|(stored, _)| *stored < key);
         #[cfg(test)]
         let mut comparisons = 0usize;
         let found = self.positions[start..]
@@ -151,7 +240,7 @@ impl<S: BuildHasher> ExactFacts<S> {
                 {
                     comparisons = comparisons.saturating_add(1);
                 }
-                (facts[ordinal].proposition() == goal).then_some(ordinal)
+                matches_goal(facts[ordinal].proposition()).then_some(ordinal)
             });
         #[cfg(test)]
         {
@@ -162,7 +251,7 @@ impl<S: BuildHasher> ExactFacts<S> {
                 work.misses = work.misses.saturating_add(1);
                 work.miss_comparisons = work.miss_comparisons.saturating_add(comparisons);
             }
-            if key.is_none() {
+            if key.is_fallback() {
                 work.fallback_lookups = work.fallback_lookups.saturating_add(1);
                 work.fallback_comparisons = work.fallback_comparisons.saturating_add(comparisons);
                 if found.is_none() {
@@ -175,6 +264,55 @@ impl<S: BuildHasher> ExactFacts<S> {
         #[cfg(not(test))]
         let _ = activity;
         found
+    }
+
+    pub(in crate::proofs::prove) fn find(
+        &self,
+        facts: &[Fact],
+        goal: &Proposition,
+        activity: &mut ProofSearchActivity,
+    ) -> Option<usize> {
+        self.find_by_key(facts, self.key(goal), |prop| prop == goal, activity)
+    }
+
+    pub(in crate::proofs::prove) fn find_reversed_equal(
+        &self,
+        facts: &[Fact],
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        activity: &mut ProofSearchActivity,
+    ) -> Option<usize> {
+        let key = if scalar_leaf(right) && scalar_leaf(left) {
+            ExactKey::Hashed(self.hash_builder.hash_one((2u8, right, left)))
+        } else {
+            ExactKey::Fallback(2, scalar_head_id(right))
+        };
+        self.find_by_key(
+            facts,
+            key,
+            |prop| matches!(prop, Proposition::Equal(a, b) if a == right && b == left),
+            activity,
+        )
+    }
+
+    pub(in crate::proofs::prove) fn find_less_than(
+        &self,
+        facts: &[Fact],
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        activity: &mut ProofSearchActivity,
+    ) -> Option<usize> {
+        let key = if scalar_leaf(left) && scalar_leaf(right) {
+            ExactKey::Hashed(self.hash_builder.hash_one((3u8, left, right)))
+        } else {
+            ExactKey::Fallback(3, scalar_head_id(left))
+        };
+        self.find_by_key(
+            facts,
+            key,
+            |prop| matches!(prop, Proposition::LessThan(a, b) if a == left && b == right),
+            activity,
+        )
     }
 }
 
@@ -1213,5 +1351,81 @@ mod csr_tests {
                 .all(|&idx| known.facts[idx].axiom.is_none())
         );
         assert!(bound_facts.non_axiom_facts().len() >= 2);
+    }
+
+    #[test]
+    fn exact_facts_partitioned_fallback_and_zero_clone_lookups() {
+        use super::{ExactFacts, ProofSearchActivity};
+        use crate::known::Known;
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PropositionContext};
+
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let t1 = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
+        let t2 = ScalarTerm::value(v2, ScalarType::Integer(u64_ty));
+        let lit5 = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(5)).unwrap();
+        let sum = ScalarTerm::exact_integer_add(u64_ty, t1.clone(), lit5.clone()).unwrap();
+        let context = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(u64_ty)),
+            (v2, ScalarType::Integer(u64_ty)),
+        ])
+        .unwrap();
+
+        let assumptions = [
+            Proposition::Equal(t2.clone(), t1.clone()),
+            Proposition::LessThan(t1.clone(), lit5.clone()),
+            Proposition::Equal(t2.clone(), sum.clone()),
+        ];
+        let known = Known::prepare(&context, assumptions.iter(), &[], &RangeValues(1, 2), None);
+        let exact = ExactFacts::new(&known.facts);
+        let mut activity = ProofSearchActivity::default();
+
+        assert_eq!(exact.falsehood_fact(), None);
+        assert!(
+            exact
+                .find_reversed_equal(&known.facts, &t1, &t2, &mut activity)
+                .is_some()
+        );
+        assert!(
+            exact
+                .find_reversed_equal(&known.facts, &t1, &lit5, &mut activity)
+                .is_none()
+        );
+        assert!(
+            exact
+                .find_less_than(&known.facts, &t1, &lit5, &mut activity)
+                .is_some()
+        );
+        assert!(
+            exact
+                .find_less_than(&known.facts, &lit5, &t1, &mut activity)
+                .is_none()
+        );
+
+        // Fallback partitioning: querying a Conjunction does 0 comparisons
+        // against Equal/IntegerMath fallback facts.
+        let before_comparisons = activity.exact_fact_work.fallback_comparisons;
+        let absent_conj = Proposition::Conjunction(vec![
+            Proposition::LessThan(t1.clone(), lit5.clone()),
+            Proposition::LessThan(t2.clone(), lit5.clone()),
+        ]);
+        assert_eq!(exact.find(&known.facts, &absent_conj, &mut activity), None);
+        assert_eq!(
+            activity.exact_fact_work.fallback_comparisons,
+            before_comparisons
+        );
+        assert!(
+            exact
+                .find(&known.facts, &Proposition::Equal(t2, sum), &mut activity)
+                .is_some()
+        );
+
+        // Positive twin for falsehood_fact().
+        let with_false = [Proposition::Falsehood];
+        let known_false =
+            Known::prepare(&context, with_false.iter(), &[], &RangeValues(1, 2), None);
+        let exact_false = ExactFacts::new(&known_false.facts);
+        assert_eq!(exact_false.falsehood_fact(), Some(0));
     }
 }

@@ -77,7 +77,7 @@ impl<'parent> BranchPreparation<'parent> {
                 && let Some(parent_fact) = parent.get(old)
                 && parent_fact.proposition() == fact.proposition()
             {
-                fact.share_cache_with(parent_fact);
+                fact.share_proof_cell_with(parent_fact);
             }
         }
     }
@@ -96,14 +96,14 @@ impl<'parent> BranchPreparation<'parent> {
         if previous.len() != selected.len() {
             return None;
         }
-        let mut all_shared = facts[index].shares_cache_with(&parent[old]);
+        let mut all_shared = facts[index].shares_proof_cell_with(&parent[old]);
         for (&old_eq, &i) in previous.iter().zip(selected) {
             let current = equations[i];
             let matches_decl = self.parent_declaration(current, prepared) == Some(old_eq);
             if !matches_decl && parent[old_eq].proposition() != facts[current].proposition() {
                 return None;
             }
-            all_shared &= facts[current].shares_cache_with(&parent[old_eq]);
+            all_shared &= facts[current].shares_proof_cell_with(&parent[old_eq]);
         }
         if row.result == old {
             Some(Inherited::Unchanged)
