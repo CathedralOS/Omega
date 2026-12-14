@@ -16,7 +16,7 @@ public machine filter_path_dependencies(
     src: @[u8],
     dir: @[u8],
     ts: @|lex|::TokenStream,
-    uses: @|pool|::BuildUseMap,
+    uses: @|build_imports|::Imports,
     deps: @mutable |pool|::BuildDepList
 )
     blocks?
@@ -32,13 +32,11 @@ public machine filter_path_dependencies(
             };
             let active: bool = unique_bound_path(src, ts, deps, description, guard, 0, false) && blocks? guard_is_true(src, dir, ts, uses, guard);
             match active {
-                true -> {
-                },
+                true -> {},
                 _ -> remove_paths(deps, 0)
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -149,13 +147,11 @@ machine remove_paths(
                 true -> {
                     deps.entries[i].kind = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             remove_paths(deps, i + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -182,7 +178,7 @@ machine guard_is_true(
     src: @[u8],
     dir: @[u8],
     ts: @|lex|::TokenStream,
-    uses: @|pool|::BuildUseMap,
+    uses: @|build_imports|::Imports,
     i: u64
 ) -> bool
     blocks?
@@ -198,7 +194,7 @@ machine guard_is_true(
         src: @[u8],
         dir: @[u8],
         ts: @|lex|::TokenStream,
-        uses: @|pool|::BuildUseMap,
+        uses: @|build_imports|::Imports,
         i: u64
     ) -> bool
         requires i < 4086
@@ -315,7 +311,7 @@ machine same_word(
 machine resolve_guard(
     src: @[u8],
     dir: @[u8],
-    uses: @|pool|::BuildUseMap,
+    uses: @|build_imports|::Imports,
     alias: |lex|::Token,
     name: |lex|::Token
 ) -> u8
@@ -323,8 +319,8 @@ machine resolve_guard(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    let found: u64 = |build_imports|::find(src, @uses.imports, alias.start, alias.len);
-    transition found < |arena|::MAX_IMPORTS && uses.imports.entries[found].root_len == 0 && name.start <= src.length && name.len <= src.length - name.start {
+    let found: u64 = |build_imports|::find(src, uses, alias.start, alias.len);
+    transition found < |arena|::MAX_IMPORTS && uses.entries[found].root_len == 0 && name.start <= src.length && name.len <= src.length - name.start {
         true -> blocks? read_import(src, dir, uses, @src[name.start..name.start + name.len], found),
         _ -> GUARD_UNRESOLVED
     }
@@ -332,7 +328,7 @@ machine resolve_guard(
     machine read_import(
         src: @[u8],
         dir: @[u8],
-        uses: @|pool|::BuildUseMap,
+        uses: @|build_imports|::Imports,
         name: @[u8],
         i: u64
     ) -> u8
@@ -341,8 +337,8 @@ machine resolve_guard(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let start: u64 = uses.imports.entries[i].rel_start;
-        let len: u64 = uses.imports.entries[i].rel_len;
+        let start: u64 = uses.entries[i].rel_start;
+        let len: u64 = uses.entries[i].rel_len;
         transition start <= src.length && len <= src.length - start {
             true -> blocks? read_guard(dir, @src[start..start + len], name),
             _ -> GUARD_UNRESOLVED
@@ -413,7 +409,7 @@ public machine validate_registration_requests(
     source: @[u8],
     directory: @[u8],
     tokens: @|lex|::TokenStream,
-    uses: @|pool|::BuildUseMap,
+    uses: @|build_imports|::Imports,
     validation_site: @mutable u64
 ) -> u8
     blocks?
@@ -467,7 +463,7 @@ machine check_handoff(
     source: @[u8],
     directory: @[u8],
     tokens: @|lex|::TokenStream,
-    uses: @|pool|::BuildUseMap,
+    uses: @|build_imports|::Imports,
     guard_index: u64,
     validation_index: u64
 ) -> u8

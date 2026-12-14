@@ -1,12 +1,56 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg;
 
-// Keep the file's import bindings intact. Loader package IDs are resolved
-// later and policy queries use the source spelling of the same binding.
+// Each import names a path relative to exactly one package. Discovery
+// and policy evaluation resolve their windows against the same edges.
 public data Imports {
     count: u64;
     entries: [|index_core|::ImportBinding; |arena|::MAX_IMPORTS];
+    resolved_pkg: [u16; |arena|::MAX_IMPORTS];
+}
+
+public machine resolve(
+    src: @[u8],
+    owner: u16,
+    program_source: @[u8],
+    program: @|pops|::ProgramArena,
+    imports: @mutable Imports
+) -> u64 {
+    walk(src, owner, program_source, program, imports, 0, |arena|::MAX_IMPORTS)
+    machine walk(
+        src: @[u8],
+        owner: u16,
+        program_source: @[u8],
+        program: @|pops|::ProgramArena,
+        imports: @mutable Imports,
+        i: u64,
+        first_missing: u64
+    ) -> u64
+        requires i <= |arena|::MAX_IMPORTS
+        terminates by |arena|::MAX_IMPORTS - i
+    {
+        transition i < imports.count && i < |arena|::MAX_IMPORTS {
+            true -> {
+                let binding: |index_core|::ImportBinding = imports.entries[i];
+                let start: u64 = binding.root_start;
+                let len: u64 = binding.root_len;
+                let package: u16 = match {
+                    len == 0 -> owner,
+                    start <= src.length && len <= src.length - start -> |pops|::resolve_package_name(program_source, program, owner, @src[start..start + len]),
+                    _ -> |arena|::PKG_INVALID
+                };
+                imports.resolved_pkg[i] = package;
+                let missing: u64 = match package == |arena|::PKG_INVALID && i < first_missing {
+                    true -> i,
+                    _ -> first_missing
+                };
+                walk(src, owner, program_source, program, imports, i + 1, missing)
+            },
+            _ -> first_missing
+        }
+    }
 }
 
 public machine read(
@@ -36,6 +80,10 @@ public machine read(
             },
         slot < |arena|::MAX_IMPORTS -> {
             imports.entries[slot] = binding;
+            imports.resolved_pkg[slot] = match binding.root_len == 0 {
+                true -> |arena|::PKG_ROOT,
+                _ -> |arena|::PKG_INVALID
+            };
             imports.count = slot + 1;
             parsed
         },

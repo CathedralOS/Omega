@@ -1,3 +1,5 @@
+use cli/build_imports.omg;
+use cli/standalone_build.omg as plan;
 use cli/native_bindings.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
@@ -771,7 +773,7 @@ machine g5_build_parsing(
     terminates?
 {
     mutable pool: |pl_pool|::ProjectPool;
-    mutable buses: |pl_pool|::BuildUseMap;
+    mutable buses: |build_imports|::Imports;
     mutable info: |pl_pool|::BuildParseInfo;
     mutable deps: |pl_pool|::BuildDepList;
     |loader|::project_pool_init(@mutable pool);
@@ -781,7 +783,7 @@ machine g5_build_parsing(
     let w1: bool = write_pool_src(@mutable pool, b1) && |lex|::lex_slice(@pool.buf[0..b1.length], ts);
     |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable info);
     let want_tgts: u8 = |cli|::target_bit(|cli|::TGT_WINDOWS_ARM64) | |cli|::target_bit(|cli|::TGT_MACOS_X86_64);
-    let discovered: bool = w1 && ts.ok && buses.imports.count == 1 && buses.imports.entries[0].root_len == 3 && info.import_error.code == 0 && info.is_package
+    let discovered: bool = w1 && ts.ok && buses.count == 1 && buses.entries[0].root_len == 3 && info.import_error.code == 0 && info.is_package
         && info.has_pkg_name && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.has_prod_only_op;
     mutable cfg: |sa_cor|::BuildConfig;
     mutable providers: |ptab|::ProviderTable;
@@ -837,7 +839,7 @@ machine g5_build_parsing_b(
     terminates?
 {
     mutable pool: |pl_pool|::ProjectPool;
-    mutable buses: |pl_pool|::BuildUseMap;
+    mutable buses: |build_imports|::Imports;
     mutable info: |pl_pool|::BuildParseInfo;
     mutable deps: |pl_pool|::BuildDepList;
     |loader|::project_pool_init(@mutable pool);
@@ -2189,6 +2191,80 @@ machine streamed_provider_symbols(
     |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 9, 4, @mutable link) == actual);
 }
 
+// The same path and declaration exist in the root and a dependency.
+// Names in a Build window refer to the dependency edges of that Build.
+machine build_import_package_identity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "api.omg Service east";
+    let build_src: @[u8] = "use api.omg as local; use {east}/api.omg as dep; machine build(b: @mutable BuildPlan) { Build::select_provider::<|dep|::Service, |dep|::Impl>(b, linux_x86_64); Build::select_provider::<|local|::Service, |local|::Impl>(b, linux_arm64); }";
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    mutable stream: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable stream);
+    |arena|::reset_program(prog);
+    |fix|::require_true(|cli|::parse_build_file_policies(build_src, ts, @mutable cfg, @mutable providers) && cfg.selection_count == 2);
+    |fix|::require_true(|arena|::register_pkg_dep(prog, 3, 2, 16, 4, 0));
+    |fix|::require_true(|build_imports|::resolve(build_src, |arena|::PKG_ROOT, source, prog, @mutable cfg.imports) == 1);
+    |fix|::require_true(|arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 16, 4, 0));
+    |fix|::require_true(|build_imports|::resolve(build_src, |arena|::PKG_ROOT, source, prog, @mutable cfg.imports) == |arena|::MAX_IMPORTS);
+
+    prog.file_count = 2;
+    prog.decl_count = 2;
+    prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    prog.mods.file_pkg_id[2] = 1;
+    prog.files[1] = |ptab|::SourceFile { path_len: 7, .. };
+    prog.files[2] = prog.files[1];
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        file_id: 1,
+        name_start: 8,
+        name_len: 7,
+        ..
+    };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        file_id: 2,
+        name_start: 8,
+        name_len: 7,
+        ..
+    };
+    let imported: |sa_cor|::SelectionName = cfg.selections[0].slot;
+    let own: |sa_cor|::SelectionName = cfg.selections[1].slot;
+    let dep_slot: |plan|::SlotLookup = |plan|::lookup_slot(build_src, @cfg, @imported, 1, source, prog, false);
+    let own_slot: |plan|::SlotLookup = |plan|::lookup_slot(build_src, @cfg, @own, 0, source, prog, false);
+    |fix|::require_true(dep_slot.unique == 2 && own_slot.unique == 1);
+
+    let name: u64 = |arena|::fnv1a_span(source, 8, 7);
+    let path: u32 = |arena|::fnv1a_span32(source, 0, 7);
+    stream.active = 1;
+    stream.count = 2;
+    stream.entries[1] = |ptab|::StreamDeclSummary {
+        name_hash: name,
+        file_path_hash: path,
+        pkg_id: |arena|::PKG_ROOT,
+        kind: |arena|::DECL_BOUNDARY,
+        ..
+    };
+    stream.entries[2] = |ptab|::StreamDeclSummary {
+        name_hash: name,
+        file_path_hash: path,
+        pkg_id: 1,
+        kind: |arena|::DECL_BOUNDARY,
+        ..
+    };
+    stream.buckets[name & |arena|::STREAM_DECL_BUCKETS_MASK] = 2;
+    stream.next_chain[2] = 1;
+    stream.next_chain[1] = 0;
+    |fix|::require_true(|plan|::provider_declaration(build_src, @cfg, imported.alias_len, 1, imported.name_start, imported.name_len, @stream, false) == 2);
+    |fix|::require_true(|plan|::provider_declaration(build_src, @cfg, own.alias_len, 0, own.name_start, own.name_len, @stream, false) == 1);
+}
+
 machine streamed_build_provider(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -2794,14 +2870,14 @@ machine build_imports_preserve_late_qualifiers(
     crashes? Trap
     terminates?
 {
-    mutable uses: |pl_pool|::BuildUseMap;
+    mutable uses: |build_imports|::Imports;
     mutable info: |pl_pool|::BuildParseInfo;
     mutable cfg: |sa_cor|::BuildConfig;
     mutable providers: |ptab|::ProviderTable;
     let src: @[u8] = "use p0.omg; use p1.omg; use p2.omg; use p3.omg; use p4.omg; use p5.omg; use p6.omg; use p7.omg; use p8.omg; use p9.omg; use p10.omg; use p11.omg; use p12.omg; use p13.omg; use p14.omg; use p15.omg; use {omega}/language/core/memory/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); }";
     |fix|::require_true(|lex|::lex_slice(src, ts));
     |pl_deps|::inspect_build_tokens(src, ts, @mutable uses, @mutable info);
-    |fix|::require_true(info.import_error.code == 0 && uses.imports.count == 17 && uses.imports.entries[16].effective_len == 5);
+    |fix|::require_true(info.import_error.code == 0 && uses.count == 17 && uses.entries[16].effective_len == 5);
     |fix|::require_true(|cli|::parse_build_file(src, ts, @mutable cfg, @mutable providers) && cfg.imports.count == 17 && providers.admitted_unsafe_mask == 64);
 
     // A bundled import still reserves its name before dependency filtering.

@@ -783,6 +783,7 @@ public machine load_build_policies_leaf(
             match parsed && cfg.ok && step_prov.ok && cfg.interp_entry_len == 0 {
                 true -> {
                     cfg.owner_pkg_id = owner_pkg;
+                    _ = |build_imports|::resolve(bsrc, owner_pkg, prog_src, prog, @mutable cfg.imports);
                     apply_dep_cfg(bsrc, @cfg, prog_src, prog, sidx, active_target, pol);
                 },
                 _ -> {}
@@ -1133,7 +1134,10 @@ public machine load_build_policies_leaf(
                 pol.err_msg_kind = 12;
                 false
             },
-            _ -> apply_parsed_step(cur_path, bsrc, @mutable cfg, @step_prov, prog_src, prog, sidx, active_target, pol, next_buf, next_len)
+            _ -> {
+                _ = |build_imports|::resolve(bsrc, cfg.owner_pkg_id, prog_src, prog, @mutable cfg.imports);
+                apply_parsed_step(cur_path, bsrc, @mutable cfg, @step_prov, prog_src, prog, sidx, active_target, pol, next_buf, next_len)
+            }
         }
         machine fail_parse_step(
             cfg: @|sa_cor|::BuildConfig,

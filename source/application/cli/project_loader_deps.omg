@@ -357,7 +357,7 @@ public machine normalize_path_buf(
 public machine inspect_build_tokens(
     buf: @[u8],
     ts: @|lex|::TokenStream,
-    uses: @mutable |pl_pool|::BuildUseMap,
+    uses: @mutable |build_imports|::Imports,
     info: @mutable |pl_pool|::BuildParseInfo
 )
     terminates?
@@ -368,12 +368,12 @@ public machine inspect_build_tokens(
 }
 
 machine reset_build_info(
-    uses: @mutable |pl_pool|::BuildUseMap,
+    uses: @mutable |build_imports|::Imports,
     info: @mutable |pl_pool|::BuildParseInfo
 )
     terminates?
 {
-    uses.imports.count = 0;
+    uses.count = 0;
     info.has_interp_entry = false;
     info.interp_s = 0;
     info.interp_l = 0;
@@ -421,7 +421,7 @@ machine reset_build_info(
 machine inspect_build_window(
     buf: @[u8],
     ts: @|lex|::TokenStream,
-    uses: @mutable |pl_pool|::BuildUseMap,
+    uses: @mutable |build_imports|::Imports,
     info: @mutable |pl_pool|::BuildParseInfo,
     filter_imports: bool
 )
@@ -429,7 +429,7 @@ machine inspect_build_window(
 {
     walk(buf, ts, 1, uses, info);
     match filter_imports {
-        true -> retain_dependencies(buf, @mutable uses.imports, 0, 0),
+        true -> retain_dependencies(buf, uses, 0, 0),
         _ -> {}
     };
 
@@ -437,7 +437,7 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         terminates?
@@ -451,7 +451,7 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090
@@ -469,13 +469,13 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090
         terminates?
     {
-        let parsed: |index_core|::ParsedImport = |build_imports|::read(buf, ts, i, @mutable uses.imports);
+        let parsed: |index_core|::ParsedImport = |build_imports|::read(buf, ts, i, uses);
         transition parsed.error == 0 {
             true -> walk(buf, ts, parsed.next, uses, info),
             _ -> {
@@ -507,6 +507,7 @@ machine inspect_build_window(
                     true -> retain_dependencies(buf, imports, i + 1, kept),
                     _ -> {
                         imports.entries[kept] = binding;
+                        imports.resolved_pkg[kept] = imports.resolved_pkg[i];
                         retain_dependencies(buf, imports, i + 1, kept + 1)
                     }
                 }
@@ -531,7 +532,7 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090
@@ -572,7 +573,7 @@ machine inspect_build_window(
         i: u64,
         j: u64,
         depth: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090
@@ -589,7 +590,7 @@ machine inspect_build_window(
         i: u64,
         j: u64,
         depth: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090, j < 4080
@@ -618,7 +619,7 @@ machine inspect_build_window(
         ts: @|lex|::TokenStream,
         i: u64,
         c1: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090, c1 < 4080
@@ -641,7 +642,7 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         c1: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires c1 < 4080
@@ -710,7 +711,7 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4090
@@ -727,7 +728,7 @@ machine inspect_build_window(
         buf: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires i < 4082
@@ -771,7 +772,7 @@ machine inspect_build_window(
         depth: u64,
         is_interp: bool,
         is_pkg: bool,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         terminates?
@@ -789,7 +790,7 @@ machine inspect_build_window(
         depth: u64,
         is_interp: bool,
         is_pkg: bool,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo
     )
         requires j < 4088, depth > 0
@@ -880,7 +881,7 @@ public machine read_build_dependencies(
     path: |pl_pool|::BuildPath,
     start: u64,
     ts: @|lex|::TokenStream,
-    uses: @mutable |pl_pool|::BuildUseMap,
+    uses: @mutable |build_imports|::Imports,
     info: @mutable |pl_pool|::BuildParseInfo,
     deps: @mutable |pl_pool|::BuildDepList
 ) -> bool
@@ -922,7 +923,7 @@ public machine read_package_build(
     requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start
     terminates?
 {
-    mutable uses: |pl_pool|::BuildUseMap;
+    mutable uses: |build_imports|::Imports;
     reset_build_info(@mutable uses, info);
     reset_build_dep_list(deps);
     windows(pool, path, start, size, ts, @mutable uses, info, deps, 0)
@@ -933,7 +934,7 @@ public machine read_package_build(
         start: u64,
         size: u64,
         ts: @mutable |lex|::TokenStream,
-        uses: @mutable |pl_pool|::BuildUseMap,
+        uses: @mutable |build_imports|::Imports,
         info: @mutable |pl_pool|::BuildParseInfo,
         deps: @mutable |pl_pool|::BuildDepList,
         offset: u64

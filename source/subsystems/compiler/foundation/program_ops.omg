@@ -2670,40 +2670,41 @@ public machine resolve_pkg_dep(
     root_s: u64,
     root_l: u64
 ) -> u16 {
-    transition |ptab|::span_is_omega(src, root_s, root_l) {
+    transition root_s <= src.length && root_l <= src.length - root_s {
+        true -> resolve_package_name(src, prog, from_pkg, @src[root_s..root_s + root_l]),
+        _ -> |ptab|::PKG_INVALID
+    }
+}
+
+// Build imports can live in a separate source window from the dependency
+// declarations. Only the edge names are offsets into the program arena.
+public machine resolve_package_name(
+    src: @[u8],
+    prog: @ProgramArena,
+    from_pkg: u16,
+    name: @[u8]
+) -> u16 {
+    transition |ptab|::span_is_omega(name, 0, name.length) {
         true -> |ptab|::PKG_OMEGA,
-        _ -> walk(src, prog, from_pkg, root_s, root_l, 1)
+        _ -> walk(src, prog, from_pkg, name, 1)
     }
     machine walk(
         src: @[u8],
         prog: @ProgramArena,
         from_pkg: u16,
-        rs: u64,
-        rl: u64,
+        name: @[u8],
         i: u64
     ) -> u16
         requires i <= |ptab|::MAX_PACKAGE_EDGES
-        terminates by 2 * (|ptab|::MAX_PACKAGE_EDGES - i) + 1
+        terminates by |ptab|::MAX_PACKAGE_EDGES - i
     {
         transition i <= prog.mods.dep_count && i < |ptab|::MAX_PACKAGE_EDGES {
-            true -> step(src, prog, from_pkg, rs, rl, i),
+            true ->
+                match prog.mods.dep_from_pkg[i] == from_pkg && |ptab|::canon_span_eq_lit(src, prog.mods.dep_name_start[i], prog.mods.dep_name_len[i], name) {
+                    true -> prog.mods.dep_to_pkg[i],
+                    _ -> walk(src, prog, from_pkg, name, i + 1)
+                },
             _ -> |ptab|::PKG_INVALID
-        }
-    }
-    machine step(
-        src: @[u8],
-        prog: @ProgramArena,
-        from_pkg: u16,
-        rs: u64,
-        rl: u64,
-        i: u64
-    ) -> u16
-        requires i < |ptab|::MAX_PACKAGE_EDGES
-        terminates by 2 * (|ptab|::MAX_PACKAGE_EDGES - i)
-    {
-        transition prog.mods.dep_from_pkg[i] == from_pkg && |ptab|::spans_equal_arena(src, prog.mods.dep_name_start[i], prog.mods.dep_name_len[i], rs, rl) {
-            true -> prog.mods.dep_to_pkg[i],
-            _ -> walk(src, prog, from_pkg, rs, rl, i + 1)
         }
     }
 }

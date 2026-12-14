@@ -1,5 +1,4 @@
 use cli/project_inventory.omg as inv;
-use cli/build_imports.omg;
 use cli/diagnostics.omg as diag;
 use cli/project_capture.omg as capture;
 // Project loader pool, path resolution, and build token inspection.
@@ -227,11 +226,6 @@ public data PkgDirQueue {
     lens: [u64; 32];
     cnt: u64;
     used: u64;
-}
-
-public data BuildUseMap {
-    imports: |build_imports|::Imports;
-    resolved_pkg: [u16; |arena|::MAX_IMPORTS];
 }
 
 public data ParsedUseList {

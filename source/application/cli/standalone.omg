@@ -292,15 +292,21 @@ machine pol_bind_one_sel<'a>(
                 s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && index.active != 0 && |sa_bld|::pol_any_sidx_file_matches_use(
                     bsrc,
                     cfg.imports.entries[s_uidx],
+                    cfg.imports.resolved_pkg[s_uidx],
                     index,
                     1
                 ),
             _ -> false
         };
-        let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && slot_cnt == 0 && indexed_slot == 0 && |sa_cor|::pol_is_sys_use_path(
+        let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && cfg.imports.resolved_pkg[s_uidx] != |arena|::PKG_INVALID
+            && slot_cnt == 0 && indexed_slot == 0 && |sa_cor|::pol_is_sys_use_path(bsrc, cfg.imports.entries[s_uidx]) && !|sa_bld|::pol_any_prog_file_matches_use(
             bsrc,
-            cfg.imports.entries[s_uidx]
-        ) && !|sa_bld|::pol_any_prog_file_matches_use(bsrc, cfg.imports.entries[s_uidx], psrc, prog, 1) && !sidx_matches_use;
+            cfg.imports.entries[s_uidx],
+            cfg.imports.resolved_pkg[s_uidx],
+            psrc,
+            prog,
+            1
+        ) && !sidx_matches_use;
         let slot_valid: bool = s_alias_ok && (slot_cnt == 1 || (slot_cnt == 0 && ((indexed_slot > 0 && indexed_slot < |arena|::MAX_STREAM_DECLS)
             || skipped_sys_slot)));
         let sat_cnt_prog: u64 = match slot_valid && i_alias_ok {
@@ -1743,10 +1749,8 @@ machine incompatible_assembly(
     requirements: u8
 ) -> bool {
     match {
-        target == TGT_LINUX_X86_64 || target == TGT_WINDOWS_X86_64 || target == TGT_MACOS_X86_64 ->
-            (requirements & ASM_REQUIRES_ARM) != 0,
-        target == TGT_LINUX_ARM64 || target == TGT_WINDOWS_ARM64 || target == TGT_MACOS_ARM64 ->
-            (requirements & ASM_REQUIRES_X86) != 0,
+        target == TGT_LINUX_X86_64 || target == TGT_WINDOWS_X86_64 || target == TGT_MACOS_X86_64 -> (requirements & ASM_REQUIRES_ARM) != 0,
+        target == TGT_LINUX_ARM64 || target == TGT_WINDOWS_ARM64 || target == TGT_MACOS_ARM64 -> (requirements & ASM_REQUIRES_X86) != 0,
         _ -> false
     }
 }
@@ -2697,8 +2701,7 @@ machine finish_direct_bodies(
 {
     let count: u64 = prog.decl_count;
     let root_only: bool = has_root_entry(prog, entry_file);
-    |driver|::check_finite_types(src, prog, prov, mt, ts, ir, cs)
-        && check_uninst_user_tpls(src, ts, prog, prov, ef, mt, 1, count, root_only, 0, ir, cs)
+    |driver|::check_finite_types(src, prog, prov, mt, ts, ir, cs) && check_uninst_user_tpls(src, ts, prog, prov, ef, mt, 1, count, root_only, 0, ir, cs)
 }
 
 public machine cli_check_loaded_prog_prov_excl(
@@ -2743,11 +2746,28 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     mutable checked: [bool; 4096];
     mutable needed: [bool; 4096];
     let discovery: PublishDiscovery = discover_checked_bodies(
-        src, entry_fid, entry_name_s, entry_name_l, @deferred, 0, false, ts, prog,
-        prov, @check_prov, ef, @mutable mt, @mutable checked, @mutable needed, ir, cs
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        @deferred,
+        0,
+        false,
+        ts,
+        prog,
+        prov,
+        @check_prov,
+        ef,
+        @mutable mt,
+        @mutable checked,
+        @mutable needed,
+        ir,
+        cs
     );
-    let ok0: bool = discovery.ok && finish_direct_bodies(src, entry_fid, ts, prog, @check_prov, ef, @mutable mt, ir, cs)
-        && |chk|::verify_program_termination(prog, cs);
+    let ok0: bool = discovery.ok && finish_direct_bodies(src, entry_fid, ts, prog, @check_prov, ef, @mutable mt, ir, cs) && |chk|::verify_program_termination(
+        prog,
+        cs
+    );
     let unb_rc: u8 = match ok0 && (ef.any_unbound || ef.any_assembly_arch) {
         true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, entry_fid, entry_name_s, entry_name_l, 0, 9223372036854775808u64),
         _ -> 0
@@ -3005,8 +3025,8 @@ machine alternate_provider(
             transition slot > 0 && slot < |arena|::MAX_DECLS && program.decls[slot].kind == |arena|::DECL_BOUNDARY && program.decls[slot].gparam_count == 0 {
                 true -> {
                     let selected: |ptab|::ProviderLookupRes = |arena|::selected_provider(program, providers, slot, 0);
-                    selected.found && !selected.ambiguous && selected.prov_kind == |arena|::PROV_CHECKED && selected.prov_decl > 0
-                        && selected.prov_decl < |arena|::MAX_DECLS && selected.prov_decl != owner
+                    selected.found && !selected.ambiguous && selected.prov_kind == |arena|::PROV_CHECKED && selected.prov_decl > 0 && selected.prov_decl < |arena|::MAX_DECLS
+                        && selected.prov_decl != owner
                 },
                 _ -> false
             }
