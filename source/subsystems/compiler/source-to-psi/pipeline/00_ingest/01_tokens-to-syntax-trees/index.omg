@@ -1392,8 +1392,14 @@ machine loop_items_stream(
     {
         let k: u16 = ts.tokens[idx].kind;
         let next_i: u64 = match_item(src, ts, idx, k, syntax_only, prog);
-        transition next_i > idx {
-            true -> loop_items_stream(src, ts, next_i, syntax_only, prog),
+        transition {
+            // Do not publish a callable with missing native arguments until
+            // the hosted ABI lowering can resolve and place callback binders.
+            next_i > idx && !syntax_only && prog.native_callback_count != 0 -> {
+                let pos: u64 = prog.native_callbacks[1].name_start;
+                |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, pos)
+            },
+            next_i > idx -> loop_items_stream(src, ts, next_i, syntax_only, prog),
             _ -> false
         }
     }

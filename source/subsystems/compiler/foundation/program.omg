@@ -561,6 +561,7 @@ machine reset_program_ex(
     prog.gparam_count = 0;
     prog.static_aggregate_count = 0;
     prog.trait_op_count = 0;
+    prog.native_callback_count = 0;
     prog.trait_parent_count = 0;
     prog.sat_row_count = 0;
     prog.qual_type_count = 0;
