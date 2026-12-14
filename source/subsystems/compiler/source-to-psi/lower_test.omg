@@ -4557,3 +4557,146 @@ machine lower_constant_operand_types(
     require_true(!|driver|::check_source("const A = 1u8 | 2u16; machine get() -> u8 { A }", tokens, program, body, @mutable state));
     require_true(!|driver|::check_source("const A = 5u8 + (9 >> 1); machine get() -> u8 { A }", tokens, program, body, @mutable state));
 }
+
+machine lower_erased_place_slot_collapse(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    |psi|::reset_terminal_machine(body);
+    body.check_slots = 65;
+    let collapsed: u64 = |psi|::push_place_erased(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            type_id: |psi|::TY_DATA_BASE + 1,
+            copy_kind: |arena|::COPY_COPY,
+            field_count: 7,
+            ..
+        },
+        0
+    );
+    require_true(collapsed > 0 && collapsed < |psi|::MAX_PLACES && body.check_slots == 66 && body.place_flags[collapsed] == (|psi|::PLACE_ERASED | |psi|::PLACE_COLLAPSE_SLOTS));
+    mutable state: |cst|::CheckState;
+    let interpreter_eval: @[u8] = "data Inst [copy] { op: u8; type_id: u16; dst: u64; arg0: u64; arg1: u64; imm: u64; src_tok: u64; } data Value [copy] { kind: u8; ty: u16; observed: bool; root: u64; word: u64; extent: u64; } data Frame { places: [Value; 128]; vals: [Value; 1024]; } machine scalar(word: u64, observed: bool) -> Value { Value { kind: 1, ty: 0, observed: observed, root: 0, word: word, extent: 0 } } machine scalar_typed(word: u64, ty: u16, observed: bool) -> Value { Value { kind: 1, ty: ty, observed: observed, root: 0, word: word, extent: 0 } } machine write(f: @mutable Frame, dst: u64, v: Value) -> bool requires dst < 1024 { f.vals[dst] = v; true } machine mask_word(ty: u16, bits: u64) -> u64 { bits } machine cast_word(src_ty: u16, dst_ty: u16, bits: u64) -> u64 { bits } machine constant_word(op: Inst) -> u64 { op.imm } machine value_op(op: Inst, f: @mutable Frame) -> bool { transition op.dst > 0 && op.dst < 1024 && op.arg0 < 1024 { true -> evaluate(op, f), _ -> false } machine evaluate(op: Inst, f: @mutable Frame) -> bool requires op.dst < 1024, op.arg0 < 1024 { let place: Value = match op.arg0 < 128 { true -> f.places[op.arg0], _ -> scalar(0, false) }; let left: Value = f.vals[op.arg0]; let right: Value = match op.arg1 < 1024 { true -> f.vals[op.arg1], _ -> scalar(0, false) }; let is_cmp: bool = op.op == 7 || op.op == 8 || op.op == 9 || op.op == 10; let is_bin: bool = op.op == 4 || op.op == 5 || op.op == 33 || op.op == 34 || op.op == 22 || op.op == 23 || op.op == 41 || op.op == 28 || op.op == 29; transition { op.op == 1 -> write(f, op.dst, scalar_typed(constant_word(op), op.type_id, false)), (op.op == 2 || op.op == 51) && op.arg0 < 128 -> write(f, op.dst, place), op.op == 59 || op.op == 60 -> write(f, op.dst, left), op.op == 24 && left.kind == 1 -> write(f, op.dst, scalar_typed(cast_word(left.ty, op.type_id, left.word), op.type_id, left.observed)), op.op == 30 && left.kind == 1 -> write(f, op.dst, scalar_typed((left.word == 0) as u64, op.type_id, left.observed)), op.op == 40 && left.kind == 1 -> write(f, op.dst, scalar_typed(mask_word(op.type_id, ~left.word), op.type_id, left.observed)), (op.op == 18 || op.op == 52 || op.op == 53) && op.arg0 < 128 -> project(op, f, place), op.arg1 < 1024 && is_cmp -> compare(op, f, left, right), op.arg1 < 1024 && is_bin -> eval_bin(op, f, left, right), _ -> false } } machine eval_bin(op: Inst, f: @mutable Frame, a: Value, b: Value) -> bool requires op.dst < 1024 { write(f, op.dst, scalar_typed(a.word +% b.word, op.type_id, a.observed || b.observed)) } machine compare(op: Inst, f: @mutable Frame, a: Value, b: Value) -> bool requires op.dst < 1024 { write(f, op.dst, scalar_typed((a.word == b.word) as u64, op.type_id, a.observed || b.observed)) } machine project(op: Inst, f: @mutable Frame, p: Value) -> bool requires op.dst < 1024 { write(f, op.dst, p) } }";
+    require_true(|driver|::check_source(interpreter_eval, tokens, program, body, @mutable state));
+}
+
+machine lower_zero_value_builtin(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    require_true(|driver|::check_source(
+        "machine main() -> bool { let a: u64 = zero_value::<u64>(); let b: i32 = zero_value::<i32>(); let c: bool = zero_value::<bool>(); let d: f64 = zero_value::<f64>(); a == 0 && b == 0i32 && !c && d == 0.0 }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "data PossiblePublications [copy] { mask: u64; flags: [bool; 64]; } machine main() -> u64 { mutable publications: PossiblePublications = zero_value::<PossiblePublications>(); publications.mask }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "machine main() -> u64 { mutable arr: [u64; 4] = zero_value::<[u64; 4]>(); arr[0] }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "data Opt<T> { case None; case Some(v: T); } data PairSum [copy] { case First(x: u64, ok: bool); case Second; } machine main() -> bool { let o: Opt<u64> = zero_value::<Opt<u64>>(); let p: PairSum = zero_value::<PairSum>(); o in Opt::None && p in PairSum::First }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "data ZRec [copy] requires self.x == 0 { x: u64; y: bool; } machine mk() -> ZRec { zero_value::<ZRec>() } machine main() -> u64 { let r: ZRec = mk(); r.x }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "domain u64::Even requires self % 2 == 0; machine main() -> u64 in Even { zero_value::<u64 in Even>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source("machine bad() -> @u64 { zero_value::<@u64>() }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("data HasRef { r: @u64; } machine bad() -> HasRef { zero_value::<HasRef>() }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source(
+        "domain u64::Pos requires self > 0; machine bad() -> u64 in Pos { zero_value::<u64 in Pos>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source(
+        "data WithErased [copy] { x: u64; w [erased]: u64; } machine bad() -> WithErased { zero_value::<WithErased>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source(
+        "data PosRec [copy] requires self.x > 0 { x: u64; } machine bad() -> PosRec { zero_value::<PosRec>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source("machine bad() -> u16 { let x: u16 = zero_value::<u8>(); x }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source(
+        "domain u64::Pos requires self > 0; data Wrap [copy] { a: [u64 in Pos; 4]; } machine bad() -> Wrap { zero_value::<Wrap>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; domain u64::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; data Holder [copy] { value: u64 in Issued; } machine issue() -> Holder { zero_value::<Holder>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; domain u64::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; machine issue() -> [u64 in Issued; 4] { zero_value::<[u64 in Issued; 4]>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; domain u64::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; data Holder [copy] { value: u64 in Issued; } machine issue() -> u64 in Issued { zero_value::<u64 in Issued>() } machine forge() -> Holder { zero_value::<Holder>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(!|driver|::check_source(
+        "use {omega}/language/core/memory/layout.omg as layout; use {omega}/language/core/types/reflect.omg as reflect; domain u64::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>; machine issue() -> u64 in Issued { zero_value::<u64 in Issued>() } machine forge() -> [u64 in Issued; 4] { zero_value::<[u64 in Issued; 4]>() }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+}
