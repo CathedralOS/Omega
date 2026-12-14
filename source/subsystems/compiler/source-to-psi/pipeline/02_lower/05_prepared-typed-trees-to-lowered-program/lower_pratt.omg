@@ -261,8 +261,8 @@ public machine lower_call(
             callee_id > 0 && callee_id < |arena|::MAX_DECLS -> dispatch_user_call(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir),
             callee_pid > 0 && callee_pid < 128 && |psi|::is_callable_type(ir.places[callee_pid].type_id) ->
                 |lcal|::lower_indirect_place_call(src, prog, mono, ts, i + 2, callee_pid, pos, base, expected_ty, ir),
-            read.ok -> |llfp|::lower_wire_read_call(src, ts, i + 2, read, pos, base, ir),
-            write.ok -> |llfp|::lower_wire_write_call(src, ts, i + 2, write, pos, base, ir),
+            read.ok -> |llfp|::lower_wire_read_call(src, prog, ts, i + 2, read, pos, base, ir),
+            write.ok -> |llfp|::lower_wire_write_call(src, prog, ts, i + 2, write, pos, base, ir),
             _ -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir)
         }
     }
