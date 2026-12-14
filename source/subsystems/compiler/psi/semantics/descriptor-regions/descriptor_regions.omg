@@ -71,12 +71,23 @@ public data AppendProjResult [copy] {
     count: u64;
 }
 
+// Paths share the caller's structural segment pool. An empty path denotes the root.
+public data ResultPath [copy] {
+    start: u64;
+    len: u64;
+}
+
 public data DynamicRegionRow [copy] {
-    leaf_path_hash: u64;
-    is_parameter_origin: bool;
-    argument_index: u64;
+    path: ResultPath;
     access: u64;
+    argument_index: u32;
+    is_parameter_origin: bool;
     input_region_valid: bool;
+}
+
+public data ResultSlot [copy] {
+    path: ResultPath;
+    origin_count: u64;
 }
 
 public data PacketOriginRow [copy] {
@@ -223,53 +234,134 @@ public machine append_projection(
 // 1:1 port of literal view contract validation in `validate_descriptor_result_regions`
 // =========================================================================
 
-machine check_literal_regions_loop(
-    leaf_path_hash: u64,
-    regions: @[DynamicRegionRow],
-    param_count: u64,
-    idx: u64,
-    advertised: bool
-) -> u64
-    requires idx <= regions.length
-    terminates by regions.length - idx
+public const ERR_INVALID_RESULT_PATH: u64 = 24u64;
+
+// Result leaves use the Case, Field, FixedIndex subset of StructuralPathSegment.
+// Projection tags have a different order from the structural variants.
+machine segment_rank(
+    kind: u64
+) -> u8 {
+    transition {
+        kind == SEG_CASE -> 1u8,
+        kind == SEG_FIELD -> 2u8,
+        _ -> 3u8
+    }
+}
+
+machine valid_segments(
+    path: @[PathSegmentRow],
+    index: u64
+) -> bool
+    requires index <= path.length
+    terminates by path.length - index
 {
-    match idx == regions.length {
-        true ->
-            match advertised {
-                true -> ERR_OK,
-                false -> ERR_LITERAL_NOT_ADVERTISED
-            },
-        false -> {
-            let r: DynamicRegionRow = regions[idx];
-            match r.leaf_path_hash == leaf_path_hash {
-                false -> check_literal_regions_loop(leaf_path_hash, regions, param_count, idx + 1u64, advertised),
-                true ->
-                    match r.is_parameter_origin {
-                        false -> ERR_LITERAL_NO_PARAM_REGION,
-                        true ->
-                            match r.access == ACCESS_SHARED_BORROW {
-                                false -> ERR_LITERAL_REGION_ACCESS,
-                                true ->
-                                    match r.argument_index < param_count && r.input_region_valid {
-                                        false -> ERR_LITERAL_BAD_FORMAL,
-                                        true -> check_literal_regions_loop(leaf_path_hash, regions, param_count, idx + 1u64, true)
-                                    }
-                            }
-                    }
+    transition {
+        index == path.length -> true,
+        _ -> {
+            let segment: PathSegmentRow = path[index];
+            transition {
+                segment.kind == SEG_FIXED_INDEX -> valid_segments(path, index + 1),
+                segment.payload == 0 -> false,
+                segment.kind == SEG_CASE -> valid_segments(path, index + 1),
+                segment.kind == SEG_FIELD && segment.payload <= 4294967295u64 -> valid_segments(path, index + 1),
+                _ -> false
             }
+        }
+    }
+}
+
+machine valid_result_path(
+    segments: @[PathSegmentRow],
+    path: ResultPath
+) -> bool {
+    let start: u64 = path.start;
+    let count: u64 = path.len;
+    transition {
+        start > segments.length || count > segments.length - start -> false,
+        _ -> valid_segments(@segments[start..start + count], 0)
+    }
+}
+
+const INVALID_PATH_ORDER: i8 = 2i8;
+
+// Compare one input row against a validated leaf.
+machine compare_result_paths(
+    segments: @[PathSegmentRow],
+    left: ResultPath,
+    right: ResultPath
+) -> i8 {
+    let left_start: u64 = left.start;
+    let left_len: u64 = left.len;
+    let right_start: u64 = right.start;
+    let right_len: u64 = right.len;
+    transition {
+        left_start > segments.length || left_len > segments.length - left_start -> INVALID_PATH_ORDER,
+        right_start > segments.length || right_len > segments.length - right_start -> INVALID_PATH_ORDER,
+        !valid_segments(@segments[left_start..left_start + left_len], 0) -> INVALID_PATH_ORDER,
+        _ -> compare(@segments[left_start..left_start + left_len], @segments[right_start..right_start + right_len], 0)
+    }
+
+    machine compare(
+        left: @[PathSegmentRow],
+        right: @[PathSegmentRow],
+        index: u64
+    ) -> i8
+        requires index <= left.length, index <= right.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length && index == right.length -> 0i8,
+            index == left.length -> -1i8,
+            index == right.length -> 1i8,
+            segment_rank(left[index].kind) < segment_rank(right[index].kind) -> -1i8,
+            left[index].kind != right[index].kind -> 1i8,
+            left[index].payload < right[index].payload -> -1i8,
+            left[index].payload > right[index].payload -> 1i8,
+            _ -> compare(left, right, index + 1)
         }
     }
 }
 
 public machine validate_literal_view_contract(
     leaf_access: u64,
-    leaf_path_hash: u64,
+    leaf_path: ResultPath,
+    segments: @[PathSegmentRow],
     regions: @[DynamicRegionRow],
-    param_count: u64
+    parameter_count: u64
 ) -> u64 {
-    match leaf_access == ACCESS_SHARED_BORROW {
-        false -> ERR_LITERAL_ACCESS,
-        true -> check_literal_regions_loop(leaf_path_hash, regions, param_count, 0u64, false)
+    transition {
+        leaf_access != ACCESS_SHARED_BORROW -> ERR_LITERAL_ACCESS,
+        !valid_result_path(segments, leaf_path) -> ERR_INVALID_RESULT_PATH,
+        _ -> check_regions(leaf_path, segments, regions, parameter_count, 0, false)
+    }
+
+    machine check_regions(
+        leaf_path: ResultPath,
+        segments: @[PathSegmentRow],
+        regions: @[DynamicRegionRow],
+        parameter_count: u64,
+        index: u64,
+        advertised: bool
+    ) -> u64
+        requires index <= regions.length
+        terminates by regions.length - index
+    {
+        transition {
+            index == regions.length && advertised -> ERR_OK,
+            index == regions.length -> ERR_LITERAL_NOT_ADVERTISED,
+            _ -> {
+                let region: DynamicRegionRow = regions[index];
+                let order: i8 = compare_result_paths(segments, region.path, leaf_path);
+                transition {
+                    order == INVALID_PATH_ORDER -> ERR_INVALID_RESULT_PATH,
+                    order != 0i8 -> check_regions(leaf_path, segments, regions, parameter_count, index + 1, advertised),
+                    !region.is_parameter_origin -> ERR_LITERAL_NO_PARAM_REGION,
+                    region.access != ACCESS_SHARED_BORROW -> ERR_LITERAL_REGION_ACCESS,
+                    (region.argument_index as u64) >= parameter_count || !region.input_region_valid -> ERR_LITERAL_BAD_FORMAL,
+                    _ -> check_regions(leaf_path, segments, regions, parameter_count, index + 1, true)
+                }
+            }
+        }
     }
 }
 
@@ -665,47 +757,89 @@ public machine check_sorted_unresolved_slots_are_views(
     }
 }
 
-/// 1:1 Omega mirror of `descriptor_regions.rs::reference_sources_for_leaves`:
-/// matches strictly-ascending `leaf_hashes` against sorted `slot_hashes` in
-/// O(L + S), verifying each leaf maps to a unique non-empty slot.
+// The caller supplies strictly ascending leaves and sorted slots, as in
+// reference_sources_for_leaves. Each leaf must have one non-empty slot.
 public machine match_sorted_leaves_to_unique_slots(
-    leaf_hashes: @[u64],
-    slot_hashes: @[u64],
-    slot_origin_counts: @[u64],
+    leaves: @[ResultPath],
+    slots: @[ResultSlot],
+    segments: @[PathSegmentRow],
     matched_slot_indices: @mutable [u64]
 ) -> u64 {
-    match slot_hashes.length == slot_origin_counts.length && leaf_hashes.length <= matched_slot_indices.length {
-        false -> ERR_BUFFER_OVERFLOW,
-        true -> match_leaves(leaf_hashes, slot_hashes, slot_origin_counts, matched_slot_indices, 0u64, 0u64)
+    transition {
+        leaves.length > matched_slot_indices.length -> ERR_BUFFER_OVERFLOW,
+        !valid_leaves(leaves, segments, 0) -> ERR_INVALID_RESULT_PATH,
+        _ -> match_leaves(leaves, slots, segments, matched_slot_indices, 0, 0)
+    }
+
+    // Validate each leaf once, even when the scan skips many unrelated slots.
+    machine valid_leaves(
+        leaves: @[ResultPath],
+        segments: @[PathSegmentRow],
+        index: u64
+    ) -> bool
+        requires index <= leaves.length
+        terminates by leaves.length - index
+    {
+        transition {
+            index == leaves.length -> true,
+            index == 0 && !valid_result_path(segments, leaves[index]) -> false,
+            index > 0 && compare_result_paths(segments, leaves[index], leaves[index - 1]) != 1i8 -> false,
+            _ -> valid_leaves(leaves, segments, index + 1)
+        }
+    }
+
+    machine check_unique(
+        slots: @[ResultSlot],
+        segments: @[PathSegmentRow],
+        leaf: ResultPath,
+        next: u64
+    ) -> u64
+        requires next <= slots.length
+    {
+        transition {
+            next == slots.length -> ERR_OK,
+            _ -> {
+                let order: i8 = compare_result_paths(segments, slots[next].path, leaf);
+                transition {
+                    order == 0i8 -> ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY,
+                    order == 1i8 -> ERR_OK,
+                    _ -> ERR_INVALID_RESULT_PATH
+                }
+            }
+        }
     }
 
     machine match_leaves(
-        leaf_hashes: @[u64],
-        slot_hashes: @[u64],
-        slot_origin_counts: @[u64],
-        matched_slot_indices: @mutable [u64],
-        leaf_cursor: u64,
-        slot_cursor: u64
+        leaves: @[ResultPath],
+        slots: @[ResultSlot],
+        segments: @[PathSegmentRow],
+        matched: @mutable [u64],
+        leaf_index: u64,
+        slot_index: u64
     ) -> u64
-        requires slot_hashes.length == slot_origin_counts.length
-        requires leaf_hashes.length <= matched_slot_indices.length
-        requires leaf_cursor <= leaf_hashes.length && slot_cursor <= slot_hashes.length
-        terminates by leaf_hashes.length - leaf_cursor
+        requires leaves.length <= matched.length
+        requires leaf_index <= leaves.length, slot_index <= slots.length
+        terminates by slots.length - slot_index
     {
-        transition leaf_cursor < leaf_hashes.length && leaf_cursor < matched_slot_indices.length {
-            false -> ERR_OK,
+        transition {
+            leaf_index == leaves.length -> ERR_OK,
+            slot_index == slots.length -> ERR_LEAF_SLOT_MISSING,
             _ -> {
-                let leaf_hash: u64 = leaf_hashes[leaf_cursor];
-                let next_slot: u64 = advance_sorted_cursor_u64(slot_hashes, slot_cursor, leaf_hash);
-                match next_slot < slot_hashes.length && next_slot < slot_origin_counts.length && slot_hashes[next_slot] == leaf_hash {
-                    false -> ERR_LEAF_SLOT_MISSING,
-                    true -> {
-                        let duplicate_slot: bool = next_slot + 1u64 < slot_hashes.length && slot_hashes[next_slot + 1u64] == leaf_hash;
-                        match duplicate_slot || slot_origin_counts[next_slot] == 0u64 {
-                            true -> ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY,
-                            false -> {
-                                matched_slot_indices[leaf_cursor] = next_slot;
-                                match_leaves(leaf_hashes, slot_hashes, slot_origin_counts, matched_slot_indices, leaf_cursor + 1u64, next_slot + 1u64)
+                let leaf: ResultPath = leaves[leaf_index];
+                let slot: ResultSlot = slots[slot_index];
+                let order: i8 = compare_result_paths(segments, slot.path, leaf);
+                transition {
+                    order == INVALID_PATH_ORDER -> ERR_INVALID_RESULT_PATH,
+                    order < 0i8 -> match_leaves(leaves, slots, segments, matched, leaf_index, slot_index + 1),
+                    order > 0i8 -> ERR_LEAF_SLOT_MISSING,
+                    slot.origin_count == 0 -> ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY,
+                    _ -> {
+                        let status: u64 = check_unique(slots, segments, leaf, slot_index + 1);
+                        transition {
+                            status != ERR_OK -> status,
+                            _ -> {
+                                matched[leaf_index] = slot_index;
+                                match_leaves(leaves, slots, segments, matched, leaf_index + 1, slot_index + 1)
                             }
                         }
                     }

@@ -64,6 +64,82 @@ fn declarations(
 }
 
 #[test]
+fn literal_views_require_an_exact_unique_slot_and_a_shared_region_for_each_leaf() {
+    use crate::descriptor_lifetimes::DescriptorPathSegment;
+    use crate::descriptor_results::{DescriptorResultSlot, DescriptorStoredOrigin};
+    use terminal_psi::{TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion};
+
+    let shared = StructuralAccess::SharedBorrow;
+    let (mut types, _, result) = declarations(shared);
+    let view = types[0].id;
+    types[0].shape =
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(shared),
+        });
+    types[1].shape = StructuralTypeShape::FixedArray {
+        element: view,
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let input = terminal_psi::StructuralParameterDeclaration {
+        place: PlaceId::new(1).unwrap(),
+        position: 0,
+        structural_type: view,
+        multiplicity: result.multiplicity,
+        access: shared,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let region = |index| TerminalDynamicReferenceRegion {
+        path: vec![StructuralPathSegment::FixedIndex(index)],
+        origin: TerminalDynamicReferenceOrigin::Parameter { argument_index: 0 },
+        source_path: Vec::new(),
+        access: shared,
+    };
+    let slot = |index| DescriptorResultSlot {
+        path: vec![DescriptorPathSegment::FixedIndex(index)],
+        origins: (1..=2)
+            .map(|place| DescriptorStoredOrigin::Literal {
+                machine: MachineId::new(1).unwrap(),
+                place: PlaceId::new(place).unwrap(),
+            })
+            .collect(),
+    };
+    let check = |regions: &[TerminalDynamicReferenceRegion], slots: &[DescriptorResultSlot]| {
+        super::super::descriptor_regions::validate_descriptor_result_regions(
+            &types,
+            std::slice::from_ref(&input),
+            &result,
+            regions,
+            slots,
+        )
+    };
+    let regions = [region(1), region(0)];
+    assert_eq!(check(&regions, &[slot(0), slot(1)]), Ok(()));
+    assert_eq!(check(&regions, &[slot(1), slot(0)]), Ok(()));
+    assert_eq!(
+        check(&regions, &[slot(0), slot(2)]),
+        Err("dynamic row has no complete returned view origins")
+    );
+    let ambiguous = Err("dynamic row has ambiguous or unknown returned view origins");
+    assert_eq!(check(&regions, &[slot(0), slot(1), slot(1)]), ambiguous);
+    assert_eq!(check(&regions, &[slot(1), slot(0), slot(1)]), ambiguous);
+    let mut empty = slot(0);
+    empty.origins.clear();
+    assert_eq!(check(&regions, &[empty, slot(1)]), ambiguous);
+    assert_eq!(
+        check(&[region(0), region(0)], &[slot(0), slot(1)]),
+        Err("dynamic literal view has no public input-region contract")
+    );
+    let mut exclusive = region(1);
+    exclusive.access = StructuralAccess::MutableBorrow;
+    assert_eq!(
+        check(&[region(0), region(1), exclusive], &[slot(0), slot(1)]),
+        Err("dynamic literal view exceeds its public access")
+    );
+}
+
+#[test]
 fn a_returned_borrowing_opaque_preserves_its_hidden_contents() {
     use crate::descriptor_lifetimes::DescriptorPathSegment::UnknownContents;
     use crate::descriptor_results::{

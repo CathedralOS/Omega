@@ -10,6 +10,35 @@ use crate::descriptors::descriptor_results::{
     DescriptorContentsQuery, DescriptorContentsStep, DescriptorResultSlot, DescriptorStoredOrigin,
 };
 use crate::storage::borrowed_storage::Projection;
+use std::borrow::Borrow;
+
+// Raw callers may supply slots out of order. Only those callers need an
+// index, and sorting references keeps the paths and origins in place.
+fn sorted_slot_references(slots: &[DescriptorResultSlot]) -> Vec<&DescriptorResultSlot> {
+    let mut ordered: Vec<_> = slots.iter().collect();
+    ordered.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    ordered
+}
+
+fn unique_view_slot<'slots>(
+    slots: &'slots [impl Borrow<DescriptorResultSlot>],
+    path: &[DescriptorPathSegment],
+) -> Result<&'slots DescriptorResultSlot, &'static str> {
+    let index = slots.partition_point(|slot| slot.borrow().path.as_slice() < path);
+    let slot = slots
+        .get(index)
+        .map(Borrow::borrow)
+        .filter(|slot| slot.path == path)
+        .ok_or("dynamic row has no complete returned view origins")?;
+    if slot.origins.is_empty()
+        || slots
+            .get(index + 1)
+            .is_some_and(|next| next.borrow().path == path)
+    {
+        return Err("dynamic row has ambiguous or unknown returned view origins");
+    }
+    Ok(slot)
+}
 
 pub fn validate_descriptor_result_regions(
     types: &[StructuralTypeDeclaration],
@@ -25,10 +54,8 @@ pub fn validate_descriptor_result_regions(
         result.multiplicity,
         regions.len(),
     )?;
-    let mut slots_by_path: Vec<&DescriptorResultSlot> = slots.iter().collect();
-    if !slots_by_path.is_sorted_by(|left, right| left.path <= right.path) {
-        slots_by_path.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    }
+    let reordered = (!slots.is_sorted_by(|left, right| left.path <= right.path))
+        .then(|| sorted_slot_references(slots));
     let mut allowed = Vec::new();
     for leaf in leaves
         .into_iter()
@@ -37,23 +64,20 @@ pub fn validate_descriptor_result_regions(
         let location = type_index
             .descriptor_location(result.place, result.structural_type, &leaf.path, None)
             .ok_or("dynamic returned view has no typed descriptor location")?;
-        let slot_index = slots_by_path.partition_point(|slot| slot.path < location.path);
-        let slot = slots_by_path
-            .get(slot_index)
-            .copied()
-            .filter(|slot| slot.path == location.path)
-            .ok_or("dynamic row has no complete returned view origins")?;
-        let has_duplicate_slot = slots_by_path
-            .get(slot_index + 1)
-            .is_some_and(|next| next.path == location.path);
-        if has_duplicate_slot || slot.origins.is_empty() {
-            return Err("dynamic row has ambiguous or unknown returned view origins");
-        }
+        let slot = match &reordered {
+            Some(ordered) => unique_view_slot(ordered, &location.path)?,
+            None => unique_view_slot(slots, &location.path)?,
+        };
+        // Literal access is a property of the leaf and its public regions.
+        let mut literal_checked = false;
         for origin in &slot.origins {
             if matches!(origin, DescriptorStoredOrigin::Empty) {
                 continue;
             }
             if matches!(origin, DescriptorStoredOrigin::Literal { .. }) {
+                if literal_checked {
+                    continue;
+                }
                 if leaf.access != StructuralAccess::SharedBorrow {
                     return Err("dynamic literal view exceeds immutable image access");
                 }
@@ -83,6 +107,7 @@ pub fn validate_descriptor_result_regions(
                 if !advertised {
                     return Err("dynamic literal view has no public input-region contract");
                 }
+                literal_checked = true;
                 continue;
             }
             let (position, path) =
@@ -196,8 +221,7 @@ pub(crate) fn reference_result_contents_indexed(
     let reordered = if packets.is_sorted_by(|left, right| left.path < right.path) {
         None
     } else {
-        let mut ordered: Vec<_> = packets.iter().collect();
-        ordered.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        let ordered = sorted_slot_references(packets);
         if ordered.windows(2).any(|pair| pair[0].path == pair[1].path) {
             return Err("unknown result contents repeat or omit their origins");
         }

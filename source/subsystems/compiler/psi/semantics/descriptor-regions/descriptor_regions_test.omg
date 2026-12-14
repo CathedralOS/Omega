@@ -51,27 +51,50 @@ public machine test_projection_literals_and_unresolved_slots()
     let ap_ind: |dr|::AppendProjResult = |dr|::append_projection(true, false, @stripped_empty[..], @raw[..], @mutable out_path[..], 0u64);
     require_true(ap_ind.status == |dr|::ERR_INDIRECT_BACKING);
 
-    // 2. Literal view contract validation.
-    let regions: [|dr|::DynamicRegionRow; 2] = [
+    // 2. Equal paths can live in different parts of the pool.
+    let segments: [|dr|::PathSegmentRow; 5] = [
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 7 }
+    ];
+    let leaf: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 2 };
+    let index_path: |dr|::ResultPath = |dr|::ResultPath { start: 4, len: 1 };
+    let field_path: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 1 };
+    let shared: u64 = |dr|::ACCESS_SHARED_BORROW;
+    mutable regions: [|dr|::DynamicRegionRow; 2] = [
         |dr|::DynamicRegionRow {
-            leaf_path_hash: 100u64,
+            path: |dr|::ResultPath { start: 2, len: 2 },
+            access: shared,
+            argument_index: 0u32,
             is_parameter_origin: true,
-            argument_index: 0u64,
-            access: |dr|::ACCESS_SHARED_BORROW,
             input_region_valid: true
         },
         |dr|::DynamicRegionRow {
-            leaf_path_hash: 200u64,
-            is_parameter_origin: true,
-            argument_index: 1u64,
+            path: index_path,
             access: |dr|::ACCESS_MUTABLE_BORROW,
+            argument_index: 1u32,
+            is_parameter_origin: true,
             input_region_valid: true
         }
     ];
-    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, 100u64, @regions[..], 2u64) == |dr|::ERR_OK);
-    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_MUTABLE_BORROW, 100u64, @regions[..], 2u64) == |dr|::ERR_LITERAL_ACCESS);
-    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, 200u64, @regions[..], 2u64) == |dr|::ERR_LITERAL_REGION_ACCESS);
-    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, 300u64, @regions[..], 2u64) == |dr|::ERR_LITERAL_NOT_ADVERTISED);
+    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_OK);
+    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_MUTABLE_BORROW, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_ACCESS);
+    require_true(|dr|::validate_literal_view_contract(shared, index_path, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_REGION_ACCESS);
+    require_true(|dr|::validate_literal_view_contract(shared, field_path, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_NOT_ADVERTISED);
+
+    // A later matching region must also authorize the literal.
+    regions[1].path = leaf;
+    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_REGION_ACCESS);
+    regions[1].access = shared;
+    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 1) == |dr|::ERR_LITERAL_BAD_FORMAL);
+    regions[1].input_region_valid = false;
+    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_BAD_FORMAL);
+    regions[1].is_parameter_origin = false;
+    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_NO_PARAM_REGION);
+    regions[1].path = |dr|::ResultPath { start: 1, len: 18446744073709551615u64 };
+    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_INVALID_RESULT_PATH);
 
     // 3. Unresolved view-slot subset check.
     let view_slots: [u64; 3] = [10u64, 20u64, 30u64];
@@ -294,23 +317,58 @@ public machine test_sorted_unresolved_and_unique_leaf_slot_matching()
     require_true(|dr|::check_sorted_unresolved_slots_are_views(@ok_unresolved[..], @view_slots[..]) == |dr|::ERR_OK);
     require_true(|dr|::check_sorted_unresolved_slots_are_views(@bad_unresolved[..], @view_slots[..]) == |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN);
 
-    // Unique leaf-to-slot matching succeeds and records exact slot indices.
-    let leaves: [u64; 3] = [100u64, 250u64, 400u64];
-    let slot_hashes: [u64; 5] = [50u64, 100u64, 250u64, 300u64, 400u64];
-    let slot_counts: [u64; 5] = [1u64, 2u64, 1u64, 3u64, 1u64];
+    // Case precedes Field in structural order. Segment kinds and full-width
+    // indices distinguish paths even when their payloads or prefixes agree.
+    let segments: [|dr|::PathSegmentRow; 8] = [
+        |dr|::PathSegmentRow { kind: |dr|::SEG_CASE, payload: 5 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 5 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 5 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 5 },
+        |dr|::PathSegmentRow {
+            kind: |dr|::SEG_FIXED_INDEX,
+            payload: 18446744073709551615u64
+        },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 5 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 0 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 5 }
+    ];
+    let root: |dr|::ResultPath = |dr|::ResultPath { .. };
+    let field: |dr|::ResultPath = |dr|::ResultPath { start: 1, len: 1 };
+    let indexed: |dr|::ResultPath = |dr|::ResultPath { start: 1, len: 2 };
+    let last: |dr|::ResultPath = |dr|::ResultPath { start: 3, len: 2 };
+    let index_path: |dr|::ResultPath = |dr|::ResultPath { start: 2, len: 1 };
+    let leaves: [|dr|::ResultPath; 3] = [field, indexed, index_path];
+    mutable slots: [|dr|::ResultSlot; 5] = [
+        |dr|::ResultSlot { path: |dr|::ResultPath { start: 0, len: 2 }, origin_count: 1 },
+        |dr|::ResultSlot { path: field, origin_count: 2 },
+        |dr|::ResultSlot { path: indexed, origin_count: 1 },
+        |dr|::ResultSlot { path: last, origin_count: 3 },
+        |dr|::ResultSlot { path: |dr|::ResultPath { start: 5, len: 1 }, origin_count: 1 }
+    ];
     mutable matched: [u64; 3] = [0u64, 0u64, 0u64];
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slot_hashes[..], @slot_counts[..], @mutable matched[..]) == |dr|::ERR_OK);
-    require_true(matched[0u64] == 1u64 && matched[1u64] == 2u64 && matched[2u64] == 4u64);
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_OK);
+    require_true(matched[0] == 1 && matched[1] == 2 && matched[2] == 4);
+    let reversed: [|dr|::ResultPath; 2] = [indexed, field];
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@reversed[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..2]) == |dr|::ERR_BUFFER_OVERFLOW);
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..4], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_MISSING);
+    slots[2].path = last;
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_MISSING);
+    slots[2].path = |dr|::ResultPath { start: 3, len: 1 };
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
+    slots[2].path = indexed;
+    slots[2].origin_count = 0;
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
 
-    // Missing leaf slot is rejected.
-    let missing_leaves: [u64; 2] = [100u64, 275u64];
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@missing_leaves[..], @slot_hashes[..], @slot_counts[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_MISSING);
-
-    // Duplicate slot hash or empty origins is rejected as ambiguous/empty.
-    let dup_hashes: [u64; 3] = [100u64, 100u64, 250u64];
-    let dup_counts: [u64; 3] = [1u64, 1u64, 1u64];
-    let two_leaves: [u64; 2] = [100u64, 250u64];
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@two_leaves[..], @dup_hashes[..], @dup_counts[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
-    let empty_counts: [u64; 5] = [1u64, 2u64, 0u64, 3u64, 1u64];
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slot_hashes[..], @empty_counts[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
+    let roots: [|dr|::ResultPath; 1] = [root];
+    slots[0].path = |dr|::ResultPath { start: 8, len: 0 };
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_OK);
+    slots[1].path = |dr|::ResultPath { start: 8, len: 1 };
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..2], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    slots[0].path = |dr|::ResultPath { start: 9, len: 0 };
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    slots[0].path = |dr|::ResultPath { start: 6, len: 1 };
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    slots[0].path = |dr|::ResultPath { start: 7, len: 1 };
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
 }
