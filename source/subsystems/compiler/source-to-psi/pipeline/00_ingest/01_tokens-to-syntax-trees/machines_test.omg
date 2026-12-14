@@ -591,3 +591,58 @@ public machine test_member_assignment_refusal_and_rewind()
     check(|syntax|::parse_text("machine f() { x.y = 42; }", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.tables.expressions.count == 3 && text.roots.tables.statements.count == 1);
 }
+
+public machine test_expression_paths_keep_joined_text_and_members()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { | lib | :: T /*x*/ :: value.other }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.path_count == 2);
+    match file.roots.tables.expressions.nodes[0] {
+        |values|::ExpressionNode::Name { name, members } -> {
+            check(members.start.arena_index == 1 && members.start.generation == 1 && members.count == 2);
+            check(name.source_span.span.start == 14 && name.source_span.span.end == 41);
+            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == 8 && name.owned_len == 15);
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[8..23], "|lib|::T::value"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let head: |ids|::Identifier = file.roots.tables.expressions.path_members[0];
+    check(head.source_span.span.start == 14 && head.source_span.span.end == 26);
+    check(head.kind == |ids|::IDENT_KIND_OWNED && head.owned_start == 0 && head.owned_len == 8);
+    check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..8], "|lib|::T"));
+    let part: |ids|::Identifier = file.roots.tables.expressions.path_members[1];
+    check(part.source_span.span.start == 36 && part.source_span.span.end == 41);
+    check(part.kind == |ids|::IDENT_KIND_SOURCE_BACKED && part.source_gen == 1);
+    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Member);
+    check(|syntax|::parse_text("machine f() { x = A::B::C; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.path_count == 4 && file.roots.tables.expressions.path_text.owned_len == 0);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Name { name, members } -> {
+            check(members.start.arena_index == 2 && members.count == 3);
+            check(name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_span.span.start == 18 && name.source_span.span.end == 25);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_expression_path_rewind_and_array_extent()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { a :: b; | lib |::T::self }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.path_text.owned_len == 0);
+    check(|syntax|::parse_text("machine f() { |lib::T }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { T::x::<U>() }", @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("data Row = [u8; T::];", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.path_count == 0);
+    check(|syntax|::parse_text("data Row = [u8; |lib|::T::N];", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.path_count == 2 && file.roots.tables.expressions.path_text.owned_len == 0);
+}

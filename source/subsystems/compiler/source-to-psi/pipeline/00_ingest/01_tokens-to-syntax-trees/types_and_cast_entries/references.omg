@@ -276,7 +276,7 @@ machine fixed_array(
                     next.constant_position = cursor.constant_position;
                     let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
                     transition node {
-                        |values|::ExpressionNode::Name { name } -> emit_array(element, |types|::FixedArrayLength::ConstParameter { name: name }, next),
+                        |values|::ExpressionNode::Name { name,.. } -> emit_array(element, |types|::FixedArrayLength::ConstParameter { name: name }, next),
                         |values|::ExpressionNode::Integer { value, digits } -> {
                             transition value.radix == |numbers|::RADIX_DECIMAL && !value.is_large && !value.negative {
                                 true -> emit_array(element, |types|::FixedArrayLength::Literal { value: value.magnitude }, next),
