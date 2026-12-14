@@ -30,8 +30,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -85,6 +84,12 @@ public machine test_dependency_first_package_order_diamond_and_canonical_sort(
     bufs.graph.root_pos = 9u64;
     let bad: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
     assert_true(bad.status == |ord|::ORDER_ERR_INVALID_ROOT);
+
+    // Out-of-bounds node edge range fails closed with ORDER_ERR_CAPACITY.
+    bufs.graph.root_pos = 0u64;
+    bufs.graph.nodes[0u64] = |ord|::PackageGraphNode { package_key: 100u64, edge_start: 10u64, edge_count: 2u64 };
+    let bad_edges: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
+    assert_true(bad_edges.status == |ord|::ORDER_ERR_CAPACITY);
 }
 
 public machine test_package_source_bindings_size_for_and_slot_lookup(

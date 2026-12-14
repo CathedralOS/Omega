@@ -76,8 +76,7 @@ machine copy_into_out_loop(
             out.buf[base + idx] = src[src_off + idx];
             copy_into_out_loop(out, base, src, src_off, count, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -271,24 +270,34 @@ public machine source_line_count(
     }
 }
 
+public data SplitLinesResult [copy] {
+    count: u64;
+    capacity_exceeded: bool;
+}
+
 machine split_lines_loop(
     bytes: @[u8],
     idx: u64,
     start: u64,
     count: u64,
     out: @mutable [SourceLineSpan; 16]
-) -> u64
+) -> SplitLinesResult
     requires idx <= bytes.length, start <= idx, count <= MAX_DIFF_LINES
     terminates by bytes.length - idx
 {
     transition idx < bytes.length {
         false -> {
-            transition start < bytes.length && count < MAX_DIFF_LINES {
+            transition start < bytes.length {
                 true -> {
-                    out[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
-                    count + 1u64
+                    transition count < MAX_DIFF_LINES {
+                        true -> {
+                            out[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
+                            SplitLinesResult { count: count + 1u64, capacity_exceeded: false }
+                        },
+                        false -> SplitLinesResult { count: count, capacity_exceeded: true }
+                    }
                 },
-                false -> count
+                false -> SplitLinesResult { count: count, capacity_exceeded: false }
             }
         },
         true -> {
@@ -299,7 +308,7 @@ machine split_lines_loop(
                             out[count] = SourceLineSpan { start: start, len: idx - start, has_lf: true };
                             split_lines_loop(bytes, idx + 1u64, idx + 1u64, count + 1u64, out)
                         },
-                        false -> count
+                        false -> SplitLinesResult { count: count, capacity_exceeded: true }
                     }
                 },
                 false -> split_lines_loop(bytes, idx + 1u64, start, count, out)
@@ -311,7 +320,7 @@ machine split_lines_loop(
 public machine split_lines(
     bytes: @[u8],
     out: @mutable [SourceLineSpan; 16]
-) -> u64 {
+) -> SplitLinesResult {
     split_lines_loop(bytes, 0u64, 0u64, 0u64, out)
 }
 
@@ -368,6 +377,7 @@ public data SnapshotEntrySummary [copy] {
 public data MergeDiffSummary [copy] {
     changed_count: u64;
     incomplete_count: u64;
+    capacity_exceeded: bool;
 }
 
 machine merge_snapshots_loop(
@@ -378,7 +388,8 @@ machine merge_snapshots_loop(
     cand_len: u64,
     ci: u64,
     changed: u64,
-    incomplete: u64
+    incomplete: u64,
+    overflowed: bool
 ) -> MergeDiffSummary
     requires base_len <= base.length, bi <= base_len, base_len <= 1000000u64
     requires cand_len <= cand.length, ci <= cand_len, cand_len <= 1000000u64
@@ -388,6 +399,7 @@ machine merge_snapshots_loop(
         true -> {
             let b: SnapshotEntrySummary = base[bi];
             let c: SnapshotEntrySummary = cand[ci];
+            let changed_ov: bool = changed >= 1000000u64;
             let nc: u64 = match changed < 1000000u64 {
                 true -> {
                     changed + 1u64
@@ -396,37 +408,41 @@ machine merge_snapshots_loop(
             };
             match b.path_id < c.path_id {
                 true -> {
+                    let inc_ov: bool = b.requires_standalone_audit && incomplete >= 1000000u64;
                     let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
                         true -> {
                             incomplete + 1u64
                         },
                         false -> incomplete
                     };
-                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni)
+                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, overflowed || changed_ov || inc_ov)
                 },
                 false -> {
                     match b.path_id > c.path_id {
                         true -> {
+                            let inc_ov: bool = c.requires_standalone_audit && incomplete >= 1000000u64;
                             let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
                                 true -> {
                                     incomplete + 1u64
                                 },
                                 false -> incomplete
                             };
-                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni)
+                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
                         },
                         false -> {
                             match b.kind_and_content_hash != c.kind_and_content_hash {
                                 true -> {
-                                    let ni: u64 = match (b.requires_standalone_audit || c.requires_standalone_audit) && incomplete < 1000000u64 {
+                                    let needs_sa: bool = b.requires_standalone_audit || c.requires_standalone_audit;
+                                    let inc_ov: bool = needs_sa && incomplete >= 1000000u64;
+                                    let ni: u64 = match needs_sa && incomplete < 1000000u64 {
                                         true -> {
                                             incomplete + 1u64
                                         },
                                         false -> incomplete
                                     };
-                                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, nc, ni)
+                                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
                                 },
-                                false -> merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, changed, incomplete)
+                                false -> merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, changed, incomplete, overflowed)
                             }
                         }
                     }
@@ -437,39 +453,47 @@ machine merge_snapshots_loop(
             transition bi < base_len {
                 true -> {
                     let b: SnapshotEntrySummary = base[bi];
+                    let changed_ov: bool = changed >= 1000000u64;
                     let nc: u64 = match changed < 1000000u64 {
                         true -> {
                             changed + 1u64
                         },
                         false -> changed
                     };
+                    let inc_ov: bool = b.requires_standalone_audit && incomplete >= 1000000u64;
                     let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
                         true -> {
                             incomplete + 1u64
                         },
                         false -> incomplete
                     };
-                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni)
+                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, overflowed || changed_ov || inc_ov)
                 },
                 false -> {
                     transition ci < cand_len {
                         true -> {
                             let c: SnapshotEntrySummary = cand[ci];
+                            let changed_ov: bool = changed >= 1000000u64;
                             let nc: u64 = match changed < 1000000u64 {
                                 true -> {
                                     changed + 1u64
                                 },
                                 false -> changed
                             };
+                            let inc_ov: bool = c.requires_standalone_audit && incomplete >= 1000000u64;
                             let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
                                 true -> {
                                     incomplete + 1u64
                                 },
                                 false -> incomplete
                             };
-                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni)
+                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
                         },
-                        false -> MergeDiffSummary { changed_count: changed, incomplete_count: incomplete }
+                        false -> MergeDiffSummary {
+                                changed_count: changed,
+                                incomplete_count: incomplete,
+                                capacity_exceeded: overflowed
+                            }
                     }
                 }
             }
@@ -486,8 +510,12 @@ public machine merge_changed_entries(
     requires base_len <= base.length, cand_len <= cand.length
 {
     transition base_len <= 1000000u64 && cand_len <= 1000000u64 {
-        true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64),
-        false -> MergeDiffSummary { changed_count: 0, incomplete_count: 0 }
+        true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64, false),
+        false -> MergeDiffSummary {
+                changed_count: 0u64,
+                incomplete_count: 1u64,
+                capacity_exceeded: true
+            }
     }
 }
 
@@ -505,18 +533,23 @@ public data HunkRange [copy] {
     end: u64;
 }
 
+public data CoalesceHunksResult [copy] {
+    count: u64;
+    capacity_exceeded: bool;
+}
+
 machine coalesce_hunks_loop(
     edits: @[EditStep],
     edit_len: u64,
     idx: u64,
     hunk_count: u64,
     hunks: @mutable [HunkRange; 16]
-) -> u64
+) -> CoalesceHunksResult
     requires edit_len <= edits.length, edit_len <= MAX_EDITS, idx <= edit_len, hunk_count <= 16u64
     terminates by edit_len - idx
 {
     transition idx < edit_len {
-        false -> hunk_count,
+        false -> CoalesceHunksResult { count: hunk_count, capacity_exceeded: false },
         true -> {
             let e: EditStep = edits[idx];
             match e.kind == EDIT_EQUAL {
@@ -544,7 +577,7 @@ machine coalesce_hunks_loop(
                                     hunks[hunk_count] = HunkRange { start: start, end: end };
                                     coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count + 1u64, hunks)
                                 },
-                                false -> hunk_count
+                                false -> CoalesceHunksResult { count: hunk_count, capacity_exceeded: true }
                             }
                         }
                     }
@@ -558,7 +591,7 @@ public machine coalesce_hunk_ranges(
     edits: @[EditStep],
     edit_len: u64,
     hunks: @mutable [HunkRange; 16]
-) -> u64
+) -> CoalesceHunksResult
     requires edit_len <= edits.length, edit_len <= MAX_EDITS
 {
     coalesce_hunks_loop(edits, edit_len, 0u64, 0u64, hunks)

@@ -208,8 +208,7 @@ machine copy_range_loop(
             dst.bytes[dst_idx] = maybe_lower(src[src_idx], lowercase);
             copy_range_loop(src, dst, src_idx + 1u64, dst_idx + 1u64, src_end, lowercase)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -832,24 +831,29 @@ machine parse_scp_like(
 public machine parse_git_locator(
     locator: Str64
 ) -> ParsedGitLocator {
-    let len: u64 = clamp64(locator.len);
-    transition (has_query_or_fragment_loop(@locator.bytes, 0u64, len)) {
-        true -> locator_err(ERR_QUERY_OR_FRAGMENT),
+    transition (locator.len > 64u64) {
+        true -> locator_err(ERR_MALFORMED_LOCATOR),
         false -> {
-            let sep: u64 = find_scheme_sep_loop(@locator.bytes, 0u64, len);
-            transition (sep <= len && sep + 3u64 <= len) {
-                true -> {
-                    transition (is_https_scheme(@locator.bytes, sep)) {
-                        true -> parse_url(locator, TRANSPORT_HTTPS, sep + 3u64, len),
-                        false -> {
-                            transition (is_ssh_scheme(@locator.bytes, sep)) {
-                                true -> parse_url(locator, TRANSPORT_SSH_URL, sep + 3u64, len),
-                                false -> locator_err(ERR_UNSUPPORTED_PROTOCOL)
+            let len: u64 = locator.len;
+            transition (has_query_or_fragment_loop(@locator.bytes, 0u64, len)) {
+                true -> locator_err(ERR_QUERY_OR_FRAGMENT),
+                false -> {
+                    let sep: u64 = find_scheme_sep_loop(@locator.bytes, 0u64, len);
+                    transition (sep <= len && sep + 3u64 <= len) {
+                        true -> {
+                            transition (is_https_scheme(@locator.bytes, sep)) {
+                                true -> parse_url(locator, TRANSPORT_HTTPS, sep + 3u64, len),
+                                false -> {
+                                    transition (is_ssh_scheme(@locator.bytes, sep)) {
+                                        true -> parse_url(locator, TRANSPORT_SSH_URL, sep + 3u64, len),
+                                        false -> locator_err(ERR_UNSUPPORTED_PROTOCOL)
+                                    }
+                                }
                             }
-                        }
+                        },
+                        false -> parse_scp_like(locator, len)
                     }
-                },
-                false -> parse_scp_like(locator, len)
+                }
             }
         }
     }
@@ -980,32 +984,41 @@ machine normalize_github(
                     transition ((p.transport == TRANSPORT_SSH_URL || p.transport == TRANSPORT_SCP_LIKE) && (!p.has_user || !is_git_user(p.user))) {
                         true -> lineage_err(ERR_UNEXPECTED_GITHUB_SSH_USER),
                         false -> {
-                            let plen: u64 = clamp64(p.repo_path.len);
-                            let slash1: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, plen);
-                            transition (slash1 > 0u64 && slash1 < plen && slash1 + 1u64 < plen) {
-                                false -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                true -> {
-                                    let slash2: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, slash1 + 1u64, plen);
-                                    transition (slash2 != 999u64) {
-                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                        false -> {
-                                            let repo_end: u64 = strip_git_end(p.repo_path, plen, slash1 + 1u64);
-                                            transition (!is_github_owner(p.repo_path, 0u64, slash1) || !is_github_repo(p.repo_path, slash1 + 1u64, repo_end)) {
+                            transition (p.repo_path.len > 64u64) {
+                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                false -> {
+                                    let plen: u64 = p.repo_path.len;
+                                    let slash1: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, plen);
+                                    transition (slash1 > 0u64 && slash1 < plen && slash1 + 1u64 < plen) {
+                                        false -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                        true -> {
+                                            let slash2: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, slash1 + 1u64, plen);
+                                            transition (slash2 != 999u64) {
                                                 true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                                false ->
-                                                    NormalizedGitLineage {
-                                                        err: ID_OK,
-                                                        kind: LINEAGE_GITHUB,
-                                                        transport: p.transport,
-                                                        has_user: false,
-                                                        user: empty_str64(),
-                                                        host: p.host,
-                                                        has_port: false,
-                                                        port_num: 0u64,
-                                                        field_a: slice_str64(p.repo_path, 0u64, slash1, true),
-                                                        field_b: slice_str64(p.repo_path, slash1 + 1u64, repo_end, true),
-                                                        gitlab_rescans: 0u64
+                                                false -> {
+                                                    let repo_end: u64 = strip_git_end(p.repo_path, plen, slash1 + 1u64);
+                                                    transition (!is_github_owner(p.repo_path, 0u64, slash1) || !is_github_repo(
+                                                            p.repo_path,
+                                                            slash1 + 1u64,
+                                                            repo_end
+                                                        )) {
+                                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                                        false ->
+                                                            NormalizedGitLineage {
+                                                                err: ID_OK,
+                                                                kind: LINEAGE_GITHUB,
+                                                                transport: p.transport,
+                                                                has_user: false,
+                                                                user: empty_str64(),
+                                                                host: p.host,
+                                                                has_port: false,
+                                                                port_num: 0u64,
+                                                                field_a: slice_str64(p.repo_path, 0u64, slash1, true),
+                                                                field_b: slice_str64(p.repo_path, slash1 + 1u64, repo_end, true),
+                                                                gitlab_rescans: 0u64
+                                                            }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -1031,14 +1044,39 @@ machine normalize_gitlab(
                     transition ((p.transport == TRANSPORT_SSH_URL || p.transport == TRANSPORT_SCP_LIKE) && (!p.has_user || !is_git_user(p.user))) {
                         true -> lineage_err(ERR_UNEXPECTED_GITLAB_SSH_USER),
                         false -> {
-                            let plen: u64 = clamp64(p.repo_path.len);
-                            transition (ends_with_dot_git(p.repo_path) && plen >= 4u64) {
-                                true -> {
-                                    let stripped_len: u64 = plen - 4u64;
-                                    transition (!validate_repository_path(p.repo_path, 0u64, stripped_len)) {
-                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                            transition (p.repo_path.len > 64u64) {
+                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                false -> {
+                                    let plen: u64 = p.repo_path.len;
+                                    transition (ends_with_dot_git(p.repo_path) && plen >= 4u64) {
+                                        true -> {
+                                            let stripped_len: u64 = plen - 4u64;
+                                            transition (!validate_repository_path(p.repo_path, 0u64, stripped_len)) {
+                                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                                false -> {
+                                                    let slash: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, stripped_len);
+                                                    transition (slash == 999u64) {
+                                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                                        false ->
+                                                            NormalizedGitLineage {
+                                                                err: ID_OK,
+                                                                kind: LINEAGE_GITLAB,
+                                                                transport: p.transport,
+                                                                has_user: false,
+                                                                user: empty_str64(),
+                                                                host: p.host,
+                                                                has_port: false,
+                                                                port_num: 0u64,
+                                                                field_a: slice_str64(p.repo_path, 0u64, stripped_len, false),
+                                                                field_b: empty_str64(),
+                                                                gitlab_rescans: 1u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        },
                                         false -> {
-                                            let slash: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, stripped_len);
+                                            let slash: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, plen);
                                             transition (slash == 999u64) {
                                                 true -> lineage_err(ERR_MALFORMED_REPO_PATH),
                                                 false ->
@@ -1051,32 +1089,12 @@ machine normalize_gitlab(
                                                         host: p.host,
                                                         has_port: false,
                                                         port_num: 0u64,
-                                                        field_a: slice_str64(p.repo_path, 0u64, stripped_len, false),
+                                                        field_a: p.repo_path,
                                                         field_b: empty_str64(),
-                                                        gitlab_rescans: 1u64
+                                                        gitlab_rescans: 0u64
                                                     }
                                             }
                                         }
-                                    }
-                                },
-                                false -> {
-                                    let slash: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, plen);
-                                    transition (slash == 999u64) {
-                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                        false ->
-                                            NormalizedGitLineage {
-                                                err: ID_OK,
-                                                kind: LINEAGE_GITLAB,
-                                                transport: p.transport,
-                                                has_user: false,
-                                                user: empty_str64(),
-                                                host: p.host,
-                                                has_port: false,
-                                                port_num: 0u64,
-                                                field_a: p.repo_path,
-                                                field_b: empty_str64(),
-                                                gitlab_rescans: 0u64
-                                            }
                                     }
                                 }
                             }

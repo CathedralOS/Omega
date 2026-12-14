@@ -24,6 +24,7 @@ public const DECISION_ERR_DUPLICATE_DECISION: u8 = 5u8;
 public const DECISION_ERR_MISSING_DECISION: u8 = 6u8;
 public const DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT: u8 = 7u8;
 public const DECISION_ERR_ALLOCATION_FAILED: u8 = 8u8;
+public const DECISION_ERR_INVALID_DISPOSITION: u8 = 9u8;
 
 public const MAX_DECISION_SUBJECTS: u64 = 32u64;
 
@@ -209,8 +210,7 @@ machine subject_shift(
             arr[cur] = arr[cur - 1u64];
             subject_shift(arr, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -235,62 +235,70 @@ machine collect_sorted_subjects(
     transition i < specs.length {
         true -> {
             let item: PackagePolicyChangeSubjectSpec = specs[i];
-            transition written == 0u64 {
+            transition item.subject.kind > SUBJECT_ROW {
                 true -> {
-                    out[0u64] = item;
-                    collect_sorted_subjects(specs, i + 1u64, out, 1u64, dup_out)
+                    dup_out.value = item.subject;
+                    MAX_DECISION_SUBJECTS + 3u64
                 },
-                _ -> {
-                    transition written < MAX_DECISION_SUBJECTS {
+                false -> {
+                    transition written == 0u64 {
                         true -> {
-                            let cmp_last: i8 = subject_cmp(out[written - 1u64].subject, item.subject);
-                            transition cmp_last < 0i8 {
+                            out[0u64] = item;
+                            collect_sorted_subjects(specs, i + 1u64, out, 1u64, dup_out)
+                        },
+                        _ -> {
+                            transition written < MAX_DECISION_SUBJECTS {
                                 true -> {
-                                    out[written] = item;
-                                    collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
-                                },
-                                _ -> {
-                                    transition cmp_last == 0i8 {
+                                    let cmp_last: i8 = subject_cmp(out[written - 1u64].subject, item.subject);
+                                    transition cmp_last < 0i8 {
                                         true -> {
-                                            dup_out.value = item.subject;
-                                            MAX_DECISION_SUBJECTS + 1u64
+                                            out[written] = item;
+                                            collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
                                         },
                                         _ -> {
-                                            let pos: u64 = lookup_subject_lb(@out[..], written, item.subject);
-                                            transition pos < written {
+                                            transition cmp_last == 0i8 {
                                                 true -> {
-                                                    transition subject_eq(out[pos].subject, item.subject) {
-                                                        true -> {
-                                                            dup_out.value = item.subject;
-                                                            MAX_DECISION_SUBJECTS + 1u64
-                                                        },
-                                                        _ -> {
-                                                            subject_shift(@mutable out[..], pos, written);
-                                                            out[pos] = item;
-                                                            collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
-                                                        }
-                                                    }
+                                                    dup_out.value = item.subject;
+                                                    MAX_DECISION_SUBJECTS + 1u64
                                                 },
                                                 _ -> {
-                                                    transition pos <= written {
+                                                    let pos: u64 = lookup_subject_lb(@out[..], written, item.subject);
+                                                    transition pos < written {
                                                         true -> {
-                                                            subject_shift(@mutable out[..], pos, written);
-                                                            out[pos] = item;
-                                                            collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
+                                                            transition subject_eq(out[pos].subject, item.subject) {
+                                                                true -> {
+                                                                    dup_out.value = item.subject;
+                                                                    MAX_DECISION_SUBJECTS + 1u64
+                                                                },
+                                                                _ -> {
+                                                                    subject_shift(@mutable out[..], pos, written);
+                                                                    out[pos] = item;
+                                                                    collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
+                                                                }
+                                                            }
                                                         },
                                                         _ -> {
-                                                            MAX_DECISION_SUBJECTS + 2u64
+                                                            transition pos <= written {
+                                                                true -> {
+                                                                    subject_shift(@mutable out[..], pos, written);
+                                                                    out[pos] = item;
+                                                                    collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
+                                                                },
+                                                                _ -> {
+                                                                    MAX_DECISION_SUBJECTS + 2u64
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                },
+                                _ -> {
+                                    MAX_DECISION_SUBJECTS + 2u64
                                 }
                             }
-                        },
-                        _ -> {
-                            MAX_DECISION_SUBJECTS + 2u64
                         }
                     }
                 }
@@ -398,8 +406,7 @@ machine decision_shift(
             arr[cur] = arr[cur - 1u64];
             decision_shift(arr, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -421,103 +428,119 @@ machine validate_and_sort_decisions(
     transition i < decisions.length {
         true -> {
             let d: PackagePolicyDecision = decisions[i];
-            let s_pos: u64 = lookup_subject_lb(subjects, subject_count, d.subject);
-            transition s_pos < subject_count {
-                false -> {
+            transition d.subject.kind > SUBJECT_ROW {
+                true -> {
                     err_subject.value = d.subject;
                     DECISION_ERR_UNKNOWN_SUBJECT
                 },
-                true -> {
-                    let spec: PackagePolicyChangeSubjectSpec = subjects[s_pos];
-                    transition !subject_eq(spec.subject, d.subject) {
+                false -> {
+                    transition d.disposition != DISPOSITION_ACCEPT && d.disposition != DISPOSITION_REJECT {
                         true -> {
                             err_subject.value = d.subject;
-                            DECISION_ERR_UNKNOWN_SUBJECT
+                            DECISION_ERR_INVALID_DISPOSITION
                         },
-                        _ -> {
-                            transition !spec.requires_decision {
-                                true -> {
+                        false -> {
+                            let s_pos: u64 = lookup_subject_lb(subjects, subject_count, d.subject);
+                            transition s_pos < subject_count {
+                                false -> {
                                     err_subject.value = d.subject;
-                                    DECISION_ERR_NON_BLOCKING_CHANGE
+                                    DECISION_ERR_UNKNOWN_SUBJECT
                                 },
-                                _ -> {
-                                    transition written == 0u64 {
+                                true -> {
+                                    let spec: PackagePolicyChangeSubjectSpec = subjects[s_pos];
+                                    transition !subject_eq(spec.subject, d.subject) {
                                         true -> {
-                                            out[0u64] = d;
-                                            validate_and_sort_decisions(subjects, subject_count, decisions, i + 1u64, out, 1u64, err_subject)
+                                            err_subject.value = d.subject;
+                                            DECISION_ERR_UNKNOWN_SUBJECT
                                         },
                                         _ -> {
-                                            transition written < MAX_DECISION_SUBJECTS {
+                                            transition !spec.requires_decision {
                                                 true -> {
-                                                    let cmp_last: i8 = subject_cmp(out[written - 1u64].subject, d.subject);
-                                                    transition cmp_last < 0i8 {
+                                                    err_subject.value = d.subject;
+                                                    DECISION_ERR_NON_BLOCKING_CHANGE
+                                                },
+                                                _ -> {
+                                                    transition written == 0u64 {
                                                         true -> {
-                                                            out[written] = d;
-                                                            validate_and_sort_decisions(
-                                                                subjects,
-                                                                subject_count,
-                                                                decisions,
-                                                                i + 1u64,
-                                                                out,
-                                                                written + 1u64,
-                                                                err_subject
-                                                            )
+                                                            out[0u64] = d;
+                                                            validate_and_sort_decisions(subjects, subject_count, decisions, i + 1u64, out, 1u64, err_subject)
                                                         },
                                                         _ -> {
-                                                            transition cmp_last == 0i8 {
+                                                            transition written < MAX_DECISION_SUBJECTS {
                                                                 true -> {
-                                                                    err_subject.value = d.subject;
-                                                                    DECISION_ERR_DUPLICATE_DECISION
-                                                                },
-                                                                _ -> {
-                                                                    let d_pos: u64 = lookup_decision_lb(@out[..], written, d.subject);
-                                                                    transition d_pos < written {
+                                                                    let cmp_last: i8 = subject_cmp(out[written - 1u64].subject, d.subject);
+                                                                    transition cmp_last < 0i8 {
                                                                         true -> {
-                                                                            transition subject_eq(out[d_pos].subject, d.subject) {
+                                                                            out[written] = d;
+                                                                            validate_and_sort_decisions(
+                                                                                subjects,
+                                                                                subject_count,
+                                                                                decisions,
+                                                                                i + 1u64,
+                                                                                out,
+                                                                                written + 1u64,
+                                                                                err_subject
+                                                                            )
+                                                                        },
+                                                                        _ -> {
+                                                                            transition cmp_last == 0i8 {
                                                                                 true -> {
                                                                                     err_subject.value = d.subject;
                                                                                     DECISION_ERR_DUPLICATE_DECISION
                                                                                 },
                                                                                 _ -> {
-                                                                                    decision_shift(@mutable out[..], d_pos, written);
-                                                                                    out[d_pos] = d;
-                                                                                    validate_and_sort_decisions(
-                                                                                        subjects,
-                                                                                        subject_count,
-                                                                                        decisions,
-                                                                                        i + 1u64,
-                                                                                        out,
-                                                                                        written + 1u64,
-                                                                                        err_subject
-                                                                                    )
+                                                                                    let d_pos: u64 = lookup_decision_lb(@out[..], written, d.subject);
+                                                                                    transition d_pos < written {
+                                                                                        true -> {
+                                                                                            transition subject_eq(out[d_pos].subject, d.subject) {
+                                                                                                true -> {
+                                                                                                    err_subject.value = d.subject;
+                                                                                                    DECISION_ERR_DUPLICATE_DECISION
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                    decision_shift(@mutable out[..], d_pos, written);
+                                                                                                    out[d_pos] = d;
+                                                                                                    validate_and_sort_decisions(
+                                                                                                        subjects,
+                                                                                                        subject_count,
+                                                                                                        decisions,
+                                                                                                        i + 1u64,
+                                                                                                        out,
+                                                                                                        written + 1u64,
+                                                                                                        err_subject
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                        },
+                                                                                        _ -> {
+                                                                                            transition d_pos <= written {
+                                                                                                true -> {
+                                                                                                    decision_shift(@mutable out[..], d_pos, written);
+                                                                                                    out[d_pos] = d;
+                                                                                                    validate_and_sort_decisions(
+                                                                                                        subjects,
+                                                                                                        subject_count,
+                                                                                                        decisions,
+                                                                                                        i + 1u64,
+                                                                                                        out,
+                                                                                                        written + 1u64,
+                                                                                                        err_subject
+                                                                                                    )
+                                                                                                },
+                                                                                                _ -> DECISION_ERR_ALLOCATION_FAILED
+                                                                                            }
+                                                                                        }
+                                                                                    }
                                                                                 }
-                                                                            }
-                                                                        },
-                                                                        _ -> {
-                                                                            transition d_pos <= written {
-                                                                                true -> {
-                                                                                    decision_shift(@mutable out[..], d_pos, written);
-                                                                                    out[d_pos] = d;
-                                                                                    validate_and_sort_decisions(
-                                                                                        subjects,
-                                                                                        subject_count,
-                                                                                        decisions,
-                                                                                        i + 1u64,
-                                                                                        out,
-                                                                                        written + 1u64,
-                                                                                        err_subject
-                                                                                    )
-                                                                                },
-                                                                                _ -> DECISION_ERR_ALLOCATION_FAILED
                                                                             }
                                                                         }
                                                                     }
-                                                                }
+                                                                },
+                                                                _ -> DECISION_ERR_ALLOCATION_FAILED
                                                             }
                                                         }
                                                     }
-                                                },
-                                                _ -> DECISION_ERR_ALLOCATION_FAILED
+                                                }
                                             }
                                         }
                                     }
@@ -599,7 +622,11 @@ public machine resolve_package_policy_decisions(
                 true -> {
                     let err_code: u8 = match s_res == MAX_DECISION_SUBJECTS + 1u64 {
                         true -> DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT,
-                        _ -> DECISION_ERR_ALLOCATION_FAILED
+                        _ ->
+                            match s_res == MAX_DECISION_SUBJECTS + 3u64 {
+                                true -> DECISION_ERR_UNKNOWN_SUBJECT,
+                                _ -> DECISION_ERR_ALLOCATION_FAILED
+                            }
                     };
                     PackagePolicyResolution {
                         comparison: changes_fingerprint,

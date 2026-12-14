@@ -360,11 +360,17 @@ public machine derive_git_tree_content_digest(
     }
 }
 
+machine git_oid_well_formed(
+    oid: GitObjectId
+) -> bool {
+    oid.err == RES_OK && ((oid.algorithm == ALG_SHA1 && oid.byte_len == 20u64) || (oid.algorithm == ALG_SHA256 && oid.byte_len == 32u64))
+}
+
 public machine immutable_resolution_git(
     commit: GitObjectId,
     tree: GitObjectId
 ) -> ImmutableResolution {
-    transition (commit.err != RES_OK || tree.err != RES_OK) {
+    transition (!git_oid_well_formed(commit) || !git_oid_well_formed(tree)) {
         true ->
             ImmutableResolution {
                 err: ERR_INVALID_GIT_OID,
