@@ -143,6 +143,14 @@ public machine test_float_calls_and_static_interrupts()
     cls_spec.has_suspension_crossing = true;
     require_true(|fsi|::validate_ieee_float_call(cls_spec, @mutable tables, 104u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
 
+    // Negative twin: unknown operation_kind tag (>= 3) is rejected without inserting a scalar home.
+    mutable bad_op_spec: |fsi|::IeeeFloatCallSpec = add_spec;
+    bad_op_spec.operation_kind = 3u8;
+    bad_op_spec.arg_count = 1u64;
+    bad_op_spec.result_value_or_place = 21u64;
+    require_true(|fsi|::validate_ieee_float_call(bad_op_spec, @mutable tables, 105u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
+    require_true(tables.home_count == 1u64);
+
     // Static interrupts: Context requires SharedBorrow + shared ref structural result; FinishCompletion requires Owned + Unit.
     let ctx_spec: |fsi|::StaticInterruptSpec = |fsi|::StaticInterruptSpec {
         decl_boundary_matches: true,

@@ -152,6 +152,10 @@ public machine test_run_custody_and_byte_writes()
     require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
     rspec.element_matches = true;
     require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
+    rspec.op_kind = |bcw|::RUN_RETIRE_BYTES;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
+    rspec.op_kind = 7u8;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
 
     // Byte field membership disjointness: fast-fail whole, fast-pass empty projected,
     // prefix overlap detected, sibling disjoint passes.

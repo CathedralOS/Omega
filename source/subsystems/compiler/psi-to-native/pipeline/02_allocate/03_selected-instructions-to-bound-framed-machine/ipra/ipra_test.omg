@@ -310,4 +310,8 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
         && !out[66u64].preserve_arg_regs && out[67u64].index == 67u32 && !out[67u64].ipra_eligible && !out[67u64].preserve_arg_regs && out[68u64].index == 68u32
         && !out[68u64].ipra_eligible && !out[68u64].preserve_arg_regs && out[69u64].index == 69u32 && !out[69u64].ipra_eligible && !out[69u64].preserve_arg_regs;
     require_ok(dag_ok && neg_ok);
+
+    // Negative twin: undersized output buffer fails closed (returns 0 instead of a truncated order).
+    mutable short_out: [|ipra|::CallGraphOrderEntry; 4];
+    require_ok(|ipra|::compute_call_graph_order(70u64, @edges[..], @functions[..], @mutable short_out[..]) == 0u64);
 }
