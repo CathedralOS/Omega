@@ -8838,6 +8838,31 @@ machine signed_nonzero_other_subject(
     require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
 }
 
+machine conditional_order_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let counter: @[u8] = "machine take(limited:bool, remaining:u64, cost:u64) -> u64 { match limited && cost > remaining { true -> 0, false -> match limited { true -> remaining - cost, false -> remaining } } }";
+    require_true(compile_and_check_mono(counter, ts, prog, mono, ir, cs));
+    let sum: @[u8] = "machine add(enabled:bool, total:u64, delta:u64) -> u64 { let room:u64 = 18446744073709551615u64 - total; match enabled && delta > room { true -> 0, false -> match enabled { true -> total + delta, false -> total } } }";
+    require_true(compile_and_check_mono(sum, ts, prog, mono, ir, cs));
+    let other: @[u8] = "machine take(limited:bool, other:bool, remaining:u64, cost:u64) -> u64 { match limited && cost > remaining { true -> 0, false -> match other { true -> remaining - cost, false -> remaining } } }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let strict: @[u8] = "machine take(limited:bool, remaining:u64, cost:u64) -> u64 { match limited && cost > remaining { true -> 0, false -> match limited { true -> remaining - cost - 1, false -> remaining } } }";
+    require_true(!compile_and_check_mono(strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let extra: @[u8] = "machine take(limited:bool, other:bool, remaining:u64, cost:u64) -> u64 { match limited && other && cost > remaining { true -> 0, false -> match limited { true -> remaining - cost, false -> remaining } } }";
+    require_true(!compile_and_check_mono(extra, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let changed: @[u8] = "data State { limited:bool; remaining:u64; } machine advance(state:@mutable State, cost:u64) { match state.limited && cost > state.remaining { true -> {}, false -> { state.remaining = 0; match state.limited { true -> { state.remaining = state.remaining - cost; }, false -> {} } } } }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+}
+
 machine signed_division_pair_guard(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

@@ -14,6 +14,10 @@ public machine tighten_branch(
     is_true: bool,
     cs: @mutable |cst|::CheckState
 ) {
+    match is_true {
+        true -> |crel|::apply_guarded_orders(ir, cs, cond_v),
+        _ -> {}
+    };
     let c1: u64 = step(prog, ir, cond_v, is_true, cs);
     step_chain(prog, ir, c1, is_true, 0, cs);
     // Second pass for coupled facts in `A && B` where an earlier conjunct (e.g. `left > 0`) enables a later one (`value + left == 60`).
@@ -958,7 +962,8 @@ public machine tighten_branch(
                 },
                 item.op == |psi|::OP_BRANCH && item.imm == join && lhs == 0 && item.arg0 > 0 -> scan(ir, k - 1, place, join, rhs, item.arg0, 0, cs),
                 item.op == |psi|::OP_BRANCH && item.arg1 == join && lhs == 0 && item.arg0 > 0 -> scan(ir, k - 1, place, join, rhs, item.arg0, 1, cs),
-                item.op == |psi|::OP_READ || item.op == |psi|::OP_CONST_INT || item.op == |psi|::OP_CMP_EQ || item.op == |psi|::OP_NOP ->
+                item.op == |psi|::OP_READ || item.op == |psi|::OP_CONST_INT || item.op == |psi|::OP_CMP_EQ || item.op == |psi|::OP_NOP
+                        || item.op == |psi|::OP_FIELD_READ || item.op == |psi|::OP_DEREF_FIELD_READ || item.op == |psi|::OP_CMP_LT || item.op == |psi|::OP_CMP_LE ->
                     scan(ir, k - 1, place, join, rhs, lhs, initial, cs),
                 _ -> {}
             }
