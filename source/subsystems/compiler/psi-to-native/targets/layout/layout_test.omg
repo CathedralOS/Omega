@@ -37,8 +37,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -229,6 +228,39 @@ machine test_records_hfa_arrays_and_opaque_remapping(
                     };
                     bufs.state_a.shape_len = 1u64;
                     assert_true(!|bv|::matches_value(@bufs.state_a, 0u16, @bufs.state_a.shapes[0u64..1u64], @bufs.state_a.fields[0u64..0u64], 0u16));
+
+                    // Negative twins: unknown class_kind, corrupted opaque_len, zero storage alignment, and rollback on error.
+                    bufs.state_a.shapes[0u64] = |bv|::BoundaryValueShape {
+                        byte_size: 4u16,
+                        alignment: 4u16,
+                        class_kind: 99u8,
+                        aux0: 0u16,
+                        aux1: 0u16
+                    };
+                    assert_true(!|bv|::matches_value(@bufs.state_a, 0u16, @bufs.state_a.shapes[0u64..1u64], @bufs.state_a.fields[0u64..0u64], 0u16));
+
+                    bufs.state_a.shapes[0u64].class_kind = |bv|::BV_CLASS_INTEGER;
+                    bufs.state_a.opaque_len = 99u64;
+                    let bad_op_mr: |bv|::MatchResult = |bv|::matches_value_with_opaque_occurrences(
+                        @bufs.state_a,
+                        0u16,
+                        @bufs.state_a.shapes[0u64..1u64],
+                        @bufs.state_a.fields[0u64..0u64],
+                        0u16,
+                        @mutable bufs.opaques_out[..],
+                        0u64
+                    );
+                    assert_true(!bad_op_mr.matched);
+
+                    |bv|::init_boundary_layout(@mutable bufs.state_a, |tp|::target_windows_x64());
+                    let bad_rec_recipes: [|bv|::BoundaryValueRecipe; 2] = [
+                        |bv|::recipe_integer(4u16),
+                        |bv|::recipe_record(0u16, 1u16, true, 4u64, 0u64)
+                    ];
+                    let bad_rec_fields: [|bv|::BoundaryFieldRecipe; 1] = [|bv|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: true, byte_offset: 0u64 }];
+                    let bad_align: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @bad_rec_recipes[..], @bad_rec_fields[..], 1u16, 0u8);
+                    assert_true(bad_align.error == |bv|::BV_ERR_INVALID_ALIGNMENT);
+                    assert_true(bufs.state_a.shape_len == 0u64 && bufs.state_a.field_len == 0u64 && bufs.state_a.opaque_len == 0u64);
                 },
                 _ -> {
                     crash Trap;

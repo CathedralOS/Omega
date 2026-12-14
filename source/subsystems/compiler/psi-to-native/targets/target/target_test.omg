@@ -106,10 +106,21 @@ machine test_target_profile_and_app_id(
 
     // Wire identity encode/decode round-trip and error rejection.
     let win_arm: |tp|::NativeTarget = |tp|::target_windows_arm64();
-    let encoded: [u8; 18] = |tp|::native_target_wire_identity_bytes(win_arm);
+    let enc_res: |tp|::WireIdentityBytesResult = |tp|::native_target_wire_identity_bytes(win_arm);
+    require_true(enc_res.ok);
+    let encoded: [u8; 18] = enc_res.bytes;
     let decoded: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded);
     require_true(decoded.error == |tp|::WIRE_ERR_NONE);
     require_true(|tp|::native_target_eq(decoded.target, win_arm));
+
+    let bad_nt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: 99u8,
+        object_format: 99u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    require_true(!|tp|::native_target_wire_identity_bytes(bad_nt).ok);
+    require_true(!|tp|::loader_stack_supply_bytes(bad_nt, 0u64).some);
 
     mutable bad_arch: [u8; 18] = encoded;
     bad_arch[0u64] = 99u8;
@@ -672,6 +683,9 @@ machine test_target_semantics(
     require_true(!|ts|::guarantee_admits_demand(@g, 18446744073709551615u64, 16u64));
     require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 32u64));
     require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 0u64));
+    mutable zero_align_g: |ts|::TargetEntryStackGuarantee = g;
+    zero_align_g.required_alignment = 0u64;
+    require_true(!|ts|::guarantee_admits_demand(@zero_align_g, 0u64, 16u64));
 
     // Invalid guarantee (`ok == false`) must never admit even a zero-byte demand.
     let bad_g: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64);
@@ -811,12 +825,14 @@ machine test_foreign_locator(
     let wasm_bad: |fl|::NormalizedForeignLocator = |fl|::normalize_wasm_import(@mutable bufs.enc, |tp|::PROFILE_WASM32_WASI, @bad_utf8[..], "fd_write");
     require_true(wasm_bad.error == |fl|::FOREIGN_LOC_ERR_INVALID_UTF8 && wasm_bad.coordinate == |fl|::COORD_MODULE);
 
-    // Evaluated syscall identity binds target and number.
-    let sc_x64_60: [u8; 32] = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
-    let sc_x64_61: [u8; 32] = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 61u32);
-    let sc_arm_60: [u8; 32] = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64, 60u32);
-    require_true(!|af|::digest32_eq(@sc_x64_60, @sc_x64_61));
-    require_true(!|af|::digest32_eq(@sc_x64_60, @sc_arm_60));
+    // Evaluated syscall identity binds target and number and rejects invalid target profiles.
+    let sc_x64_60: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
+    let sc_x64_61: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 61u32);
+    let sc_arm_60: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64, 60u32);
+    require_true(sc_x64_60.ok && sc_x64_61.ok && sc_arm_60.ok);
+    require_true(!|af|::digest32_eq(@sc_x64_60.digest, @sc_x64_61.digest));
+    require_true(!|af|::digest32_eq(@sc_x64_60.digest, @sc_arm_60.digest));
+    require_true(!|fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, 99u8, 60u32).ok);
 }
 
 machine test_component_locator(
@@ -870,16 +886,21 @@ machine test_component_locator(
     let zero_loc: |cl|::NormalizedComponentLocator = |cl|::component_locator_new(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, |af|::digest32_zero(), slot);
     require_true(zero_loc.error == |cl|::COMP_LOC_ERR_ZERO_COMMITMENT);
 
-    // Image filename formatting (`libomega-component-<64hex>.dll`, len 87).
+    // Image filename formatting (`libomega-component-<64hex>.dll`, len 87) and negative twins.
     let fn_res: |cb|::WriteResult = |cl|::component_locator_format_image_filename(@loc_x64, @mutable bufs.out_buf[..]);
     require_true(fn_res.ok && fn_res.next_pos == 87u64);
     require_true(|tp|::bytes_eq(@bufs.out_buf[0u64..19u64], "libomega-component-"));
     require_true(|tp|::bytes_eq(@bufs.out_buf[83u64..87u64], ".dll"));
+    require_true(|cl|::component_locator_image_suffix(99u8).length == 0u64);
+    require_true(!|cl|::component_locator_format_image_filename(@loc_uefi, @mutable bufs.out_buf[..]).ok);
+    require_true(!|cl|::component_locator_format_image_filename(@zero_loc, @mutable bufs.out_buf[..]).ok);
 
-    // Export symbol formatting (`__omega_slot_<64hex>`, len 77).
+    // Export symbol formatting (`__omega_slot_<64hex>`, len 77) and negative twins.
     let sym_res: |cb|::WriteResult = |cl|::component_locator_format_export_symbol(@loc_x64, @mutable bufs.out_buf[..]);
     require_true(sym_res.ok && sym_res.next_pos == 77u64);
     require_true(|tp|::bytes_eq(@bufs.out_buf[0u64..13u64], "__omega_slot_"));
+    require_true(!|cl|::component_locator_format_export_symbol(@loc_uefi, @mutable bufs.out_buf[..]).ok);
+    require_true(!|cl|::component_locator_format_export_symbol(@zero_loc, @mutable bufs.out_buf[..]).ok);
 
     // Export slot digest distinguishes vocabulary.
     let s1: [u8; 32] = |cl|::component_export_slot(@mutable bufs.enc, 1u16, @slot, @slot);
@@ -1114,6 +1135,31 @@ machine test_image_request_and_entry_contract(
         "org.cathedral.demo"
     );
     require_true(s_gui_adopt.error == |ir|::IMAGE_META_OK && s_gui_adopt.adopted_authored_identifier);
+
+    let s_bad_req: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        99u8,
+        3u16,
+        false,
+        "",
+        |tp|::target_linux_x64(),
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_bad_req.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
+    let s_bad_intent: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::target_linux_x64(),
+        99u8,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_bad_intent.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
 
     // Entry contract digest computation & tamper rejection across all 12 packages.
     let sample_src: @[u8] = "machine enter() {}";

@@ -441,9 +441,39 @@ machine test_descriptor_io_identities_and_syscalls(
     require_true(mw.some && mw.abi == |dio|::DESC_ABI_WINDOWS_CRT && mw.operation == |dio|::DESC_OP_WRITE);
 
     let win_sm: |dio|::ForeignLocatorDigest = |dio|::digest_pe_by_name(@mutable bufs.enc, |ra|::PROFILE_WINDOWS_X64, @msvcrt[..], @setmode[..]);
-    require_true(|dio|::descriptor_mode_import(@mutable bufs.enc, win_sm));
+    require_true(win_sm.ok && |dio|::descriptor_mode_import(@mutable bufs.enc, win_sm));
     require_true(!|dio|::descriptor_mode_import(@mutable bufs.enc, win_w));
     require_true(!|dio|::descriptor_mode_import(@mutable bufs.enc, mac_r));
+
+    // Verify x86-64 digests use canonical `linux_x86_64` / `windows_x86_64` / `macos_x86_64` names (matching Rust).
+    let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
+    |dde|::dde_init(@mutable bufs.enc, @domain[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, "linux_x86_64");
+    |dde|::dde_byte(@mutable bufs.enc, |ra|::FOREIGN_LOC_ELF_VERSIONED);
+    |dde|::dde_bytes(@mutable bufs.enc, @libc[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, @s_write[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, @v_x64[..]);
+    let expected_lx_w: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    require_true(lx_w.ok && digest32_eq(lx_w.identity_digest, expected_lx_w));
+
+    let mac_x64_r: |dio|::ForeignLocatorDigest = |dio|::digest_macho_dylib_symbol(@mutable bufs.enc, |ra|::PROFILE_MACOS_X64, @dylib[..], @u_read[..]);
+    |dde|::dde_init(@mutable bufs.enc, @domain[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, "macos_x86_64");
+    |dde|::dde_byte(@mutable bufs.enc, |ra|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL);
+    |dde|::dde_bytes(@mutable bufs.enc, @dylib[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, @u_read[..]);
+    require_true(mac_x64_r.ok && digest32_eq(mac_x64_r.identity_digest, |dde|::dde_finish(@mutable bufs.enc)));
+
+    |dde|::dde_init(@mutable bufs.enc, @domain[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, "windows_x86_64");
+    |dde|::dde_byte(@mutable bufs.enc, |ra|::FOREIGN_LOC_PE_BY_NAME);
+    |dde|::dde_bytes(@mutable bufs.enc, @msvcrt[..]);
+    |dde|::dde_bytes(@mutable bufs.enc, @u_write[..]);
+    require_true(win_w.ok && digest32_eq(win_w.identity_digest, |dde|::dde_finish(@mutable bufs.enc)));
+
+    // Negative twin: invalid target profile fails closed.
+    let bad_tgt: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, 99u8, @libc[..], @s_write[..], @v_x64[..]);
+    require_true(!bad_tgt.ok && !|dio|::descriptor_import(@mutable bufs.enc, bad_tgt).some);
 }
 
 machine test_borrowed_storage_canonical_bytes_and_roundtrip(
@@ -952,6 +982,85 @@ machine test_borrowed_storage_full_truncation_and_v2(
         @empty_r[..],
         @mutable bufs.wire[..]
     ).error == |bs|::BS_ERR_DUPLICATE_NATIVE_TAG);
+
+    // Negative twin: two PATH_SEG_REFERENT steps with distinct payload values represent the same wire path and must fail as duplicates.
+    let ref_dup_paths: [|bs|::NativeStoragePathStep; 2] = [
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_REFERENT, value: 0u64 },
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_REFERENT, value: 1u64 }
+    ];
+    let ref_dup_fields: [|bs|::NativeBorrowedStorageField; 2] = [
+        |bs|::NativeBorrowedStorageField {
+            path_start: 0u64,
+            path_len: 1u64,
+            rep_start: 0u64,
+            rep_len: 0u64,
+            byte_offset: 0u32,
+            logical_scalar: |bs|::scalar_boolean(),
+            stored_scalar: |bs|::scalar_boolean()
+        },
+        |bs|::NativeBorrowedStorageField {
+            path_start: 1u64,
+            path_len: 1u64,
+            rep_start: 0u64,
+            rep_len: 0u64,
+            byte_offset: 1u32,
+            logical_scalar: |bs|::scalar_boolean(),
+            stored_scalar: |bs|::scalar_boolean()
+        }
+    ];
+    let ref_dup_layout: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 2u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @ref_dup_layout[..],
+        @ref_dup_fields[..],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @ref_dup_paths[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_DUPLICATE_STORAGE_PATH);
+
+    // Negative twin: zero structural_type, zero field ID, and unknown path tag fail closed with exact error codes.
+    let zero_type_layout: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 0u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 0u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @zero_type_layout[..],
+        @ref_dup_fields[0u64..0u64],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @ref_dup_paths[0u64..0u64],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_INVALID_SEMANTIC_ID);
+
+    let zero_field_path: [|bs|::NativeStoragePathStep; 1] = [|bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIELD, value: 0u64 }];
+    let one_field_layout: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 1u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @one_field_layout[..],
+        @ref_dup_fields[0u64..1u64],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @zero_field_path[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_INVALID_SEMANTIC_ID);
+
+    let bad_tag_path: [|bs|::NativeStoragePathStep; 1] = [|bs|::NativeStoragePathStep { tag: 99u8, value: 1u64 }];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @one_field_layout[..],
+        @ref_dup_fields[0u64..1u64],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @bad_tag_path[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_INVALID_PATH_SEGMENT);
 
     machine verify_full_roundtrip_and_truncation(
         bufs: @mutable RuntimeAbiTestBufs,

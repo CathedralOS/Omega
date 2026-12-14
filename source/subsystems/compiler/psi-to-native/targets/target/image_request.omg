@@ -15,6 +15,7 @@ public const IMAGE_META_OK: u8 = 0u8;
 public const IMAGE_META_ERR_SUBSYSTEM_MISMATCH: u8 = 1u8;
 public const IMAGE_META_ERR_IDENTIFIER_MISMATCH: u8 = 2u8;
 public const IMAGE_META_ERR_MISSING_GUI_IDENTIFIER: u8 = 3u8;
+public const IMAGE_META_ERR_INVALID_REQUEST: u8 = 4u8;
 
 public data ImageMetadataSettlement [copy] {
     error: u8;
@@ -35,29 +36,37 @@ public machine settle_application_metadata(
     has_authored_id: bool,
     authored_id: @[u8]
 ) -> ImageMetadataSettlement {
-    transition request_kind == IMAGE_REQ_DIRECT {
-        true -> {
-            transition requested_subsystem != subsystem {
-                true -> ImageMetadataSettlement {
-                        error: IMAGE_META_ERR_SUBSYSTEM_MISMATCH,
-                        adopted_authored_identifier: false
-                    },
-                _ -> {
-                    transition has_authored_id && has_requested_code_sig && !|tp|::bytes_eq(requested_code_sig, authored_id) {
+    transition request_kind < IMAGE_REQ_DIRECT || request_kind > IMAGE_REQ_WASM_COMPONENT || intent > |tp|::INTENT_GUI {
+        true -> ImageMetadataSettlement {
+                error: IMAGE_META_ERR_INVALID_REQUEST,
+                adopted_authored_identifier: false
+            },
+        _ -> {
+            transition request_kind == IMAGE_REQ_DIRECT {
+                true -> {
+                    transition requested_subsystem != subsystem {
                         true -> ImageMetadataSettlement {
-                                error: IMAGE_META_ERR_IDENTIFIER_MISMATCH,
+                                error: IMAGE_META_ERR_SUBSYSTEM_MISMATCH,
                                 adopted_authored_identifier: false
                             },
                         _ -> {
-                            let adopted: bool = has_authored_id && !has_requested_code_sig;
-                            let has_final_sig: bool = has_requested_code_sig || adopted;
-                            check_macos_gui(target, intent, has_final_sig, adopted)
+                            transition has_authored_id && has_requested_code_sig && !|tp|::bytes_eq(requested_code_sig, authored_id) {
+                                true -> ImageMetadataSettlement {
+                                        error: IMAGE_META_ERR_IDENTIFIER_MISMATCH,
+                                        adopted_authored_identifier: false
+                                    },
+                                _ -> {
+                                    let adopted: bool = has_authored_id && !has_requested_code_sig;
+                                    let has_final_sig: bool = has_requested_code_sig || adopted;
+                                    check_macos_gui(target, intent, has_final_sig, adopted)
+                                }
+                            }
                         }
                     }
-                }
+                },
+                _ -> check_macos_gui(target, intent, false, false)
             }
-        },
-        _ -> check_macos_gui(target, intent, false, false)
+        }
     }
 
     machine check_macos_gui(
