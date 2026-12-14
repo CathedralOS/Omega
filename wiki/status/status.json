@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "commit": "2de2fb0668b0a52ee314c1eaaaa9ae1f7b1501c8",
+  "commit": "c12722be003e38f5e988b5e29e8b1b93511836b7",
   "profile": "release",
   "release_url": null,
   "inventory": {
@@ -333,7 +333,7 @@
       "status": "pass",
       "mode": "full gate",
       "dirty": false,
-      "report_sha256": "f5519158cf0600eab7c2dddcc7f879e236dfecf8fb5ecc8d2e0b77b80b96c4ec",
+      "report_sha256": "5897e884dc664309c058886fcfb342c89c7cc06df3bca806c0deacd31bfad1ac",
       "counts": {
         "total": 2033,
         "pass": 1124,
@@ -364,19 +364,19 @@
     },
     {
       "target": "macos_arm64",
-      "status": "partial",
+      "status": "pass",
       "mode": "full gate",
       "dirty": false,
-      "report_sha256": "403dac3727beee7b08776242e2f7cdda1d4cd1982defbb43b12c66301ae40c4e",
+      "report_sha256": "bd4fddb53c312d1cb0bf862d2a854c98d07cc68d4a4f921472aa14bb0b185c3c",
       "counts": {
         "total": 2033,
-        "pass": 1107,
+        "pass": 1111,
         "rejected": 747,
         "incomplete": 2,
         "checked": 84,
         "no_oracle": 71,
         "not_host_runnable": 18,
-        "fail": 4
+        "fail": 0
       }
     },
     {
@@ -398,19 +398,19 @@
     },
     {
       "target": "windows_x86_64",
-      "status": "partial",
+      "status": "pass",
       "mode": "full gate",
       "dirty": false,
-      "report_sha256": "3b18d19614862ddb1d0ca838e5d4f321861188c9807eb4ebb532736bbc923c0e",
+      "report_sha256": "4b04085846c13c5585252d0d4355d25d53b6f8bfee8a65a75d0c1a1d2d45204d",
       "counts": {
         "total": 2033,
-        "pass": 1120,
+        "pass": 1123,
         "rejected": 747,
         "incomplete": 2,
-        "checked": 83,
-        "no_oracle": 70,
+        "checked": 84,
+        "no_oracle": 71,
         "not_host_runnable": 6,
-        "fail": 5
+        "fail": 0
       }
     },
     {
@@ -453,10 +453,10 @@
       "targets": {
         "linux_arm64": "not_run",
         "linux_x86_64": "partial",
-        "macos_arm64": "open",
+        "macos_arm64": "partial",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "partial"
       },
       "note": "Requires both sample-gate and full workspace nextest integration suites."
     },
@@ -481,10 +481,10 @@
       "targets": {
         "linux_arm64": "not_run",
         "linux_x86_64": "pass",
-        "macos_arm64": "open",
+        "macos_arm64": "pass",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "pass"
       },
       "note": "Matching-host native execution agreeing with Psi; cross-target bytes do not close this gate."
     },
@@ -495,10 +495,10 @@
       "targets": {
         "linux_arm64": "not_run",
         "linux_x86_64": "pass",
-        "macos_arm64": "open",
+        "macos_arm64": "pass",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "pass"
       },
       "note": "Intended-invalid samples must fail at their expected compile-time error."
     },
@@ -509,10 +509,10 @@
       "targets": {
         "linux_arm64": "not_run",
         "linux_x86_64": "pass",
-        "macos_arm64": "open",
+        "macos_arm64": "pass",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "pass"
       },
       "note": "Unfiltered sample-gate on each required host with result categories inspected."
     }
@@ -867,13 +867,13 @@
           "group": "programs",
           "counts": {
             "total": 6,
-            "pass": 1,
+            "pass": 4,
             "rejected": 0,
             "incomplete": 0,
             "checked": 2,
             "no_oracle": 0,
             "not_host_runnable": 0,
-            "fail": 3
+            "fail": 0
           }
         },
         {
@@ -923,13 +923,13 @@
           "group": "programs",
           "counts": {
             "total": 8,
-            "pass": 2,
+            "pass": 3,
             "rejected": 0,
             "incomplete": 0,
             "checked": 1,
             "no_oracle": 4,
             "not_host_runnable": 0,
-            "fail": 1
+            "fail": 0
           }
         },
         {
@@ -1180,13 +1180,13 @@
           "group": "programs",
           "counts": {
             "total": 6,
-            "pass": 1,
+            "pass": 4,
             "rejected": 0,
             "incomplete": 0,
             "checked": 2,
             "no_oracle": 0,
             "not_host_runnable": 0,
-            "fail": 3
+            "fail": 0
           }
         },
         {
@@ -1240,9 +1240,9 @@
             "rejected": 0,
             "incomplete": 0,
             "checked": 1,
-            "no_oracle": 3,
+            "no_oracle": 4,
             "not_host_runnable": 0,
-            "fail": 1
+            "fail": 0
           }
         },
         {
@@ -1407,10 +1407,10 @@
             "pass": 21,
             "rejected": 27,
             "incomplete": 0,
-            "checked": 27,
+            "checked": 28,
             "no_oracle": 2,
             "not_host_runnable": 0,
-            "fail": 1
+            "fail": 0
           }
         },
         {
@@ -1458,50 +1458,7 @@
       ]
     }
   ],
-  "failure_clusters": [
-    {
-      "target": "macos_arm64",
-      "count": 3,
-      "diagnostic": "Psi execution: command exit status: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(147) <name> with mechanism BuildImport { stack: Hosted, locator: NormalizedForeignLocator { target: Mac",
-      "example": "samples/programs/audio/scale_melody"
-    },
-    {
-      "target": "macos_arm64",
-      "count": 1,
-      "diagnostic": "Psi execution: command exit status: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(28) <name> with mechanism BuildImport { stack: Hosted, locator: NormalizedForeignLocator { target: MacosArm64, locator: MachODylibSymbol { install_name: [47, 1",
-      "example": "samples/programs/gui/window_demo"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 1,
-      "diagnostic": "boundary requirement <name> has no provider on target <name>: the Build selects none and the target package declares no default",
-      "example": "samples/programs/gui/image_viewer"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 1,
-      "diagnostic": "hash C:\\Users\\jarod\\omega-agent\\worktrees\\orchestrator\\build/sample-gate-runs\\7092-1797149667830651800\\samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result/producer\\accepted-inputs\\omega.lock failed",
-      "example": "samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result/producer"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 1,
-      "diagnostic": "native expectation: expected stdout containing \"scale_melody: played scale_melody.wav\"; Psi execution: command exit code: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(89) <name>",
-      "example": "samples/programs/audio/scale_melody"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 1,
-      "diagnostic": "native expectation: expected stdout containing \"sine_tone: played sine_tone.wav\"; Psi execution: command exit code: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(89) <name>",
-      "example": "samples/programs/audio/sine_tone"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 1,
-      "diagnostic": "native expectation: expected stdout containing \"square_tone: played square_tone.wav\"; Psi execution: command exit code: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(89) <name>",
-      "example": "samples/programs/audio/square_tone"
-    }
-  ],
+  "failure_clusters": [],
   "flagship_programs": [
     {
       "name": "window_demo",
@@ -1510,7 +1467,7 @@
       "results": {
         "linux_arm64": "not_run",
         "linux_x86_64": "not-host-runnable",
-        "macos_arm64": "fail",
+        "macos_arm64": "pass",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
         "windows_x86_64": "pass"
@@ -1552,7 +1509,7 @@
         "macos_arm64": "no-oracle",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "fail"
+        "windows_x86_64": "no-oracle"
       }
     },
     {
