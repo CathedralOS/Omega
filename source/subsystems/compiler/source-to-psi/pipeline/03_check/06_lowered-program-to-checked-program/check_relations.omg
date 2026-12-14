@@ -1803,7 +1803,7 @@ machine chk_offset_pair(
                 let d: u64 = |psi|::defining_inst(ir, upper, |psi|::MAX_INSTS);
                 let fits: bool = length > 0 && d > 0 && d < |psi|::MAX_INSTS && is_exact_sub(ir.insts[d])
                     && same_val_cs(ir, cs, ir.insts[d].arg0, limit)
-                    && same_val_cs(ir, cs, ir.insts[d].arg1, undo_shift(ir, cs, remaining, length, advanced, |psi|::MAX_INSTS));
+                    && same_val_cs(ir, cs, ir.insts[d].arg1, undo_shift(ir, cs, remaining, length, advanced));
                 transition fits {
                     true -> true,
                     _ -> shifted_bound(ir, cs, remaining, limit, advanced, k + 1)
@@ -1812,39 +1812,71 @@ machine chk_offset_pair(
             _ -> false
         }
     }
-
     machine undo_shift(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         remaining: u64,
         length: u64,
-        advanced: u64,
-        before: u64
-    ) -> u64
-        terminates by before
-    {
-        let d: u64 = |psi|::defining_inst(ir, canon_read_val(ir, cs, remaining), before);
-        transition {
-            same_val_cs(ir, cs, remaining, length) -> advanced,
-            d > 0 && d < before && d < |psi|::MAX_INSTS && is_exact_sub(ir.insts[d]) -> {
-                let sub: |psi|::Inst = ir.insts[d];
-                let next: u64 = undo_shift(ir, cs, sub.arg0, length, advanced, d);
-                let a: u64 = |psi|::defining_inst(ir, canon_read_val(ir, cs, next), |psi|::MAX_INSTS);
-                transition a > 0 && a < |psi|::MAX_INSTS && is_exact_add(ir.insts[a]) && ir.insts[a].type_id == sub.type_id {
-                    true -> {
-                        let add: |psi|::Inst = ir.insts[a];
-                        transition {
-                            same_val_cs(ir, cs, sub.arg1, add.arg1) -> add.arg0,
-                            same_val_cs(ir, cs, sub.arg1, add.arg0) -> add.arg1,
-                            _ -> 0
-                        }
-                    },
-                    _ -> 0
-                }
-            },
-            _ -> 0
+        advanced: u64
+    ) -> u64 {
+        mutable steps: [u64; 16];
+        collect(ir, cs, remaining, length, advanced, @mutable steps, 0)
+
+        machine collect(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            remaining: u64,
+            length: u64,
+            advanced: u64,
+            steps: @mutable [u64; 16],
+            count: u64
+        ) -> u64
+            requires count <= 16
+            terminates by 16u64 - count
+        {
+            let d: u64 = |psi|::defining_inst(ir, canon_read_val(ir, cs, remaining), |psi|::MAX_INSTS);
+            transition {
+                same_val_cs(ir, cs, remaining, length) -> cancel(ir, cs, advanced, steps, count),
+                count < 16 && d > 0 && d < |psi|::MAX_INSTS && ir.insts[d].op == |psi|::OP_SUB_TRAP && exact_integer_mode(ir.insts[d].imm) -> {
+                    steps[count] = d;
+                    collect(ir, cs, ir.insts[d].arg0, length, advanced, steps, count + 1)
+                },
+                _ -> 0
+            }
+        }
+
+        machine cancel(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            advanced: u64,
+            steps: @mutable [u64; 16],
+            count: u64
+        ) -> u64
+            requires count <= 16
+            terminates by count
+        {
+            transition count > 0 {
+                true -> {
+                    let d: u64 = steps[count - 1];
+                    let a: u64 = |psi|::defining_inst(ir, canon_read_val(ir, cs, advanced), |psi|::MAX_INSTS);
+                    transition d > 0 && d < |psi|::MAX_INSTS && a > 0 && a < |psi|::MAX_INSTS && is_exact_add(ir.insts[a]) && ir.insts[a].type_id == ir.insts[d].type_id {
+                        true -> {
+                            let delta: u64 = ir.insts[d].arg1;
+                            let add: |psi|::Inst = ir.insts[a];
+                            transition {
+                                same_val_cs(ir, cs, delta, add.arg1) -> cancel(ir, cs, add.arg0, steps, count - 1),
+                                same_val_cs(ir, cs, delta, add.arg0) -> cancel(ir, cs, add.arg1, steps, count - 1),
+                                _ -> 0
+                            }
+                        },
+                        _ -> 0
+                    }
+                },
+                _ -> advanced
+            }
         }
     }
+
     machine operand_le(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
