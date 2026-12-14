@@ -230,6 +230,42 @@ machine test_integer_comparisons_across_carriers()
     }
 }
 
+machine test_bitwise_operations_preserve_declared_width_and_sign()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let signed: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_SIGNED, 13u16).value;
+    let left: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed, |types|::int_val_s(-6i64));
+    let right: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed, |types|::int_val_s(3i64));
+    expect_signed(|int_ops|::execute_integer_bitwise_binary(|int_ops|::BITWISE_OP_AND, signed, left, right), 2i64);
+    expect_signed(|int_ops|::execute_integer_bitwise_binary(|int_ops|::BITWISE_OP_OR, signed, left, right), -5i64);
+    expect_signed(|int_ops|::execute_integer_bitwise_binary(|int_ops|::BITWISE_OP_XOR, signed, left, right), -7i64);
+    expect_signed(|int_ops|::execute_integer_bitwise_not(signed, left), 5i64);
+    assert_true(|int_ops|::execute_integer_bitwise_binary(255u8, signed, left, right).status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    let unsigned: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 13u16).value;
+    let zero: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned, |types|::int_val_u(0u64));
+    let maximum: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_bitwise_not(unsigned, zero);
+    assert_true(maximum.status == |int_ops|::SCALAR_FLOW_ADVANCE && maximum.result_cell.integer_value.unsigned_val == 8191u64);
+    assert_true(|int_ops|::execute_integer_bitwise_binary(|int_ops|::BITWISE_OP_AND, unsigned, zero, right).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    let host: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(|types|::int_type_supported_address(), 28672u64);
+    assert_true(|int_ops|::execute_integer_bitwise_not(unsigned, host).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    assert_true(|int_ops|::execute_integer_bitwise_binary(|int_ops|::BITWISE_OP_XOR, unsigned, zero, host).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    let unbounded: |types|::IntegerType = |types|::int_type_unbounded(|carrier|::SIGN_SIGNED);
+    let one: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unbounded, |types|::int_val_s(1i64));
+    assert_true(|int_ops|::execute_integer_bitwise_not(unbounded, one).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_bitwise_binary(|int_ops|::BITWISE_OP_OR, unbounded, one, one).status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    machine expect_signed(
+        result: |int_ops|::ScalarOpOutcome,
+        expected: i64
+    )
+        crashes? Trap
+    {
+        assert_true(result.status == |int_ops|::SCALAR_FLOW_ADVANCE && result.result_cell.integer_value.is_signed && result.result_cell.integer_value.signed_val == expected);
+    }
+}
+
 machine test_integer_shifts_preserve_count_width_and_provenance()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap

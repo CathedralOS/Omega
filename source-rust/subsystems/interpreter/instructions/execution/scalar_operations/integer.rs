@@ -2,6 +2,7 @@ use crate::boundary::errors::{TerminalInterpretError, host_address_mixed, malfor
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarBitOperation, ScalarType};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use terminal_psi::{Operation, OperationKind, integer_less_or_equal_pair_pattern};
 
@@ -271,32 +272,14 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn execute_integer_bitwise_not(
         &mut self,
-        operation: &terminal_psi::Operation,
+        operation: &Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IntegerBitwiseNot { operand });
-        let scalar_type = integer_scalar_type(operation)?;
-        if let Some(TerminalScalarValue::Integer {
-            scalar_type: operand_type,
-            value: operand_val,
-        }) = self.values.get(&operand)
-            && scalar_type.bits().is_some_and(|bits| bits <= 128)
-        {
-            if *operand_type != scalar_type {
-                return Err(malformed());
-            }
-            let value = scalar_type.bitwise_not(*operand_val).ok_or(malformed())?;
-            return self.store_scalar(
-                operation,
-                TerminalScalarValue::Integer { scalar_type, value },
-            );
-        }
-        let (operand_type, operand) = self.integer_operand_big(operand)?;
-        if operand_type != scalar_type {
-            return Err(malformed());
-        }
-        let value = scalar_type.bitwise_not_big(&operand).ok_or(malformed())?;
-        let stored = TerminalScalarValue::from_integer_big(scalar_type, value).ok_or(malformed())?;
-        self.store_scalar(operation, stored)
+        let result = bitwise_not(
+            integer_scalar_type(operation)?,
+            self.scalar_value_ref(operand)?,
+        )?;
+        self.store_scalar(operation, result)
     }
 
     pub(crate) fn execute_integer_bit_op(
@@ -339,70 +322,23 @@ impl TerminalExecution<'_> {
         self.store_scalar(operation, result)
     }
 
-    pub(crate) fn execute_integer_bitwise_and(
+    pub(crate) fn execute_integer_bitwise_binary(
         &mut self,
-        operation: &terminal_psi::Operation,
+        operation: &Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let (OperationKind::IntegerBitwiseAnd { left, right }
         | OperationKind::IntegerBitwiseOr { left, right }
         | OperationKind::IntegerBitwiseXor { left, right }) = operation.kind
         else {
-            unreachable!("dispatched execute_integer_bitwise_and")
+            unreachable!("dispatched execute_integer_bitwise_binary")
         };
-        let scalar_type = integer_scalar_type(operation)?;
-        if let (
-            Some(TerminalScalarValue::Integer {
-                scalar_type: left_type,
-                value: left_value,
-            }),
-            Some(TerminalScalarValue::Integer {
-                scalar_type: right_type,
-                value: right_value,
-            }),
-        ) = (self.values.get(&left), self.values.get(&right))
-            && scalar_type.bits().is_some_and(|bits| bits <= 128)
-        {
-            if *left_type != scalar_type || *right_type != scalar_type {
-                return Err(malformed());
-            }
-            let value = match operation.kind {
-                OperationKind::IntegerBitwiseAnd { .. } => {
-                    scalar_type.bitwise_and(*left_value, *right_value)
-                }
-                OperationKind::IntegerBitwiseOr { .. } => {
-                    scalar_type.bitwise_or(*left_value, *right_value)
-                }
-                OperationKind::IntegerBitwiseXor { .. } => {
-                    scalar_type.bitwise_xor(*left_value, *right_value)
-                }
-                _ => unreachable!(),
-            }
-            .ok_or(malformed())?;
-            return self.store_scalar(
-                operation,
-                TerminalScalarValue::Integer { scalar_type, value },
-            );
-        }
-        let (left_type, left_value) = self.integer_operand_big(left)?;
-        let (right_type, right_value) = self.integer_operand_big(right)?;
-        if left_type != scalar_type || right_type != scalar_type {
-            return Err(malformed());
-        }
-        let value = match operation.kind {
-            OperationKind::IntegerBitwiseAnd { .. } => {
-                scalar_type.bitwise_and_big(&left_value, &right_value)
-            }
-            OperationKind::IntegerBitwiseOr { .. } => {
-                scalar_type.bitwise_or_big(&left_value, &right_value)
-            }
-            OperationKind::IntegerBitwiseXor { .. } => {
-                scalar_type.bitwise_xor_big(&left_value, &right_value)
-            }
-            _ => unreachable!(),
-        }
-        .ok_or(malformed())?;
-        let stored = TerminalScalarValue::from_integer_big(scalar_type, value).ok_or(malformed())?;
-        self.store_scalar(operation, stored)
+        let result = bitwise_binary(
+            &operation.kind,
+            integer_scalar_type(operation)?,
+            self.scalar_value_ref(left)?,
+            self.scalar_value_ref(right)?,
+        )?;
+        self.store_scalar(operation, result)
     }
 
     pub(crate) fn execute_integer_shift(
@@ -618,6 +554,82 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::BigInt> {
+    match operand {
+        TerminalScalarValue::Integer { value, .. } => {
+            Cow::Owned(IntegerType::big_from_compact(*value))
+        }
+        TerminalScalarValue::WideInteger { value, .. } => Cow::Borrowed(value),
+        _ => unreachable!("validated integer operand"),
+    }
+}
+
+fn bitwise_not(
+    scalar_type: IntegerType,
+    operand: &TerminalScalarValue,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    if matches!(operand, TerminalScalarValue::HostAddress { .. }) {
+        return Err(host_address_mixed());
+    }
+    if operand.scalar_type() != ScalarType::Integer(scalar_type) {
+        return Err(malformed());
+    }
+    let width = scalar_type.bits().ok_or_else(malformed)?;
+    // Only unsigned complement can set high bits beyond the compact representation.
+    if let TerminalScalarValue::Integer { value, .. } = operand
+        && (width <= 128 || scalar_type.sign() == IntegerSign::Signed)
+    {
+        let value = scalar_type.bitwise_not(*value).ok_or_else(malformed)?;
+        return Ok(TerminalScalarValue::Integer { scalar_type, value });
+    }
+    let result = scalar_type
+        .bitwise_not_big(&wide_operand(operand))
+        .ok_or_else(malformed)?;
+    TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
+}
+
+fn bitwise_binary(
+    kind: &OperationKind,
+    scalar_type: IntegerType,
+    left: &TerminalScalarValue,
+    right: &TerminalScalarValue,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    use OperationKind::{IntegerBitwiseAnd, IntegerBitwiseOr, IntegerBitwiseXor};
+    use TerminalScalarValue::{HostAddress, Integer};
+
+    if matches!(left, HostAddress { .. }) || matches!(right, HostAddress { .. }) {
+        return Err(host_address_mixed());
+    }
+    let expected = ScalarType::Integer(scalar_type);
+    if scalar_type.bits().is_none()
+        || left.scalar_type() != expected
+        || right.scalar_type() != expected
+    {
+        return Err(malformed());
+    }
+    // AND, OR and XOR preserve the sign or zero extension of compact operands.
+    if let (Integer { value: left, .. }, Integer { value: right, .. }) = (left, right) {
+        let value = match kind {
+            IntegerBitwiseAnd { .. } => scalar_type.bitwise_and(*left, *right),
+            IntegerBitwiseOr { .. } => scalar_type.bitwise_or(*left, *right),
+            IntegerBitwiseXor { .. } => scalar_type.bitwise_xor(*left, *right),
+            _ => return Err(malformed()),
+        }
+        .ok_or_else(malformed)?;
+        return Ok(Integer { scalar_type, value });
+    }
+    let left = wide_operand(left);
+    let right = wide_operand(right);
+    let result = match kind {
+        IntegerBitwiseAnd { .. } => scalar_type.bitwise_and_big(&left, &right),
+        IntegerBitwiseOr { .. } => scalar_type.bitwise_or_big(&left, &right),
+        IntegerBitwiseXor { .. } => scalar_type.bitwise_xor_big(&left, &right),
+        _ => return Err(malformed()),
+    }
+    .ok_or_else(malformed)?;
+    TerminalScalarValue::from_integer_big(scalar_type, result).ok_or_else(malformed)
+}
+
 fn shift_integer_value(
     operation: &Operation,
     value_type: IntegerType,
@@ -628,8 +640,7 @@ fn shift_integer_value(
         ExactIntegerShiftLeft, ExactIntegerShiftRight, WrappingIntegerShiftLeft,
         WrappingIntegerShiftRight,
     };
-    use TerminalScalarValue::{HostAddress, Integer, WideInteger};
-    use std::borrow::Cow;
+    use TerminalScalarValue::{HostAddress, Integer};
 
     if matches!(value, HostAddress { .. }) || matches!(count, HostAddress { .. }) {
         return Err(host_address_mixed());
@@ -667,13 +678,6 @@ fn shift_integer_value(
         });
     }
 
-    fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::BigInt> {
-        match operand {
-            Integer { value, .. } => Cow::Owned(IntegerType::big_from_compact(*value)),
-            WideInteger { value, .. } => Cow::Borrowed(value),
-            _ => unreachable!("validated integer shift operand"),
-        }
-    }
     let value = wide_operand(value);
     let count = wide_operand(count);
     let result = match operation.kind {
@@ -788,8 +792,8 @@ fn integer_bit_op(
 #[cfg(test)]
 mod tests {
     use super::{
-        cast_integer_value, compare_integer_values, host_address_ordering, integer_bit_op,
-        shift_integer_value,
+        bitwise_binary, bitwise_not, cast_integer_value, compare_integer_values,
+        host_address_ordering, integer_bit_op, shift_integer_value,
     };
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
@@ -864,6 +868,83 @@ mod tests {
         assert!(matches!(
             error,
             TerminalInterpretError::VerifiedOperationMalformed { .. }
+        ));
+    }
+
+    #[test]
+    fn bitwise_operations_preserve_declared_width_and_sign() {
+        use TerminalScalarValue::Integer;
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
+        let left = ValueId::new(1).unwrap();
+        let right = ValueId::new(2).unwrap();
+        let and = OperationKind::IntegerBitwiseAnd { left, right };
+        let or = OperationKind::IntegerBitwiseOr { left, right };
+        let xor = OperationKind::IntegerBitwiseXor { left, right };
+        for width in [13, 256] {
+            let signed = IntegerType::new(Signed, width).unwrap();
+            let integer = |bits| Integer {
+                scalar_type: signed,
+                value: IntegerValue::Signed(bits),
+            };
+            let combine = |kind| bitwise_binary(kind, signed, &integer(-6), &integer(3));
+            assert_eq!(combine(&and), Ok(integer(2)));
+            assert_eq!(combine(&or), Ok(integer(-5)));
+            assert_eq!(combine(&xor), Ok(integer(-7)));
+            assert_eq!(bitwise_not(signed, &integer(-6)), Ok(integer(5)));
+
+            let unsigned = IntegerType::new(Unsigned, width).unwrap();
+            let zero = Integer {
+                scalar_type: unsigned,
+                value: IntegerValue::Unsigned(0),
+            };
+            let maximum =
+                TerminalScalarValue::from_integer_big(unsigned, unsigned.maximum_big().unwrap())
+                    .unwrap();
+            assert_eq!(bitwise_not(unsigned, &maximum), Ok(zero.clone()));
+            assert_eq!(
+                bitwise_binary(&xor, unsigned, &maximum, &maximum),
+                Ok(zero.clone())
+            );
+            assert_eq!(
+                bitwise_binary(&and, unsigned, &zero, &maximum),
+                Ok(zero.clone())
+            );
+            assert_eq!(bitwise_not(unsigned, &zero).unwrap(), maximum);
+            assert_eq!(
+                bitwise_binary(&or, unsigned, &maximum, &zero).unwrap(),
+                maximum
+            );
+            assert!(matches!(
+                bitwise_binary(&and, unsigned, &zero, &integer(3)),
+                Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+            ));
+        }
+        let host = TerminalScalarValue::HostAddress {
+            scalar_type: IntegerType::address(64).unwrap(),
+            address: 0x7000,
+        };
+        let word = IntegerType::width_binder();
+        assert_eq!(
+            bitwise_not(word, &host),
+            Err(TerminalInterpretError::HostAddressMixed)
+        );
+        assert_eq!(
+            bitwise_binary(&xor, word, &host, &host),
+            Err(TerminalInterpretError::HostAddressMixed)
+        );
+        let unbounded = IntegerType::unbounded(Signed);
+        let one = Integer {
+            scalar_type: unbounded,
+            value: IntegerValue::Signed(1),
+        };
+        assert!(matches!(
+            bitwise_not(unbounded, &one),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            bitwise_binary(&or, unbounded, &one, &one),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
     }
 
