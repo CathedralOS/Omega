@@ -35,8 +35,7 @@ machine assert_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -445,6 +444,61 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
     ) == |au|::AUDIT_OK);
     let exp_b: [u8; 195] = "entry b.bin\nbaseline_kind file\ncandidate_kind file\nbaseline_executable false\ncandidate_executable false\ncontent_review unavailable_binary_or_non_utf8\nbaseline_bytes 2\ncandidate_bytes 2\nend_entry\n";
     assert_true(st_b.len == 195u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_b.len], @exp_b[..]));
+
+    // Negative twin: OOB path span in an unmatched tail entry fails closed in merge_changed_entries.
+    mutable bad_base_entries: [|sn|::SnapshotEntry; 3] = base_entries;
+    bad_base_entries[2u64].path_len = 50u64;
+    assert_true(|sn|::merge_changed_entries(
+        @base_pool[..],
+        @bad_base_entries[..],
+        3u64,
+        @cand_pool[..],
+        @cand_entries[..],
+        3u64,
+        @mutable bufs.changed[..],
+        @mutable ch_cnt
+    ) == |au|::AUDIT_ERR_INVALID_INPUT);
+    assert_true(ch_cnt.value == 0u64);
+
+    // Negative twin: unknown entry kind fails closed in merge_changed_entries instead of hiding diffs.
+    mutable bad_kind_base: [|sn|::SnapshotEntry; 1];
+    bad_kind_base[0u64] = base_entries[0u64];
+    bad_kind_base[0u64].kind = 99u8;
+    assert_true(|sn|::merge_changed_entries(
+        @base_pool[..],
+        @bad_kind_base[..],
+        1u64,
+        @cand_pool[..],
+        @bad_kind_base[..],
+        1u64,
+        @mutable bufs.changed[..],
+        @mutable ch_cnt
+    ) == |au|::AUDIT_ERR_INVALID_INPUT);
+    assert_true(ch_cnt.value == 0u64);
+
+    // Negative twin: ENTRY_FILE with OOB payload classifies as unavailable and requires standalone audit.
+    mutable oob_file: |sn|::SnapshotEntry = base_entries[0u64];
+    oob_file.payload_start = 20u64;
+    oob_file.payload_len = 10u64;
+    assert_true(|sn|::classify_file_content_review(@base_pool[..], true, oob_file, @cand_pool[..], false, cand_entries[0u64]) == |sn|::CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8);
+    assert_true(|sn|::file_content_requires_standalone_audit(@base_pool[..], true, oob_file, @cand_pool[..], false, cand_entries[0u64]));
+
+    // Negative twin: unknown entry kind fails closed in render_entry without emitting partial output.
+    mutable st_bad: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
+    assert_true(|sn|::render_entry(
+        @mutable st_bad,
+        @mutable bufs.out_buf[..],
+        @mutable budget,
+        @base_pool[0u64..5u64],
+        @base_pool[..],
+        true,
+        bad_kind_base[0u64],
+        @cand_pool[..],
+        false,
+        cand_entries[0u64],
+        @mutable bufs.render_scratch
+    ) == |au|::AUDIT_ERR_INVALID_INPUT);
+    assert_true(st_bad.len == 0u64);
 
     machine copy_into(
         dst: @mutable [u8],
