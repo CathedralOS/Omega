@@ -617,4 +617,33 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     // 7. Forbidden evidence kind on a boundary requirement fails with VER_INVALID_AUTHORITY_EVIDENCE.
     bufs.src.outgoing[1u64].evidence_kind = |r|::OUT_EV_PHYSICAL_MECHANISM;
     require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+
+    // 8. Unknown outgoing class_tag must not silently return VER_OK.
+    bufs.src.outgoing[1u64].class_tag = 99u8;
+    bufs.src.outgoing[1u64].evidence_kind = |r|::OUT_EV_MODULE_DERIVED;
+    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+    bufs.src.outgoing[1u64].class_tag = |r|::OUT_BOUNDARY_REQUIREMENT;
+
+    // 9. Roster count > CAP_ROSTER fails closed with VER_MALFORMED_DESCRIPTION rather than clamping.
+    bufs.src.outgoing_count = |r|::CAP_ROSTER + 1u64;
+    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_MALFORMED_DESCRIPTION);
+    bufs.src.outgoing_count = 2u64;
+
+    // 10. OOB ByteSpan in provider req_spans fails closed with VER_MALFORMED_DESCRIPTION (and span_cmp_checked returns !ok).
+    let oob_span: |r|::ByteSpan = |r|::ByteSpan { start: 2040u32, len: 20u32 };
+    require_true(!|r|::span_cmp_checked(@bufs.src.text_pool[..], r_a, oob_span).ok);
+    bufs.src.req_spans[2u64] = oob_span;
+    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_MALFORMED_DESCRIPTION);
+    bufs.src.req_spans[2u64] = r_c;
+
+    // 11. Unknown entry evidence_kind fails closed with VER_INVALID_AUTHORITY_EVIDENCE instead of falling through.
+    populate_full_description(@mutable bufs.src);
+    populate_full_description(@mutable bufs.dst);
+    bufs.src.entries[0u64].evidence_kind = 99u8;
+    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+    require_true(!|wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]).ok);
+
+    // 12. desc_intern_bytes_checked fails closed on text pool overflow.
+    bufs.src.text_len = |r|::CAP_TEXT_POOL;
+    require_true(!|r|::desc_intern_bytes_checked(@mutable bufs.src, "x").ok);
 }

@@ -127,22 +127,27 @@ public machine encode_component_description(
     desc: @|r|::ComponentDescription,
     out: @mutable [u8]
 ) -> EncodeResult {
-    let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MAGIC_PREFIX[..]);
-    match w0.ok && w0.next_pos <= out.length {
+    match |r|::frontier_tag_valid(desc.frontier) {
         false -> EncodeResult { ok: false, written: 0u64 },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, w0.next_pos, 0u8);
-            match w1.ok && w1.next_pos <= out.length {
+            let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MAGIC_PREFIX[..]);
+            match w0.ok && w0.next_pos <= out.length {
                 false -> EncodeResult { ok: false, written: 0u64 },
                 _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, desc.schema);
-                    match w2.ok && w2.next_pos <= out.length {
+                    let w1: |cb|::WriteResult = |cb|::write_byte(out, w0.next_pos, 0u8);
+                    match w1.ok && w1.next_pos <= out.length {
                         false -> EncodeResult { ok: false, written: 0u64 },
                         _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, desc.frontier);
-                            match w3.ok && w3.next_pos <= out.length && desc.artifact_len <= |r|::CAP_ARTIFACT_BYTES {
+                            let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, desc.schema);
+                            match w2.ok && w2.next_pos <= out.length {
                                 false -> EncodeResult { ok: false, written: 0u64 },
-                                _ -> encode_body(desc, out, w3.next_pos)
+                                _ -> {
+                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, desc.frontier);
+                                    match w3.ok && w3.next_pos <= out.length && desc.artifact_len <= |r|::CAP_ARTIFACT_BYTES {
+                                        false -> EncodeResult { ok: false, written: 0u64 },
+                                        _ -> encode_body(desc, out, w3.next_pos)
+                                    }
+                                }
                             }
                         }
                     }
@@ -407,28 +412,33 @@ public machine encode_component_description(
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
                     let e: |r|::ComponentEntry = desc.entries[i];
-                    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, e.kind);
-                    match w1.ok && w1.next_pos <= out.length {
-                        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    match !|r|::entry_kind_tag_valid(e.kind) || !|r|::entry_evidence_tag_valid(e.evidence_kind) {
+                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], e.identity);
-                            match w2.ok && w2.next_pos <= out.length {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, e.kind);
+                            match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, e.evidence_kind);
-                                    match w3.ok && w3.next_pos <= out.length {
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], e.identity);
+                                    match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                                        _ ->
-                                            match e.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
-                                                true -> {
-                                                    let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @e.evidence_digest[..]);
-                                                    match w4.ok && w4.next_pos <= out.length {
-                                                        true -> loop_ent(desc, out, w4.next_pos, count, i + 1u64),
-                                                        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                        _ -> {
+                                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, e.evidence_kind);
+                                            match w3.ok && w3.next_pos <= out.length {
+                                                false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                                                _ ->
+                                                    match e.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
+                                                        true -> {
+                                                            let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @e.evidence_digest[..]);
+                                                            match w4.ok && w4.next_pos <= out.length {
+                                                                true -> loop_ent(desc, out, w4.next_pos, count, i + 1u64),
+                                                                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                                            }
+                                                        },
+                                                        _ -> loop_ent(desc, out, w3.next_pos, count, i + 1u64)
                                                     }
-                                                },
-                                                _ -> loop_ent(desc, out, w3.next_pos, count, i + 1u64)
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -471,28 +481,33 @@ public machine encode_component_description(
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
                     let row: |r|::OutgoingAuthority = desc.outgoing[i];
-                    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, row.class_tag);
-                    match w1.ok && w1.next_pos <= out.length {
-                        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) {
+                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.identity);
-                            match w2.ok && w2.next_pos <= out.length {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, row.class_tag);
+                            match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, row.evidence_kind);
-                                    match w3.ok && w3.next_pos <= out.length {
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.identity);
+                                    match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                                        _ ->
-                                            match row.evidence_kind != |r|::OUT_EV_MODULE_DERIVED {
-                                                true -> {
-                                                    let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @row.evidence_digest[..]);
-                                                    match w4.ok && w4.next_pos <= out.length {
-                                                        true -> loop_out(desc, out, w4.next_pos, count, i + 1u64),
-                                                        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                        _ -> {
+                                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, row.evidence_kind);
+                                            match w3.ok && w3.next_pos <= out.length {
+                                                false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                                                _ ->
+                                                    match row.evidence_kind != |r|::OUT_EV_MODULE_DERIVED {
+                                                        true -> {
+                                                            let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @row.evidence_digest[..]);
+                                                            match w4.ok && w4.next_pos <= out.length {
+                                                                true -> loop_out(desc, out, w4.next_pos, count, i + 1u64),
+                                                                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                                            }
+                                                        },
+                                                        _ -> loop_out(desc, out, w3.next_pos, count, i + 1u64)
                                                     }
-                                                },
-                                                _ -> loop_out(desc, out, w3.next_pos, count, i + 1u64)
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -614,28 +629,33 @@ public machine encode_component_description(
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
                     let row: |r|::CustodyConstraint = desc.custody[i];
-                    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, row.kind);
-                    match w1.ok && w1.next_pos <= out.length {
-                        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    match !|r|::custody_kind_tag_valid(row.kind) || !|r|::entry_evidence_tag_valid(row.evidence_kind) {
+                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.identity);
-                            match w2.ok && w2.next_pos <= out.length {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, row.kind);
+                            match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, row.evidence_kind);
-                                    match w3.ok && w3.next_pos <= out.length {
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.identity);
+                                    match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                                        _ ->
-                                            match row.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
-                                                true -> {
-                                                    let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @row.evidence_digest[..]);
-                                                    match w4.ok && w4.next_pos <= out.length {
-                                                        true -> loop_c(desc, out, w4.next_pos, count, i + 1u64),
-                                                        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                        _ -> {
+                                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, row.evidence_kind);
+                                            match w3.ok && w3.next_pos <= out.length {
+                                                false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                                                _ ->
+                                                    match row.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
+                                                        true -> {
+                                                            let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @row.evidence_digest[..]);
+                                                            match w4.ok && w4.next_pos <= out.length {
+                                                                true -> loop_c(desc, out, w4.next_pos, count, i + 1u64),
+                                                                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                                            }
+                                                        },
+                                                        _ -> loop_c(desc, out, w3.next_pos, count, i + 1u64)
                                                     }
-                                                },
-                                                _ -> loop_c(desc, out, w3.next_pos, count, i + 1u64)
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -769,18 +789,23 @@ public machine encode_component_description(
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
                     let o: |r|::InstallationObligation = desc.obligations[i];
-                    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, o.kind);
-                    match w1.ok && w1.next_pos <= out.length {
-                        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    match !|r|::obligation_kind_tag_valid(o.kind) {
+                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], o.identity);
-                            match w2.ok && w2.next_pos <= out.length {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, o.kind);
+                            match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = write_span(out, w2.next_pos, @desc.text_pool[..], o.detail);
-                                    match w3.ok && w3.next_pos <= out.length {
-                                        true -> loop_o(desc, out, w3.next_pos, count, i + 1u64),
-                                        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], o.identity);
+                                    match w2.ok && w2.next_pos <= out.length {
+                                        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                                        _ -> {
+                                            let w3: |cb|::WriteResult = write_span(out, w2.next_pos, @desc.text_pool[..], o.detail);
+                                            match w3.ok && w3.next_pos <= out.length {
+                                                true -> loop_o(desc, out, w3.next_pos, count, i + 1u64),
+                                                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1276,43 +1301,45 @@ public machine decode_component_description(
                 false -> |r|::DEC_OK,
                 _ -> {
                     let sr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
-                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
-                    let dr: DecodeDigestResult = read_digest32(c, bytes);
-                    match !sr.ok || dr.error != |r|::DEC_OK {
-                        true ->
-                            match idr.error != |r|::DEC_OK {
-                                true -> idr.error,
-                                _ -> |r|::DEC_ERR_CORRUPT
-                            },
-                        _ ->
+                    match sr.ok {
+                        false -> |r|::DEC_ERR_CORRUPT,
+                        _ -> {
+                            let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
                             match idr.error != |r|::DEC_OK {
                                 true -> idr.error,
                                 _ -> {
-                                    let order_ok: bool = match i > 0u64 {
-                                        true -> {
-                                            let prev: |r|::ImportSlot = out.imports[i - 1u64];
-                                            prev.slot < sr.value || (prev.slot == sr.value && |r|::span_cmp(
-                                                @out.text_pool[..],
-                                                prev.requirement_identity,
-                                                idr.span
-                                            ) < 0i8)
-                                        },
-                                        _ -> true
-                                    };
-                                    match order_ok {
-                                        false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
+                                    let dr: DecodeDigestResult = read_digest32(c, bytes);
+                                    match dr.error != |r|::DEC_OK {
+                                        true -> dr.error,
                                         _ -> {
-                                            out.imports[i] = |r|::ImportSlot {
-                                                slot: sr.value,
-                                                requirement_identity: idr.span,
-                                                contract_identity: dr.digest
+                                            let order_ok: bool = match i > 0u64 {
+                                                true -> {
+                                                    let prev: |r|::ImportSlot = out.imports[i - 1u64];
+                                                    prev.slot < sr.value || (prev.slot == sr.value && |r|::span_cmp(
+                                                        @out.text_pool[..],
+                                                        prev.requirement_identity,
+                                                        idr.span
+                                                    ) < 0i8)
+                                                },
+                                                _ -> true
                                             };
-                                            out.import_count = i + 1u64;
-                                            loop_imp(c, bytes, out, count, i + 1u64)
+                                            match order_ok {
+                                                false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
+                                                _ -> {
+                                                    out.imports[i] = |r|::ImportSlot {
+                                                        slot: sr.value,
+                                                        requirement_identity: idr.span,
+                                                        contract_identity: dr.digest
+                                                    };
+                                                    out.import_count = i + 1u64;
+                                                    loop_imp(c, bytes, out, count, i + 1u64)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -1890,44 +1917,55 @@ public machine decode_component_description(
                 false -> |r|::DEC_OK,
                 _ -> {
                     let rep: |cur|::ReadU64Result = |cur|::cursor_u64(bytes, c);
-                    let pd: DecodeDigestResult = read_digest32(c, bytes);
-                    let pi: DecodeSpanResult = read_raw_span(c, bytes, out);
-                    let rcr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
-                    match !rep.ok || pd.error != |r|::DEC_OK || pi.error != |r|::DEC_OK || !rcr.ok {
-                        true ->
-                            match pi.error != |r|::DEC_OK {
-                                true -> pi.error,
-                                _ -> |r|::DEC_ERR_CORRUPT
-                            },
+                    match rep.ok {
+                        false -> |r|::DEC_ERR_CORRUPT,
                         _ -> {
-                            let rcount: u64 = rcr.value as u64;
-                            match rcount > |r|::MAX_DESCRIPTION_ROSTER {
-                                true -> |r|::DEC_ERR_ROSTER_BOUND,
+                            let pd: DecodeDigestResult = read_digest32(c, bytes);
+                            match pd.error != |r|::DEC_OK {
+                                true -> pd.error,
                                 _ -> {
-                                    let start: u64 = out.req_span_count;
-                                    match start <= |r|::CAP_REQ_SPANS && rcount <= |r|::CAP_REQ_SPANS - start {
-                                        false -> |r|::DEC_ERR_CAPACITY,
+                                    let pi: DecodeSpanResult = read_raw_span(c, bytes, out);
+                                    match pi.error != |r|::DEC_OK {
+                                        true -> pi.error,
                                         _ -> {
-                                            let re: u8 = loop_reqs(c, bytes, out, start, rcount, 0u64);
-                                            match re != |r|::DEC_OK {
-                                                true -> re,
+                                            let rcr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
+                                            match rcr.ok {
+                                                false -> |r|::DEC_ERR_CORRUPT,
                                                 _ -> {
-                                                    let order_ok: bool = match i > 0u64 {
-                                                        true -> out.providers[i - 1u64].report_identity < rep.value,
-                                                        _ -> true
-                                                    };
-                                                    match order_ok {
-                                                        false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
+                                                    let rcount: u64 = rcr.value as u64;
+                                                    match rcount > |r|::MAX_DESCRIPTION_ROSTER {
+                                                        true -> |r|::DEC_ERR_ROSTER_BOUND,
                                                         _ -> {
-                                                            out.providers[i] = |r|::RetainedProvider {
-                                                                report_identity: rep.value,
-                                                                plan_digest: pd.digest,
-                                                                plan_input: pi.span,
-                                                                req_start: start as u32,
-                                                                req_len: rcount as u32
-                                                            };
-                                                            out.provider_count = i + 1u64;
-                                                            loop_p(c, bytes, out, count, i + 1u64)
+                                                            let start: u64 = out.req_span_count;
+                                                            match start <= |r|::CAP_REQ_SPANS && rcount <= |r|::CAP_REQ_SPANS - start {
+                                                                false -> |r|::DEC_ERR_CAPACITY,
+                                                                _ -> {
+                                                                    let re: u8 = loop_reqs(c, bytes, out, start, rcount, 0u64);
+                                                                    match re != |r|::DEC_OK {
+                                                                        true -> re,
+                                                                        _ -> {
+                                                                            let order_ok: bool = match i > 0u64 {
+                                                                                true -> out.providers[i - 1u64].report_identity < rep.value,
+                                                                                _ -> true
+                                                                            };
+                                                                            match order_ok {
+                                                                                false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
+                                                                                _ -> {
+                                                                                    out.providers[i] = |r|::RetainedProvider {
+                                                                                        report_identity: rep.value,
+                                                                                        plan_digest: pd.digest,
+                                                                                        plan_input: pi.span,
+                                                                                        req_start: start as u32,
+                                                                                        req_len: rcount as u32
+                                                                                    };
+                                                                                    out.provider_count = i + 1u64;
+                                                                                    loop_p(c, bytes, out, count, i + 1u64)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

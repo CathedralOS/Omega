@@ -189,19 +189,52 @@ public machine obligation_kind_tag_valid(
     tag >= OBL_STACK_PROVISION && tag <= OBL_LEASE
 }
 
-public machine desc_intern_bytes(
+public machine entry_evidence_tag_valid(
+    tag: u8
+) -> bool {
+    tag == EV_MODULE_DERIVED || tag == EV_ASSUMPTION_BOUND
+}
+
+public machine outgoing_evidence_tag_valid(
+    tag: u8
+) -> bool {
+    tag <= OUT_EV_ASSUMPTION_BOUND
+}
+
+public machine span_in_bounds(
+    sp: ByteSpan
+) -> bool {
+    let s: u64 = sp.start as u64;
+    let l: u64 = sp.len as u64;
+    s <= CAP_TEXT_POOL && l <= CAP_TEXT_POOL - s
+}
+
+public data InternBytesResult [copy] {
+    ok: bool;
+    span: ByteSpan;
+}
+
+public data SpanCmpResult [copy] {
+    ok: bool;
+    ordering: i8;
+}
+
+public machine desc_intern_bytes_checked(
     desc: @mutable ComponentDescription,
     src: @[u8]
-) -> ByteSpan {
+) -> InternBytesResult {
     let start: u64 = desc.text_len;
     let len: u64 = src.length;
     match start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start {
         true -> {
             copy_loop(desc, start, src, len, 0u64);
             desc.text_len = start + len;
-            ByteSpan { start: start as u32, len: len as u32 }
+            InternBytesResult {
+                ok: true,
+                span: ByteSpan { start: start as u32, len: len as u32 }
+            }
         },
-        _ -> ByteSpan { start: 0u32, len: 0u32 }
+        _ -> InternBytesResult { ok: false, span: ByteSpan { start: 0u32, len: 0u32 } }
     }
 
     machine copy_loop(
@@ -224,11 +257,18 @@ public machine desc_intern_bytes(
     }
 }
 
-public machine span_cmp(
+public machine desc_intern_bytes(
+    desc: @mutable ComponentDescription,
+    src: @[u8]
+) -> ByteSpan {
+    desc_intern_bytes_checked(desc, src).span
+}
+
+public machine span_cmp_checked(
     pool: @[u8],
     a: ByteSpan,
     b: ByteSpan
-) -> i8
+) -> SpanCmpResult
     requires pool.length == CAP_TEXT_POOL
 {
     let a_s: u64 = a.start as u64;
@@ -236,8 +276,8 @@ public machine span_cmp(
     let b_s: u64 = b.start as u64;
     let b_l: u64 = b.len as u64;
     match a_s <= CAP_TEXT_POOL && a_l <= CAP_TEXT_POOL - a_s && b_s <= CAP_TEXT_POOL && b_l <= CAP_TEXT_POOL - b_s {
-        true -> cmp_loop(pool, a_s, a_l, b_s, b_l, 0u64),
-        _ -> 0i8
+        true -> SpanCmpResult { ok: true, ordering: cmp_loop(pool, a_s, a_l, b_s, b_l, 0u64) },
+        _ -> SpanCmpResult { ok: false, ordering: 0i8 }
     }
 
     machine cmp_loop(
@@ -281,6 +321,16 @@ public machine span_cmp(
                 }
         }
     }
+}
+
+public machine span_cmp(
+    pool: @[u8],
+    a: ByteSpan,
+    b: ByteSpan
+) -> i8
+    requires pool.length == CAP_TEXT_POOL
+{
+    span_cmp_checked(pool, a, b).ordering
 }
 
 public machine digest32_cmp(
