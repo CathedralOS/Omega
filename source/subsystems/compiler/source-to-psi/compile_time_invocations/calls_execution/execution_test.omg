@@ -12,8 +12,7 @@ machine assert_eq_u8(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -42,8 +40,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -56,8 +53,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -74,8 +70,8 @@ public machine test_admission_gates_and_target_validation()
         import_count: 0u32,
         missing_provider_count: 0u32,
         external_completion_count: 0u32,
-        scalar_app_count: 0u32,
-        scalar_entry_cond_count: 0u32
+        scalar_application_count: 0u64,
+        scalar_entry_condition_count: 0u64
     };
     let headers: [|exec|::CallableHeader; 2] = [
         |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true },
@@ -132,8 +128,8 @@ public machine test_admission_gates_and_target_validation()
         import_count: 0u32,
         missing_provider_count: 0u32,
         external_completion_count: 0u32,
-        scalar_app_count: 1u32,
-        scalar_entry_cond_count: 0u32
+        scalar_application_count: 1u64,
+        scalar_entry_condition_count: 0u64
     };
     assert_eq_u8(
         |exec|::admit_invocation_checks(no_layout_target, @empty_inputs[..], @empty_ops[..], scalar_req, @headers[..], 10u32),
@@ -175,7 +171,7 @@ public machine test_admission_gates_and_target_validation()
     assert_eq_u8(|exec|::classify_terminal_interpret_error(false), |exec|::INTERPRET_ERR_GENERIC);
 }
 
-public machine test_target_dispatch_and_scalar_dedup()
+public machine test_target_dispatch()
     satisfies CompileTimeCallsExecutionTests::run
     crashes? Trap
 {
@@ -235,35 +231,59 @@ public machine test_target_dispatch_and_scalar_dedup()
     assert_eq_u8(p3.status, |exec|::DISPATCH_OK);
     assert_eq_u64(p3.count, 2u64);
     assert_eq_u32(out_targets[1u64].layout_target_id, 20u32);
+}
 
-    // Scalar request merge: unsorted with duplicates.
-    let apps: [u32; 3] = [9u32, 3u32, 9u32];
-    let conds: [u32; 3] = [5u32, 3u32, 1u32];
-    mutable merged: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let m0: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(@apps[..], @conds[..], @mutable merged[..]);
-    assert_true(m0.ok);
-    assert_eq_u64(m0.count, 4u64);
-    assert_eq_u32(merged[0u64], 1u32);
-    assert_eq_u32(merged[1u64], 3u32);
-    assert_eq_u32(merged[2u64], 5u32);
-    assert_eq_u32(merged[3u64], 9u32);
+public machine test_scalar_requests_merge_in_id_order_across_overlapping_inputs()
+    satisfies CompileTimeCallsExecutionTests::run
+    crashes? Trap
+{
+    let applications: [u64; 4] = [1, 5, 4294967297, 18446744073709551615u64];
+    let conditions: [u64; 4] = [3, 5, 4294967295, 18446744073709551615u64];
+    mutable output: [u64; 9];
+    output[8] = 17;
+    let merged: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[..], conditions[..], @mutable output[..]);
+    assert_true(merged.ok && merged.count == 6);
+    assert_true(output[0] == 1 && output[1] == 3 && output[2] == 5);
+    assert_true(output[3] == 4294967295 && output[4] == 4294967297 && output[5] == 18446744073709551615u64);
+    assert_true(output[8] == 17);
 
-    // Scalar request merge: already strictly sorted fast path.
-    let sorted_apps: [u32; 2] = [2u32, 4u32];
-    let sorted_conds: [u32; 2] = [6u32, 8u32];
-    let m1: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(@sorted_apps[..], @sorted_conds[..], @mutable merged[..]);
-    assert_true(m1.ok);
-    assert_eq_u64(m1.count, 4u64);
-    assert_eq_u32(merged[0u64], 2u32);
-    assert_eq_u32(merged[3u64], 8u32);
+    let sorted: [u64; 4] = [2, 4, 6, 8];
+    let consecutive: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(sorted[0..2], sorted[2..4], @mutable output[..]);
+    assert_true(consecutive.ok && consecutive.count == 4 && output[0] == 2 && output[3] == 8);
+    let shared: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(sorted[0..2], sorted[1..4], @mutable output[..]);
+    assert_true(shared.ok && shared.count == 4 && output[1] == 4 && output[2] == 6);
+    let repeated: [u64; 4] = [2, 2, 4, 4];
+    let duplicates: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(repeated[..], repeated[..], @mutable output[..]);
+    assert_true(duplicates.ok && duplicates.count == 2 && output[0] == 2 && output[1] == 4);
 
-    // Scalar request merge: non-decreasing with duplicates fast path.
-    let nd_apps: [u32; 2] = [2u32, 4u32];
-    let nd_conds: [u32; 2] = [4u32, 8u32];
-    let m2: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(@nd_apps[..], @nd_conds[..], @mutable merged[..]);
-    assert_true(m2.ok);
-    assert_eq_u64(m2.count, 3u64);
-    assert_eq_u32(merged[0u64], 2u32);
-    assert_eq_u32(merged[1u64], 4u32);
-    assert_eq_u32(merged[2u64], 8u32);
+    let empty: [u64; 0] = [];
+    let none: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(empty[..], empty[..], @mutable output[0..0]);
+    assert_true(none.ok && none.count == 0);
+    let only_condition: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(empty[..], conditions[3..4], @mutable output[0..1]);
+    assert_true(only_condition.ok && only_condition.count == 1 && output[0] == 18446744073709551615u64);
+    let only_application: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[0..1], empty[..], @mutable output[0..1]);
+    assert_true(only_application.ok && only_application.count == 1 && output[0] == 1);
+}
+
+public machine test_scalar_requests_normalize_unordered_inputs_and_reject_invalid_handles()
+    satisfies CompileTimeCallsExecutionTests::run
+    crashes? Trap
+{
+    let applications: [u64; 3] = [9, 3, 9];
+    let conditions: [u64; 3] = [5, 3, 1];
+    mutable output: [u64; 8];
+    let merged: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[..], conditions[..], @mutable output[..]);
+    assert_true(merged.ok && merged.count == 4);
+    assert_true(output[0] == 1 && output[1] == 3 && output[2] == 5 && output[3] == 9);
+    let short: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[..], conditions[..], @mutable output[0..3]);
+    assert_true(!short.ok && short.count == 0 && output[0] == 1);
+    let invalid: [u64; 2] = [2, 0];
+    assert_true(!|exec|::merge_requested_scalars(invalid[..], conditions[..], @mutable output[..]).ok);
+    assert_true(!|exec|::merge_requested_scalars(applications[..], invalid[..], @mutable output[..]).ok);
+
+    let reversed: [u64; 8] = [18446744073709551615u64, 4294967297, 9, 7, 5, 3, 1, 1];
+    let normalized: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(reversed[..], conditions[0..0], @mutable output[..]);
+    assert_true(normalized.ok && normalized.count == 7);
+    assert_true(output[0] == 1 && output[1] == 3 && output[2] == 5 && output[3] == 7 && output[4] == 9);
+    assert_true(output[5] == 4294967297 && output[6] == 18446744073709551615u64);
 }
