@@ -2563,6 +2563,14 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
         protected_foreign_ops.dedup();
     }
     let has_protected_foreign_ops = !protected_foreign_ops.is_empty();
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let mut protected_structural_obs_insts = StampSet::new();
+    for register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = register.origin {
+            protected_structural_obs_insts.insert(instruction.0);
+        }
+    }
 
     let is_trap_and_memory_free = |inst: &SelectedInstruction| -> bool {
         register_op_purity(&inst.kind).is_some()
@@ -2629,12 +2637,14 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 {
                     continue;
                 }
-                let is_prot = has_protected_foreign_ops
+                let is_prot = (has_protected_foreign_ops
                     && load
                         .provenance
                         .operations
                         .iter()
-                        .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok()))
+                    || protected_structural_obs_insts.contains(load.id.0)
+                    || origin_index.has_other(load.id, load.operands[1].virtual_register);
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted post-index load folding recognizes only Load8 and Load64; other kinds are skipped.
                 let (w, off) = match load.kind {

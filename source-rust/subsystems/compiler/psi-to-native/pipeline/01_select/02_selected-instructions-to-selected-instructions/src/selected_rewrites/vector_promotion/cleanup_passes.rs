@@ -3024,42 +3024,31 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
             any_changed = true;
         }
     }
-    if !vreg_rebinds.is_empty() {
+    if !vreg_rebinds.is_empty() || !mem_remap_entries.is_empty() {
         let contracts = std::sync::Arc::make_mut(&mut function.contracts);
         for (vreg_id, removed_id, kept_id, new_operand) in vreg_rebinds {
             if let Some(reg) = contracts
                 .virtual_registers
                 .iter_mut()
                 .find(|r| r.id == vreg_id)
+                && let VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand,
+                } = &mut reg.origin
+                && (*instruction == removed_id || *instruction == kept_id)
             {
-                match &mut reg.origin {
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction,
-                        operand,
-                    } if *instruction == removed_id || *instruction == kept_id => {
-                        *instruction = kept_id;
-                        *operand = new_operand;
-                    }
-                    VirtualRegisterOrigin::InstructionResult { instruction, .. }
-                    | VirtualRegisterOrigin::AbiTransport { instruction, .. }
-                    | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-                        if *instruction == removed_id =>
-                    {
-                        *instruction = kept_id;
-                    }
-                    VirtualRegisterOrigin::InstructionScratch { .. }
-                    | VirtualRegisterOrigin::InstructionResult { .. }
-                    | VirtualRegisterOrigin::AbiTransport { .. }
-                    | VirtualRegisterOrigin::SpillAddress { .. }
-                    | VirtualRegisterOrigin::ActivationOwner
-                    | VirtualRegisterOrigin::EntryParameter { .. }
-                    | VirtualRegisterOrigin::StructuralParameter { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. }
-                    | VirtualRegisterOrigin::StructuralObservation { .. }
-                    | VirtualRegisterOrigin::ScalarAbiAddress { .. } => {}
-                }
+                *instruction = kept_id;
+                *operand = new_operand;
             }
         }
+        let origin_remaps: Vec<(SelectedInstructionId, SelectedInstructionId)> = mem_remap_entries
+            .iter()
+            .map(|&(removed_id, (_, kept_id))| (removed_id, kept_id))
+            .collect();
+        selected_instructions::compaction::rebind_origin_instructions(
+            &mut contracts.virtual_registers,
+            &origin_remaps,
+        );
     }
     let _ = any_changed;
     mem_remap_entries

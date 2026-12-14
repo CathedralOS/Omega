@@ -869,6 +869,21 @@ pub(crate) fn apply_runtime_spill(
                     let cap = usize::from(has_settlements) * (old_len + 1);
                     let (mut boundaries, mut positions) =
                         (Vec::with_capacity(cap), Vec::with_capacity(cap));
+                    let block_removed = self_pass
+                        .map(|edge| edge.removed_instructions.as_slice())
+                        .unwrap_or(&[]);
+                    let block_elided: Vec<selected_instructions::SelectedInstructionId> =
+                        if allow_same_slot_elision && !has_settlements && has_block_elision {
+                            admitted
+                                .assignment
+                                .elided_instructions
+                                .iter()
+                                .filter_map(|&(b, id)| (b == block_index).then_some(id))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                    let mut block_start_store_id = None;
                     for (definition_index, definition) in
                         admitted
                             .definitions
@@ -890,18 +905,27 @@ pub(crate) fn apply_runtime_spill(
                             &mut next_instruction,
                             &mut next_register,
                         )?;
+                        let emitted_store_id = store.store.id;
+                        block_start_store_id.get_or_insert(emitted_store_id);
                         // An indirect result pointer arrives in a fixed ABI register.
                         // Its first copy can disappear when this store takes over
-                        // the same spill slot. Keep the pointer's place and offset
-                        // anchored to the instruction that now reads it.
-                        if allow_same_slot_elision
-                            && definition.register == register
+                        // the same spill slot or a self-pass copy chain is removed.
+                        // Keep the pointer's place and offset anchored to the store.
+                        if definition.register == register
                             && let VirtualRegisterOrigin::AbiTransport { instruction, .. } =
                                 &mut virtual_registers[register.0 as usize].origin
-                            && admitted.assignment.elided_instructions.iter()
-                                .any(|&(_, removed)| removed == *instruction)
+                            && ((allow_same_slot_elision
+                                && admitted
+                                    .assignment
+                                    .elided_instructions
+                                    .iter()
+                                    .any(|&(_, removed)| removed == *instruction))
+                                || admitted
+                                    .self_pass_edges
+                                    .iter()
+                                    .any(|edge| edge.removed_instructions.contains(instruction)))
                         {
-                            *instruction = store.store.id;
+                            *instruction = emitted_store_id;
                         }
                         let (registers, sequence) = store.into_streams();
                         if store_slot != private_slot {
@@ -913,20 +937,6 @@ pub(crate) fn apply_runtime_spill(
                         virtual_registers.extend(registers);
                         instructions.extend(sequence);
                     }
-                    let block_removed = self_pass
-                        .map(|edge| edge.removed_instructions.as_slice())
-                        .unwrap_or(&[]);
-                    let block_elided: Vec<selected_instructions::SelectedInstructionId> =
-                        if allow_same_slot_elision && !has_settlements && has_block_elision {
-                            admitted
-                                .assignment
-                                .elided_instructions
-                                .iter()
-                                .filter_map(|&(b, id)| (b == block_index).then_some(id))
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
                     let mut window_has_interior = true;
                     let active_window = if has_settlements
                         || !block_removed.is_empty()
@@ -1262,6 +1272,25 @@ pub(crate) fn apply_runtime_spill(
                         instructions.extend(old_iter);
                     } else {
                         instructions.extend(old_iter);
+                    }
+                    // If any instruction deleted in this block anchored an
+                    // entry-live-in `AbiTransport` register (such as an indirect
+                    // aggregate-return pointer rebound to `entry_block.instructions[0]`),
+                    // re-anchor it to a surviving instruction in this block.
+                    if !block_removed.is_empty() || !block_elided.is_empty() {
+                        let fallback_anchor = block_start_store_id
+                            .or_else(|| instructions.first().map(|inst| inst.id))
+                            .unwrap_or(terminator_id);
+                        for vreg in virtual_registers.iter_mut() {
+                            if vreg.entry_fixed_view.is_some()
+                                && let VirtualRegisterOrigin::AbiTransport { instruction, .. } =
+                                    &mut vreg.origin
+                                && (block_removed.contains(instruction)
+                                    || block_elided.contains(instruction))
+                            {
+                                *instruction = fallback_anchor;
+                            }
+                        }
                     }
                     if has_preheader_hoist {
                         for (preheader, load_slot, sequence) in &mut preheader_reloads {

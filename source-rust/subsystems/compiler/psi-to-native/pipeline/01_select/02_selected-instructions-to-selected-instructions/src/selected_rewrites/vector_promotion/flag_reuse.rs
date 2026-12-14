@@ -7,7 +7,7 @@
   and cleans up any instructions left dead by folding.
 */
 
-use super::if_convert::{merge_provenance_data, origin_instruction};
+use super::if_convert::merge_provenance_data;
 use super::*;
 use selected_instructions::{
     SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
@@ -206,19 +206,7 @@ fn count_function_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<u
     (uses, is_multi_def)
 }
 
-fn inst_has_other_live_origin(
-    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
-    inst_id: SelectedInstructionId,
-    def_vreg: VirtualRegisterId,
-    use_counts: &[usize],
-) -> bool {
-    let start = origin_pairs.partition_point(|&(id, _)| id < inst_id);
-    origin_pairs[start..]
-        .iter()
-        .take_while(|&&(id, _)| id == inst_id)
-        .any(|&(_, r)| r != def_vreg && use_counts.get(r.0 as usize).copied().unwrap_or(0) > 0)
-}
-
+use selected_instructions::compaction::OriginInstructionIndex;
 use selected_instructions::scratch::{StampMap, StampSet};
 
 #[derive(Clone, Copy)]
@@ -336,15 +324,7 @@ pub(super) fn fold_select_flag_reuse(
         mem_access_insts.insert(access.instruction.0);
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
-    for r in &function.virtual_registers {
-        if let Some(inst_id) = origin_instruction(r.origin) {
-            origin_pairs.push((inst_id, r.id));
-        }
-    }
-    if !origin_pairs.is_sorted() {
-        origin_pairs.sort_unstable();
-    }
+    let origin_index = OriginInstructionIndex::from_function(function);
     let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
     let mut changed = false;
 
@@ -606,7 +586,11 @@ pub(super) fn fold_select_flag_reuse(
                         }
                     }
                 }
-                if can_fold && (!consumer_rewrites.is_empty() || term_new_cond.is_some()) {
+                let deletes_current_compare = resink_cmp.is_none();
+                if can_fold
+                    && (!consumer_rewrites.is_empty() || term_new_cond.is_some())
+                    && (!deletes_current_compare || !origin_index.has_any(block.instructions[i].id))
+                {
                     for &(j, new_kind) in &consumer_rewrites {
                         block.instructions[j].kind = new_kind;
                     }
@@ -778,6 +762,7 @@ pub(super) fn fold_select_flag_reuse(
 
             // 2. Elide duplicate consecutive compare with identical live operands.
             if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
+                && !origin_index.has_any(block.instructions[i].id)
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
                 && let Some((prev_idx, prev_cmp)) = live_cmp
                 && prev_cmp == cur_cmp
@@ -1006,12 +991,7 @@ pub(super) fn fold_select_flag_reuse(
                     continue;
                 };
                 if defs.next().is_some()
-                    || inst_has_other_live_origin(
-                        &origin_pairs,
-                        inst.id,
-                        def_op.virtual_register,
-                        &use_counts,
-                    )
+                    || origin_index.has_other(inst.id, def_op.virtual_register)
                     || is_multi_def
                         .get(def_op.virtual_register.0 as usize)
                         .copied()
@@ -1087,6 +1067,7 @@ pub(super) fn fold_select_flag_reuse(
                 if extract_live_compare(inst).is_some()
                     && !flags_live
                     && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
+                    && !origin_index.has_any(inst.id)
                 {
                     let later_host = (i + 1..len).find(|&k| !delete[k]);
                     let can_transfer = if later_host.is_some() {

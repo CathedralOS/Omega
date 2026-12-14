@@ -2375,6 +2375,7 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
     let v_sel2 = VirtualRegisterId(7);
     let v_out = VirtualRegisterId(8);
 
+    let def_inst_for = [2u32, 3, 5, 7, 8];
     let mut func = base_function(
         vec![],
         (0..9)
@@ -2389,7 +2390,7 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
                     }
                 } else {
                     VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(i + 1),
+                        instruction: SelectedInstructionId(def_inst_for[(i - 4) as usize]),
                         operand: 0,
                     }
                 },

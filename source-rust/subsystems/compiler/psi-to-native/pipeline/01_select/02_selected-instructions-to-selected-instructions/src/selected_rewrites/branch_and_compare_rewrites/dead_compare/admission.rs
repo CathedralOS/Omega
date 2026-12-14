@@ -551,7 +551,13 @@ pub(crate) fn agree_compare_removal_row<E>(
             return Err(constraint_mismatch());
         }
     }
-    if function.call(compare).is_some() || function.memory_access(compare).is_some() {
+    if function.call(compare).is_some()
+        || function.memory_access(compare).is_some()
+        || function
+            .virtual_registers
+            .iter()
+            .any(|register| register.origin.origin_instruction() == Some(compare))
+    {
         return Err(unsupported());
     }
     Ok(())

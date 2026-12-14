@@ -166,5 +166,6 @@ mod aarch64_bitops_pack;
 mod dce_and_gpr_pairs;
 mod interleave_and_shuffle;
 mod licm_tests;
+mod origin_preservation;
 mod packed_promotion;
 mod vec256_and_scalar_float;

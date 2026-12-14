@@ -81,6 +81,23 @@ impl VirtualRegisterOrigin {
         }
     }
 
+    /// Returns a mutable reference to the instruction that defines or anchors
+    /// this virtual register, if any.
+    pub fn origin_instruction_mut(&mut self) -> Option<&mut SelectedInstructionId> {
+        match self {
+            Self::InstructionScratch { instruction, .. }
+            | Self::StructuralObservation { instruction, .. }
+            | Self::ScalarAbiAddress { instruction, .. }
+            | Self::SpillAddress { instruction, .. }
+            | Self::AbiTransport { instruction, .. }
+            | Self::InstructionResult { instruction, .. } => Some(instruction),
+            Self::ActivationOwner
+            | Self::StructuralParameter { .. }
+            | Self::EntryParameter { .. }
+            | Self::BlockParameter { .. } => None,
+        }
+    }
+
     /// Returns the block that owns this virtual register when it is a block parameter.
     pub const fn origin_block(&self) -> Option<SelectedBlockId> {
         match *self {

@@ -12,9 +12,138 @@ and rewrites every reference to them.
 use crate::{
     LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedCaseDispatchSource,
     SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionId,
-    SelectedMemoryAccessRole, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
-    terminator_instruction_mut, terminator_successors, terminator_successors_mut,
+    SelectedMemoryAccessRole, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_instruction_mut, terminator_successors,
+    terminator_successors_mut,
 };
+
+/// Sorted index of `(origin_instruction, virtual_register)` pairs for every
+/// referenced virtual register in a function.
+///
+/// Passes that delete or fold instructions use this index to avoid leaving a
+/// surviving `VirtualRegister`'s `origin_instruction()` dangling (which fails
+/// `verify_selected_function_invariants` with `DanglingVirtualRegisterOrigin`).
+#[derive(Debug, Clone, Default)]
+pub struct OriginInstructionIndex {
+    pairs: Vec<(SelectedInstructionId, VirtualRegisterId)>,
+}
+
+impl OriginInstructionIndex {
+    pub fn from_function(function: &SelectedFunction) -> Self {
+        let mut referenced_vregs = DenseIdSet::with_capacity(
+            function
+                .virtual_registers
+                .iter()
+                .map(|register| register.id.0)
+                .max()
+                .map_or(0, |max_id| max_id as usize + 1),
+        );
+        for block in &function.blocks {
+            for inst in block_instructions(block) {
+                for operand in &inst.operands {
+                    referenced_vregs.insert(operand.virtual_register.0);
+                }
+            }
+            for successor in terminator_successors(&block.terminator) {
+                successor_registers(successor, |_, register| {
+                    referenced_vregs.insert(register.0);
+                });
+            }
+        }
+        let mut extra_vregs = Vec::new();
+        for register in &function.virtual_registers {
+            if let VirtualRegisterOrigin::SpillAddress {
+                register: target, ..
+            } = register.origin
+                && referenced_vregs.contains(register.id.0)
+            {
+                extra_vregs.push(target.0);
+            }
+        }
+        for target in extra_vregs {
+            referenced_vregs.insert(target);
+        }
+
+        let mut pairs = Vec::new();
+        for register in &function.virtual_registers {
+            if referenced_vregs.contains(register.id.0)
+                && let Some(instruction) = register.origin.origin_instruction()
+            {
+                pairs.push((instruction, register.id));
+            }
+        }
+        if pairs.len() > 1 && !pairs.is_sorted() {
+            pairs.sort_unstable();
+        }
+        Self { pairs }
+    }
+
+    /// Returns whether any referenced virtual register anchors its origin to
+    /// `instruction`.
+    pub fn has_any(&self, instruction: SelectedInstructionId) -> bool {
+        let start = self.pairs.partition_point(|&(id, _)| id < instruction);
+        self.pairs
+            .get(start)
+            .is_some_and(|&(id, _)| id == instruction)
+    }
+
+    /// Returns whether any referenced virtual register other than `excluded`
+    /// anchors its origin to `instruction`.
+    pub fn has_other(
+        &self,
+        instruction: SelectedInstructionId,
+        excluded: VirtualRegisterId,
+    ) -> bool {
+        self.has_matching(instruction, |register| register != excluded)
+    }
+
+    /// Returns whether any referenced virtual register satisfying `predicate`
+    /// anchors its origin to `instruction`.
+    pub fn has_matching(
+        &self,
+        instruction: SelectedInstructionId,
+        mut predicate: impl FnMut(VirtualRegisterId) -> bool,
+    ) -> bool {
+        let start = self.pairs.partition_point(|&(id, _)| id < instruction);
+        self.pairs[start..]
+            .iter()
+            .take_while(|&&(id, _)| id == instruction)
+            .any(|&(_, register)| predicate(register))
+    }
+}
+
+/// Remaps any instruction-anchored `VirtualRegisterOrigin` pointing to a
+/// removed instruction in `remaps` (`(removed_id, kept_id)`) to `kept_id`.
+pub fn rebind_origin_instructions(
+    virtual_registers: &mut [VirtualRegister],
+    remaps: &[(SelectedInstructionId, SelectedInstructionId)],
+) {
+    if remaps.is_empty() {
+        return;
+    }
+    if remaps.len() <= 8 {
+        for register in virtual_registers {
+            if let Some(instruction) = register.origin.origin_instruction_mut()
+                && let Some(&(_, kept)) =
+                    remaps.iter().find(|&&(removed, _)| removed == *instruction)
+            {
+                *instruction = kept;
+            }
+        }
+        return;
+    }
+    let mut sorted = remaps.to_vec();
+    if !sorted.is_sorted_by_key(|&(removed, _)| removed) {
+        sorted.sort_unstable_by_key(|&(removed, _)| removed);
+    }
+    for register in virtual_registers {
+        if let Some(instruction) = register.origin.origin_instruction_mut()
+            && let Ok(index) = sorted.binary_search_by_key(instruction, |&(removed, _)| removed)
+        {
+            *instruction = sorted[index].1;
+        }
+    }
+}
 
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
     prune_dead_metadata_inner(function, None);
@@ -31,10 +160,11 @@ fn prune_dead_metadata_inner(
     function: &mut SelectedFunction,
     register_flags: Option<&mut Vec<bool>>,
 ) {
-    let mut live_insts = DenseIdSet::with_capacity(
+    let mut live_blocks = DenseIdSet::with_capacity(
         function
-            .instructions_and_terminators()
-            .map(|inst| inst.id.0)
+            .blocks
+            .iter()
+            .map(|block| block.id.0)
             .max()
             .map_or(0, |max_id| max_id as usize + 1),
     );
@@ -63,8 +193,8 @@ fn prune_dead_metadata_inner(
     let mut live_slots = Vec::new();
 
     for block in &function.blocks {
+        live_blocks.insert(block.id.0);
         for inst in block_instructions(block) {
-            live_insts.insert(inst.id.0);
             for op in &inst.operands {
                 live_vregs.insert(op.virtual_register.0);
             }
@@ -131,11 +261,8 @@ fn prune_dead_metadata_inner(
     // Also retain any register referenced by a surviving SpillAddress origin.
     let mut extra_vregs = Vec::new();
     for reg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress {
-            instruction,
-            register,
-        } = reg.origin
-            && (live_vregs.contains(reg.id.0) || live_insts.contains(instruction.0))
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin
+            && live_vregs.contains(reg.id.0)
         {
             extra_vregs.push(register.0);
         }
@@ -144,19 +271,24 @@ fn prune_dead_metadata_inner(
         live_vregs.insert(register);
     }
 
+    // Retain every live virtual register even if a pass left its origin
+    // dangling so invariant verification diagnoses `DanglingVirtualRegisterOrigin`
+    // rather than silently dropping a live declaration or panicking on remap.
+    // Drop unreferenced `BlockParameter` entries whose owning block was removed
+    // so `renumber_function` never panics on unreachable parameter tombstones.
     function.virtual_registers.retain(|reg| match reg.origin {
-        VirtualRegisterOrigin::ActivationOwner => live_vregs.contains(reg.id.0),
         VirtualRegisterOrigin::EntryParameter { .. }
-        | VirtualRegisterOrigin::StructuralParameter { .. }
-        | VirtualRegisterOrigin::BlockParameter { .. } => true,
-        VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-        | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
-        | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
-        | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-        | VirtualRegisterOrigin::AbiTransport { instruction, .. }
-        | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
-            live_vregs.contains(reg.id.0) && live_insts.contains(instruction.0)
+        | VirtualRegisterOrigin::StructuralParameter { .. } => true,
+        VirtualRegisterOrigin::BlockParameter { block, .. } => {
+            live_blocks.contains(block.0) || live_vregs.contains(reg.id.0)
         }
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. }
+        | VirtualRegisterOrigin::InstructionResult { .. } => live_vregs.contains(reg.id.0),
     });
 
     if let Some(flags) = register_flags {
@@ -383,25 +515,14 @@ pub fn renumber_function(function: &mut SelectedFunction) {
     }
 
     for reg in &mut function.virtual_registers {
-        match &mut reg.origin {
-            VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-            | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
-            | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
-            | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-            | VirtualRegisterOrigin::AbiTransport { instruction, .. }
-            | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
-                if let Some(ref numbers) = instruction_numbers {
-                    *instruction = SelectedInstructionId(numbers.get(instruction.0));
-                }
+        if let Some(instruction) = reg.origin.origin_instruction_mut() {
+            if let Some(ref numbers) = instruction_numbers {
+                *instruction = SelectedInstructionId(numbers.get(instruction.0));
             }
-            VirtualRegisterOrigin::BlockParameter { block, .. } => {
-                if let Some(ref numbers) = block_numbers {
-                    *block = SelectedBlockId(numbers.get(block.0));
-                }
-            }
-            VirtualRegisterOrigin::ActivationOwner
-            | VirtualRegisterOrigin::EntryParameter { .. }
-            | VirtualRegisterOrigin::StructuralParameter { .. } => {}
+        } else if let VirtualRegisterOrigin::BlockParameter { block, .. } = &mut reg.origin
+            && let Some(ref numbers) = block_numbers
+        {
+            *block = SelectedBlockId(numbers.get(block.0));
         }
     }
 
@@ -654,5 +775,204 @@ mod tests {
         assert_eq!(function.virtual_registers.len(), 1);
         assert_eq!(function.virtual_registers[0].id, VirtualRegisterId(0));
         assert_eq!(flags, vec![true]);
+    }
+
+    #[test]
+    fn prune_dead_metadata_preserves_live_dangling_origin_and_drops_dead_block_param() {
+        let mut function = sample_function(0, 0, 1);
+        let scalar_type = function.virtual_registers[0].scalar_type;
+        let class = function.virtual_registers[0].class;
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        // Live entry-fixed AbiTransport register pointing to a deleted instruction (99),
+        // plus an unreferenced dead block parameter pointing to a removed block (7),
+        // plus a block parameter for surviving block 0.
+        contracts.virtual_registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type,
+                class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(99),
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: Some(register_model::RegisterViewId(0)),
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type,
+                class,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    block: SelectedBlockId(7),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type,
+                class,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: semantic_vocabulary::ValueId::new(2).unwrap(),
+                    block: SelectedBlockId(0),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        // `prune_dead_metadata` must keep live vreg 0 (never silently dropping it or
+        // panicking on remap), drop the unreferenced dead-block parameter (vreg 1),
+        // and retain the live-block parameter (vreg 2 -> renumbered to 1).
+        prune_dead_metadata(&mut function);
+        assert_eq!(function.virtual_registers.len(), 2);
+        assert_eq!(
+            function.virtual_registers[0].origin,
+            VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(99),
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                byte_offset: 0,
+            }
+        );
+        assert_eq!(
+            function.virtual_registers[1].origin,
+            VirtualRegisterOrigin::BlockParameter {
+                source_value: semantic_vocabulary::ValueId::new(2).unwrap(),
+                block: SelectedBlockId(0),
+                parameter_index: 0,
+            }
+        );
+
+        // Invariant verification fails closed with `DanglingVirtualRegisterOrigin`
+        // rather than `UndeclaredVirtualRegister`.
+        let err = crate::verify_selected_function_invariants(&function).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                crate::SelectedFunctionInvariantError::DanglingVirtualRegisterOrigin {
+                    register: VirtualRegisterId(0),
+                    origin_instruction: SelectedInstructionId(99),
+                    ..
+                }
+            ),
+            "expected DanglingVirtualRegisterOrigin, got {err:?}"
+        );
+
+        // Re-anchoring vreg 0 to the surviving instruction makes renumbering and
+        // invariant verification succeed cleanly (proving the dead BlockParameter
+        // for block 7 was dropped before renumbering).
+        rebind_origin_instructions(
+            &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers,
+            &[(SelectedInstructionId(99), SelectedInstructionId(0))],
+        );
+        renumber_function(&mut function);
+        crate::verify_selected_function_invariants(&function).unwrap();
+    }
+
+    #[test]
+    fn origin_index_and_rebind_cover_all_instruction_anchored_variants() {
+        let mut function = sample_function(0, 10, 20);
+        let scalar_type = function.virtual_registers[0].scalar_type;
+        let class = function.virtual_registers[0].class;
+        let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+        let value = semantic_vocabulary::ValueId::new(1).unwrap();
+        let mk_reg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type,
+            class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers = vec![
+            mk_reg(
+                0,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(10),
+                    operand: 0,
+                },
+            ),
+            mk_reg(
+                1,
+                VirtualRegisterOrigin::StructuralObservation {
+                    instruction: SelectedInstructionId(10),
+                    place,
+                    byte_offset: 0,
+                },
+            ),
+            mk_reg(
+                2,
+                VirtualRegisterOrigin::ScalarAbiAddress {
+                    instruction: SelectedInstructionId(10),
+                    source_value: value,
+                },
+            ),
+            mk_reg(
+                3,
+                VirtualRegisterOrigin::SpillAddress {
+                    instruction: SelectedInstructionId(10),
+                    register: VirtualRegisterId(4),
+                },
+            ),
+            mk_reg(
+                4,
+                VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(10),
+                    place,
+                    byte_offset: 8,
+                },
+            ),
+            mk_reg(
+                5,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(10),
+                    source_value: value,
+                },
+            ),
+            // Unreferenced tombstone anchored to inst 20 should be ignored by index.
+            mk_reg(
+                6,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(20),
+                    source_value: value,
+                },
+            ),
+        ];
+        // Reference vregs 0, 1, 2, 3, 5 in inst 10 (vreg 4 is pulled in via SpillAddress vreg 3).
+        function.blocks[0].instructions[0].operands = [0u32, 1, 2, 3, 5]
+            .into_iter()
+            .enumerate()
+            .map(|(operand, vreg)| SelectedOperand {
+                operand: operand as u16,
+                virtual_register: VirtualRegisterId(vreg),
+                access: RegisterOperandAccess::Use,
+                class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            })
+            .collect();
+
+        let index = OriginInstructionIndex::from_function(&function);
+        assert!(index.has_any(SelectedInstructionId(10)));
+        assert!(index.has_other(SelectedInstructionId(10), VirtualRegisterId(0)));
+        assert!(!index.has_any(SelectedInstructionId(20)));
+        assert!(index.has_matching(SelectedInstructionId(10), |reg| reg == VirtualRegisterId(4)));
+
+        rebind_origin_instructions(
+            &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers,
+            &[(SelectedInstructionId(10), SelectedInstructionId(20))],
+        );
+        for reg in &function.virtual_registers[..6] {
+            assert_eq!(
+                reg.origin.origin_instruction(),
+                Some(SelectedInstructionId(20))
+            );
+        }
     }
 }
