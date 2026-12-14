@@ -209,6 +209,7 @@ machine entry() crashes? Trap {
     run(source);
     run(&source.replace("@write Packet", "@mutable Packet"));
     run(&source.replace("parent as", "@write $parent as"));
+    run(&source.replace("    byte\n", "    $parent\n"));
     run(&source.replace("let view:", "$parent = 1u8; let view:"));
     run(&format!(
         "data Back {{ item: u8; }}\n{}",
@@ -238,6 +239,36 @@ machine entry() crashes? Trap {
             .replace("6u8", "6u16"),
         "source and target types are not representation-compatible",
     );
+}
+
+#[test]
+fn signed_view_writes_preserve_the_unsigned_backing_bits() {
+    let saved = r#"
+machine entry() crashes? Trap {
+    mutable byte: u8 = 0u8;
+    let parent: @mutable u8 = @mutable byte;
+    let view: @mutable i8 = parent as @mutable i8;
+    $view = -1i8;
+    transition byte == 255u8 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+    let direct = saved
+        .replace("    let parent: @mutable u8 = @mutable byte;\n", "")
+        .replace("parent as", "@mutable byte as");
+    for program in [saved, &direct] {
+        assert_eq!(
+            crate::tests::stored_references::run(program),
+            Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Unit
+            )),
+            "{program}"
+        );
+    }
 }
 
 #[test]
