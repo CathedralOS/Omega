@@ -179,27 +179,36 @@ public machine section_size_and_alignment(
     }
 }
 
+public data CopyCountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+data IndexNormalizedOutcome [copy] {
+    has_collision: bool;
+}
+
 // Copies import symbols into `out_imports` while joining them with
-// `normalized_imports` via an O(S + I) dense slot table instead of O(I^2)
-// linear scans (mirrors `builder/copies.rs::copy_object_imports`).
+// `normalized_imports` via an O(S + I) dense slot table, falling back to
+// linear scan on slot collisions (mirrors `builder/copies.rs::copy_object_imports`).
 public machine copy_object_imports_dense(
     symbols: @[DigestSymbolRow],
     normalized_imports: @[NormalizedImportEntry],
     norm_by_slot: @mutable [u32],
     out_imports: @mutable [|it|::ImageImportRecord]
-) -> u64
-    ensures result <= out_imports.length
+) -> CopyCountResult
+    ensures result.count <= out_imports.length
     reaches none
 {
     match norm_by_slot.length >= symbols.length && normalized_imports.length < 4294967295u64 {
-        false -> 0u64,
+        false -> CopyCountResult { ok: false, count: 0u64 },
         true ->
             match normalized_imports.length == 0u64 {
                 true -> collect_unplanned(symbols, out_imports, 0u64, 0u64),
                 false -> {
                     let _z: u64 = clear_u32(norm_by_slot, 0u64, symbols.length);
-                    let _f: u64 = index_normalized(normalized_imports, norm_by_slot, 0u64);
-                    collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], out_imports, 0u64, 0u64)
+                    let idx_res: IndexNormalizedOutcome = index_normalized(normalized_imports, norm_by_slot, 0u64, false);
+                    collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], idx_res.has_collision, out_imports, 0u64, 0u64)
                 }
             }
     }
@@ -209,22 +218,26 @@ public machine copy_object_imports_dense(
         out: @mutable [|it|::ImageImportRecord],
         idx: u64,
         out_idx: u64
-    ) -> u64
+    ) -> CopyCountResult
         requires idx <= syms.length && out_idx <= out.length
-        ensures result <= out.length
+        ensures result.count <= out.length
         reaches none
         terminates by syms.length - idx
     {
-        transition idx < syms.length && out_idx < out.length {
-            false -> out_idx,
+        transition idx < syms.length {
+            false -> CopyCountResult { ok: true, count: out_idx },
             true -> {
                 let s: DigestSymbolRow = syms[idx];
                 match s.kind != BUILD_SYM_IMPORT {
                     true -> collect_unplanned(syms, out, idx + 1u64, out_idx),
-                    false -> {
-                        out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
-                        collect_unplanned(syms, out, idx + 1u64, out_idx + 1u64)
-                    }
+                    false ->
+                        match out_idx < out.length {
+                            false -> CopyCountResult { ok: false, count: 0u64 },
+                            true -> {
+                                out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
+                                collect_unplanned(syms, out, idx + 1u64, out_idx + 1u64)
+                            }
+                        }
                 }
             }
         }
@@ -251,23 +264,50 @@ public machine copy_object_imports_dense(
     machine index_normalized(
         norms: @[NormalizedImportEntry],
         table: @mutable [u32],
-        idx: u64
-    ) -> u64
+        idx: u64,
+        has_collision: bool
+    ) -> IndexNormalizedOutcome
         requires norms.length < 4294967295u64 && idx <= norms.length
         reaches none
         terminates by norms.length - idx
     {
         transition idx < norms.length {
-            false -> idx,
+            false -> IndexNormalizedOutcome { has_collision: has_collision },
             true -> {
                 let n: NormalizedImportEntry = norms[idx];
                 let slot: u64 = n.symbol_handle.slot as u64;
-                match n.symbol_handle.valid && slot < table.length && table[slot] == NORM_UNSET {
-                    true -> {
-                        table[slot] = idx as u32;
-                        index_normalized(norms, table, idx + 1u64)
-                    },
-                    false -> index_normalized(norms, table, idx + 1u64)
+                match !n.symbol_handle.valid {
+                    true -> index_normalized(norms, table, idx + 1u64, has_collision),
+                    false ->
+                        match slot < table.length && table[slot] == NORM_UNSET {
+                            true -> {
+                                table[slot] = idx as u32;
+                                index_normalized(norms, table, idx + 1u64, has_collision)
+                            },
+                            false -> index_normalized(norms, table, idx + 1u64, true)
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_normalized_linear(
+        norms: @[NormalizedImportEntry],
+        handle: |it|::ImportSymbolHandle,
+        idx: u64
+    ) -> u64
+        requires idx <= norms.length
+        ensures result <= norms.length
+        reaches none
+        terminates by norms.length - idx
+    {
+        transition idx < norms.length {
+            false -> norms.length,
+            true -> {
+                let nh: |it|::ImportSymbolHandle = norms[idx].symbol_handle;
+                match nh.valid && nh.slot == handle.slot && nh.generation == handle.generation {
+                    true -> idx,
+                    false -> find_normalized_linear(norms, handle, idx + 1u64)
                 }
             }
         }
@@ -277,42 +317,67 @@ public machine copy_object_imports_dense(
         syms: @[DigestSymbolRow],
         norms: @[NormalizedImportEntry],
         table: @[u32],
+        has_collision: bool,
         out: @mutable [|it|::ImageImportRecord],
         idx: u64,
         out_idx: u64
-    ) -> u64
+    ) -> CopyCountResult
         requires table.length == syms.length && idx <= syms.length && out_idx <= out.length
-        ensures result <= out.length
+        ensures result.count <= out.length
         reaches none
         terminates by syms.length - idx
     {
-        transition idx < syms.length && out_idx < out.length {
-            false -> out_idx,
+        transition idx < syms.length {
+            false -> CopyCountResult { ok: true, count: out_idx },
             true -> {
                 let s: DigestSymbolRow = syms[idx];
                 match s.kind != BUILD_SYM_IMPORT {
-                    true -> collect(syms, norms, table, out, idx + 1u64, out_idx),
-                    false -> {
-                        let slot: u64 = s.handle.slot as u64;
-                        let matched: bool = s.handle.valid && slot < table.length && table[slot] != NORM_UNSET && (table[slot] as u64) < norms.length
-                            && norms[table[slot] as u64].symbol_handle.valid && norms[table[slot] as u64].symbol_handle.slot == s.handle.slot
-                            && norms[table[slot] as u64].symbol_handle.generation == s.handle.generation;
-                        match matched {
+                    true -> collect(syms, norms, table, has_collision, out, idx + 1u64, out_idx),
+                    false ->
+                        match out_idx < out.length {
+                            false -> CopyCountResult { ok: false, count: 0u64 },
                             true -> {
-                                let ni: u64 = table[slot] as u64;
-                                out[out_idx] = |it|::ImageImportRecord {
-                                    symbol_handle: s.handle,
-                                    has_plan: true,
-                                    locator_id: norms[ni].locator_id
-                                };
-                                collect(syms, norms, table, out, idx + 1u64, out_idx + 1u64)
-                            },
-                            false -> {
-                                out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
-                                collect(syms, norms, table, out, idx + 1u64, out_idx + 1u64)
+                                let slot: u64 = s.handle.slot as u64;
+                                let dense_hit: bool = !has_collision && s.handle.valid && slot < table.length && table[slot] != NORM_UNSET && (table[slot] as u64) < norms.length
+                                    && norms[table[slot] as u64].symbol_handle.valid && norms[table[slot] as u64].symbol_handle.slot == s.handle.slot
+                                    && norms[table[slot] as u64].symbol_handle.generation == s.handle.generation;
+                                match dense_hit {
+                                    true -> {
+                                        let ni: u64 = table[slot] as u64;
+                                        out[out_idx] = |it|::ImageImportRecord {
+                                            symbol_handle: s.handle,
+                                            has_plan: true,
+                                            locator_id: norms[ni].locator_id
+                                        };
+                                        collect(syms, norms, table, has_collision, out, idx + 1u64, out_idx + 1u64)
+                                    },
+                                    false ->
+                                        match has_collision && s.handle.valid {
+                                            true -> {
+                                                let li: u64 = find_normalized_linear(norms, s.handle, 0u64);
+                                                match li < norms.length {
+                                                    true -> {
+                                                        out[out_idx] = |it|::ImageImportRecord {
+                                                            symbol_handle: s.handle,
+                                                            has_plan: true,
+                                                            locator_id: norms[li].locator_id
+                                                        };
+                                                        collect(syms, norms, table, has_collision, out, idx + 1u64, out_idx + 1u64)
+                                                    },
+                                                    false -> {
+                                                        out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
+                                                        collect(syms, norms, table, has_collision, out, idx + 1u64, out_idx + 1u64)
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
+                                                collect(syms, norms, table, has_collision, out, idx + 1u64, out_idx + 1u64)
+                                            }
+                                        }
+                                }
                             }
                         }
-                    }
                 }
             }
         }
@@ -325,11 +390,17 @@ public machine copy_object_relocations_validated(
     symbols: @[|it|::ImportSymbolEntry],
     relocations: @[ObjectRelocInput],
     out_relocs: @mutable [ObjectRelocInput]
-) -> u64
-    ensures result <= out_relocs.length
+) -> CopyCountResult
+    ensures result.count <= out_relocs.length
     reaches none
 {
-    loop (symbols, relocations, out_relocs, 0u64)
+    match relocations.length <= out_relocs.length {
+        false -> CopyCountResult { ok: false, count: 0u64 },
+        true -> CopyCountResult {
+                ok: true,
+                count: loop (symbols, relocations, out_relocs, 0u64)
+            }
+    }
 
     machine loop(
         syms: @[|it|::ImportSymbolEntry],
@@ -337,12 +408,12 @@ public machine copy_object_relocations_validated(
         out: @mutable [ObjectRelocInput],
         idx: u64
     ) -> u64
-        requires idx <= rels.length && idx <= out.length
+        requires rels.length <= out.length && idx <= rels.length
         ensures result <= out.length
         reaches none
         terminates by rels.length - idx
     {
-        transition idx < rels.length && idx < out.length {
+        transition idx < rels.length {
             false -> idx,
             true -> {
                 let r: ObjectRelocInput = rels[idx];

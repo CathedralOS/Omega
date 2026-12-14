@@ -285,13 +285,13 @@ public machine write_ad_hoc_code_signature(
     ensures result <= out.length
 {
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
-    match layout.blob_length <= out.length && layout.blob_length >= 256u64 && layout.blob_length <= 67108864u64 && layout.page_size >= 4096u64
-            && layout.page_size <= 16384u64 && layout.page_count <= 65536u64 && layout.super_blob_length <= layout.blob_length && layout.code_directory_offset == SUPER_BLOB_HEADER_SIZE
-            && layout.identifier_offset == CODE_DIRECTORY_HEADER_SIZE && layout.special_hash_offset <= layout.hash_offset && layout.hash_offset <= layout.code_directory_length
-            && layout.code_directory_length <= layout.requirements_offset && layout.requirements_offset <= layout.blob_length - 20u64 && layout.entitlements_offset == layout.requirements_offset + REQUIREMENTS_BLOB_LEN
-            && 124u64 + identifier.length + 1u64 <= layout.blob_length {
-        false -> 0u64,
-        true -> {
+    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || layout.blob_length > out.length || layout.blob_length < 256u64
+            || layout.blob_length > 67108864u64 || layout.page_size < 4096u64 || layout.page_size > 16384u64 || layout.page_count > 65536u64 || layout.super_blob_length > layout.blob_length
+            || layout.code_directory_offset != SUPER_BLOB_HEADER_SIZE || layout.identifier_offset != CODE_DIRECTORY_HEADER_SIZE || layout.special_hash_offset > layout.hash_offset
+            || layout.hash_offset > layout.code_directory_length || layout.code_directory_length > layout.requirements_offset || layout.requirements_offset > layout.blob_length - 20u64
+            || layout.entitlements_offset != layout.requirements_offset + REQUIREMENTS_BLOB_LEN || 124u64 + identifier.length + 1u64 > layout.blob_length {
+        true -> 0u64,
+        false -> {
             // SuperBlob header (36 bytes): magic, length, count=3, 3 index entries.
             let p0: u64 = write_be_u32_at(out, 0u64, 0xfade0cc0u32);
             let p1: u64 = write_be_u32_at(out, p0, layout.super_blob_length as u32);
@@ -421,8 +421,75 @@ machine read_le_u32(
     |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
+machine is_valid_utf8_range(
+    bytes: @[u8],
+    pos: u64,
+    end: u64
+) -> bool
+    requires pos <= end && end <= bytes.length
+    reaches none
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> true,
+        true -> {
+            let b0: u8 = bytes[pos];
+            let p1: u64 = pos + 1u64;
+            match b0 < 0x80u8 {
+                true -> is_valid_utf8_range(bytes, p1, end),
+                false ->
+                    match p1 < end {
+                        false -> false,
+                        true -> {
+                            let b1: u8 = bytes[p1];
+                            let p2: u64 = p1 + 1u64;
+                            match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
+                                true ->
+                                    match (b1 & 0xc0u8) == 0x80u8 {
+                                        true -> is_valid_utf8_range(bytes, p2, end),
+                                        false -> false
+                                    },
+                                false ->
+                                    match p2 < end {
+                                        false -> false,
+                                        true -> {
+                                            let b2: u8 = bytes[p2];
+                                            let p3: u64 = p2 + 1u64;
+                                            match b0 >= 0xe0u8 && b0 <= 0xefu8 {
+                                                true -> {
+                                                    let ok3: bool = (b1 & 0xc0u8) == 0x80u8 && (b2 & 0xc0u8) == 0x80u8 && !(b0 == 0xe0u8 && b1 < 0xa0u8)
+                                                        && !(b0 == 0xedu8 && b1 >= 0xa0u8);
+                                                    match ok3 {
+                                                        true -> is_valid_utf8_range(bytes, p3, end),
+                                                        false -> false
+                                                    }
+                                                },
+                                                false ->
+                                                    match b0 >= 0xf0u8 && b0 <= 0xf4u8 && p3 < end {
+                                                        false -> false,
+                                                        true -> {
+                                                            let b3: u8 = bytes[p3];
+                                                            let ok4: bool = (b1 & 0xc0u8) == 0x80u8 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8
+                                                                && !(b0 == 0xf0u8 && b1 < 0x90u8) && !(b0 == 0xf4u8 && b1 >= 0x90u8);
+                                                            match ok4 {
+                                                                true -> is_valid_utf8_range(bytes, p3 + 1u64, end),
+                                                                false -> false
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // Parses `LC_CODE_SIGNATURE` (0x1d) from a Mach-O image and returns the byte
-// span of the NUL-terminated signing identifier inside `bytes`.
+// span of the NUL-terminated UTF-8 signing identifier inside `bytes`.
 public machine parse_code_signature_identifier(
     bytes: @[u8]
 ) -> IdentifierSpanResult
@@ -430,10 +497,14 @@ public machine parse_code_signature_identifier(
 {
     match bytes.length < 32u64 {
         true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
-        false -> {
-            let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
-            scan_cmds(bytes, cmd_count, 0u64, 32u64, false, 0u64, 0u64)
-        }
+        false ->
+            match read_le_u32(bytes, 0u64) != 0xfeedfacfu32 {
+                true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                false -> {
+                    let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
+                    scan_cmds(bytes, cmd_count, 0u64, 32u64, false, 0u64, 0u64)
+                }
+            }
     }
 
     machine find_nul(
@@ -449,7 +520,11 @@ public machine parse_code_signature_identifier(
         transition i < end {
             true ->
                 match bytes[i] == 0u8 {
-                    true -> IdentifierSpanResult { found: true, start: start, len: i - start },
+                    true ->
+                        match is_valid_utf8_range(bytes, start, i) {
+                            true -> IdentifierSpanResult { found: true, start: start, len: i - start },
+                            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
+                        },
                     false -> find_nul(bytes, start, end, i + 1u64)
                 },
             _ -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
@@ -468,7 +543,7 @@ public machine parse_code_signature_identifier(
             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
             true -> {
                 let sig_end: u64 = sig_off + sig_size;
-                match read_be_u32(bytes, sig_off) == 0xfade0cc0u32 {
+                match read_be_u32(bytes, sig_off) == 0xfade0cc0u32 && read_be_u32(bytes, sig_off + 8u64) >= 1u32 && read_be_u32(bytes, sig_off + 12u64) == 0u32 {
                     false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                     true -> {
                         let cd_rel: u64 = read_be_u32(bytes, sig_off + 16u64) as u64;
@@ -526,7 +601,7 @@ public machine parse_code_signature_identifier(
                     true -> {
                         let cmd: u32 = read_le_u32(bytes, cursor);
                         let cmd_size: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
-                        match cmd_size <= bytes.length - cursor {
+                        match cmd_size >= 8u64 && cmd_size <= bytes.length - cursor {
                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                             true ->
                                 match cmd == 0x1du32 {

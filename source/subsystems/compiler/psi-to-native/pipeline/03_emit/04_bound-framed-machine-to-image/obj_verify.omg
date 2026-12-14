@@ -381,7 +381,7 @@ public machine verify_pe64_image(
             _ -> lim
         };
         let sec_bytes: u64 = (nsec as u64) * 40;
-        transition sub_ok && sz_hdr >= 512 && sz_hdr <= lim && sec_base <= lim && sec_bytes <= lim - sec_base {
+        transition sub_ok && sz_hdr >= 512 && sz_hdr <= lim && sec_base <= sz_hdr && sec_bytes <= sz_hdr - sec_base {
             true -> scan_secs(img, lim, mach, nsec, entry_rva, sz_img, sz_hdr, sec_base),
             _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
         }
@@ -455,16 +455,16 @@ public machine verify_pe64_image(
         let is_w: bool = (chars & 2147483648u32) != 0; // IMAGE_SCN_MEM_WRITE
         let is_x: bool = (chars & 536870912u32) != 0; // IMAGE_SCN_MEM_EXECUTE
         let f_ok: bool = rsize == 0 || (rptr >= sz_hdr && rptr <= lim && rsize <= lim - rptr);
-        let v_ok: bool = vaddr <= sz_img && vsize <= sz_img - vaddr;
         let eff_vlen: u64 = match vsize > 0 {
             true -> vsize,
             _ -> rsize
         };
+        let v_ok: bool = vaddr >= sz_hdr && vaddr <= sz_img && eff_vlen <= sz_img - vaddr;
         let delta: u64 = match entry_rva >= vaddr {
             true -> (entry_rva - vaddr),
             _ -> 0
         };
-        let contains_entry: bool = is_x && rsize > 0 && entry_rva >= vaddr && delta < rsize;
+        let contains_entry: bool = is_x && rsize > 0 && entry_rva >= vaddr && delta < rsize && (vsize == 0 || delta < vsize);
         let n_eok: bool = entry_ok || contains_entry;
         let n_efoff: u64 = match contains_entry && rptr <= OV_MAX_IMG && delta <= OV_MAX_IMG {
             true -> (rptr + delta),
@@ -832,7 +832,11 @@ public machine verify_macho64_image(
     {
         transition i < ncmds && i < 32 {
             true -> chk_pos(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
-            _ -> finish_macho(img, lim, cputype, ftype, ncmds, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz)
+            _ ->
+                match pos == cmd_end {
+                    true -> finish_macho(img, lim, cputype, ftype, ncmds, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz),
+                    false -> ov_fail(|chk|::CHK_OBJ_HEADER)
+                }
         }
     }
 
@@ -1010,7 +1014,7 @@ public machine verify_macho64_image(
         let iprot: u32 = ov_u32_le(img, lim, pos + 60);
         let is_w: bool = (iprot & 2) != 0; // VM_PROT_WRITE
         let is_x: bool = (iprot & 4) != 0; // VM_PROT_EXECUTE
-        let f_ok: bool = fsz == 0 || (foff <= lim && fsz <= lim - foff);
+        let f_ok: bool = fsz <= vmsize && (fsz == 0 || (foff <= lim && fsz <= lim - foff));
         let n_tfoff: u64 = match is_x && fsz > 0 {
             true -> foff,
             _ -> text_foff
@@ -1141,7 +1145,7 @@ public machine verify_macho64_image(
     ) -> ObjVerifyResult
         requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, pos <= cmd_end, csz <= cmd_end - pos, i < 32, dsz >= 24, doff <= lim, dsz <= lim - doff
     {
-        let sb_ok: bool = ov_u32_be(img, lim, doff) == 4208856256u32;
+        let sb_ok: bool = ov_u32_be(img, lim, doff) == 4208856256u32 && ov_u32_be(img, lim, doff + 8) >= 1u32 && ov_u32_be(img, lim, doff + 12) == 0u32;
         let cd_off: u64 = ov_u32_be(img, lim, doff + 16) as u64;
         let cd_pos: u64 = match dsz >= 40 && cd_off <= dsz - 40 && doff <= OV_MAX_IMG - 40 {
             true -> (doff + cd_off),

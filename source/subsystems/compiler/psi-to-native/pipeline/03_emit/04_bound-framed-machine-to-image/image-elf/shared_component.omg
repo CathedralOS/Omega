@@ -185,8 +185,7 @@ public machine emit_component_procedure(
         terminates by 16u64 - i
     {
         transition i < 16u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 out[i] = 0x90u8;
                 fill_nops(out, i + 1u64)
@@ -257,8 +256,7 @@ public machine encode_shared_elf_headers(
         terminates by 344u64 - i
     {
         transition i < 344u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 out[i] = 0u8;
                 zero_head(out, i + 1u64)
@@ -1004,13 +1002,18 @@ public machine verify_export_within_load_segment(
 ) -> bool
     reaches none
 {
-    let segment_start: u64 = match section_index == 1u16 {
-        true -> text_offset,
-        false -> data_offset
-    };
-    let segment_length: u64 = match section_index == 1u16 {
-        true -> text_size,
-        false -> data_length
-    };
-    symbol_value >= segment_start && symbol_value - segment_start <= segment_length && symbol_size <= segment_length - (symbol_value - segment_start)
+    match section_index != 1u16 && section_index != 2u16 {
+        true -> false,
+        false -> {
+            let segment_start: u64 = match section_index == 1u16 {
+                true -> text_offset,
+                false -> data_offset
+            };
+            let segment_length: u64 = match section_index == 1u16 {
+                true -> text_size,
+                false -> data_length
+            };
+            symbol_value >= segment_start && symbol_value - segment_start <= segment_length && symbol_size <= segment_length - (symbol_value - segment_start)
+        }
+    }
 }
