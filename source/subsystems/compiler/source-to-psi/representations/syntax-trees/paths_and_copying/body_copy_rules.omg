@@ -110,6 +110,53 @@ machine destination_span(
     }
 }
 
+// A transition dispatch stores expressions directly in the statement page.
+// Its arms use the same subject slot for each occurrence of a column.
+public machine copy_dispatch_subjects(
+    source: @[|rel|::PageHandle],
+    destination: @mutable [|rel|::PageHandle],
+    used: u32,
+    generation: u32,
+    expression_copies: @[ExpressionCopy]
+) -> |rel|::PageHandleSpan {
+    let span: |rel|::PageHandleSpan = destination_span(used, destination.length, source.length, generation);
+    transition span.count == 0u32 {
+        true -> span,
+        false -> {
+            let row: @mutable [|rel|::PageHandle] = @mutable destination[(used as u64)..];
+            transition write_subjects(source, row, expression_copies, 0u64) {
+                false -> |rel|::PageHandleSpan { .. },
+                true -> span
+            }
+        }
+    }
+
+    machine write_subjects(
+        source: @[|rel|::PageHandle],
+        row: @mutable [|rel|::PageHandle],
+        copies: @[ExpressionCopy],
+        index: u64
+    ) -> bool
+        requires index <= source.length && source.length <= row.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> true,
+            true -> {
+                let subject: |rel|::PageHandle = source[index];
+                let copied: |rel|::PageHandle = copied_expression(copies, subject);
+                transition subject.arena_index != 0u32 && copied.arena_index == 0u32 {
+                    true -> false,
+                    false -> {
+                        row[index] = copied;
+                        write_subjects(source, row, copies, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Subject expressions have already been copied. Append just the capture
 // handles in dispatch order, keeping any nested match's row separate.
 public machine copy_match_captures(

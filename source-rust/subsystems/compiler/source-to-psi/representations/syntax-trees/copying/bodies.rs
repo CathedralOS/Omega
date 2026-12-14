@@ -469,12 +469,7 @@ impl SyntaxCopy<'_> {
             }),
             StatementNode::Dispatch(handle) => {
                 let dispatch = other.statements.dispatch(*handle);
-                let subjects = other
-                    .statements
-                    .expression_handles(dispatch.subjects)
-                    .iter()
-                    .map(|subject| self.copy_expression_handle(other, *subject))
-                    .collect::<Vec<_>>();
+                let subjects = self.copy_dispatch_subjects(other, dispatch.subjects);
                 let arms = dispatch
                     .arms
                     .iter()
@@ -482,10 +477,9 @@ impl SyntaxCopy<'_> {
                         let patterns = arm
                             .patterns
                             .iter()
-                            .zip(&subjects)
-                            .map(|(pattern, subject)| {
-                                let capture =
-                                    self.copy_capture(other, pattern.capture, Some(*subject));
+                            .zip(subjects.handles())
+                            .map(|(pattern, slot)| {
+                                let capture = self.copy_capture(other, pattern.capture, slot);
                                 let pattern = self.copy_match_pattern(other, pattern.pattern);
                                 crate::statement::DispatchPattern { capture, pattern }
                             })
@@ -503,7 +497,6 @@ impl SyntaxCopy<'_> {
                         }
                     })
                     .collect();
-                let subjects = self.statements.insert_expression_handles(subjects);
                 StatementNode::Dispatch(self.statements.insert_dispatch(
                     crate::statement::TableDispatch {
                         subjects,
@@ -868,6 +861,28 @@ impl SyntaxCopy<'_> {
         )
     }
 
+    fn copy_dispatch_subjects(
+        &mut self,
+        other: &SyntaxTrees,
+        subjects: HandleSpan<ExpressionHandle>,
+    ) -> HandleSpan<ExpressionHandle> {
+        let Some((&first, remaining)) = other.statements.expression_handles(subjects).split_first()
+        else {
+            return HandleSpan::empty();
+        };
+        let first = self.copy_expression_handle(other, first);
+        // Later subjects can contain blocks with dispatches of their own.
+        // Keep the outer row contiguous across those recursive writes.
+        let copied = self
+            .statements
+            .insert_expression_handles(match_row_slots(first, remaining.len()));
+        for (&subject, slot) in remaining.iter().zip(copied.handles().skip(1)) {
+            let subject = self.copy_expression_handle(other, subject);
+            self.statements.set_expression_handle(slot, subject);
+        }
+        copied
+    }
+
     fn copy_match_captures(
         &mut self,
         other: &SyntaxTrees,
@@ -893,14 +908,14 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         capture: Handle<MatchSubjectCapture>,
     ) -> Handle<MatchSubjectCapture> {
-        self.copy_capture(other, capture, None)
+        self.copy_capture(other, capture, Handle::invalid())
     }
 
     fn copy_capture(
         &mut self,
         other: &SyntaxTrees,
         capture: Handle<MatchSubjectCapture>,
-        copied_subject: Option<ExpressionHandle>,
+        dispatch_subject_slot: Handle<ExpressionHandle>,
     ) -> Handle<MatchSubjectCapture> {
         if !capture.is_valid() {
             return Handle::invalid();
@@ -912,8 +927,11 @@ impl SyntaxCopy<'_> {
             return *copied;
         }
         let captured = other.expressions.match_subject(capture);
-        let subject =
-            copied_subject.unwrap_or_else(|| self.copy_expression_handle(other, captured.subject));
+        let subject = if dispatch_subject_slot.is_valid() {
+            self.statements.expression_handle(dispatch_subject_slot)
+        } else {
+            self.copy_expression_handle(other, captured.subject)
+        };
         let copied = match captured.purpose {
             crate::expression::SubjectCapturePurpose::Match => {
                 self.expressions.insert_match_subject(subject)
