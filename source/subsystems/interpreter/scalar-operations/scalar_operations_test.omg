@@ -230,6 +230,55 @@ machine test_integer_comparisons_across_carriers()
     }
 }
 
+machine test_integer_arithmetic_requires_matching_obligations()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    check(|int_ops|::INT_OP_EXACT_ADD, 7u64, 22u64);
+    check(|int_ops|::INT_OP_WRAPPING_ADD, 0u64, 22u64);
+    check(|int_ops|::INT_OP_SATURATING_ADD, 0u64, 22u64);
+    check(|int_ops|::INT_OP_EXACT_SUBTRACT, 7u64, 12u64);
+    check(|int_ops|::INT_OP_WRAPPING_SUBTRACT, 0u64, 12u64);
+    check(|int_ops|::INT_OP_SATURATING_SUBTRACT, 0u64, 12u64);
+    check(|int_ops|::INT_OP_EXACT_MULTIPLY, 7u64, 85u64);
+    check(|int_ops|::INT_OP_WRAPPING_MULTIPLY, 0u64, 85u64);
+    check(|int_ops|::INT_OP_SATURATING_MULTIPLY, 0u64, 85u64);
+    check(|int_ops|::INT_OP_EXACT_DIVIDE, 7u64, 3u64);
+    check(|int_ops|::INT_OP_WRAPPING_DIVIDE, 7u64, 3u64);
+    check(|int_ops|::INT_OP_SATURATING_DIVIDE, 7u64, 3u64);
+    check(|int_ops|::INT_OP_EXACT_REMAINDER, 7u64, 2u64);
+    check(|int_ops|::INT_OP_WRAPPING_REMAINDER, 7u64, 2u64);
+    check(|int_ops|::INT_OP_SATURATING_REMAINDER, 7u64, 2u64);
+    let byte: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16).value;
+    let one: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(byte, |types|::int_val_u(1u64));
+    let zero: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(byte, |types|::int_val_u(0u64));
+    assert_true(|int_ops|::execute_integer_arithmetic(255u8, byte, one, one, 0u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_EXACT_CAST, byte, one, one, 7u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_exact_cast(byte, one, 0u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    let invalid: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_SATURATING_REMAINDER, byte, one, zero, 7u64);
+    assert_true(invalid.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && invalid.obligation_id == 7u64);
+
+    machine check(
+        operation_kind: u8,
+        obligation_id: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        let byte: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16).value;
+        let left: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(byte, |types|::int_val_u(17u64));
+        let right: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(byte, |types|::int_val_u(5u64));
+        let result: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(operation_kind, byte, left, right, obligation_id);
+        assert_true(result.status == |int_ops|::SCALAR_FLOW_ADVANCE && result.result_cell.integer_value.unsigned_val == expected);
+        let wrong_id: u64 = match obligation_id == 0u64 {
+            true -> 7u64,
+            false -> 0u64
+        };
+        let rejected: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(operation_kind, byte, left, right, wrong_id);
+        assert_true(rejected.status == |int_ops|::SCALAR_ERR_MALFORMED && rejected.obligation_id == 0u64);
+    }
+}
+
 machine test_bitwise_operations_preserve_declared_width_and_sign()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap

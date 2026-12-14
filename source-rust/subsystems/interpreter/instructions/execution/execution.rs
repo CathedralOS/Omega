@@ -417,6 +417,23 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.release_reference(operation, source, path)?;
                                         OperationFlow::Advance
                                     }
+                                    OperationKind::ExactIntegerAdd { left, right, .. }
+                                    | OperationKind::WrappingIntegerAdd { left, right }
+                                    | OperationKind::SaturatingIntegerAdd { left, right }
+                                    | OperationKind::ExactIntegerSubtract { left, right, .. }
+                                    | OperationKind::WrappingIntegerSubtract { left, right }
+                                    | OperationKind::SaturatingIntegerSubtract { left, right }
+                                    | OperationKind::ExactIntegerMultiply { left, right, .. }
+                                    | OperationKind::WrappingIntegerMultiply { left, right }
+                                    | OperationKind::SaturatingIntegerMultiply { left, right }
+                                    | OperationKind::ExactIntegerDivide { left, right, .. }
+                                    | OperationKind::WrappingIntegerDivide { left, right, .. }
+                                    | OperationKind::SaturatingIntegerDivide { left, right, .. }
+                                    | OperationKind::ExactIntegerRemainder { left, right, .. }
+                                    | OperationKind::WrappingIntegerRemainder { left, right, .. }
+                                    | OperationKind::SaturatingIntegerRemainder { left, right, .. } => {
+                                        self.execute_integer_arithmetic(operation, left, right)?
+                                    }
                                     OperationKind::PackedIntegerBinary { .. }
                                     | OperationKind::PackedIntegerUnary { .. }
                                     | OperationKind::PackedIntegerTernary { .. } => {
@@ -627,10 +644,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     IntegerWiden => flow execute_integer_widen,
                                     IntegerBitwiseAnd | IntegerBitwiseOr | IntegerBitwiseXor => flow execute_integer_bitwise_binary,
                                     WrappingIntegerShiftLeft | WrappingIntegerShiftRight | ExactIntegerShiftLeft | ExactIntegerShiftRight => flow execute_integer_shift,
-                                    ExactIntegerAdd | WrappingIntegerAdd | ExactIntegerSubtract | WrappingIntegerSubtract | ExactIntegerMultiply | ExactIntegerDivide | ExactIntegerRemainder | WrappingIntegerDivide | WrappingIntegerRemainder | SaturatingIntegerDivide | SaturatingIntegerRemainder | WrappingIntegerMultiply => flow execute_exact_integer_add,
-                                    SaturatingIntegerAdd => flow execute_saturating_integer_add,
-                                    SaturatingIntegerSubtract => flow execute_saturating_integer_subtract,
-                                    SaturatingIntegerMultiply => flow execute_saturating_integer_multiply,
                                     TrappingInteger => flow execute_trapping_integer,
                                     FloatResultPolicy => flow execute_float_result_policy
                                     }
