@@ -198,7 +198,8 @@ machine member(
     handle: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> ExpressionResult {
-    transition |postfix|::parse_member_suffix(stream, rest, handle) {
+    transition |postfix|::parse_member_suffix(stream, rest, handle, table) {
+        |postfix|::MemberResult::Full -> ExpressionResult::Incomplete,
         |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
         |postfix|::MemberResult::Parsed { value, after } -> {
             insert(table, handle.generation, value.member.source_span, |values|::ExpressionNode::Member { value: value }, after)
@@ -924,7 +925,7 @@ machine constructor_fields(
                         result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor }
                     },
                 StructLiteralStep::Field -> {
-                    transition |paths|::field_name(source, stream, cursor, generation, @mutable table.path_text) {
+                    transition |paths|::field_name(source, stream, cursor, generation, table) {
                         |paths|::FieldName::ExpectedIdentifier { site } ->
                             Step::Stop {
                                 result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site }

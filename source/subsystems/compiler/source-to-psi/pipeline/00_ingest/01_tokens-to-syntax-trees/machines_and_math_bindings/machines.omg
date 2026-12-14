@@ -15,7 +15,7 @@ use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public data MachineResult [copy] {
-    case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor);
+    case Parsed(declaration: |declarations|::Machine, body_span: |spans|::SyntaxSpan, rest: |input|::ParserCursor);
     case Refused(refusal: |input|::ParseRefusal);
     case Expected(site: |input|::ParserCursor, code: u8);
     case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool);
@@ -175,13 +175,15 @@ machine parse_body(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
-        code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, true),
+        code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, |spans|::SyntaxSpan { .. }),
         code == |input|::PUNCT_LEFT_BRACE -> {
             transition |body|::parse_statements(source, stream, next, declaration.path.start.generation, table) {
                 |body|::Result::Parsed { handles, rest } -> {
                     mutable item: |declarations|::Machine = declaration;
                     item.statements = handles;
-                    finish(stream, start, |input|::cursor_advance(stream, rest), item, false)
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after);
+                    finish(stream, start, after, item, |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 })
                 },
                 |body|::Result::Refused { issue, site } -> MachineResult::Statement { issue: issue, site: site },
                 |body|::Result::Incomplete -> MachineResult::Incomplete
@@ -196,18 +198,18 @@ machine finish(
     start: |input|::ParserCursor,
     rest: |input|::ParserCursor,
     declaration: |declarations|::Machine,
-    bodyless: bool
+    body_span: |spans|::SyntaxSpan
 ) -> MachineResult
     crashes? Trap
 {
     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
     mutable item: |declarations|::Machine = declaration;
-    item.bodyless = bodyless;
+    item.bodyless = body_span.start == body_span.end;
     item.span = |spans|::SyntaxSourceSpan {
         source_id: span.source_id as u64,
         span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
     };
-    MachineResult::Parsed { declaration: item, rest: rest }
+    MachineResult::Parsed { declaration: item, body_span: body_span, rest: rest }
 }
 
 machine parse_contracts(
