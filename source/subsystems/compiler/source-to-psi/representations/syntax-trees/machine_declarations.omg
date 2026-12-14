@@ -1,6 +1,7 @@
 // Source-backed Machine fields from syntax-trees/declarations/mod.rs.
 // The path covers the full name. All but its last member name the attached
 // data. A missing explicit entry name denotes the generated "entry" state.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use relocation.omg as spans;
 use identifiers.omg as ids;
 
@@ -37,6 +38,8 @@ public data ParameterPage {
 }
 
 public data Machine [copy] {
+    spelling: |semantics|::OperatorSpellingResult;
+    boundary: bool;
     path: |spans|::PageHandleSpan;
     entry_name: |ids|::Identifier;
     parameters: |spans|::PageHandleSpan;
