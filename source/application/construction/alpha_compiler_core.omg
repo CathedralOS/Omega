@@ -58,6 +58,11 @@ const ABOVE_BYTE_U64: u64 = 27;
 const ABOVE_I32_U32: u64 = 28;
 const ABOVE_I32_U64: u64 = 29;
 const ABOVE_U32_U64: u64 = 30;
+// Service calls have no machine signature. Preserve their statement
+// behavior until an operator or cast consumes the call.
+public const EXPR_READ_CALL: u64 = 31;
+public const EXPR_UNIT: u64 = 32;
+public const EXPR_EXIT_CALL: u64 = 33;
 
 // Parameter shapes below MAX_DATAS identify records. MAX_DATAS denotes
 // an unclassified scalar. Integer constraints precede the concrete types
@@ -2911,6 +2916,7 @@ public machine check_scalar_value(
     let shape: u64 = scalar_shape(kind);
     transition {
         slot < SCALAR_U8 || slot > SCALAR_BOOL -> {},
+        kind == EXPR_UNIT -> set_err(st, ERR_TYPING),
         kind == EXPR_CALL -> {
             let callee: u64 = st.last_callee;
             constrain_result(st, callee, slot_result(slot));

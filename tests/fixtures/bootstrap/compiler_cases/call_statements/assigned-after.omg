@@ -1,0 +1,7 @@
+machine main() -> u8 {
+    _ = fetch();
+    let x: u8 = fetch();
+    42
+}
+
+machine fetch() -> u8 { 42 }

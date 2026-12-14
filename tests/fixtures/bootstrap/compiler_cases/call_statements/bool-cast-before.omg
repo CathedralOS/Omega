@@ -1,0 +1,6 @@
+machine fetch() -> bool { true }
+
+machine main() -> u8 {
+    _ = fetch() as u64;
+    42
+}

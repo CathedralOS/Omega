@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    _ = fetch() as u64;
+    42
+}
+
+machine fetch() {}
