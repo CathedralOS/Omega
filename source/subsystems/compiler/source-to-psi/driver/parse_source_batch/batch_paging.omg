@@ -1,6 +1,6 @@
 /*
 source-to-psi/driver/parse_source_batch/batch_paging.omg:
-1:1 Omega port of source-batch page partitioning, page-directory overflow
+Omega port of source-batch page partitioning, page-directory overflow
 checking, lexical/parse/reuse error precedence, and sorted toolchain-parse
 store lookup/eviction from:
 - `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/batch.rs`
@@ -9,23 +9,19 @@ store lookup/eviction from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const LAYOUT_SHARED: u8 = 0u8;
-public const LAYOUT_INDEPENDENT: u8 = 1u8;
-public const LAYOUT_REUSE: u8 = 2u8;
+public data Layout [copy] {
+    case Shared;
+    case Independent;
+    case Reuse;
+}
 
 public const ERROR_STAGE_NONE: u8 = 0u8;
 public const ERROR_STAGE_LEXICAL: u8 = 1u8;
 public const ERROR_STAGE_PARSE: u8 = 2u8;
 public const ERROR_STAGE_REUSE: u8 = 3u8;
 
-public const MAX_PAGE_ENDS: u64 = 16u64;
 public const MAX_RETAINED_STORE_UNITS: u64 = 8u64;
 public const MAX_PAGE_ID: u64 = 4294967295u64;
-
-public data PagePlanResult [copy] {
-    page_count: u64;
-    page_ends: [u64; 16];
-}
 
 public data PageErrorFlags [copy] {
     has_lexical_error: bool;
@@ -49,104 +45,132 @@ public data StoreLookupResult [copy] {
     unit_id: u64;
 }
 
-// Mirrors `batch::page_ends`: returns the exclusive end of each page's file range
-// in input order, giving each retained file its own page and splitting fresh runs
-// into chunks of `files_per_page`.
-public machine plan_page_ends(
-    layout_mode: u8,
-    retained_flags: @[bool],
-    files_per_page: u64,
-    output: @mutable PagePlanResult
-)
+// Uniform plans need no boundary storage. A zero width selects the live
+// prefix of the caller's split_ends slice for interrupted fresh runs.
+public data PageEnds [copy] {
+    count: u64;
+    files_per_page: u64;
+    page_count: u64;
+}
+
+public machine page_end(
+    plan: PageEnds,
+    page_index: u64,
+    split_ends: @[u64]
+) -> u64
     reaches none
-    requires files_per_page > 0u64
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0 || page_index < split_ends.length
 {
-    output.page_count = 0u64;
-    match retained_flags.length == 0u64 {
-        true -> {
-        },
-        false ->
-            match layout_mode == LAYOUT_INDEPENDENT {
-                true -> emit_independent(retained_flags.length, 0u64, output),
-                false -> walk_files(layout_mode, retained_flags, files_per_page, 0u64, 0u64, output)
+    match plan.files_per_page == 0 {
+        true -> split_ends[page_index],
+        false -> {
+            let page: u64 = page_index + 1;
+            // Before the last page the product is strictly below count.
+            match page < plan.page_count {
+                true -> page *% plan.files_per_page,
+                false -> plan.count
             }
+        }
     }
+}
 
-    machine push_end(
-        output: @mutable PagePlanResult,
-        end_index: u64
-    )
-        reaches none
-    {
-        match output.page_count < MAX_PAGE_ENDS {
-            true -> {
-                let write_index: u64 = output.page_count;
-                output.page_ends[write_index] = end_index;
-                output.page_count = write_index + 1u64;
-            },
-            false -> {
+machine uniform_pages(
+    count: u64,
+    files_per_page: u64
+) -> PageEnds
+    reaches none
+    requires files_per_page > 0
+{
+    let pages: u64 = match count == 0 {
+        true -> 0,
+        false -> 1 + (count - 1) / files_per_page
+    };
+    PageEnds {
+        count: count,
+        files_per_page: files_per_page,
+        page_count: pages
+    }
+}
+
+// The worker budget supplies a positive count. Only Reuse takes retention
+// flags and scratch, with one possible exclusive end per captured file.
+public machine page_ends(
+    count: u64,
+    layout: Layout,
+    retained: @[bool],
+    workers: u64,
+    split_ends: @mutable [u64]
+) -> PageEnds
+    reaches none
+    requires workers > 0
+    requires !(layout in Layout::Reuse) || retained.length == count
+    requires retained.length <= split_ends.length
+{
+    match layout in Layout::Independent {
+        true -> uniform_pages(count, 1),
+        false -> {
+            let fresh: u64 = match layout in Layout::Reuse {
+                true -> count_fresh(retained, 0, 0),
+                false -> count
+            };
+            // ceil(fresh / (4 * workers)) without overflowing the worker product.
+            let width: u64 = match fresh == 0 {
+                true -> 1,
+                false -> 1 + ((fresh - 1) / 4) / workers
+            };
+            match fresh == count || width == 1 {
+                true -> uniform_pages(count, width),
+                false -> {
+                    let pages: u64 = split_pages(retained, width, 0, 0, split_ends, 0);
+                    PageEnds { count: count, page_count: pages, .. }
+                }
             }
         }
     }
 
-    machine emit_independent(
-        total_count: u64,
-        file_index: u64,
-        output: @mutable PagePlanResult
-    )
-        reaches none
-        requires file_index <= total_count
-        terminates by total_count - file_index
+    machine count_fresh(
+        retained: @[bool],
+        index: u64,
+        fresh: u64
+    ) -> u64
+        requires fresh <= index, index <= retained.length
+        terminates by retained.length - index
     {
-        match file_index == total_count {
+        transition index < retained.length {
+            false -> fresh,
             true -> {
-            },
-            false -> {
-                push_end(output, file_index + 1u64);
-                emit_independent(total_count, file_index + 1u64, output)
-            }
-        }
-    }
-
-    machine walk_files(
-        layout_mode: u8,
-        retained_flags: @[bool],
-        files_per_page: u64,
-        file_index: u64,
-        page_start: u64,
-        output: @mutable PagePlanResult
-    )
-        reaches none
-        requires file_index <= retained_flags.length
-        requires page_start <= file_index
-        terminates by retained_flags.length - file_index
-    {
-        match file_index == retained_flags.length {
-            true ->
-                match page_start < retained_flags.length {
-                    true -> {
-                        push_end(output, retained_flags.length);
-                    },
-                    false -> {
-                    }
-                },
-            false -> {
-                let is_retained: bool = layout_mode == LAYOUT_REUSE && retained_flags[file_index];
-                match is_retained && file_index > page_start {
-                    true -> {
-                        push_end(output, file_index);
-                    },
-                    false -> {
-                    }
+                let next: u64 = match retained[index] {
+                    true -> fresh,
+                    false -> fresh + 1
                 };
-                let next_index: u64 = file_index + 1u64;
-                let reached_chunk: bool = is_retained || (next_index - page_start == files_per_page);
-                match reached_chunk {
+                count_fresh(retained, index + 1, next)
+            }
+        }
+    }
+
+    machine split_pages(
+        retained: @[bool],
+        width: u64,
+        index: u64,
+        start: u64,
+        ends: @mutable [u64],
+        pages: u64
+    ) -> u64
+        requires pages <= start, start <= index, index <= retained.length
+        requires retained.length <= ends.length
+        terminates by retained.length - index
+    {
+        transition index < retained.length {
+            false -> pages,
+            true -> {
+                let next: u64 = index + 1;
+                match retained[index] || next - start == width || next == retained.length || retained[next] {
                     true -> {
-                        push_end(output, next_index);
-                        walk_files(layout_mode, retained_flags, files_per_page, next_index, next_index, output)
+                        ends[pages] = next;
+                        split_pages(retained, width, next, next, ends, pages + 1)
                     },
-                    false -> walk_files(layout_mode, retained_flags, files_per_page, next_index, page_start, output)
+                    false -> split_pages(retained, width, next, start, ends, pages)
                 }
             }
         }
@@ -318,8 +342,7 @@ public machine insert_retained_parse_sorted(
         false -> false
     };
     match already_present {
-        true -> {
-        },
+        true -> {},
         false ->
             match bounded_count < MAX_RETAINED_STORE_UNITS {
                 true ->
@@ -329,8 +352,7 @@ public machine insert_retained_parse_sorted(
                             store.entries[pos] = slot;
                             store.count = bounded_count + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     },
                 false -> {
                     let target_pos: u64 = match pos == 0u64 {
@@ -390,8 +412,7 @@ public machine insert_retained_parse_sorted(
         terminates by write_pos - insert_pos
     {
         match write_pos == insert_pos {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let prev_pos: u64 = write_pos - 1u64;
                 store.entries[write_pos] = store.entries[prev_pos];
@@ -410,8 +431,7 @@ public machine insert_retained_parse_sorted(
         terminates by stop_pos - read_pos
     {
         match read_pos == stop_pos {
-            true -> {
-            },
+            true -> {},
             false -> {
                 store.entries[read_pos] = store.entries[read_pos + 1u64];
                 shift_left_prefix(store, read_pos + 1u64, stop_pos)

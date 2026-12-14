@@ -21,28 +21,79 @@ machine require_true(
     }
 }
 
-public machine test_batch_page_planning_precedence_and_sorted_store()
+public machine test_uniform_pages_follow_the_worker_budget()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap
 {
-    // 5 files: fresh, fresh, retained, fresh, fresh; files_per_page = 2
-    // Expected exclusive ends: [2, 3, 5]
-    let flags: [bool; 5] = [false, false, true, false, false];
-    mutable reuse_plan: |paging_mod|::PagePlanResult;
-    |paging_mod|::plan_page_ends(|paging_mod|::LAYOUT_REUSE, flags[0u64..5u64], 2u64, @mutable reuse_plan);
-    require_true(reuse_plan.page_count == 3u64);
-    require_true(reuse_plan.page_ends[0u64] == 2u64);
-    require_true(reuse_plan.page_ends[1u64] == 3u64);
-    require_true(reuse_plan.page_ends[2u64] == 5u64);
+    mutable flags: [bool; 1];
+    mutable scratch: [u64; 1];
+    let shared: |paging_mod|::PageEnds = |paging_mod|::page_ends(97, |paging_mod|::Layout::Shared, @flags[0..0], 8, @mutable scratch[0..0]);
+    require_true(shared.page_count == 25 && shared.files_per_page == 4);
+    require_true(|paging_mod|::page_end(shared, 16, @scratch[0..0]) == 68);
+    require_true(|paging_mod|::page_end(shared, 23, @scratch[0..0]) == 96);
+    require_true(|paging_mod|::page_end(shared, 24, @scratch[0..0]) == 97);
+    let independent: |paging_mod|::PageEnds = |paging_mod|::page_ends(97, |paging_mod|::Layout::Independent, @flags[0..0], 1, @mutable scratch[0..0]);
+    require_true(independent.page_count == 97 && independent.files_per_page == 1);
+    require_true(|paging_mod|::page_end(independent, 96, @scratch[0..0]) == 97);
+    let empty: |paging_mod|::PageEnds = |paging_mod|::page_ends(0, |paging_mod|::Layout::Reuse, @flags[0..0], 1, @mutable scratch[0..0]);
+    require_true(empty.page_count == 0);
+    let many_workers: |paging_mod|::PageEnds = |paging_mod|::page_ends(
+        97,
+        |paging_mod|::Layout::Shared,
+        @flags[0..0],
+        18446744073709551615u64,
+        @mutable scratch[0..0]
+    );
+    require_true(many_workers.page_count == 97);
+    require_true(!|paging_mod|::page_directory_fits(0, 0));
+    require_true(|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 0));
+    require_true(|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID - 24, shared.page_count));
+    require_true(!|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID - 23, shared.page_count));
+}
 
-    // Independent layout produces 1-file pages: [1, 2, 3]
-    mutable indep_plan: |paging_mod|::PagePlanResult;
-    |paging_mod|::plan_page_ends(|paging_mod|::LAYOUT_INDEPENDENT, flags[0u64..3u64], 2u64, @mutable indep_plan);
-    require_true(indep_plan.page_count == 3u64);
-    require_true(indep_plan.page_ends[0u64] == 1u64);
-    require_true(indep_plan.page_ends[1u64] == 2u64);
-    require_true(indep_plan.page_ends[2u64] == 3u64);
+public machine test_adjacent_retained_files_split_fresh_pages()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable flags: [bool; 30];
+    mutable ends: [u64; 30];
+    let fresh: |paging_mod|::PageEnds = |paging_mod|::page_ends(30, |paging_mod|::Layout::Reuse, @flags[..], 1, @mutable ends[..]);
+    require_true(fresh.page_count == 4 && fresh.files_per_page == 8);
+    mark_retained(@mutable flags[..], 2, 20);
+    let singles: |paging_mod|::PageEnds = |paging_mod|::page_ends(30, |paging_mod|::Layout::Reuse, @flags[..], 3, @mutable ends[..]);
+    require_true(singles.page_count == 30 && singles.files_per_page == 1);
+    let mixed: |paging_mod|::PageEnds = |paging_mod|::page_ends(30, |paging_mod|::Layout::Reuse, @flags[..], 1, @mutable ends[..]);
+    require_true(mixed.page_count == 23 && mixed.files_per_page == 0);
+    require_true(|paging_mod|::page_end(mixed, 0, @ends[..]) == 2);
+    require_true(ends[1] == 3 && ends[18] == 20);
+    require_true(ends[19] == 23 && ends[20] == 26 && ends[21] == 29 && ends[22] == 30);
+    mark_retained(@mutable flags[..], 0, 30);
+    let all_retained: |paging_mod|::PageEnds = |paging_mod|::page_ends(30, |paging_mod|::Layout::Reuse, @flags[..], 1, @mutable ends[..]);
+    require_true(all_retained.page_count == 30 && all_retained.files_per_page == 1);
+    require_true(|paging_mod|::page_end(all_retained, 29, @ends[..]) == 30);
 
+    machine mark_retained(
+        flags: @mutable [bool],
+        index: u64,
+        end: u64
+    )
+        requires index <= end, end <= flags.length
+        terminates by end - index
+    {
+        transition index < end {
+            true -> {
+                flags[index] = true;
+                mark_retained(flags, index + 1, end)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_batch_directory_precedence_and_sorted_store()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
     // Page directory overflow checks
     require_true(!|paging_mod|::page_directory_fits(0u64, 1u64));
     require_true(|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 1u64));

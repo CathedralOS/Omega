@@ -114,7 +114,8 @@ pub(super) fn parse(
     let mut page_files = Vec::with_capacity(page_count);
     let mut remaining = sources;
     let mut page_start = 0;
-    for &page_end in &page_ends {
+    for page_index in 0..page_count {
+        let page_end = page_ends.end(page_index);
         let (files, rest) = std::mem::take(&mut remaining).split_at_mut(page_end - page_start);
         let reused = match &mut layout {
             Layout::Reuse(units) => units[page_start].take(),
@@ -216,6 +217,34 @@ pub(super) fn parse(
     ))
 }
 
+// Only interrupted fresh runs need a directory of explicit boundaries.
+enum PageEnds {
+    Uniform { count: usize, files_per_page: usize },
+    Split(Vec<usize>),
+}
+
+impl PageEnds {
+    fn len(&self) -> usize {
+        match self {
+            Self::Uniform {
+                count,
+                files_per_page,
+            } => count.div_ceil(*files_per_page),
+            Self::Split(ends) => ends.len(),
+        }
+    }
+
+    fn end(&self, page_index: usize) -> usize {
+        match self {
+            Self::Uniform {
+                count,
+                files_per_page,
+            } => (page_index + 1).saturating_mul(*files_per_page).min(*count),
+            Self::Split(ends) => ends[page_index],
+        }
+    }
+}
+
 /// Return the exclusive end of each page's file range, in input order.
 ///
 /// A retained file needs a page of its own because its relocated parse
@@ -223,28 +252,37 @@ pub(super) fn parse(
 /// layout would give the fresh files alone, so a few retained files split
 /// the fresh pages only where they interrupt them instead of turning every
 /// fresh file into a single-file page.
-fn page_ends(count: usize, layout: &Layout<'_, '_>) -> Vec<usize> {
-    if count == 0 {
-        return Vec::new();
+fn page_ends(count: usize, layout: &Layout<'_, '_>) -> PageEnds {
+    let units = match layout {
+        Layout::Independent => {
+            return PageEnds::Uniform {
+                count,
+                files_per_page: 1,
+            };
+        }
+        Layout::Shared => &[][..],
+        Layout::Reuse(units) => &units[..count],
+    };
+    let retained = units.iter().filter(|unit| unit.is_some()).count();
+    let fresh = count - retained;
+    let page_budget = worker_budget::current_workers().saturating_mul(4).max(1);
+    let files_per_page = fresh.div_ceil(page_budget).max(1);
+    if retained == 0 || files_per_page == 1 {
+        return PageEnds::Uniform {
+            count,
+            files_per_page,
+        };
     }
-    if matches!(layout, Layout::Independent) {
-        return (1..=count).collect();
-    }
-    let retained = |index: usize| matches!(layout, Layout::Reuse(units) if units[index].is_some());
-    let fresh = (0..count).filter(|&index| !retained(index)).count();
-    let pages = fresh
-        .min(worker_budget::current_workers().saturating_mul(4))
-        .max(1);
-    let files_per_page = fresh.max(1).div_ceil(pages);
-    // Each retained file adds its own page and may end one fresh page early.
-    let mut ends = Vec::with_capacity(fresh.div_ceil(files_per_page) + 2 * (count - fresh));
+
+    // Each retained file can end one fresh page early and needs its own page.
+    let capacity = (fresh.div_ceil(files_per_page) + 2 * retained).min(count);
+    let mut ends = Vec::with_capacity(capacity);
     let mut page_start = 0;
-    for index in 0..count {
-        let retained = retained(index);
-        if retained && index > page_start {
+    for (index, unit) in units.iter().enumerate() {
+        if unit.is_some() && index > page_start {
             ends.push(index);
         }
-        if retained || index + 1 - page_start == files_per_page {
+        if unit.is_some() || index + 1 - page_start == files_per_page {
             ends.push(index + 1);
             page_start = index + 1;
         }
@@ -252,7 +290,7 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> Vec<usize> {
     if page_start < count {
         ends.push(count);
     }
-    ends
+    PageEnds::Split(ends)
 }
 
 fn lex_error_diagnostic(source: &LoadedSource, error: source_lexer::LexError) -> Diagnostic {

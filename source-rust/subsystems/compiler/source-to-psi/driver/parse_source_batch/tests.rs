@@ -207,6 +207,56 @@ fn stage_batch_validates_page_directory_coordinates_and_parallel_order() {
     }
 }
 
+#[test]
+fn large_batches_keep_the_last_page_and_isolate_adjacent_retained_files() {
+    let budget = worker_budget::ExecutionBudget::with_workers(8).unwrap();
+    for (independent, width, page_count) in [(false, 4, 25), (true, 1, 97)] {
+        let first_page = u32::MAX - page_count + 1;
+        let (pages, sources) =
+            budget.run(|| parse(loaded(&["data Item {}"; 97]), first_page, independent).unwrap());
+        assert_eq!(pages.len(), page_count as usize);
+        let records = sources.sources.span_or_empty(sources.batch);
+        assert_eq!(records.len(), 97);
+        for (index, record) in records.iter().enumerate() {
+            assert_eq!(
+                record.root_items[0].generation(),
+                first_page + (index / width) as u32
+            );
+        }
+    }
+
+    let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+    let texts = ["data Item {}"; 30];
+    let retained = SourceInput(loaded(&texts))
+        .into_parsed_units(&mut CompileTimings::default())
+        .unwrap();
+    // With twelve fresh files the first two end a short page of width three.
+    for (range, page_count) in [(2..20, 23), (0..30, 30)] {
+        let mut units = std::array::from_fn::<_, 30, _>(|index| {
+            range
+                .contains(&index)
+                .then(|| ReusableUnit::Borrowed(retained[index].parsed_unit().unwrap()))
+        });
+        let (pages, sources) = budget.run(|| {
+            SourceInput(loaded(&texts))
+                .parse_batch(1, Layout::Reuse(&mut units), &mut CompileTimings::default())
+                .unwrap()
+        });
+        let records = sources.sources.span_or_empty(sources.batch);
+        assert_eq!(records.len(), texts.len());
+        assert_eq!(pages.len(), page_count);
+        for (index, record) in records.iter().enumerate() {
+            let page = match index {
+                _ if range.start == 0 => index + 1,
+                0..2 => 1,
+                2..20 => index,
+                _ => 20 + (index - 20) / 3,
+            };
+            assert_eq!(record.root_items[0].generation(), page as u32);
+        }
+    }
+}
+
 // One retained file used to put every fresh file of its batch on a page of
 // its own, so a batch of 259 bundled files became 259 pages. Fresh files now
 // share pages as an all-fresh batch would; only the retained file sits alone,
