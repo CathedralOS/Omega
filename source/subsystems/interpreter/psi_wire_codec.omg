@@ -2610,34 +2610,31 @@ public machine link_psi_packages_into_output(
     out_bytes: @mutable [u8]
 ) -> u8 {
     let base_b: u64 = pkg_a_code.length;
-    let hashes_bound: u64 = match export_count < export_hashes.length {
-        true -> export_count,
-        false -> export_hashes.length
-    };
-    let effective_export_count: u64 = match hashes_bound < export_offsets.length {
-        true -> hashes_bound,
-        false -> export_offsets.length
-    };
-    let exports_are_sorted: bool = match effective_export_count <= 1 {
-        true -> true,
-        false -> exports_strictly_sorted(export_hashes, effective_export_count, 1)
-    };
-    transition copy_blob(pkg_a_code, 0, out_view, out_bytes) && copy_blob(pkg_b_code, 0, out_view, out_bytes) {
-        true ->
-            patch_loop(
-                base_b,
-                export_hashes,
-                export_offsets,
-                effective_export_count,
-                exports_are_sorted,
-                fixup_local_pos,
-                fixup_target_hashes,
-                fixup_count,
-                0,
-                out_view,
-                out_bytes
-            ),
-        _ -> |arena|::CHK_SLAB_CAPACITY
+    transition export_count > export_hashes.length || export_count > export_offsets.length || fixup_count > fixup_local_pos.length || fixup_count > fixup_target_hashes.length {
+        true -> |arena|::CHK_SLAB_CAPACITY,
+        false -> {
+            let exports_are_sorted: bool = match export_count <= 1 {
+                true -> true,
+                false -> exports_strictly_sorted(export_hashes, export_count, 1)
+            };
+            transition copy_blob(pkg_a_code, 0, out_view, out_bytes) && copy_blob(pkg_b_code, 0, out_view, out_bytes) {
+                true ->
+                    patch_loop(
+                        base_b,
+                        export_hashes,
+                        export_offsets,
+                        export_count,
+                        exports_are_sorted,
+                        fixup_local_pos,
+                        fixup_target_hashes,
+                        fixup_count,
+                        0,
+                        out_view,
+                        out_bytes
+                    ),
+                _ -> |arena|::CHK_SLAB_CAPACITY
+            }
+        }
     }
     machine copy_blob(
         src: @[u8],
@@ -2749,10 +2746,12 @@ public machine link_psi_packages_into_output(
     ) -> u8
         requires effective_export_count <= export_hashes.length
         requires effective_export_count <= export_offsets.length
-        requires fixup_index <= fixup_local_pos.length
-        terminates by fixup_local_pos.length - fixup_index
+        requires fixup_count <= fixup_local_pos.length
+        requires fixup_count <= fixup_target_hashes.length
+        requires fixup_index <= fixup_count
+        terminates by fixup_count - fixup_index
     {
-        transition fixup_index < fixup_count && fixup_index < fixup_local_pos.length && fixup_index < fixup_target_hashes.length {
+        transition fixup_index < fixup_count {
             true -> {
                 let err: u8 = step_patch(
                     base_b,
@@ -2809,7 +2808,7 @@ public machine link_psi_packages_into_output(
             false -> find_export_linear(export_hashes, export_offsets, effective_export_count, target_hash, 0)
         };
         let lpos: u64 = fixup_local_pos[fixup_index];
-        transition tgt_off != 18446744073709551615u64 && base_b <= 1073741824 && lpos <= 1073741824 && base_b + lpos <= out_view.len {
+        transition tgt_off != 18446744073709551615u64 && tgt_off <= out_view.len && base_b <= 1073741824 && lpos <= 1073741824 && base_b + lpos <= out_view.len {
             true -> write_rel32(base_b + lpos, tgt_off, out_view, out_bytes),
             _ -> |arena|::CHK_PSI_LINK_UNRESOLVED
         }
@@ -2821,7 +2820,17 @@ public machine link_psi_packages_into_output(
         out_bytes: @mutable [u8]
     ) -> u8 {
         transition patch_pos <= 1073741824 && out_view.len >= 4 && out_bytes.length >= 4 && patch_pos <= out_view.len - 4 && patch_pos <= out_bytes.length - 4 {
-            true -> do_rel32(patch_pos, tgt_off, out_bytes),
+            true -> {
+                let next_pc: u64 = patch_pos + 4u64;
+                let in_rel32_range: bool = match tgt_off >= next_pc {
+                    true -> tgt_off - next_pc <= 2147483647u64,
+                    false -> next_pc - tgt_off <= 2147483648u64
+                };
+                transition in_rel32_range {
+                    true -> do_rel32(patch_pos, tgt_off, out_bytes),
+                    false -> |arena|::CHK_PSI_LINK_UNRESOLVED
+                }
+            },
             _ -> |arena|::CHK_SLAB_CAPACITY
         }
     }

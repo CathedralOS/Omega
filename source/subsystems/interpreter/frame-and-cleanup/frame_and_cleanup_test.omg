@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -59,6 +58,12 @@ machine test_frame_store_park_reuse_and_reenter()
     assert_true(p3.ok && p3.saved_tag == 103u64);
     let p4: |fs|::PopResult = |fs|::pop_frame(p3.store);
     assert_true(p4.ok && p4.saved_tag == 102u64);
+
+    // Re-entering a parked descriptor that collides with current or disconnects root/leaf fails closed.
+    let self_cycle: |fs|::PopResult = |fs|::enter_parked_frames(s4, 103u64, |fs|::ParkedFrames { root: s4.current, leaf: s4.current });
+    assert_true(!self_cycle.ok);
+    let disconnected: |fs|::PopResult = |fs|::enter_parked_frames(pk.store, 103u64, |fs|::ParkedFrames { root: parent_home, leaf: nested_home });
+    assert_true(!disconnected.ok);
 }
 
 machine test_cleanup_frontier_delta_and_home_retirement()
@@ -108,6 +113,21 @@ machine test_scalar_spills_sign_extension_and_exclusions()
     // Unsigned 16-bit 0xFFFF decodes without sign extension
     let dec_pos: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_UINT, enc_neg.bytes, 2u64);
     assert_true(dec_pos.ok && dec_pos.bits == 65535u64);
+
+    // Dirty tail bytes [width..8] must not leak into unsigned or positive signed decodes.
+    let dirty_tail: [u8; 8] = [5u8, 0u8, 0u8, 0u8, 255u8, 170u8, 0u8, 0u8];
+    let dec_clean_u: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_UINT, dirty_tail, 1u64);
+    assert_true(dec_clean_u.ok && dec_clean_u.bits == 5u64);
+    let dec_clean_s: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_SINT, dirty_tail, 1u64);
+    assert_true(dec_clean_s.ok && dec_clean_s.bits == 5u64);
+
+    // Unknown spill kind, invalid widths for Bool/F32/F64, and out-of-range F32 bits fail closed.
+    assert_true(!|sp|::encode_spill_scalar(99u8, 64u64, 1u64).should_spill);
+    assert_true(!|sp|::encode_spill_scalar(|sp|::SPILL_F32, 32u64, 4294967296u64).should_spill);
+    assert_true(!|sp|::decode_spill_scalar(99u8, dirty_tail, 4u64).ok);
+    assert_true(!|sp|::decode_spill_scalar(|sp|::SPILL_BOOL, [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], 2u64).ok);
+    assert_true(!|sp|::decode_spill_scalar(|sp|::SPILL_F32, dirty_tail, 2u64).ok);
+    assert_true(!|sp|::decode_spill_scalar(|sp|::SPILL_F64, dirty_tail, 4u64).ok);
 
     // Malformed boolean byte (2) is rejected
     let bad_bool: [u8; 8] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];

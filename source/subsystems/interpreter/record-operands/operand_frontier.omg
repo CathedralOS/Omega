@@ -90,52 +90,60 @@ public machine stage_constructor_operand_check(
     is_claimed: bool,
     overlaps_prior_consumed: bool
 ) -> OperandStageResult {
-    let clamped: u64 = min_u64(frontier_len, MAX_OP_FRONTIER);
-    let scan: OperandStageResult = match clamped == 0u64 {
+    transition (frontier_len > MAX_OP_FRONTIER) {
         true -> OperandStageResult {
-                status: OP_STAGE_OK,
+                status: OP_STAGE_AFFINE_MISMATCH,
                 transfers_custody: false,
                 rows_inspected: 0u64
             },
         false -> {
-            let first_place: u64 = frontier[0u64].place_id;
-            let last_place: u64 = frontier[clamped - 1u64].place_id;
-            match arg_place < first_place || arg_place > last_place {
+            let scan: OperandStageResult = match frontier_len == 0u64 {
                 true -> OperandStageResult {
                         status: OP_STAGE_OK,
                         transfers_custody: false,
                         rows_inspected: 0u64
                     },
                 false -> {
-                    let raw_start: u64 = match arg_place == first_place {
-                        true -> 0u64,
-                        false -> lower_bound_op_place(frontier, clamped, 0u64, clamped, arg_place)
-                    };
-                    let start: u64 = min_u64(raw_start, MAX_OP_FRONTIER);
-                    scan_op_affine(frontier, start, clamped, arg_place, 0u64)
+                    let first_place: u64 = frontier[0u64].place_id;
+                    let last_place: u64 = frontier[frontier_len - 1u64].place_id;
+                    match arg_place < first_place || arg_place > last_place {
+                        true -> OperandStageResult {
+                                status: OP_STAGE_OK,
+                                transfers_custody: false,
+                                rows_inspected: 0u64
+                            },
+                        false -> {
+                            let raw_start: u64 = match arg_place == first_place {
+                                true -> 0u64,
+                                false -> lower_bound_op_place(frontier, frontier_len, 0u64, frontier_len, arg_place)
+                            };
+                            let start: u64 = min_u64(raw_start, MAX_OP_FRONTIER);
+                            scan_op_affine(frontier, start, frontier_len, arg_place, 0u64)
+                        }
+                    }
                 }
-            }
-        }
-    };
-    let is_affine: bool = scan.transfers_custody;
-    transition (is_claimed && overlaps_prior_consumed && !is_affine) {
-        true -> OperandStageResult {
-                status: OP_STAGE_CLAIM_MISMATCH,
-                transfers_custody: false,
-                rows_inspected: scan.rows_inspected
-            },
-        false -> {
-            transition (!is_claimed && !is_affine && !arg_path_empty) {
+            };
+            let is_affine: bool = scan.transfers_custody;
+            transition (is_claimed && overlaps_prior_consumed && !is_affine) {
                 true -> OperandStageResult {
-                        status: OP_STAGE_AFFINE_MISMATCH,
+                        status: OP_STAGE_CLAIM_MISMATCH,
                         transfers_custody: false,
                         rows_inspected: scan.rows_inspected
                     },
-                false -> OperandStageResult {
-                        status: OP_STAGE_OK,
-                        transfers_custody: is_affine || is_claimed,
-                        rows_inspected: scan.rows_inspected
+                false -> {
+                    transition (!is_claimed && !is_affine && !arg_path_empty) {
+                        true -> OperandStageResult {
+                                status: OP_STAGE_AFFINE_MISMATCH,
+                                transfers_custody: false,
+                                rows_inspected: scan.rows_inspected
+                            },
+                        false -> OperandStageResult {
+                                status: OP_STAGE_OK,
+                                transfers_custody: is_affine || is_claimed,
+                                rows_inspected: scan.rows_inspected
+                            }
                     }
+                }
             }
         }
     }
