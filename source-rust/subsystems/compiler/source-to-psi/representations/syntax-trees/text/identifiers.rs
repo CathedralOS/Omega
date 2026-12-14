@@ -31,25 +31,44 @@ impl crate::SyntaxRelocate for Identifier {
 impl Identifier {
     /// Joins a nonempty path from one source, retaining its full authored span.
     pub fn from_path(context: &impl SyntaxTextContext, members: &[Self]) -> Self {
-        if let [single] = members {
-            return single.clone();
+        let (first, last) = match members {
+            [] => panic!("joined identifier path must contain a name"),
+            [single] => return single.clone(),
+            [first, .., last] => (first, last),
+        };
+        let mut location = first.source_span;
+        debug_assert_eq!(location.source_id, last.source_span.source_id);
+        location.span.end = last.source_span.span.end;
+
+        // A path can skip trivia or type arguments. Only borrow its full span
+        // when every gap is exactly the separator we would have written.
+        if let IdentifierText::SourceBacked { source } = first.text
+            && Self::matches_source_path(context.source_text(source), source, members)
+        {
+            return Self::source_backed(source, location);
         }
-        let first = members
-            .first()
-            .expect("joined identifier path must contain a name")
-            .source_span();
-        let last = members
-            .last()
-            .expect("joined identifier path must contain a name")
-            .source_span();
-        debug_assert_eq!(first.source_id, last.source_id);
-        Self::new(
-            members.joined_path_in(context),
-            SourceSpan::new(
-                first.source_id,
-                source_text::Span::new(first.span.start, last.span.end),
-            ),
-        )
+        Self::new(members.joined_path_in(context), location)
+    }
+
+    fn matches_source_path(text: &str, source: Handle<RetainedSource>, members: &[Self]) -> bool {
+        let mut previous_end = 0;
+        for (index, member) in members.iter().enumerate() {
+            let location = member.source_span;
+            let span = location.span;
+            let IdentifierText::SourceBacked { source: handle } = member.text else {
+                return false;
+            };
+            if handle != source
+                || location.source_id != members[0].source_span.source_id
+                || span.start >= span.end
+                || text.get(span.start..span.end).is_none()
+                || (index != 0 && text.get(previous_end..span.start) != Some("::"))
+            {
+                return false;
+            }
+            previous_end = span.end;
+        }
+        true
     }
 
     pub fn new(text: impl Into<String>, source_span: SourceSpan) -> Self {
@@ -179,28 +198,57 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn from_path_preserves_single_source_backed_member_and_joins_multi_segments() {
+    fn exact_paths_reuse_the_retained_source() {
         let mut owner = SyntaxTextOwner::default();
-        let src = owner.retain(Arc::from("foo::bar::z"));
-        let m0 = Identifier::source_backed(src, SourceSpan::new(SourceId(1), Span::new(0, 3)));
-        let m1 = Identifier::source_backed(src, SourceSpan::new(SourceId(1), Span::new(5, 8)));
-        let m2 = Identifier::source_backed(src, SourceSpan::new(SourceId(1), Span::new(10, 11)));
+        let source = owner.retain(Arc::from("foo::bar::z"));
+        let members = [(0, 3), (5, 8), (10, 11)].map(|(start, end)| {
+            Identifier::source_backed(source, SourceSpan::new(SourceId(1), Span::new(start, end)))
+        });
 
-        let single = Identifier::from_path(&owner, std::slice::from_ref(&m0));
+        let single = Identifier::from_path(&owner, &members[..1]);
         assert!(matches!(single.text, IdentifierText::SourceBacked { .. }));
         assert_eq!(single.as_str(&owner), "foo");
-        assert_eq!(single.source_span(), m0.source_span());
+        assert_eq!(single.source_span(), members[0].source_span());
 
-        let joined = Identifier::from_path(&owner, &[m0.clone(), m1, m2]);
+        let joined = Identifier::from_path(&owner, &members);
+        assert!(matches!(joined.text, IdentifierText::SourceBacked { .. }));
         assert_eq!(joined.as_str(&owner), "foo::bar::z");
         assert_eq!(joined.source_span().span, Span::new(0, 11));
         assert_eq!(joined.trailing_span(1).span, Span::new(10, 11));
+        let suffix = Identifier::from_path(&owner, &members[1..]);
+        assert!(std::ptr::eq(
+            suffix.as_str(&owner),
+            &joined.as_str(&owner)[5..]
+        ));
 
         let empty: [Identifier; 0] = [];
         assert_eq!(empty.joined_path_with_in(&owner, "::"), "");
-        assert_eq!(
-            std::slice::from_ref(&m0).joined_path_with_in(&owner, "."),
-            "foo"
-        );
+        assert_eq!(members[..1].joined_path_with_in(&owner, "."), "foo");
+    }
+
+    #[test]
+    fn normalized_paths_keep_the_authored_span_without_borrowing_unrelated_bytes() {
+        let mut owner = SyntaxTextOwner::default();
+        let source = owner.retain(Arc::from("root::one..two"));
+        let other = owner.retain(Arc::from("root::two"));
+        let root = SourceSpan::new(SourceId(1), Span::new(0, 4));
+        let leaf = SourceSpan::new(SourceId(1), Span::new(6, 9));
+        let first = Identifier::source_backed(source, root);
+        for member in [
+            Identifier::source_backed(other, leaf),
+            Identifier::new("two", leaf),
+        ] {
+            let joined = Identifier::from_path(&owner, &[first.clone(), member]);
+            assert_eq!(joined.as_str(&owner), "root::two");
+            assert_eq!(joined.source_span().span, Span::new(0, 9));
+        }
+        let members = [
+            first,
+            Identifier::source_backed(source, leaf),
+            Identifier::source_backed(source, SourceSpan::new(SourceId(1), Span::new(11, 14))),
+        ];
+        let joined = Identifier::from_path(&owner, &members);
+        assert_eq!(joined.as_str(&owner), "root::one::two");
+        assert_eq!(joined.source_span().span, Span::new(0, 14));
     }
 }
