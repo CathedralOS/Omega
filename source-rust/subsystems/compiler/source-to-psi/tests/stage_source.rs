@@ -1176,6 +1176,31 @@ fn selected_requirement_reach_keeps_its_receiver_arguments() {
 }
 
 #[test]
+fn requirement_arrays_can_use_enclosing_trait_lengths() {
+    let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
+    let source = "public trait Table<const Width: u64> {
+        machine install<const Row: [u8; Width]>();
+    }
+    public boundary trait Matrix<const Width: u64> {
+        machine update<const Height: u32, const Rows: [[u8; Width]; Height]>() reaches none;
+        machine read(row: @[u8; Width]) reaches none;
+    }
+    public machine published() {}";
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    let signed = source.replacen("const Width: u64", "const Width: i32", 1);
+    let (files, root) = captured(package, &signed);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("unsigned carrier")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn requirement_array_binders_use_their_own_const_inputs() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public boundary trait Registry {
