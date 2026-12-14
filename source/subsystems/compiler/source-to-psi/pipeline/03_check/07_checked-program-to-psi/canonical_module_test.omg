@@ -529,6 +529,7 @@ public machine test_stage03_declarations_roundtrip(
 
     let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
         @mutable ws.module,
+        @ws.prog,
         9u64,
         @mutable ws.scratch,
         @mutable ws.artifact[..]
@@ -673,6 +674,7 @@ machine expect_collect_refused(
     require_true(!ok && !ws.module.ok);
     let enc: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
         @mutable ws.module,
+        @ws.prog,
         9u64,
         @mutable ws.scratch,
         @mutable ws.artifact[..]
@@ -775,4 +777,573 @@ public machine test_stage03_declarations_negative_twins(
     setup_full_program(ws);
     ws.prog.effects.boundary_parent_mask[6] = |arena|::bit_u64(8u8) | |arena|::bit_u64(2u8);
     expect_collect_refused(ws, @src[..]);
+}
+
+machine root_reach_source(
+) -> [u8; 156] {
+    // Byte offsets:
+    //   0..8   "main.omg"       9..17  "core.omg"       18..22  "main"          23..29  "helper"
+    //  30..34  "Base"          35..42  "Derived"        43..50  "Storage"       51..59  "AlphaBus"
+    //  60..67  "BetaBus"       68..72  "read"           73..77  "ping"          78..82  "emit"
+    //  83..87  "noop"          88..99  "ProcessExit"   100..106 "Unsafe"       107..120 "RawMemoryRead"
+    // 121..135 "RawMemoryWrite" 136..148 "exit_process" 149..156 "OmegaOp"
+    let s: [u8; 156] = "main.omg core.omg main helper Base Derived Storage AlphaBus BetaBus read ping emit noop ProcessExit Unsafe RawMemoryRead RawMemoryWrite exit_process OmegaOp";
+    s
+}
+
+machine setup_root_reach_program(
+    ws: @mutable CanonicalModuleWorkspace
+) {
+    |arena|::reset_program(@mutable ws.prog);
+    |arena|::reset_providers(@mutable ws.prov, 1u8);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+
+    ws.prog.file_count = 2u64;
+    ws.prog.files[1] = |ptab|::SourceFile {
+        path_start: 0u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 156u64
+    };
+    ws.prog.files[2] = |ptab|::SourceFile {
+        path_start: 9u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 156u64
+    };
+    ws.prog.mods.dirty = 1u8;
+    ws.prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    ws.prog.mods.file_pkg_id[2] = |arena|::PKG_OMEGA;
+    ws.prog.mods.package_key_count = 1u64;
+    let owner: [u8; 32] = "fedcba9876543210fedcba9876543210";
+    ws.prog.mods.package_keys[0] = owner;
+
+    ws.prog.effects.dirty = 1u8;
+    ws.prog.callables.dirty = 1u8;
+    ws.prog.term.dirty = 1u8;
+
+    // Decl 1: {omega} ProcessExit (with member_count=1 for exit_process).
+    ws.prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 2u64,
+        name_start: 88u64,
+        name_len: 11u64,
+        member_count: 1u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[1] = |arena|::BOUNDARY_BIT_PROCESS_EXIT;
+    ws.prog.effects.boundary_parent_mask[1] = |arena|::REACH_BIT_PROCESS_EXIT;
+
+    // Decl 2: {omega} ProcessExit::exit_process (skipped as {omega} boundary op).
+    ws.prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        file_id: 2u64,
+        parent_decl: 1u64,
+        name_start: 136u64,
+        name_len: 12u64,
+        ..
+    };
+
+    // Decl 3: {omega} Unsafe.
+    ws.prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 2u64,
+        name_start: 100u64,
+        name_len: 6u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[3] = |arena|::BOUNDARY_BIT_UNSAFE;
+    ws.prog.effects.boundary_parent_mask[3] = |arena|::REACH_BIT_UNSAFE;
+
+    // Decl 4: {omega} RawMemoryRead : Unsafe.
+    ws.prog.decls[4] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 2u64,
+        name_start: 107u64,
+        name_len: 13u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[4] = |arena|::BOUNDARY_BIT_RAW_MEM_READ;
+    ws.prog.effects.boundary_parent_mask[4] = |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_RAW_MEM_READ;
+
+    // Decl 5: {omega} RawMemoryWrite : Unsafe (unreferenced in positive tests; must stay skipped).
+    ws.prog.decls[5] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 2u64,
+        name_start: 121u64,
+        name_len: 14u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[5] = |arena|::BOUNDARY_BIT_RAW_MEM_WRITE;
+    ws.prog.effects.boundary_parent_mask[5] = |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_RAW_MEM_WRITE;
+
+    // Decl 6: {omega} installation-bound op (not lowered into boundary_machines).
+    ws.prog.decls[6] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        file_id: 2u64,
+        parent_decl: 1u64,
+        name_start: 149u64,
+        name_len: 7u64,
+        ..
+    };
+    ws.prog.effects.decl_reach_is_bound[6] = 1u8;
+
+    // Decl 7 & 8: User marker hierarchy Base <- Derived.
+    ws.prog.decls[7] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 30u64,
+        name_len: 4u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[7] = 8u8;
+    ws.prog.effects.boundary_parent_mask[7] = |arena|::bit_u64(8u8);
+
+    ws.prog.decls[8] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 35u64,
+        name_len: 7u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[8] = 9u8;
+    ws.prog.effects.boundary_parent_mask[8] = |arena|::bit_u64(8u8) | |arena|::bit_u64(9u8);
+
+    // Decl 9: User boundary trait Storage with read (fixed) and ping (installation-bound).
+    ws.prog.decls[9] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 43u64,
+        name_len: 7u64,
+        first_member: 1u64,
+        member_count: 2u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[9] = 10u8;
+    ws.prog.effects.boundary_parent_mask[9] = |arena|::bit_u64(10u8);
+
+    // Decl 10: Storage::read (fixed reach).
+    ws.prog.decls[10] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        parent_decl: 9u64,
+        name_start: 68u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.callables.ret_ty[10] = |psi|::TY_UNIT;
+    ws.prog.effects.decl_op_flags[10] = |arena|::EFF_HAS_REACHES;
+    ws.prog.effects.decl_reaches[10] = |arena|::bit_u64(10u8);
+    ws.prog.effects.decl_reach_is_bound[10] = 0u8;
+
+    // Decl 11: Storage::ping (installation-bound <= Storage).
+    ws.prog.decls[11] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        parent_decl: 9u64,
+        name_start: 73u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.callables.ret_ty[11] = |psi|::TY_UNIT;
+    ws.prog.effects.decl_op_flags[11] = |arena|::EFF_HAS_REACHES;
+    ws.prog.effects.decl_reaches[11] = |arena|::bit_u64(10u8);
+    ws.prog.effects.decl_reach_is_bound[11] = 1u8;
+
+    // Decl 12 & 13: AlphaBus & AlphaBus::emit (installation-bound <= Base; sorts before Storage::ping).
+    ws.prog.decls[12] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 51u64,
+        name_len: 8u64,
+        first_member: 3u64,
+        member_count: 1u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[12] = 11u8;
+    ws.prog.effects.boundary_parent_mask[12] = |arena|::bit_u64(11u8);
+
+    ws.prog.decls[13] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        parent_decl: 12u64,
+        name_start: 78u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.callables.ret_ty[13] = |psi|::TY_UNIT;
+    ws.prog.effects.decl_op_flags[13] = |arena|::EFF_HAS_REACHES;
+    ws.prog.effects.decl_reaches[13] = |arena|::bit_u64(8u8);
+    ws.prog.effects.decl_reach_is_bound[13] = 1u8;
+
+    // Decl 14 & 15: BetaBus & BetaBus::noop (installation-bound <= BetaBus; unreachable from main).
+    ws.prog.decls[14] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 60u64,
+        name_len: 7u64,
+        first_member: 4u64,
+        member_count: 1u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[14] = 12u8;
+    ws.prog.effects.boundary_parent_mask[14] = |arena|::bit_u64(12u8);
+
+    ws.prog.decls[15] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        parent_decl: 14u64,
+        name_start: 83u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.callables.ret_ty[15] = |psi|::TY_UNIT;
+    ws.prog.effects.decl_op_flags[15] = |arena|::EFF_HAS_REACHES;
+    ws.prog.effects.decl_reaches[15] = |arena|::bit_u64(12u8);
+    ws.prog.effects.decl_reach_is_bound[15] = 1u8;
+
+    ws.prog.trait_ops[1] = |ptab|::TraitOp {
+        owner_trait: 9u64,
+        sig_decl: 10u64,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 1u8,
+        has_crashes: 0u8
+    };
+    ws.prog.trait_ops[2] = |ptab|::TraitOp {
+        owner_trait: 9u64,
+        sig_decl: 11u64,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 1u8,
+        has_crashes: 0u8
+    };
+    ws.prog.trait_ops[3] = |ptab|::TraitOp {
+        owner_trait: 12u64,
+        sig_decl: 13u64,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 1u8,
+        has_crashes: 0u8
+    };
+    ws.prog.trait_ops[4] = |ptab|::TraitOp {
+        owner_trait: 14u64,
+        sig_decl: 15u64,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 1u8,
+        has_crashes: 0u8
+    };
+    ws.prog.trait_op_count = 4u64;
+
+    // Decl 16: main() -> u64 { 42 }.
+    ws.prog.decls[16] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_HAS_BODY,
+        file_id: 1u64,
+        name_start: 18u64,
+        name_len: 4u64,
+        ..
+    };
+    // Decl 17: helper() (intermediate node in prog.term call graph).
+    ws.prog.decls[17] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_HAS_BODY,
+        file_id: 1u64,
+        name_start: 23u64,
+        name_len: 6u64,
+        ..
+    };
+    ws.prog.decl_count = 17u64;
+    ws.prog.ok = true;
+
+    ws.ir.decl_id = 16u64;
+    ws.ir.ret_type = |psi|::TY_U64;
+    let v1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_U64,
+            dst: v1,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 42u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_U64,
+            dst: 0u64,
+            arg0: v1,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 2u64, term_inst: 2u64 }, 0u64);
+    ws.ir.ok = true;
+}
+
+machine append_main_checked(
+    ws: @mutable CanonicalModuleWorkspace,
+    src: @[u8],
+    entry_did: u64
+)
+    crashes? Trap
+{
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, entry_did) == 1u64);
+    ws.prov.ok = true;
+    ws.cs.ok = true;
+    ws.cs.open_sync_inst = 0u64;
+    ws.cs.replay_root = 0u64;
+    |evidence|::bind_order(@ws.prog.deadlock, @mutable ws.cs.order_evidence);
+    require_true(|evidence|::bind_providers(@ws.prov, @mutable ws.cs.progress_providers));
+    require_true(|evidence|::bind_local(@ws.prog, @ws.ir, @mutable ws.cs.local_progress));
+    require_true(|cmod|::canonical_stage03_append_checked(@mutable ws.module, src, @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+}
+
+public machine test_stage03_root_reach_and_omega_services(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 156] = root_reach_source();
+    setup_root_reach_program(ws);
+
+    // Entry `main` (decl 16) declares concrete reaches for `{omega}` ProcessExit + user Derived
+    // (parent closure expands to Base) and derives `{omega}` RawMemoryRead (transitive parent
+    // closure admits and includes `{omega}` Unsafe, while unreferenced RawMemoryWrite stays skipped).
+    ws.prog.effects.decl_reaches[16] = |arena|::REACH_BIT_PROCESS_EXIT | |arena|::bit_u64(9u8);
+    ws.prog.effects.derived_reaches[16] = |arena|::REACH_BIT_RAW_MEM_READ;
+
+    // CSR call graph from main (16):
+    //   16 -> 17 (helper), 16 -> 13 (AlphaBus::emit, inst-bound), 16 -> 10 (Storage::read, fixed)
+    //   17 -> 11 (Storage::ping, inst-bound), 17 -> 16 (cycle)
+    // BetaBus::noop (15) is unreachable and must not be emitted.
+    ws.prog.term.cg_head[16] = 1u16;
+    ws.prog.term.edge_to[1] = 17u16;
+    ws.prog.term.edge_next[1] = 2u16;
+    ws.prog.term.edge_to[2] = 13u16;
+    ws.prog.term.edge_next[2] = 3u16;
+    ws.prog.term.edge_to[3] = 10u16;
+    ws.prog.term.edge_next[3] = 0u16;
+    ws.prog.term.cg_head[17] = 4u16;
+    ws.prog.term.edge_to[4] = 11u16;
+    ws.prog.term.edge_next[4] = 5u16;
+    ws.prog.term.edge_to[5] = 16u16;
+    ws.prog.term.edge_next[5] = 0u16;
+    ws.prog.term.edge_count = 5u16;
+
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    append_main_checked(ws, @src[..], 16u64);
+
+    let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let art_len: u64 = pub_res.written;
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    match art_len <= 16384u64 {
+        true -> {
+            let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
+            require_true(env_res.status == |env|::ENV_OK);
+            let sem_start: u64 = env_res.slices.semantic_start;
+            let sem_len: u64 = env_res.slices.semantic_len;
+            require_true(sem_start <= art_len && sem_len <= art_len - sem_start);
+            match sem_start <= art_len && sem_len <= art_len - sem_start {
+                true -> {
+                    let semantic: @[u8] = @ws.artifact[sem_start..sem_start + sem_len];
+                    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        semantic,
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(decoded.status == 0u8);
+                    // 3 referenced {omega} services (ProcessExit=1, Unsafe=2, RawMemoryRead=3) +
+                    // 5 user services (Base=4, Derived=5, Storage=6, AlphaBus=7, BetaBus=8).
+                    // Unreferenced {omega} RawMemoryWrite is skipped.
+                    require_true(decoded.counts.service_count == 8u64);
+                    require_true(decoded.counts.service_parent_count == 2u64);
+                    require_true(decoded.counts.boundary_machine_count == 4u64);
+                    require_true(decoded.counts.concrete_reach_count == 5u64);
+                    require_true(decoded.counts.reach_dependency_count == 2u64);
+                    require_true(decoded.counts.reach_upper_bound_count == 2u64);
+
+                    // Verify admitted {omega} services and transitive parent linkage.
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[0].identity, "core.omg::ProcessExit");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[1].identity, "core.omg::Unsafe");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[2].identity, "core.omg::RawMemoryRead");
+                    require_true(ws.tables.services[2].parents_count == 1u64 && ws.tables.service_parents[0] == 2u64);
+                    require_true(ws.tables.services[4].parents_count == 1u64 && ws.tables.service_parents[1] == 4u64);
+
+                    // Verify concrete root_service_reach is sorted and parent-closed: [1, 2, 3, 4, 5].
+                    require_true(ws.tables.concrete_reach[0] == 1u64 && ws.tables.concrete_reach[1] == 2u64 && ws.tables.concrete_reach[2] == 3u64
+                        && ws.tables.concrete_reach[3] == 4u64 && ws.tables.concrete_reach[4] == 5u64);
+
+                    // Verify installation_dependencies sorted lexicographically:
+                    //   [0] main.omg::AlphaBus::emit (upper bound [Base=4])
+                    //   [1] main.omg::Storage::ping  (upper bound [Storage=6])
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.reach_dependencies[0].requirement_identity,
+                        "main.omg::AlphaBus::emit"
+                    );
+                    require_true(ws.tables.reach_dependencies[0].upper_bound_start == 0u64 && ws.tables.reach_dependencies[0].upper_bound_count == 1u64
+                        && ws.tables.reach_upper_bounds[0] == 4u64);
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.reach_dependencies[1].requirement_identity,
+                        "main.omg::Storage::ping"
+                    );
+                    require_true(ws.tables.reach_dependencies[1].upper_bound_start == 1u64 && ws.tables.reach_dependencies[1].upper_bound_count == 1u64
+                        && ws.tables.reach_upper_bounds[1] == 6u64);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+
+    // Package-only publication (entry_decl_id == 0) emits CallableEntry::None and empty root reach.
+    let pkg_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        0u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let pkg_len: u64 = pkg_res.written;
+    require_true(pkg_res.ok && pkg_len > 35u64 && pkg_len <= 16384u64);
+    match pkg_len <= 16384u64 {
+        true -> {
+            let env_pkg: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..pkg_len], |closed|::default_load_limits());
+            require_true(env_pkg.status == |env|::ENV_OK);
+            let ps: u64 = env_pkg.slices.semantic_start;
+            let pl: u64 = env_pkg.slices.semantic_len;
+            require_true(ps <= pkg_len && pl <= pkg_len - ps);
+            match ps <= pkg_len && pl <= pkg_len - ps {
+                true -> {
+                    let dec_pkg: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        @ws.artifact[ps..ps + pl],
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(dec_pkg.status == 0u8 && dec_pkg.counts.concrete_reach_count == 0u64 && dec_pkg.counts.reach_dependency_count == 0u64);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+}
+
+public machine test_stage03_root_reach_negative_twins(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 156] = root_reach_source();
+
+    // Positive control: entry with no reaches and no installation-bound callees emits empty root reach cleanly.
+    setup_root_reach_program(ws);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    append_main_checked(ws, @src[..], 16u64);
+    let clean_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    require_true(clean_res.ok && ws.module.input.service_count == 5u64 && ws.module.input.root_service_reach_concrete_count == 0u64 && ws.module.input.root_reach_dep_count == 0u64);
+
+    // Negative twin 1: entry decl_reaches containing an unmapped service bit fails closed.
+    setup_root_reach_program(ws);
+    ws.prog.effects.decl_reaches[16] = |arena|::bit_u64(50u8);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    append_main_checked(ws, @src[..], 16u64);
+    let fail_decl: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    require_true(!fail_decl.ok && !ws.module.ok);
+
+    // Negative twin 2: entry derived_reaches containing an unmapped service bit fails closed.
+    setup_root_reach_program(ws);
+    ws.prog.effects.derived_reaches[16] = |arena|::bit_u64(50u8);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    append_main_checked(ws, @src[..], 16u64);
+    let fail_derived: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    require_true(!fail_derived.ok && !ws.module.ok);
+
+    // Negative twin 3: entry reaching an unlowered installation-bound FLAG_BOUNDARY_OP fails closed.
+    setup_root_reach_program(ws);
+    ws.prog.term.cg_head[16] = 1u16;
+    ws.prog.term.edge_to[1] = 6u16;
+    ws.prog.term.edge_next[1] = 0u16;
+    ws.prog.term.edge_count = 1u16;
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    append_main_checked(ws, @src[..], 16u64);
+    let fail_dep: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    require_true(!fail_dep.ok && !ws.module.ok);
 }

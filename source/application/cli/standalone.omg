@@ -3493,9 +3493,9 @@ public machine cli_publish_loaded_psi_scoped(
         };
         transition {
             !program.ok -> false,
-            package_only -> encode_artifact(@mutable publication.canonical, 0, @mutable publication.bytes),
+            package_only -> encode_artifact(@mutable publication.canonical, program, 0, @mutable publication.bytes),
             entry == 0 -> false,
-            requests_artifact(publication.destination) -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
+            requests_artifact(publication.destination) -> encode_artifact(@mutable publication.canonical, program, entry, @mutable publication.bytes),
             _ -> {
                 module.entry_machine_id = entry;
                 |psi_wire|::prepare_execution(program, module)
@@ -3504,6 +3504,7 @@ public machine cli_publish_loaded_psi_scoped(
     }
     machine encode_artifact(
         canonical: @mutable |pub_canon|::CanonicalStage03Module,
+        program: @|pops|::ProgramArena,
         entry: u64,
         bytes: @mutable |pw_cod|::PsiBuffer
     ) -> bool
@@ -3512,6 +3513,7 @@ public machine cli_publish_loaded_psi_scoped(
         mutable scratch: |codec_canon|::CanonicalPublishScratch;
         let result: |codec_canon|::CanonicalPublishResult = |pub_canon|::canonical_stage03_encode_psiart_v4(
             canonical,
+            program,
             entry,
             @mutable scratch,
             @mutable bytes.bytes[..]
