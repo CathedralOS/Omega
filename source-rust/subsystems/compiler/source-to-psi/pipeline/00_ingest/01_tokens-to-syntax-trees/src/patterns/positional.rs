@@ -180,6 +180,20 @@ mod tests {
     use source_text::SourceId;
 
     #[test]
+    fn positional_rows_keep_long_source_offsets_and_resume_after_trivia() {
+        let source = format!("{}({}..) /* gap */ ->", " ".repeat(520), "_,".repeat(16));
+        let tokens = Lexer::new(&source).tokenize().unwrap();
+        let source_id = SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let (pattern, rest) = parse_positional_pattern(&syntax, input).unwrap();
+        assert!(pattern.has_rest);
+        assert_eq!(pattern.rows.len(), 17);
+        assert_eq!(pattern.rows[16].member.source_span().span.start, 553);
+        assert!(rest.at_punctuation(PunctuationKind::Arrow));
+    }
+
+    #[test]
     fn positional_lookahead_respects_outer_separators_and_arm_boundaries() {
         for (source, expected) in [
             ("(a, b) ->", true),

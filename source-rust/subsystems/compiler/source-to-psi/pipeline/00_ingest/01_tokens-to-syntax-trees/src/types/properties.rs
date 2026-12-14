@@ -1,4 +1,5 @@
 use crate::token_input::cursor::{Input, ParseResult};
+use language_core::Multiplicity;
 use syntax_trees::item::DataProperties;
 use tokens::PunctuationKind;
 
@@ -10,33 +11,13 @@ pub(crate) fn parse_property_brackets<'tokens, 'source>(
     }
 
     let mut properties = DataProperties::default();
-    let mut declared_multiplicity: Option<&'static str> = None;
     let mut input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
     while !input.at_punctuation(PunctuationKind::RightBracket) {
         let (name, next) = input.take_identifier()?;
-        let property_name = name.as_str(&input);
-        match property_name {
-            "copy" | "linear" => {
-                let (spelling, multiplicity) = if property_name == "copy" {
-                    ("copy", language_core::Multiplicity::Unrestricted)
-                } else {
-                    ("linear", language_core::Multiplicity::Linear)
-                };
-                if let Some(previous) = declared_multiplicity {
-                    let message = if previous == spelling {
-                        format!("duplicate type property `{spelling}`")
-                    } else {
-                        format!(
-                            "type properties `[copy]` and `[linear]` are mutually exclusive; \
-                             `{previous}` was already declared"
-                        )
-                    };
-                    return Err(next.error_here(message));
-                }
-                declared_multiplicity = Some(spelling);
-                properties.multiplicity = multiplicity;
-                input = next;
-            }
+        let spelling = name.as_str(&input);
+        let requested = match spelling {
+            "copy" => Multiplicity::Unrestricted,
+            "linear" => Multiplicity::Linear,
             "zero_init" => {
                 return Err(next.error_here(
                     "`[zero_init]` was removed; zero-initialization validity is derived automatically from the type's default domain and zero case",
@@ -66,13 +47,29 @@ pub(crate) fn parse_property_brackets<'tokens, 'source>(
                     "unknown type property `{other}`; declared properties are `copy` and `linear`"
                 )));
             }
+        };
+        // Neither property spells the default, so the multiplicity itself
+        // records whether the list already contained a declaration.
+        if properties.multiplicity == requested {
+            return Err(next.error_here(format!("duplicate type property `{spelling}`")));
         }
-
-        if input.at_punctuation(PunctuationKind::Comma) {
-            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-            continue;
+        if properties.multiplicity != Multiplicity::Affine {
+            let previous = if properties.multiplicity == Multiplicity::Linear {
+                "linear"
+            } else {
+                "copy"
+            };
+            return Err(next.error_here(format!(
+                "type properties `[copy]` and `[linear]` are mutually exclusive; \
+                 `{previous}` was already declared"
+            )));
         }
-        break;
+        properties.multiplicity = requested;
+        input = next;
+        let Some(after_comma) = input.take_comma()? else {
+            break;
+        };
+        input = after_comma;
     }
 
     let input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;

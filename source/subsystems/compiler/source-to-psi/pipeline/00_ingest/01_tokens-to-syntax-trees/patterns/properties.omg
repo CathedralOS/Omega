@@ -1,9 +1,8 @@
 // Type property brackets for copy and linear types.
 
 use {psi_tokens}/compact.omg as cm;
-use {source_parser_token_input}/token_input.omg as ti;
-
-public const PROP_MAX_SOURCE_BYTES: u64 = 512u64;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
 
 // Multiplicity kinds.
 public const MULT_AFFINE: u8 = 0u8;
@@ -28,188 +27,98 @@ public data DataPropertiesResult [copy] {
     next_pos: u64;
 }
 
-machine match_4(
-    src: @[u8; 512],
-    s: u64,
-    e: u64,
-    c0: u8,
-    c1: u8,
-    c2: u8,
-    c3: u8
-) -> bool {
-    match s <= PROP_MAX_SOURCE_BYTES - 4u64 && e == s + 4u64 {
-        true -> src[s] == c0 && src[s + 1u64] == c1 && src[s + 2u64] == c2 && src[s + 3u64] == c3,
-        _ -> false
+machine result_at(
+    status: u8,
+    multiplicity: u8,
+    position: u64
+) -> DataPropertiesResult {
+    DataPropertiesResult {
+        status: status,
+        multiplicity: multiplicity,
+        next_pos: position
     }
 }
 
-machine match_5(
-    src: @[u8; 512],
-    s: u64,
-    e: u64,
-    c0: u8,
-    c1: u8,
-    c2: u8,
-    c3: u8,
-    c4: u8
-) -> bool {
-    match s <= PROP_MAX_SOURCE_BYTES - 5u64 && e == s + 5u64 {
-        true -> src[s] == c0 && src[s + 1u64] == c1 && src[s + 2u64] == c2 && src[s + 3u64] == c3 && src[s + 4u64] == c4,
-        _ -> false
-    }
-}
-
-machine match_6(
-    src: @[u8; 512],
-    s: u64,
-    e: u64,
-    c0: u8,
-    c1: u8,
-    c2: u8,
-    c3: u8,
-    c4: u8,
-    c5: u8
-) -> bool {
-    match s <= PROP_MAX_SOURCE_BYTES - 6u64 && e == s + 6u64 {
-        true -> src[s] == c0 && src[s + 1u64] == c1 && src[s + 2u64] == c2 && src[s + 3u64] == c3 && src[s + 4u64] == c4 && src[s + 5u64] == c5,
-        _ -> false
-    }
-}
-
-machine match_zero_init(
-    src: @[u8; 512],
-    s: u64,
-    e: u64
-) -> bool {
-    match s <= PROP_MAX_SOURCE_BYTES - 9u64 && e == s + 9u64 {
-        true ->
-            src[s] == 122u8 && src[s + 1u64] == 101u8 && src[s + 2u64] == 114u8 && src[s + 3u64] == 111u8 && src[s + 4u64] == 95u8 && src[s + 5u64] == 105u8
-                && src[s + 6u64] == 110u8 && src[s + 7u64] == 105u8 && src[s + 8u64] == 116u8,
-        _ -> false
-    }
-}
-
-// Mirrors `src/types/properties.rs::parse_property_brackets`.
+// Mirrors types/properties.rs. Affine means no explicit property has been
+// written. A second recognized property is either a duplicate or a conflict.
 public machine parse_property_brackets(
     stream: @|cm|::CompactTokenStream,
-    src: @[u8; 512],
-    start_pos: u64
-) -> DataPropertiesResult {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let open_pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
-    transition open_pos < limit && open_pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[open_pos] == |ti|::PUNCT_LEFT_BRACKET {
-        false -> DataPropertiesResult {
-                status: PROP_OK,
-                multiplicity: MULT_AFFINE,
-                next_pos: open_pos
-            },
-        true -> loop_props(stream, src, open_pos + 1u64, limit, MULT_AFFINE, 0u8, 0u64)
+    source: @[u8],
+    start: u64,
+    end: u64
+) -> DataPropertiesResult
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let opening: u64 = |cm|::next_semantic(kinds, start);
+    transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
+        false -> result_at(PROP_OK, MULT_AFFINE, opening),
+        true -> {
+            let first: DataPropertiesResult = parse_property(stream, source, kinds, opening + 1u64, MULT_AFFINE);
+            let following: u64 = first.next_pos;
+            transition {
+                first.status != PROP_OK || first.multiplicity == MULT_AFFINE -> first,
+                following < kinds.length && kinds[following] == |delimiters|::RIGHT_BRACKET ->
+                    result_at(PROP_OK, first.multiplicity, |cm|::next_semantic(kinds, following + 1u64)),
+                // Only a closing bracket can succeed after a comma. A second
+                // property still needs its own spelling and diagnostic site.
+                following < kinds.length && kinds[following] == |delimiters|::COMMA ->
+                    parse_property(stream, source, kinds, following + 1u64, first.multiplicity),
+                _ -> result_at(PROP_ERR_EXPECTED_CLOSE, first.multiplicity, following)
+            }
+        }
     }
 
-    // `declared`: 0 = none, 1 = copy, 2 = linear; `declared_count`: 0 or 1.
-    machine loop_props(
-        st: @|cm|::CompactTokenStream,
-        buf: @[u8; 512],
-        cur_pos: u64,
-        lim: u64,
-        mult: u8,
-        declared: u8,
-        declared_count: u64
+    machine parse_property(
+        stream: @|cm|::CompactTokenStream,
+        source: @[u8],
+        kinds: @[u8],
+        start: u64,
+        multiplicity: u8
     ) -> DataPropertiesResult
-        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS && declared_count <= 1u64
-        terminates by 1u64 - declared_count
+        requires start <= kinds.length
     {
-        let p: u64 = |ti|::skip_trivia_within(st, cur_pos, lim);
-        transition p < lim && p < |cm|::COMPACT_MAX_TOKENS {
-            false -> DataPropertiesResult {
-                    status: PROP_ERR_EXPECTED_CLOSE,
-                    multiplicity: mult,
-                    next_pos: p
-                },
-            true -> {
-                transition st.kinds[p] == |ti|::PUNCT_RIGHT_BRACKET {
-                    true -> DataPropertiesResult { status: PROP_OK, multiplicity: mult, next_pos: p + 1u64 },
-                    _ -> {
-                        transition st.kinds[p] == |cm|::KIND_IDENTIFIER {
-                            false -> DataPropertiesResult {
-                                    status: PROP_ERR_EXPECTED_IDENT,
-                                    multiplicity: mult,
-                                    next_pos: p
-                                },
-                            true -> {
-                                let s: u64 = st.starts[p] as u64;
-                                let e: u64 = st.starts[p + 1u64] as u64;
-                                let is_copy: bool = match_4(buf, s, e, 99u8, 111u8, 112u8, 121u8);
-                                let is_linear: bool = match_6(buf, s, e, 108u8, 105u8, 110u8, 101u8, 97u8, 114u8);
-                                transition is_copy || is_linear {
-                                    true -> {
-                                        let kind_tag: u8 = match is_copy {
-                                            true -> 1u8,
-                                            _ -> 2u8
-                                        };
-                                        transition declared_count != 0u64 {
-                                            true -> {
-                                                let err: u8 = match declared == kind_tag {
-                                                    true -> PROP_ERR_DUPLICATE,
-                                                    _ -> PROP_ERR_MUTUALLY_EXCLUSIVE
-                                                };
-                                                DataPropertiesResult { status: err, multiplicity: mult, next_pos: p + 1u64 }
-                                            },
-                                            _ -> {
-                                                let next_mult: u8 = match is_copy {
-                                                    true -> MULT_UNRESTRICTED,
-                                                    _ -> MULT_LINEAR
-                                                };
-                                                let after: u64 = |ti|::skip_trivia_within(st, p + 1u64, lim);
-                                                transition after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_COMMA {
-                                                    true -> loop_props(st, buf, after + 1u64, lim, next_mult, kind_tag, 1u64),
-                                                    _ -> {
-                                                        match after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_RIGHT_BRACKET {
-                                                            true -> DataPropertiesResult {
-                                                                    status: PROP_OK,
-                                                                    multiplicity: next_mult,
-                                                                    next_pos: after + 1u64
-                                                                },
-                                                            _ ->
-                                                                DataPropertiesResult {
-                                                                    status: PROP_ERR_EXPECTED_CLOSE,
-                                                                    multiplicity: next_mult,
-                                                                    next_pos: after
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    _ -> {
-                                        let err: u8 = match match_zero_init(buf, s, e) {
-                                            true -> PROP_ERR_RETIRED_ZERO_INIT,
-                                            _ ->
-                                                match match_5(buf, s, e, 99u8, 97u8, 114u8, 114u8, 121u8) {
-                                                    true -> PROP_ERR_RETIRED_CARRY,
-                                                    _ ->
-                                                        match match_4(buf, s, e, 115u8, 101u8, 110u8, 100u8) {
-                                                            true -> PROP_ERR_RETIRED_SEND,
-                                                            _ ->
-                                                                match match_5(buf, s, e, 115u8, 105u8, 122u8, 101u8, 100u8) {
-                                                                    true -> PROP_ERR_COMPUTED_SIZED,
-                                                                    _ -> PROP_ERR_UNKNOWN
-                                                                }
-                                                        }
-                                                }
-                                        };
-                                        DataPropertiesResult { status: err, multiplicity: mult, next_pos: p + 1u64 }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        let position: u64 = |cm|::next_semantic(kinds, start);
+        transition {
+            position == kinds.length -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
+            kinds[position] == |delimiters|::RIGHT_BRACKET -> result_at(PROP_OK, multiplicity, |cm|::next_semantic(kinds, position + 1u64)),
+            !|cm|::compact_is_identifier_for_parser(kinds[position]) -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
+            _ -> {
+                let span: |cm|::TokenSpan = |cm|::stream_span(stream, position);
+                let first: u64 = span.start as u64;
+                let limit: u64 = span.end as u64;
+                let following: u64 = |cm|::next_semantic(kinds, position + 1u64);
+                match first < limit && limit <= source.length {
+                    true -> classify(@source[first..limit], multiplicity, position, following),
+                    false -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position)
                 }
             }
+        }
+    }
+
+    machine classify(
+        spelling: @[u8],
+        previous: u8,
+        position: u64,
+        following: u64
+    ) -> DataPropertiesResult {
+        let requested: u8 = match {
+            |keywords|::lexeme_equals(spelling, "copy") -> MULT_UNRESTRICTED,
+            |keywords|::lexeme_equals(spelling, "linear") -> MULT_LINEAR,
+            _ -> MULT_AFFINE
+        };
+        transition {
+            requested != MULT_AFFINE ->
+                match {
+                    previous == requested -> result_at(PROP_ERR_DUPLICATE, previous, following),
+                    previous != MULT_AFFINE -> result_at(PROP_ERR_MUTUALLY_EXCLUSIVE, previous, following),
+                    _ -> result_at(PROP_OK, requested, following)
+                },
+            |keywords|::lexeme_equals(spelling, "carry") -> result_at(PROP_ERR_RETIRED_CARRY, previous, position),
+            |keywords|::lexeme_equals(spelling, "zero_init") -> result_at(PROP_ERR_RETIRED_ZERO_INIT, previous, following),
+            |keywords|::lexeme_equals(spelling, "send") -> result_at(PROP_ERR_RETIRED_SEND, previous, following),
+            |keywords|::lexeme_equals(spelling, "sized") -> result_at(PROP_ERR_COMPUTED_SIZED, previous, following),
+            _ -> result_at(PROP_ERR_UNKNOWN, previous, following)
         }
     }
 }
