@@ -7641,6 +7641,44 @@ machine write_store_structural_field_op(
     }
 }
 
+machine write_structural_field_read_op(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    is_boolean: bool
+) {
+    let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match src.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            match is_boolean {
+                true -> write_slice(cursor, out, "BooleanStructuralField { source: PlaceId("),
+                false -> write_slice(cursor, out, "ScalarStructuralField { source: PlaceId(")
+            };
+            write_u64(cursor, out, src.value);
+            write_slice(cursor, out, "), path: ");
+            write_structural_path_debug(cursor, out, reader, bytes, PATH_MODE_OPERAND);
+            let field_id: |wire|::ReadU64Result = match cursor.ok {
+                true -> |wire|::read_id(reader, bytes),
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+            };
+            match field_id.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, ", field: StructuralFieldId(");
+                    write_u64(cursor, out, field_id.value);
+                    write_slice(cursor, out, ") }");
+                }
+            };
+        }
+    }
+}
+
 machine write_structural_scalar_field_store_op(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -8000,7 +8038,9 @@ machine write_structural_op_kind(
         43u8 -> write_write_only_primitive_store_op(cursor, out, reader, bytes, 43u8),
         90u8 -> write_write_only_primitive_store_op(cursor, out, reader, bytes, 90u8),
         116u8 -> write_write_only_primitive_store_op(cursor, out, reader, bytes, 116u8),
+        38u8 -> write_structural_field_read_op(cursor, out, reader, bytes, true),
         46u8 -> write_structural_scalar_field_store_op(cursor, out, reader, bytes, false),
+        47u8 -> write_structural_field_read_op(cursor, out, reader, bytes, false),
         75u8 -> write_structural_scalar_field_store_op(cursor, out, reader, bytes, true),
         62u8 -> {
             let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
