@@ -661,19 +661,6 @@ machine wrap_sub_u64(
     }
 }
 
-machine wrap_shl_u64(
-    x: u64,
-    n: u64
-) -> u64
-    requires n <= 64u64
-    terminates by n
-{
-    transition n > 0u64 {
-        true -> wrap_shl_u64(wrap_add_u64(x, x), n - 1u64),
-        _ -> x
-    }
-}
-
 // Shift-and-add exact mod-2^64 multiplication (0 overflow obligations).
 machine wrap_mul_u64(
     a: u64,
@@ -735,35 +722,55 @@ public machine fold_wrapping_arithmetic(
     }
 }
 
+// For negative counts, -(count + 1) fits even at i64::MIN.
+// Add the final unit after widening to the unsigned carrier.
+machine wrapping_shift_count(
+    count: IntVal,
+    width: u64
+) -> u64
+    requires width >= 1u64 && width <= 64u64
+    ensures result < width
+{
+    transition {
+        !count.is_signed -> count.unsigned_val % width,
+        count.signed_val >= 0i64 -> (count.signed_val as u64) % width,
+        _ -> {
+            let complement: u64 = (0i64 - (count.signed_val + 1i64)) as u64;
+            let residue: u64 = (complement + 1u64) % width;
+            transition residue > 0u64 && residue < width {
+                true -> width - residue,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
 // Mirrors `IntegerShiftPolicy::Wrapping.evaluate` in `shift.rs`.
 public machine fold_wrapping_shift(
-    dir: u8,
-    value_ty: IntType,
+    direction: u8,
+    value_type: IntType,
     value: IntVal,
-    count_ty: IntType,
+    count_type: IntType,
     count: IntVal
 ) -> OptIntVal {
-    transition value_ty.bits >= 1u16 && value_ty.bits <= 64u16 && count_ty.bits >= 1u16 && count_ty.bits <= 64u16 && int_type_admits(value_ty, value)
-            && int_type_admits(count_ty, count) && !count.is_signed {
+    transition value_type.bits >= 1u16 && value_type.bits <= 64u16 && int_type_admits(value_type, value) && int_type_admits(count_type, count) {
         true -> {
-            let w: u64 = value_ty.bits as u64;
-            let raw: u64 = to_raw_bits(value_ty, value);
-            let shift: u64 = count.unsigned_val % w;
-            let mask: u64 = LOW_MASKS[w];
+            let width: u64 = value_type.bits as u64;
+            let raw: u64 = to_raw_bits(value_type, value);
+            let shift: u64 = wrapping_shift_count(count, width);
             transition {
-                dir == SHIFT_LEFT -> {
-                    let sh: u64 = wrap_shl_u64(raw, shift) & mask;
-                    OptIntVal { some: true, val: from_raw_bits(value_ty, sh) }
+                direction == SHIFT_LEFT -> {
+                    OptIntVal { some: true, val: from_raw_bits(value_type, raw <<% shift) }
                 },
-                dir == SHIFT_RIGHT -> {
-                    let logical: u64 = (raw >> shift) & mask;
-                    let sign_bit: u64 = BIT64[w - 1u64];
-                    transition value_ty.sign == SIGN_SIGNED && (raw & sign_bit) != 0u64 && shift > 0u64 {
+                direction == SHIFT_RIGHT -> {
+                    let logical: u64 = raw >> shift;
+                    let sign_bit: u64 = BIT64[width - 1u64];
+                    transition value_type.sign == SIGN_SIGNED && (raw & sign_bit) != 0u64 && shift > 0u64 {
                         true -> {
-                            let fill: u64 = mask ^ LOW_MASKS[w - shift];
-                            OptIntVal { some: true, val: from_raw_bits(value_ty, logical | fill) }
+                            let fill: u64 = LOW_MASKS[width] ^ LOW_MASKS[width - shift];
+                            OptIntVal { some: true, val: from_raw_bits(value_type, logical | fill) }
                         },
-                        _ -> OptIntVal { some: true, val: from_raw_bits(value_ty, logical) }
+                        _ -> OptIntVal { some: true, val: from_raw_bits(value_type, logical) }
                     }
                 },
                 _ -> OptIntVal { some: false, val: int_val_u(0u64) }
@@ -1007,32 +1014,32 @@ public machine lower_integer_operation(
 
     machine lower_shift_op(
         spec: IntegerOpSpec,
-        vs: @mutable [ScalarSlot]
+        values: @mutable [ScalarSlot]
     ) -> LowerOpResult
-        requires spec.result_idx < vs.length
+        requires spec.result_idx < values.length
     {
-        transition spec.left_idx >= vs.length || spec.right_idx >= vs.length {
+        transition spec.left_idx >= values.length || spec.right_idx >= values.length {
             true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
             _ -> {
-                let lv: ScalarSlot = vs[spec.left_idx];
-                let cv: ScalarSlot = vs[spec.right_idx];
+                let value: ScalarSlot = values[spec.left_idx];
+                let count: ScalarSlot = values[spec.right_idx];
                 transition {
-                    lv.kind == VAL_ABSENT || cv.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                    (lv.kind != VAL_INT_IMM && lv.kind != VAL_INT_RUNTIME) || !int_type_eq(lv.ty, spec.ty) ->
+                    value.kind == VAL_ABSENT || count.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    (value.kind != VAL_INT_IMM && value.kind != VAL_INT_RUNTIME) || !int_type_eq(value.ty, spec.ty) ->
                         LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                    (cv.kind != VAL_INT_IMM && cv.kind != VAL_INT_RUNTIME) || !int_type_eq(cv.ty, spec.aux_ty) ->
+                    (count.kind != VAL_INT_IMM && count.kind != VAL_INT_RUNTIME) || !int_type_eq(count.ty, spec.aux_ty) ->
                         LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                    spec.policy == SHIFT_POLICY_WRAPPING && lv.kind == VAL_INT_IMM && cv.kind == VAL_INT_IMM -> {
-                        let sh: OptIntVal = fold_wrapping_shift(spec.sub_op, spec.ty, lv.imm, spec.aux_ty, cv.imm);
-                        transition sh.some {
+                    spec.policy == SHIFT_POLICY_WRAPPING && value.kind == VAL_INT_IMM && count.kind == VAL_INT_IMM -> {
+                        let shifted: OptIntVal = fold_wrapping_shift(spec.sub_op, spec.ty, value.imm, spec.aux_ty, count.imm);
+                        transition shifted.some {
                             true ->
                                 ok_write(
-                                    vs,
+                                    values,
                                     spec.result_idx,
                                     ScalarSlot {
                                         kind: VAL_INT_IMM,
                                         ty: spec.ty,
-                                        imm: sh.val,
+                                        imm: shifted.val,
                                         expr_kind: EXPR_NONE,
                                         psi_op: spec.psi_op
                                     }
@@ -1042,7 +1049,7 @@ public machine lower_integer_operation(
                     },
                     _ ->
                         ok_write(
-                            vs,
+                            values,
                             spec.result_idx,
                             ScalarSlot {
                                 kind: VAL_INT_RUNTIME,

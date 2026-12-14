@@ -40,8 +40,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -571,6 +570,69 @@ public machine test_settlement_roster_installed_calls_and_signatures(
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], true, 12u64) == 1u64);
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], true, 99u64) == 3u64);
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], false, 40u64) == 2u64);
+}
+
+public machine test_signed_wrapping_shift_counts(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let unsigned_24: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 24u16);
+    let signed_64: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 64u16);
+    let minimum: |so|::IntVal = |so|::int_val_s(-9223372036854775807i64 - 1i64);
+    let one: |so|::IntVal = |so|::int_val_u(1u64);
+    let shifted: |so|::OptIntVal = |so|::fold_wrapping_shift(|so|::SHIFT_LEFT, unsigned_24, one, signed_64, minimum);
+    require_ok(shifted.some && shifted.val.unsigned_val == 65536u64);
+    let multiple: |so|::OptIntVal = |so|::fold_wrapping_shift(|so|::SHIFT_LEFT, unsigned_24, one, signed_64, |so|::int_val_s(-24i64));
+    require_ok(multiple.some && multiple.val.unsigned_val == 1u64);
+    let signed_byte: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 8u16);
+    let negative: |so|::IntVal = |so|::int_val_s(-16i64);
+    let positive_count: |so|::OptIntVal = |so|::fold_wrapping_shift(|so|::SHIFT_RIGHT, signed_byte, negative, signed_64, |so|::int_val_s(2i64));
+    require_ok(positive_count.some && positive_count.val.signed_val == -4i64);
+    require_ok(!|so|::fold_wrapping_shift(|so|::SHIFT_LEFT, unsigned_24, one, signed_byte, minimum).some);
+
+    mutable values: [|so|::ScalarSlot; 4] = [
+        |so|::ScalarSlot {
+            kind: |so|::VAL_INT_IMM,
+            ty: signed_byte,
+            imm: negative,
+            expr_kind: |so|::EXPR_NONE,
+            psi_op: 1u64
+        },
+        |so|::ScalarSlot {
+            kind: |so|::VAL_INT_IMM,
+            ty: signed_64,
+            imm: |so|::int_val_s(-6i64),
+            expr_kind: |so|::EXPR_NONE,
+            psi_op: 2u64
+        },
+        |so|::empty_slot(),
+        |so|::empty_slot()
+    ];
+    mutable shift: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_SHIFT,
+        psi_op: 3u64,
+        result_idx: 2u64,
+        ty: signed_byte,
+        aux_ty: signed_64,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 1u64,
+        policy: |so|::SHIFT_POLICY_WRAPPING,
+        sub_op: |so|::SHIFT_RIGHT,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(shift, @mutable values[..]).error == |so|::SC_OK);
+    require_ok(values[2u64].kind == |so|::VAL_INT_IMM && values[2u64].imm.signed_val == -4i64);
+    values[1u64].imm = |so|::int_val_s(2i64);
+    shift.policy = |so|::SHIFT_POLICY_EXACT;
+    shift.has_obligation = true;
+    shift.result_idx = 3u64;
+    shift.psi_op = 4u64;
+    require_ok(|so|::lower_integer_operation(shift, @mutable values[..]).error == |so|::SC_OK);
+    require_ok(values[3u64].kind == |so|::VAL_INT_RUNTIME && values[3u64].expr_kind == |so|::EXPR_SHIFT && values[3u64].psi_op == 4u64);
 }
 
 public machine test_scalar_integer_lowering_folding_and_byte_views(
