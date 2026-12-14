@@ -18,6 +18,7 @@ const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public data MachineBodyRow [copy] {
     start: u64;
+    blocks_start: u64;
     blocks_end: u64;
     machine_id: u64;
     assembly_target: u8;
@@ -39,6 +40,7 @@ public machine zero_machine_body_row(
 ) -> MachineBodyRow {
     MachineBodyRow {
         start: 0u64,
+        blocks_start: 0u64,
         blocks_end: 0u64,
         machine_id: 0u64,
         assembly_target: 0u8,
@@ -96,6 +98,7 @@ public machine decode_body_with_sites(
         true -> {
             summary.blocks_end = reader.offset;
             out_row.start = summary.start;
+            out_row.blocks_start = summary.blocks_start;
             out_row.blocks_end = summary.blocks_end;
             out_row.machine_id = summary.machine_id;
             out_row.assembly_target = summary.assembly_target;
@@ -110,6 +113,7 @@ public machine decode_body_with_sites(
         false -> {
             reader.offset = start_offset;
             out_row.start = 0u64;
+            out_row.blocks_start = 0u64;
             out_row.blocks_end = 0u64;
             out_row.machine_id = 0u64;
             out_row.assembly_target = 0u8;
@@ -122,6 +126,79 @@ public machine decode_body_with_sites(
             status
         }
     }
+}
+
+// Public streaming skip helpers used by validated-module consumers (such as
+// observation profile derivation) to avoid duplicating wire payload skippers.
+public machine skip_proof_formals_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_proof_formals(reader, bytes)
+}
+
+public machine skip_block_structural_params_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    is_entry: bool
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    decode_block_parameters(reader, bytes, @empty[..0], @mutable sites, is_entry)
+}
+
+public machine skip_operation_structural_result_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    decode_structural_operation_result(reader, bytes, @empty[..0], @mutable sites)
+}
+
+public machine skip_operation_kind_payload_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    operation_tag: u8
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    transition {
+        operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, @empty[..0], @mutable sites, operation_tag),
+        operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, @empty[..0], @mutable sites, operation_tag),
+        operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, @empty[..0], @mutable sites, operation_tag),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine skip_terminator_payload_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    terminator_tag: u8
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    transition {
+        terminator_tag == 2u8 -> decode_terminator_return(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 4u8 -> decode_terminator_crash(reader, bytes),
+        terminator_tag == 13u8 -> decode_terminator_return_unit(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 14u8 -> skip_successor_edge(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 15u8 -> decode_terminator_conditional(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 16u8 -> decode_terminator_structural_case(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 17u8 -> decode_terminator_external_completion(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 18u8 -> decode_terminator_return_structural(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 19u8 -> decode_terminator_invoke_no_normal(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 20u8 -> decode_terminator_eliminate_empty(reader, bytes, @empty[..0], @mutable sites),
+        terminator_tag == 21u8 -> decode_terminator_privilege_exit(reader, bytes, @empty[..0], @mutable sites),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine skip_optional_assembly_exit_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    decode_optional_assembly_exit(reader, bytes)
 }
 
 // ============================================================================
@@ -234,6 +311,7 @@ machine decode_machine_content_and_blocks(
                             // Only executable operands can own an operation seal.
                             sites.owner = summary.machine_id;
                             // Field 12: blocks
+                            summary.blocks_start = reader.offset;
                             decode_blocks_list(reader, bytes, keys, sites, summary)
                         }
                     }

@@ -165,6 +165,10 @@ public data MachineContractSummary [copy] {
     source_checked_requires_count: u64;
     ensures_count: u64;
     outcome_specific_ensures_count: u64;
+    parameters_start: u64;
+    parameter_order_start: u64;
+    structural_parameters_start: u64;
+    result_start: u64;
 }
 
 public data DeclarationContractsResult [copy] {
@@ -272,7 +276,11 @@ public machine zero_machine_contract_summary(
         requires_count: 0u64,
         source_checked_requires_count: 0u64,
         ensures_count: 0u64,
-        outcome_specific_ensures_count: 0u64
+        outcome_specific_ensures_count: 0u64,
+        parameters_start: 0u64,
+        parameter_order_start: 0u64,
+        structural_parameters_start: 0u64,
+        result_start: 0u64
     }
 }
 
@@ -3876,18 +3884,22 @@ machine decode_machine_contract_head(
                         true -> dispatch_status,
                         false -> {
                             // 4. parameters: List<Declaration>
+                            out_contract.parameters_start = reader.offset;
                             let parameters_result: |wire|::ReadU64Result = decode_value_declarations_list(reader, bytes, 1u64);
                             // 5. parameter_order: List<ParameterKind>
+                            out_contract.parameter_order_start = reader.offset;
                             let order_result: |wire|::ReadU64Result = match parameters_result.status == |codec|::CODEC_OK {
                                 true -> decode_parameter_order_list(reader, bytes),
                                 false -> |wire|::ReadU64Result { status: parameters_result.status, value: 0u64 }
                             };
                             // 6. structural_parameters: List<StructuralParameter>
+                            out_contract.structural_parameters_start = reader.offset;
                             let structural_result: |wire|::ReadU64Result = match order_result.status == |codec|::CODEC_OK {
                                 true -> decode_structural_parameters_list(reader, bytes, 1u64, true),
                                 false -> |wire|::ReadU64Result { status: order_result.status, value: 0u64 }
                             };
                             // 7. result: MachineResult
+                            out_contract.result_start = reader.offset;
                             let machine_result: MachineResultSummary = match structural_result.status == |codec|::CODEC_OK {
                                 true -> decode_machine_result(reader, bytes),
                                 false ->
