@@ -702,37 +702,7 @@ public machine mask_has_cleanup_domain(
     program: @|program_ops|::ProgramArena,
     domain_mask: u64
 ) -> bool {
-    transition (domain_mask & (~7u64)) == 0 {
-        true -> false,
-        _ -> scan_domain_bits(program, domain_mask, 4)
-    }
-    machine scan_domain_bits(
-        program: @|program_ops|::ProgramArena,
-        domain_mask: u64,
-        domain_bit: u64
-    ) -> bool
-        requires domain_bit <= 64
-        terminates by 2 * (64 - domain_bit) + 1
-    {
-        transition domain_bit >= 4 && domain_bit <= program.domain_count && domain_bit < 64 {
-            true -> check_domain_cleanup(program, domain_mask, domain_bit),
-            _ -> false
-        }
-    }
-    machine check_domain_cleanup(
-        program: @|program_ops|::ProgramArena,
-        domain_mask: u64,
-        domain_bit: u64
-    ) -> bool
-        requires domain_bit >= 4, domain_bit < 64
-        terminates by 2 * (64 - domain_bit)
-    {
-        let bit_mask: u64 = |program_arena|::bit_u64(domain_bit as u8);
-        transition (domain_mask & bit_mask) != 0 && program.domains[domain_bit].cleanup_decl != 0 {
-            true -> true,
-            _ -> scan_domain_bits(program, domain_mask, domain_bit + 1)
-        }
-    }
+    resolve_mask_cleanup(program, TY_NONE, domain_mask) != 0
 }
 
 // True if any surviving domain bit in `surviving_mask` has an ancestor in `removed_mask`.
@@ -967,21 +937,11 @@ machine declared_domain_bit(
         owner_file: u64,
         qualified_name: |program_tables|::QualNameSpan
     ) -> u8 {
-        let wrapping_literal: [u8; 8] = "Wrapping";
-        let saturating_literal: [u8; 10] = "Saturating";
-        let trapping_literal: [u8; 8] = "Trapping";
-        let finite_literal: [u8; 6] = "Finite";
-        let policy_bit: u8 = match {
-            span_equals_literal(source_bytes, qualified_name.name_s, qualified_name.name_l, @wrapping_literal[..]) -> |program_arena|::DOM_BIT_WRAPPING,
-            span_equals_literal(source_bytes, qualified_name.name_s, qualified_name.name_l, @saturating_literal[..]) -> |program_arena|::DOM_BIT_SATURATING,
-            span_equals_literal(source_bytes, qualified_name.name_s, qualified_name.name_l, @trapping_literal[..]) -> |program_arena|::DOM_BIT_TRAPPING,
-            _ -> 0
-        };
+        let builtin_bit: u8 = |psi_domains|::lookup_builtin_domain(source_bytes, qualified_name.name_s, qualified_name.name_l);
         transition {
-            policy_bit != 0 && qualified_name.is_qual && is_numeric_policy_import(source_bytes, program, owner_file, qualified_name.alias_s, qualified_name.alias_l) ->
-                policy_bit,
-            span_equals_literal(source_bytes, qualified_name.name_s, qualified_name.name_l, @finite_literal[..]) && !qualified_name.is_qual ->
-                |program_arena|::DOM_BIT_FINITE,
+            builtin_bit == |program_arena|::DOM_BIT_FINITE && !qualified_name.is_qual -> builtin_bit,
+            builtin_bit >= |program_arena|::DOM_BIT_WRAPPING && builtin_bit <= |program_arena|::DOM_BIT_TRAPPING && qualified_name.is_qual && is_numeric_policy_import(source_bytes, program, owner_file, qualified_name.alias_s, qualified_name.alias_l) ->
+                builtin_bit,
             _ -> 0
         }
     }
@@ -1375,6 +1335,25 @@ machine resolve_const_dom_readonly(
     }
 }
 
+machine resolve_const_dom_mut(
+    source_bytes: @[u8],
+    program: @mutable |program_ops|::ProgramArena,
+    raw_bit: u8,
+    span_start: u64,
+    span_end: u64
+) -> u8 {
+    transition raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
+        true -> {
+            let parsed: |psi_domains|::DomainConstArgResult = parse_dom_const_arg(source_bytes, program, span_start, span_end);
+            transition parsed.ok {
+                true -> intern_instantiated_domain(program, raw_bit, parsed.value),
+                _ -> 0
+            }
+        },
+        _ -> raw_bit
+    }
+}
+
 public machine resolve_domain_list_mask_mut(
     source_bytes: @[u8],
     program: @mutable |program_ops|::ProgramArena,
@@ -1406,10 +1385,7 @@ public machine resolve_domain_list_mask_mut(
                     true -> lookup_domain_bit(source_bytes, program, base_type, item_start, trimmed_end - item_start),
                     _ -> 0
                 };
-                let resolved_bit: u8 = match raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
-                    true -> intern_const_domain(source_bytes, program, raw_bit, item_start, trimmed_end),
-                    _ -> raw_bit
-                };
+                let resolved_bit: u8 = resolve_const_dom_mut(source_bytes, program, raw_bit, item_start, trimmed_end);
                 let added_mask: u64 = domain_bit_added_mask(program, base_type, resolved_bit, false);
                 let next_cursor: u64 = match comma_pos < span_end {
                     true -> comma_pos + 1,
@@ -1423,19 +1399,6 @@ public machine resolve_domain_list_mask_mut(
             _ -> accumulated_mask
         }
     }
-    machine intern_const_domain(
-        source_bytes: @[u8],
-        program: @mutable |program_ops|::ProgramArena,
-        raw_bit: u8,
-        span_start: u64,
-        span_end: u64
-    ) -> u8 {
-        let parsed: |psi_domains|::DomainConstArgResult = parse_dom_const_arg(source_bytes, program, span_start, span_end);
-        transition parsed.ok {
-            true -> intern_instantiated_domain(program, raw_bit, parsed.value),
-            _ -> 0
-        }
-    }
 }
 
 public machine resolve_domain_bit_mut(
@@ -1446,36 +1409,11 @@ public machine resolve_domain_bit_mut(
     span_end: u64
 ) -> u8 {
     transition span_start < span_end && span_end <= source_bytes.length {
-        true -> lookup_and_intern(source_bytes, program, base_type, span_start, span_end),
+        true -> {
+            let raw_bit: u8 = lookup_domain_bit(source_bytes, program, base_type, span_start, span_end - span_start);
+            resolve_const_dom_mut(source_bytes, program, raw_bit, span_start, span_end)
+        },
         _ -> 0
-    }
-    machine lookup_and_intern(
-        source_bytes: @[u8],
-        program: @mutable |program_ops|::ProgramArena,
-        base_type: u16,
-        span_start: u64,
-        span_end: u64
-    ) -> u8
-        requires span_start < span_end, span_end <= source_bytes.length
-    {
-        let raw_bit: u8 = lookup_domain_bit(source_bytes, program, base_type, span_start, span_end - span_start);
-        transition raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
-            true -> intern_const_domain(source_bytes, program, raw_bit, span_start, span_end),
-            _ -> raw_bit
-        }
-    }
-    machine intern_const_domain(
-        source_bytes: @[u8],
-        program: @mutable |program_ops|::ProgramArena,
-        raw_bit: u8,
-        span_start: u64,
-        span_end: u64
-    ) -> u8 {
-        let parsed: |psi_domains|::DomainConstArgResult = parse_dom_const_arg(source_bytes, program, span_start, span_end);
-        transition parsed.ok {
-            true -> intern_instantiated_domain(program, raw_bit, parsed.value),
-            _ -> 0
-        }
     }
 }
 
@@ -1493,53 +1431,20 @@ public machine scalar_byte_size_for(
         true -> 4,
         _ -> 8
     };
-    transition type_id {
-        2 -> 1,
-        3 -> 1,
-        13 -> 1,
-        9 -> 2,
-        14 -> 2,
-        4 -> 4,
-        11 -> 4,
-        15 -> 4,
-        5 -> 8,
-        12 -> 8,
-        16 -> 8,
-        7 -> pointer_bytes,
-        8 -> pointer_bytes,
-        10 -> pointer_bytes,
-        18 -> pointer_bytes,
-        24 -> pointer_bytes,
-        25 -> 4,
-        26 -> 8,
-        27 -> 8,
-        28 -> 8,
-        29 -> 8,
-        30 -> 8,
-        31 -> 8,
-        _ -> byte_size_other(type_id, pointer_bytes)
-    }
-    machine byte_size_other(
-        type_id: u16,
-        pointer_bytes: u64
-    ) -> u64 {
-        let bit_width: u64 = int_bit_width(type_id);
-        transition {
-            is_callable_type(type_id) ->
-                match pointer_bytes == 4 {
-                    true -> 4,
-                    _ -> 8
-                },
-            is_ptr_type(type_id) || is_accessor_type(type_id) -> pointer_bytes,
-            bit_width > 0 && bit_width <= 64 -> {
-                let geometry: |default_int_layouts|::OptionalGeometry = |default_int_layouts|::standalone_integer_geometry(bit_width as u16);
-                match geometry.present {
-                    true -> geometry.geometry.byte_alignment,
-                    _ -> 1
-                }
-            },
-            _ -> 1
-        }
+    let bit_width: u64 = int_bit_width(type_id);
+    transition {
+        bit_width > 0 && bit_width <= 64 -> {
+            let geometry: |default_int_layouts|::OptionalGeometry = |default_int_layouts|::standalone_integer_geometry(bit_width as u16);
+            match geometry.present {
+                true -> geometry.geometry.byte_alignment,
+                _ -> 1
+            }
+        },
+        type_id == TY_F32 -> 4,
+        type_id >= TY_F64 && type_id <= TY_CODE_LAYOUT -> 8,
+        is_borrow_type(type_id) || type_id == TY_SLICE || type_id == TY_ADDRESS || is_callable_type(type_id) || is_ptr_type(type_id) || is_accessor_type(type_id) ->
+            pointer_bytes,
+        _ -> 1
     }
 }
 
@@ -2153,163 +2058,16 @@ public const SIMD_PK_HMAX_F64X2: u64 = 183;
 public machine simd_pk_shape(
     pk: u64
 ) -> u64 {
-    transition pk {
-        8 -> 1,
-        16 -> 1,
-        17 -> 1,
-        28 -> 1,
-        29 -> 1,
-        30 -> 1,
-        31 -> 1,
-        32 -> 1,
-        42 -> 1,
-        44 -> 1,
-        45 -> 1,
-        46 -> 1,
-        47 -> 1,
-        48 -> 1,
-        49 -> 1,
-        50 -> 1,
-        59 -> 1,
-        66 -> 1,
-        110 -> 1,
-        111 -> 1,
-        123 -> 1,
-        124 -> 1,
-        127 -> 1,
-        128 -> 1,
-        138 -> 1,
-        149 -> 1,
-        150 -> 1,
-        162 -> 1,
-        163 -> 1,
-        164 -> 1,
-        165 -> 1,
-        166 -> 1,
-        167 -> 1,
-        168 -> 1,
-        169 -> 1,
-        170 -> 1,
-        171 -> 1,
-        172 -> 1,
-        173 -> 1,
-        174 -> 1,
-        175 -> 1,
-        176 -> 1,
-        177 -> 1,
-        178 -> 1,
-        179 -> 1,
-        180 -> 1,
-        181 -> 1,
-        182 -> 1,
-        183 -> 1,
-        56 -> 2,
-        57 -> 2,
-        58 -> 2,
-        62 -> 2,
-        63 -> 2,
-        64 -> 2,
-        65 -> 2,
-        67 -> 2,
-        68 -> 2,
-        69 -> 2,
-        70 -> 2,
-        71 -> 2,
-        72 -> 2,
-        73 -> 2,
-        74 -> 2,
-        75 -> 2,
-        76 -> 2,
-        77 -> 2,
-        78 -> 2,
-        79 -> 2,
-        80 -> 2,
-        133 -> 2,
-        134 -> 2,
-        135 -> 2,
-        136 -> 2,
-        140 -> 2,
-        141 -> 2,
-        142 -> 2,
-        143 -> 2,
-        146 -> 2,
-        147 -> 2,
-        148 -> 2,
-        151 -> 2,
-        81 -> 2,
-        82 -> 2,
-        83 -> 2,
-        84 -> 2,
-        85 -> 2,
-        86 -> 2,
-        87 -> 2,
-        88 -> 2,
-        89 -> 2,
-        90 -> 2,
-        91 -> 2,
-        92 -> 2,
-        93 -> 2,
-        94 -> 2,
-        95 -> 2,
-        96 -> 2,
-        97 -> 2,
-        98 -> 2,
-        99 -> 2,
-        100 -> 2,
-        101 -> 2,
-        102 -> 2,
-        103 -> 2,
-        104 -> 2,
-        105 -> 2,
-        106 -> 2,
-        107 -> 2,
-        108 -> 2,
-        109 -> 2,
-        116 -> 2,
-        117 -> 2,
-        118 -> 2,
-        119 -> 2,
-        120 -> 2,
-        121 -> 2,
-        156 -> 2,
-        157 -> 2,
-        158 -> 2,
-        159 -> 2,
-        160 -> 2,
-        15 -> 3,
-        21 -> 3,
-        43 -> 3,
-        60 -> 3,
-        61 -> 3,
-        112 -> 3,
-        113 -> 3,
-        114 -> 3,
-        115 -> 3,
-        125 -> 3,
-        126 -> 3,
-        130 -> 3,
-        132 -> 3,
-        153 -> 3,
-        161 -> 3,
-        40 -> 4,
-        53 -> 4,
-        54 -> 4,
-        122 -> 4,
-        137 -> 4,
-        139 -> 4,
-        144 -> 4,
-        145 -> 4,
-        152 -> 4,
-        154 -> 4,
-        155 -> 4,
-        55 -> 5,
-        129 -> 5,
-        131 -> 5,
-        _ ->
-            match pk >= 1 && pk <= 45 {
-                true -> 2,
-                _ -> 0
-            }
+    transition {
+        pk == 8 || pk == 16 || pk == 17 || (pk >= 28 && pk <= 32) || pk == 42 || (pk >= 44 && pk <= 50) || pk == 59 || pk == 66 || pk == 110 || pk == 111 || pk == 123 || pk == 124 || pk == 127 || pk == 128 || pk == 138 || pk == 149 || pk == 150 || (pk >= 162 && pk <= 183) ->
+            1,
+        pk == 15 || pk == 21 || pk == 43 || pk == 60 || pk == 61 || (pk >= 112 && pk <= 115) || pk == 125 || pk == 126 || pk == 130 || pk == 132 || pk == 153 || pk == 161 ->
+            3,
+        pk == 40 || pk == 53 || pk == 54 || pk == 122 || pk == 137 || pk == 139 || pk == 144 || pk == 145 || pk == 152 || pk == 154 || pk == 155 -> 4,
+        pk == 55 || pk == 129 || pk == 131 -> 5,
+        (pk >= 1 && pk <= 45) || (pk >= 56 && pk <= 58) || (pk >= 62 && pk <= 65) || (pk >= 67 && pk <= 109) || (pk >= 116 && pk <= 121) || (pk >= 133 && pk <= 136) || (pk >= 140 && pk <= 143) || (pk >= 146 && pk <= 148) || pk == 151 || (pk >= 156 && pk <= 160) ->
+            2,
+        _ -> 0
     }
 }
 
@@ -2737,21 +2495,14 @@ public machine index_place(
     place_id: u64
 ) {
     transition place_id > 0 && place_id <= body.place_count && place_id < MAX_PLACES {
-        true -> start_insert(source_bytes, body, place_id),
+        true -> {
+            let place: Place = body.places[place_id];
+            transition place.name_len > 0 {
+                true -> probe_buckets(body, place_id, |program_arena|::fnv1a_span(source_bytes, place.name_start, place.name_len) & PLACE_BUCKET_MASK, 0),
+                _ -> {}
+            }
+        },
         _ -> {}
-    }
-    machine start_insert(
-        source_bytes: @[u8],
-        body: @mutable TerminalMachine,
-        place_id: u64
-    )
-        requires place_id < MAX_PLACES
-    {
-        let place: Place = body.places[place_id];
-        transition place.name_len > 0 {
-            true -> probe_buckets(body, place_id, |program_arena|::fnv1a_span(source_bytes, place.name_start, place.name_len) & PLACE_BUCKET_MASK, 0),
-            _ -> {}
-        }
     }
     machine probe_buckets(
         body: @mutable TerminalMachine,
@@ -2760,43 +2511,27 @@ public machine index_place(
         probe_steps: u64
     )
         requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP, probe_steps <= PLACE_BUCKET_CAP
-        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps) + 1
+        terminates by PLACE_BUCKET_CAP - probe_steps
     {
         transition probe_steps < PLACE_BUCKET_CAP {
-            true -> check_bucket(body, place_id, bucket_slot, probe_steps),
-            _ -> {}
-        }
-    }
-    machine check_bucket(
-        body: @mutable TerminalMachine,
-        place_id: u64,
-        bucket_slot: u64,
-        probe_steps: u64
-    )
-        requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP, probe_steps < PLACE_BUCKET_CAP
-        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps)
-    {
-        transition body.place_buckets[bucket_slot] == 0 {
-            true -> record_bucket(body, place_id, bucket_slot),
-            _ -> probe_buckets(body, place_id, (bucket_slot + 1) & PLACE_BUCKET_MASK, probe_steps + 1)
-        }
-    }
-    machine record_bucket(
-        body: @mutable TerminalMachine,
-        place_id: u64,
-        bucket_slot: u64
-    )
-        requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP
-    {
-        body.place_buckets[bucket_slot] = place_id as u16;
-        let dirty_count: u64 = body.dirty_bucket_count;
-        match dirty_count < MAX_PLACES {
             true -> {
-                body.dirty_buckets[dirty_count] = bucket_slot as u8;
-                body.dirty_bucket_count = dirty_count + 1;
+                transition body.place_buckets[bucket_slot] == 0 {
+                    true -> {
+                        body.place_buckets[bucket_slot] = place_id as u16;
+                        let dirty_count: u64 = body.dirty_bucket_count;
+                        match dirty_count < MAX_PLACES {
+                            true -> {
+                                body.dirty_buckets[dirty_count] = bucket_slot as u8;
+                                body.dirty_bucket_count = dirty_count + 1;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> probe_buckets(body, place_id, (bucket_slot + 1) & PLACE_BUCKET_MASK, probe_steps + 1)
+                }
             },
             _ -> {}
-        };
+        }
     }
 }
 
@@ -2827,29 +2562,19 @@ public machine lookup_place_bucket(
         probe_steps: u64
     ) -> u64
         requires bucket_slot < PLACE_BUCKET_CAP, probe_steps <= PLACE_BUCKET_CAP
-        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps) + 1
+        terminates by PLACE_BUCKET_CAP - probe_steps
     {
         transition probe_steps < PLACE_BUCKET_CAP {
-            true -> inspect_bucket(source_bytes, body, name_start, name_length, bucket_slot, probe_steps),
-            _ -> 0
-        }
-    }
-    machine inspect_bucket(
-        source_bytes: @[u8],
-        body: @TerminalMachine,
-        name_start: u64,
-        name_length: u64,
-        bucket_slot: u64,
-        probe_steps: u64
-    ) -> u64
-        requires bucket_slot < PLACE_BUCKET_CAP, probe_steps < PLACE_BUCKET_CAP
-        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps)
-    {
-        let candidate_place: u64 = body.place_buckets[bucket_slot] as u64;
-        transition {
-            candidate_place == 0 -> 0,
-            place_matches_name(source_bytes, body, candidate_place, name_start, name_length) -> candidate_place,
-            candidate_place < MAX_PLACES -> probe_buckets(source_bytes, body, name_start, name_length, (bucket_slot + 1) & PLACE_BUCKET_MASK, probe_steps + 1),
+            true -> {
+                let candidate_place: u64 = body.place_buckets[bucket_slot] as u64;
+                transition {
+                    candidate_place == 0 -> 0,
+                    place_matches_name(source_bytes, body, candidate_place, name_start, name_length) -> candidate_place,
+                    candidate_place < MAX_PLACES ->
+                        probe_buckets(source_bytes, body, name_start, name_length, (bucket_slot + 1) & PLACE_BUCKET_MASK, probe_steps + 1),
+                    _ -> 0
+                }
+            },
             _ -> 0
         }
     }
@@ -3114,12 +2839,23 @@ machine runtime_place_flags(
     }
 }
 
-machine fail_place_capacity(
+machine fail_capacity(
     body: @mutable TerminalMachine,
+    diag_code: u8,
     error_pos: u64
 ) -> u64 {
-    _ = fail_machine_diagnostic(body, 103, error_pos);
+    _ = fail_machine_diagnostic(body, diag_code, error_pos);
     0
+}
+
+machine mark_flag(
+    current: u8,
+    active: bool
+) -> u8 {
+    match active {
+        true -> 1,
+        _ -> current
+    }
 }
 
 machine commit_place_slot(
@@ -3212,10 +2948,10 @@ machine push_place_sized_impl(
             let end_offset: u64 = align_up(frame_bytes + effective_size, effective_align);
             transition end_offset > 0 && end_offset <= 16777216 {
                 true -> commit_place_slot(body, place, stored_fields, end_offset, check_slot_count, runtime_place_flags(place, collapse_slots), true),
-                _ -> fail_place_capacity(body, error_pos)
+                _ -> fail_capacity(body, 103, error_pos)
             }
         },
-        _ -> fail_place_capacity(body, error_pos)
+        _ -> fail_capacity(body, 103, error_pos)
     }
 }
 
@@ -3256,7 +2992,7 @@ public machine push_place_erased(
     };
     transition body.place_count < MAX_PLACES - 1 && body.check_slots < MAX_PLACES - 1 && check_slot_count <= MAX_PLACES - 1 && body.check_slots <= (MAX_PLACES - 1) - check_slot_count {
         true -> commit_place_slot(body, place, effective_fields, 0, check_slot_count, PLACE_ERASED, false),
-        _ -> fail_place_capacity(body, error_pos)
+        _ -> fail_capacity(body, 103, error_pos)
     }
 }
 
@@ -3338,7 +3074,7 @@ public machine push_val(
 ) -> u64 {
     transition body.val_count < MAX_VALS - 1 {
         true -> store_value(body, value),
-        _ -> fail_value_capacity(body, error_pos)
+        _ -> fail_capacity(body, 102, error_pos)
     }
     machine store_value(
         body: @mutable TerminalMachine,
@@ -3356,13 +3092,6 @@ public machine push_val(
         body.val_count = next_value;
         next_value
     }
-    machine fail_value_capacity(
-        body: @mutable TerminalMachine,
-        error_pos: u64
-    ) -> u64 {
-        _ = fail_machine_diagnostic(body, 102, error_pos);
-        0
-    }
 }
 
 public machine push_inst(
@@ -3372,7 +3101,7 @@ public machine push_inst(
 ) -> u64 {
     transition body.inst_count < MAX_INSTS - 1 {
         true -> store_instruction(body, instruction),
-        _ -> fail_instruction_capacity(body, error_pos)
+        _ -> fail_capacity(body, 101, error_pos)
     }
     machine store_instruction(
         body: @mutable TerminalMachine,
@@ -3392,84 +3121,22 @@ public machine push_inst(
         body.call_ret_expected_elem[next_inst] = TY_NONE;
         body.inst_count = next_inst;
         let opcode: u8 = instruction.op;
-        match opcode == 18 || opcode == 37 || opcode == 43 || opcode == 52 || opcode == 53 {
-            true -> {
-                body.has_borrow = 1;
-            },
-            _ -> {}
-        };
-        match opcode >= OP_SELECT_MACHINE && opcode <= OP_FIXED_ARR_LEN {
-            true -> {
-                body.has_m16_ops = 1;
-            },
-            _ -> {}
-        };
-        match (opcode >= 121 && opcode <= 124) || opcode == 138 {
-            true -> {
-                body.has_suspend = 1;
-            },
-            _ -> {}
-        };
-        match opcode == 125 || opcode == 126 {
-            true -> {
-                body.has_act_claim = 1;
-            },
-            _ -> {}
-        };
-        match opcode >= 127 && opcode <= 131 {
-            true -> {
-                body.has_run_op = 1;
-            },
-            _ -> {}
-        };
-        match opcode == 132 || opcode == 133 {
-            true -> {
-                body.has_device_op = 1;
-            },
-            _ -> {}
-        };
-        match opcode == 134 || opcode == 137 {
-            true -> {
-                body.has_content_op = 1;
-            },
-            _ -> {}
-        };
-        match opcode == 135 || opcode == 136 {
-            true -> {
-                body.has_bounded_growth = 1;
-            },
-            _ -> {}
-        };
-        match opcode >= OP_ASM_BEGIN && opcode <= OP_PTR_MARSHAL {
-            true -> {
-                body.has_m18_ops = 1;
-            },
-            _ -> {}
-        };
-        match opcode >= OP_QUOTIENT_PROJECT && opcode <= OP_PHYS_AUTH_CHK {
-            true -> {
-                body.has_m19_ops = 1;
-            },
-            _ -> {}
-        };
-        match opcode >= OP_LOCK_ACQUIRE && opcode <= OP_LOCK_TRY {
-            true -> {
-                body.has_sync_ops = 1;
-            },
-            _ -> {}
-        };
-        match opcode == OP_SIMD_PACKED {
-            true -> {
-                body.has_simd_packed = 1;
-            },
-            _ -> {}
-        };
-        match opcode == OP_ASSERT_REQ || opcode == OP_ASSERT_ENS || opcode == OP_DOMAIN_ASSERT || opcode == OP_CRASH {
-            true -> {
-                body.has_proof_elide_op = 1;
-            },
-            _ -> {}
-        };
+        body.has_borrow = mark_flag(body.has_borrow, opcode == 18 || opcode == 37 || opcode == 43 || opcode == 52 || opcode == 53);
+        body.has_m16_ops = mark_flag(body.has_m16_ops, opcode >= OP_SELECT_MACHINE && opcode <= OP_FIXED_ARR_LEN);
+        body.has_suspend = mark_flag(body.has_suspend, (opcode >= 121 && opcode <= 124) || opcode == 138);
+        body.has_act_claim = mark_flag(body.has_act_claim, opcode == 125 || opcode == 126);
+        body.has_run_op = mark_flag(body.has_run_op, opcode >= 127 && opcode <= 131);
+        body.has_device_op = mark_flag(body.has_device_op, opcode == 132 || opcode == 133);
+        body.has_content_op = mark_flag(body.has_content_op, opcode == 134 || opcode == 137);
+        body.has_bounded_growth = mark_flag(body.has_bounded_growth, opcode == 135 || opcode == 136);
+        body.has_m18_ops = mark_flag(body.has_m18_ops, opcode >= OP_ASM_BEGIN && opcode <= OP_PTR_MARSHAL);
+        body.has_m19_ops = mark_flag(body.has_m19_ops, opcode >= OP_QUOTIENT_PROJECT && opcode <= OP_PHYS_AUTH_CHK);
+        body.has_sync_ops = mark_flag(body.has_sync_ops, opcode >= OP_LOCK_ACQUIRE && opcode <= OP_LOCK_TRY);
+        body.has_simd_packed = mark_flag(body.has_simd_packed, opcode == OP_SIMD_PACKED);
+        body.has_proof_elide_op = mark_flag(
+            body.has_proof_elide_op,
+            opcode == OP_ASSERT_REQ || opcode == OP_ASSERT_ENS || opcode == OP_DOMAIN_ASSERT || opcode == OP_CRASH
+        );
         match opcode == OP_STORE && instruction.dst > 0 && instruction.dst < MAX_PLACES {
             true -> record_ssa_store(body, instruction.dst, instruction.arg0, instruction.type_id),
             _ -> {}
@@ -3498,13 +3165,6 @@ public machine push_inst(
             true -> ((body.cur_blk & 65535) as u16),
             _ -> 0
         };
-    }
-    machine fail_instruction_capacity(
-        body: @mutable TerminalMachine,
-        error_pos: u64
-    ) -> u64 {
-        _ = fail_machine_diagnostic(body, 101, error_pos);
-        0
     }
 }
 
@@ -3538,7 +3198,7 @@ public machine push_block(
 ) -> u64 {
     transition body.block_count < MAX_BLOCKS - 1 {
         true -> store_block(body, block),
-        _ -> fail_block_capacity(body, error_pos)
+        _ -> fail_capacity(body, 104, error_pos)
     }
     machine store_block(
         body: @mutable TerminalMachine,
@@ -3551,13 +3211,6 @@ public machine push_block(
         body.block_flags[next_block] = 0;
         body.block_count = next_block;
         next_block
-    }
-    machine fail_block_capacity(
-        body: @mutable TerminalMachine,
-        error_pos: u64
-    ) -> u64 {
-        _ = fail_machine_diagnostic(body, 104, error_pos);
-        0
     }
 }
 
@@ -3577,7 +3230,7 @@ public machine push_call_arg_with_off(
 ) -> u64 {
     transition body.call_arg_count < MAX_CALL_ARGS - 1 {
         true -> store_call_arg(body, value_id, byte_offset),
-        _ -> fail_call_arg_capacity(body, error_pos)
+        _ -> fail_capacity(body, 105, error_pos)
     }
     machine store_call_arg(
         body: @mutable TerminalMachine,
@@ -3594,13 +3247,6 @@ public machine push_call_arg_with_off(
         body.call_arg_count = next_arg;
         next_arg
     }
-    machine fail_call_arg_capacity(
-        body: @mutable TerminalMachine,
-        error_pos: u64
-    ) -> u64 {
-        _ = fail_machine_diagnostic(body, 105, error_pos);
-        0
-    }
 }
 
 // --- Open/close block & forward-edge patching helpers (strict DAG topological order) ---
@@ -3611,35 +3257,19 @@ public machine open_block(
 ) -> u64 {
     let instruction_count: u64 = body.inst_count;
     transition instruction_count < 1024 {
-        true -> allocate_block(body, instruction_count + 1, error_pos),
-        _ -> fail_open_block(body, error_pos)
-    }
-    machine allocate_block(
-        body: @mutable TerminalMachine,
-        first_inst: u64,
-        error_pos: u64
-    ) -> u64 {
-        let block_id: u64 = push_block(body, Block { first_inst: first_inst, inst_count: 0, term_inst: 0 }, error_pos);
-        transition block_id > 0 {
-            true -> set_active_block(body, block_id, first_inst),
-            _ -> 0
-        }
-    }
-    machine set_active_block(
-        body: @mutable TerminalMachine,
-        block_id: u64,
-        first_inst: u64
-    ) -> u64 {
-        body.cur_blk = block_id;
-        body.cur_blk_start = first_inst;
-        block_id
-    }
-    machine fail_open_block(
-        body: @mutable TerminalMachine,
-        error_pos: u64
-    ) -> u64 {
-        _ = fail_machine_diagnostic(body, 104, error_pos);
-        0
+        true -> {
+            let first_inst: u64 = instruction_count + 1;
+            let block_id: u64 = push_block(body, Block { first_inst: first_inst, inst_count: 0, term_inst: 0 }, error_pos);
+            transition block_id > 0 {
+                true -> {
+                    body.cur_blk = block_id;
+                    body.cur_blk_start = first_inst;
+                    block_id
+                },
+                _ -> 0
+            }
+        },
+        _ -> fail_capacity(body, 104, error_pos)
     }
 }
 
@@ -3651,25 +3281,42 @@ public machine close_block(
     let block_id: u64 = body.cur_blk;
     let first_inst: u64 = body.cur_blk_start;
     transition block_id > 0 && block_id <= body.block_count && block_id < 512 && term_inst >= first_inst && term_inst <= body.inst_count && term_inst < 1024 {
-        true -> commit_block(body, block_id, first_inst, term_inst),
+        true -> {
+            body.blocks[block_id] = Block {
+                first_inst: first_inst,
+                inst_count: term_inst - first_inst + 1,
+                term_inst: term_inst
+            };
+            body.cur_blk = 0;
+            body.cur_blk_start = 0;
+            true
+        },
         _ -> fail_machine_diagnostic(body, 106, error_pos)
     }
-    machine commit_block(
-        body: @mutable TerminalMachine,
-        block_id: u64,
-        first_inst: u64,
-        term_inst: u64
-    ) -> bool
-        requires block_id < 512, term_inst >= first_inst, term_inst < 1024
-    {
-        body.blocks[block_id] = Block {
-            first_inst: first_inst,
-            inst_count: term_inst - first_inst + 1,
-            term_inst: term_inst
-        };
-        body.cur_blk = 0;
-        body.cur_blk_start = 0;
-        true
+}
+
+machine patch_inst_target(
+    body: @mutable TerminalMachine,
+    inst_id: u64,
+    target_block: u64,
+    field_slot: u8
+) -> bool {
+    transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
+        true -> {
+            match field_slot {
+                0 -> {
+                    body.insts[inst_id].arg0 = target_block;
+                },
+                1 -> {
+                    body.insts[inst_id].arg1 = target_block;
+                },
+                _ -> {
+                    body.insts[inst_id].imm = target_block;
+                }
+            };
+            true
+        },
+        _ -> false
     }
 }
 
@@ -3678,20 +3325,7 @@ public machine patch_jump(
     inst_id: u64,
     target_block: u64
 ) -> bool {
-    transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
-        true -> write_jump_target(body, inst_id, target_block),
-        _ -> false
-    }
-    machine write_jump_target(
-        body: @mutable TerminalMachine,
-        inst_id: u64,
-        target_block: u64
-    ) -> bool
-        requires inst_id < 1024
-    {
-        body.insts[inst_id].arg0 = target_block;
-        true
-    }
+    patch_inst_target(body, inst_id, target_block, 0)
 }
 
 public machine patch_branch_true(
@@ -3699,20 +3333,7 @@ public machine patch_branch_true(
     inst_id: u64,
     target_block: u64
 ) -> bool {
-    transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
-        true -> write_true_target(body, inst_id, target_block),
-        _ -> false
-    }
-    machine write_true_target(
-        body: @mutable TerminalMachine,
-        inst_id: u64,
-        target_block: u64
-    ) -> bool
-        requires inst_id < 1024
-    {
-        body.insts[inst_id].arg1 = target_block;
-        true
-    }
+    patch_inst_target(body, inst_id, target_block, 1)
 }
 
 public machine patch_branch_false(
@@ -3720,20 +3341,7 @@ public machine patch_branch_false(
     inst_id: u64,
     target_block: u64
 ) -> bool {
-    transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
-        true -> write_false_target(body, inst_id, target_block),
-        _ -> false
-    }
-    machine write_false_target(
-        body: @mutable TerminalMachine,
-        inst_id: u64,
-        target_block: u64
-    ) -> bool
-        requires inst_id < 1024
-    {
-        body.insts[inst_id].imm = target_block;
-        true
-    }
+    patch_inst_target(body, inst_id, target_block, 2)
 }
 
 // An SSA value keeps the record it read. Its former place can supply its fields

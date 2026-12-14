@@ -1,12 +1,19 @@
 // Positive/negative twin tests proving Stage 1 `compiler_psi` consolidation onto
-// canonical `{psi_default_integer_layouts}`, `{omega_source_text}`, and
-// `layouts/geometry/packing.omg`, plus internal Stage 1 deduplication parity.
+// canonical `{psi_default_integer_layouts}`, `{omega_source_text}`,
+// `{compiler_foundation}/semantic-records/bit_ranges.omg`,
+// `{omega}/language/core/numeric/integer.omg`, and `layouts/geometry/*`, plus
+// internal Stage 1 deduplication parity.
 
 use {compiler_foundation}/program.omg as program_arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/semantic-records/bit_ranges.omg;
 use {omega_source_text}/source_text.omg;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as canonical_int_layouts;
+use layouts/geometry/geometry.omg as layout_geom;
+use layouts/geometry/layout_reports.omg;
+use layouts/geometry/materialization_records.omg as materialization;
 use layouts/geometry/packing.omg as layout_packing;
+use layouts/geometry/scalar_fragments.omg as scalar_frags;
 use psi.omg;
 use semantics/default_integer_layouts.omg as default_int_adapter;
 use types/domains.omg as psi_domains;
@@ -275,4 +282,181 @@ public machine test_place_allocation_call_args_and_inst_flags()
     body.err_diag = 0;
     body.inst_count = |psi|::MAX_INSTS - 1;
     require_true(|psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_NOP,.. }, 54) == 0 && body.err_diag == 101);
+}
+
+public machine test_geometry_and_materialization_consolidation()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive & negative twins: geometry alignment predicates and scalar_fragments target facts.
+    require_true(|layout_geom|::is_power_of_two_u64(1u64));
+    require_true(|layout_geom|::is_power_of_two_u64(16u64));
+    require_true(!|layout_geom|::is_power_of_two_u64(0u64));
+    require_true(!|layout_geom|::is_power_of_two_u64(6u64));
+    require_true(|layout_geom|::is_aligned_pow2(32u64, 8u64));
+    require_true(!|layout_geom|::is_aligned_pow2(34u64, 8u64));
+    require_true(!|layout_geom|::is_aligned_pow2(32u64, 0u64));
+    require_true(!|layout_geom|::is_aligned_pow2(30u64, 6u64));
+
+    let profile: [u8; 6] = "x86_64";
+    let valid_facts: |scalar_frags|::LayoutTargetFactsHeader = |scalar_frags|::LayoutTargetFactsHeader {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64,
+        little_endian: true
+    };
+    let bad_align_facts: |scalar_frags|::LayoutTargetFactsHeader = |scalar_frags|::LayoutTargetFactsHeader {
+        pointer_size: 8u64,
+        pointer_alignment: 6u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64,
+        little_endian: true
+    };
+    let zero_size_facts: |scalar_frags|::LayoutTargetFactsHeader = |scalar_frags|::LayoutTargetFactsHeader {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 0u64,
+        case_tag_alignment: 4u64,
+        little_endian: true
+    };
+    require_true(|scalar_frags|::layout_target_facts_validate(@profile[..], valid_facts));
+    require_true(!|scalar_frags|::layout_target_facts_validate(@profile[0u64..0u64], valid_facts));
+    require_true(!|scalar_frags|::layout_target_facts_validate(@profile[..], bad_align_facts));
+    require_true(!|scalar_frags|::layout_target_facts_validate(@profile[..], zero_size_facts));
+
+    // Bit masks route through canonical `bit_ranges::bit_width_mask_u64` in both modules.
+    require_true(|materialization|::mr_low_mask(0u16) == |bit_ranges|::bit_width_mask_u64(0u64));
+    require_true(|materialization|::mr_low_mask(1u16) == 1u64 && |scalar_frags|::low_mask(1u16) == 1u64);
+    require_true(|materialization|::mr_low_mask(8u16) == 255u64 && |scalar_frags|::low_mask(8u16) == 255u64);
+    require_true(|materialization|::mr_low_mask(64u16) == 18446744073709551615u64 && |scalar_frags|::low_mask(64u16) == 18446744073709551615u64);
+
+    // Materialization record scalar/aggregate/window/fragment validators agree with scalar_fragments.
+    require_true(|materialization|::mr_validate_scalar_value(12u16, 4095u64) == |materialization|::MR_OK && |scalar_frags|::validate_scalar_value(
+        12u16,
+        4095u64
+    ) == |scalar_frags|::MAT_ERR_NONE);
+    require_true(|materialization|::mr_validate_scalar_value(12u16, 4096u64) == |materialization|::MR_ERR_VALUE_OUT_OF_RANGE && |scalar_frags|::validate_scalar_value(
+        12u16,
+        4096u64
+    ) == |scalar_frags|::MAT_ERR_VALUE_OVERFLOW);
+    require_true(|materialization|::mr_validate_scalar_value(65u16, 0u64) == |materialization|::MR_ERR_INVALID_WIDTH && |scalar_frags|::validate_scalar_value(
+        65u16,
+        0u64
+    ) == |scalar_frags|::MAT_ERR_INVALID_WIDTH);
+
+    let rep_ok: |materialization|::AggregateExtentResult = |materialization|::mr_validate_repeated_aggregate(16u64, 8u64, 4u64);
+    require_true(rep_ok.status == |materialization|::MR_OK && rep_ok.byte_size == 64u64);
+    require_true(|materialization|::mr_validate_repeated_aggregate(16u64, 0u64, 4u64).status == |materialization|::MR_ERR_INVALID_ALIGN);
+    require_true(|materialization|::mr_validate_repeated_aggregate(16u64, 8u64, 0u64).status == |materialization|::MR_ERR_ZERO_EXTENT);
+
+    // Fragment validation distinguishes source vs dest range errors and overflow.
+    require_true(|materialization|::mr_validate_fragment(8u64, 4u64, 32u16, 0u16, 0u16, 32u16) == |materialization|::MR_OK);
+    require_true(|materialization|::mr_validate_fragment(8u64, 0u64, 32u16, 0u16, 48u16, 32u16) == |materialization|::MR_ERR_SOURCE_RANGE);
+    require_true(|materialization|::mr_validate_fragment(8u64, 0u64, 16u16, 12u16, 0u16, 8u16) == |materialization|::MR_ERR_DEST_RANGE);
+    require_true(|materialization|::mr_validate_fragment(8u64, 18446744073709551614u64, 32u16, 0u16, 0u16, 8u16) == |materialization|::MR_ERR_EXTENT_OVERFLOW);
+
+    // layout_reports::name_bytes_eq routes through source_text::source_bytes_eq and fails closed out-of-bounds.
+    let names_a: [u8; 8] = "alpha_ok";
+    let names_b: [u8; 8] = "alpha_no";
+    require_true(|layout_reports|::name_bytes_eq(|layout_reports|::name_span(0u64, 5u64), @names_a[..], |layout_reports|::name_span(0u64, 5u64), @names_b[..]));
+    require_true(!|layout_reports|::name_bytes_eq(|layout_reports|::name_span(0u64, 8u64), @names_a[..], |layout_reports|::name_span(0u64, 8u64), @names_b[..]));
+    require_true(!|layout_reports|::name_bytes_eq(|layout_reports|::name_span(5u64, 8u64), @names_a[..], |layout_reports|::name_span(5u64, 8u64), @names_b[..]));
+}
+
+public machine test_bit_ops_simd_shapes_and_scalar_sizing_parity()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive & negative twins for eval_int_bit_op (CTZ, CLZ, BSWAP, ROR_IMM) on u64 and u32.
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CTZ, 0u64) == 64u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CTZ, 40u64) == 3u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CTZ, 0u64) == 32u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32_WRAP, |psi|::BITOP_CTZ, 4294967296u64) == 32u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CTZ, 48u64) == 4u64);
+
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CLZ, 0u64) == 64u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CLZ, 9223372036854775808u64) == 0u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CLZ, 1u64) == 63u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CLZ, 0u64) == 32u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CLZ, 2147483648u64) == 0u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CLZ, 1u64) == 31u64);
+
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_BSWAP, 305419896u64) == 2018915346u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_BSWAP, 81985529216486895u64) == 17279655951921914625u64);
+
+    // ROR_IMM positive twins + out-of-range shift negative twins (shift=0 or shift>=width returns masked_value).
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, (4u64 << 8) | |psi|::BITOP_ROR_IMM, 305419896u64) == 2166572391u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, (4u64 << 8) | |psi|::BITOP_ROR_IMM, 81985529216486895u64) == 17298946664678735070u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, (0u64 << 8) | |psi|::BITOP_ROR_IMM, 305419896u64) == 305419896u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, (32u64 << 8) | |psi|::BITOP_ROR_IMM, 305419896u64) == 305419896u64);
+
+    // Exhaustive checksum verification of simd_pk_shape across 0..200 plus boundary spot checks.
+    require_true(|psi|::simd_pk_shape(0u64) == 0u64 && |psi|::simd_pk_shape(184u64) == 0u64);
+    require_true(|psi|::simd_pk_shape(8u64) == 1u64 && |psi|::simd_pk_shape(183u64) == 1u64);
+    require_true(|psi|::simd_pk_shape(100u64) == 2u64 && |psi|::simd_pk_shape(15u64) == 3u64);
+    require_true(|psi|::simd_pk_shape(40u64) == 4u64 && |psi|::simd_pk_shape(55u64) == 5u64);
+    require_true(simd_pk_checksum(0u64, 0u64) == 16375924118303870105u64);
+
+    // Builtin integer scalar_byte_size_for routes through canonical standalone_integer_geometry.
+    require_true(|psi|::scalar_byte_size(|psi|::TY_BOOL) == 1 && |psi|::scalar_byte_size(|psi|::TY_U8) == 1 && |psi|::scalar_byte_size(|psi|::TY_I8) == 1);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_U16) == 2 && |psi|::scalar_byte_size(|psi|::TY_I16) == 2);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_U32) == 4 && |psi|::scalar_byte_size(|psi|::TY_I32) == 4 && |psi|::scalar_byte_size(|psi|::TY_U32_WRAP) == 4);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_U64) == 8 && |psi|::scalar_byte_size(|psi|::TY_I64) == 8 && |psi|::scalar_byte_size(|psi|::TY_U64_WRAP) == 8);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_F32) == 4 && |psi|::scalar_byte_size(|psi|::TY_F64) == 8 && |psi|::scalar_byte_size(|psi|::TY_CODE_LAYOUT) == 8);
+
+    machine simd_pk_checksum(
+        pk: u64,
+        acc: u64
+    ) -> u64
+        requires pk <= 200u64
+        terminates by 200u64 - pk
+    {
+        transition pk < 200u64 {
+            true -> simd_pk_checksum(pk + 1u64, (acc *% 7u64) +% |psi|::simd_pk_shape(pk) +% 1u64),
+            _ -> acc
+        }
+    }
+}
+
+public machine test_cleanup_domains_const_args_and_branch_patching()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    prog.domain_count = 5;
+    prog.domains[4].decl_id = 1;
+    prog.domains[4].cleanup_decl = 77;
+    prog.domains[5].decl_id = 2;
+    prog.domains[5].cleanup_decl = 88;
+    let bit4: u64 = |program_arena|::bit_u64(4u8);
+    let bit5: u64 = |program_arena|::bit_u64(5u8);
+
+    // mask_has_cleanup_domain agrees with resolve_mask_cleanup(prog, TY_NONE, mask) != 0 (including conflicts).
+    require_true(!|psi|::mask_has_cleanup_domain(@prog, 0u64));
+    require_true(!|psi|::mask_has_cleanup_domain(@prog, |program_arena|::DOM_MASK_WRAPPING));
+    require_true(|psi|::mask_has_cleanup_domain(@prog, bit4) && |psi|::resolve_mask_cleanup(@prog, |psi|::TY_NONE, bit4) == 77u64);
+    require_true(|psi|::mask_has_cleanup_domain(@prog, bit4 | bit5) && |psi|::resolve_mask_cleanup(@prog, |psi|::TY_NONE, bit4 | bit5) == |psi|::CLEANUP_CONFLICT);
+
+    // parse_domain_const_argument positive & negative twins.
+    let arg_lit: [u8; 16] = "Foo::Bar< 1_23 >";
+    let parsed_lit: |psi_domains|::DomainConstArgResult = |psi_domains|::parse_domain_const_argument(@arg_lit[..], @prog, 0, 16);
+    require_true(parsed_lit.ok && parsed_lit.value == 123u64);
+    let arg_bad: [u8; 8] = "Foo<12a>";
+    require_true(!|psi_domains|::parse_domain_const_argument(@arg_bad[..], @prog, 0, 8).ok);
+    require_true(!|psi_domains|::parse_domain_const_argument(@arg_lit[..], @prog, 0, 8).ok);
+
+    // patch_jump / patch_branch_true / patch_branch_false positive & out-of-bounds negative twins.
+    mutable body: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable body);
+    let j_id: u64 = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_JUMP,.. }, 1);
+    let b_id: u64 = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_BRANCH,.. }, 2);
+    require_true(j_id == 1 && b_id == 2);
+    require_true(|psi|::patch_jump(@mutable body, 1, 5) && body.insts[1].arg0 == 5);
+    require_true(|psi|::patch_branch_true(@mutable body, 2, 6) && body.insts[2].arg1 == 6);
+    require_true(|psi|::patch_branch_false(@mutable body, 2, 7) && body.insts[2].imm == 7);
+    require_true(!|psi|::patch_jump(@mutable body, 0, 5));
+    require_true(!|psi|::patch_branch_true(@mutable body, 99, 6));
+    require_true(!|psi|::patch_branch_false(@mutable body, 2, 0));
+    require_true(!|psi|::patch_branch_false(@mutable body, 2, 512));
 }

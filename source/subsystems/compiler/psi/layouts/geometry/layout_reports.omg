@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/layout_reports.rs`
 // and `materialization_records.rs::field_identities` 1:1.
 
+use {omega_source_text}/source_text.omg;
 use {wire}/fnv1a.omg as fnv;
 use layouts/geometry/scalar_fragments.omg as sf;
 
@@ -130,8 +131,15 @@ public machine name_bytes_eq(
     right: NameSpan,
     right_pool: @[u8]
 ) -> bool {
-    match left.len == right.len {
-        true -> name_bytes_cmp(left, left_pool, right, right_pool) == 0i32,
+    transition left.len == right.len && left.start <= left_pool.length && left.len <= left_pool.length - left.start && right.start <= right_pool.length
+            && right.len <= right_pool.length - right.start {
+        true ->
+            |source_text|::source_bytes_eq(
+                left_pool,
+                |source_text|::SourceByteRange { start: left.start, end: left.start + left.len },
+                right_pool,
+                |source_text|::SourceByteRange { start: right.start, end: right.start + right.len }
+            ),
         _ -> false
     }
 }
@@ -271,6 +279,23 @@ machine entries_are_sorted(
     }
 }
 
+machine init_order_indices(
+    order: @mutable [u64],
+    count: u64,
+    entry_index: u64
+)
+    requires count <= order.length, entry_index <= count
+    terminates by count - entry_index
+{
+    transition entry_index < count {
+        true -> {
+            order[entry_index] = entry_index;
+            init_order_indices(order, count, entry_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
 machine sort_entry_indices(
     entries: @[LayoutFieldEntryReport],
     name_pool: @[u8],
@@ -278,7 +303,7 @@ machine sort_entry_indices(
 )
     requires entries.length <= order.length
 {
-    init_indices(order, entries.length, 0u64);
+    init_order_indices(order, entries.length, 0u64);
     transition entries.length <= 1u64 {
         true -> {},
         _ -> {
@@ -289,23 +314,6 @@ machine sort_entry_indices(
                     extract(entries, name_pool, order, entries.length - 1u64);
                 }
             }
-        }
-    }
-
-    machine init_indices(
-        order: @mutable [u64],
-        count: u64,
-        entry_index: u64
-    )
-        requires count <= order.length, entry_index <= count
-        terminates by count - entry_index
-    {
-        transition entry_index < count {
-            true -> {
-                order[entry_index] = entry_index;
-                init_indices(order, count, entry_index + 1u64)
-            },
-            _ -> {}
         }
     }
 
@@ -958,15 +966,7 @@ machine member_key_cmp(
             },
         false ->
             match left_has_id {
-                true ->
-                    match left_id < right_id {
-                        true -> -1i32,
-                        false ->
-                            match left_id > right_id {
-                                true -> 1i32,
-                                false -> 0i32
-                            }
-                    },
+                true -> cmp_u64(left_id, right_id),
                 false -> name_bytes_cmp(left_name, name_pool, right_name, name_pool)
             }
     }
@@ -1387,7 +1387,7 @@ machine sort_demand_indices(
 )
     requires demands.length <= order.length
 {
-    init_loop(order, demands.length, 0u64);
+    init_order_indices(order, demands.length, 0u64);
     transition demands.length <= 1u64 {
         true -> {},
         _ -> {
@@ -1398,23 +1398,6 @@ machine sort_demand_indices(
                     extract(demands, name_pool, order, demands.length - 1u64);
                 }
             }
-        }
-    }
-
-    machine init_loop(
-        order: @mutable [u64],
-        count: u64,
-        demand_index: u64
-    )
-        requires count <= order.length, demand_index <= count
-        terminates by count - demand_index
-    {
-        transition demand_index < count {
-            true -> {
-                order[demand_index] = demand_index;
-                init_loop(order, count, demand_index + 1u64)
-            },
-            _ -> {}
         }
     }
 

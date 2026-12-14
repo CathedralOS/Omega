@@ -5,6 +5,8 @@ from `source-rust/subsystems/compiler/psi/layouts/geometry/materialization_recor
 Uses flat sorted arrays, proved termination, and single-pass coverage vectors.
 */
 
+use layouts/geometry/scalar_fragments.omg as sf;
+
 public const MR_OK: u8 = 0u8;
 public const MR_ERR_DUPLICATE_NAME: u8 = 1u8;
 public const MR_ERR_DUPLICATE_IDENTITY: u8 = 2u8;
@@ -178,34 +180,34 @@ machine supplied_by_key_lower_bound(
     }
 }
 
-machine supplied_by_name_lower_bound(
-    table: @SuppliedFieldsTable,
+machine u32_lower_bound(
+    values: @[u32],
     lower_bound: u64,
     upper_bound: u64,
     name_id: u32
 ) -> u64
-    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    requires lower_bound <= upper_bound && upper_bound <= values.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
 {
     match lower_bound == upper_bound {
         true -> lower_bound,
         false ->
-            match table.by_name_id[upper_bound - 1u64] < name_id {
+            match values[upper_bound - 1u64] < name_id {
                 true -> upper_bound,
-                false -> search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
+                false -> search_range(values, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
             }
     }
 
     machine search_range(
-        table: @SuppliedFieldsTable,
+        values: @[u32],
         min_bound: u64,
         max_bound: u64,
         start_index: u64,
         end_index: u64,
         name_id: u32
     ) -> u64
-        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
+        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= values.length
         ensures result >= min_bound, result <= max_bound
         reaches none
         terminates by end_index - start_index
@@ -214,18 +216,17 @@ machine supplied_by_name_lower_bound(
             true -> start_index,
             false -> {
                 let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                let current_name: u32 = table.by_name_id[middle_index];
-                match current_name < name_id {
+                match values[middle_index] < name_id {
                     true -> {
                         let next_start: u64 = middle_index + 1u64;
                         match end_index - next_start < end_index - start_index {
-                            true -> search_range(table, min_bound, max_bound, next_start, end_index, name_id),
+                            true -> search_range(values, min_bound, max_bound, next_start, end_index, name_id),
                             false -> start_index
                         }
                     },
                     false ->
                         match middle_index - start_index < end_index - start_index {
-                            true -> search_range(table, min_bound, max_bound, start_index, middle_index, name_id),
+                            true -> search_range(values, min_bound, max_bound, start_index, middle_index, name_id),
                             false -> start_index
                         }
                 }
@@ -248,8 +249,7 @@ machine shift_supplied_by_key(
             table.by_key[shift_index] = table.by_key[shift_index - 1u64];
             shift_supplied_by_key(table, insert_index, shift_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -268,8 +268,7 @@ machine shift_supplied_by_name(
             table.by_name_payload[shift_index] = table.by_name_payload[shift_index - 1u64];
             shift_supplied_by_name(table, insert_index, shift_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -288,7 +287,7 @@ machine index_supplied_fields_at(
             let current_count: u64 = table.len;
             transition current_count < MR_MAX_FIELDS && spec_index < 4294967295u64 {
                 true -> {
-                    let name_insert_index: u64 = supplied_by_name_lower_bound(table, 0u64, current_count, member_spec.name_id);
+                    let name_insert_index: u64 = u32_lower_bound(@table.by_name_id[..], 0u64, current_count, member_spec.name_id);
                     let duplicate_name: bool = match name_insert_index < current_count {
                         true -> table.by_name_id[name_insert_index] == member_spec.name_id,
                         _ -> false
@@ -354,8 +353,7 @@ machine clear_coverage_flags(
             table.covered[field_index] = false;
             clear_coverage_flags(table, field_index + 1u64, field_count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -487,62 +485,6 @@ machine member_identity_key_lower_bound(
     }
 }
 
-machine member_identity_name_lower_bound(
-    scratch: @MemberIdentityScratch,
-    lower_bound: u64,
-    upper_bound: u64,
-    name_id: u32
-) -> u64
-    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
-    ensures result >= lower_bound, result <= upper_bound
-    reaches none
-{
-    match lower_bound == upper_bound {
-        true -> lower_bound,
-        false ->
-            match scratch.names[upper_bound - 1u64] < name_id {
-                true -> upper_bound,
-                false -> search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
-            }
-    }
-
-    machine search_range(
-        scratch: @MemberIdentityScratch,
-        min_bound: u64,
-        max_bound: u64,
-        start_index: u64,
-        end_index: u64,
-        name_id: u32
-    ) -> u64
-        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
-        ensures result >= min_bound, result <= max_bound
-        reaches none
-        terminates by end_index - start_index
-    {
-        match start_index == end_index {
-            true -> start_index,
-            false -> {
-                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                let current_name: u32 = scratch.names[middle_index];
-                match current_name < name_id {
-                    true -> {
-                        let next_start: u64 = middle_index + 1u64;
-                        match end_index - next_start < end_index - start_index {
-                            true -> search_range(scratch, min_bound, max_bound, next_start, end_index, name_id),
-                            false -> start_index
-                        }
-                    },
-                    false ->
-                        match middle_index - start_index < end_index - start_index {
-                            true -> search_range(scratch, min_bound, max_bound, start_index, middle_index, name_id),
-                            false -> start_index
-                        }
-                }
-            }
-        }
-    }
-}
-
 machine shift_member_identity_keys(
     scratch: @mutable MemberIdentityScratch,
     insert_index: u64,
@@ -558,8 +500,7 @@ machine shift_member_identity_keys(
             scratch.key_names[shift_index] = scratch.key_names[shift_index - 1u64];
             shift_member_identity_keys(scratch, insert_index, shift_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -578,8 +519,7 @@ machine shift_member_identity_names(
             scratch.name_keys[shift_index] = scratch.name_keys[shift_index - 1u64];
             shift_member_identity_names(scratch, insert_index, shift_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -630,7 +570,7 @@ machine validate_member_identities_at(
                             let name_count: u64 = scratch.names_len;
                             transition name_count <= MR_MAX_FIELDS {
                                 true -> {
-                                    let name_insert_index: u64 = member_identity_name_lower_bound(scratch, 0u64, name_count, member_entry.name_id);
+                                    let name_insert_index: u64 = u32_lower_bound(@scratch.names[..], 0u64, name_count, member_entry.name_id);
                                     let name_exists: bool = match name_insert_index < name_count {
                                         true -> scratch.names[name_insert_index] == member_entry.name_id,
                                         _ -> false
@@ -689,12 +629,7 @@ public machine mr_low_mask(
     requires width <= 64u16
     reaches none
 {
-    transition width == 64u16 {
-        true -> 18446744073709551615u64,
-        _ -> {
-            (1u64 <<% (width as u64)) -% 1u64
-        }
-    }
+    |sf|::low_mask(width)
 }
 
 public machine mr_validate_scalar_value(
@@ -703,14 +638,10 @@ public machine mr_validate_scalar_value(
 ) -> u8
     reaches none
 {
-    transition width_bits == 0u16 || width_bits > 64u16 {
-        true -> MR_ERR_INVALID_WIDTH,
-        _ -> {
-            transition width_bits < 64u16 && value > mr_low_mask(width_bits) {
-                true -> MR_ERR_VALUE_OUT_OF_RANGE,
-                _ -> MR_OK
-            }
-        }
+    match |sf|::validate_scalar_value(width_bits, value) {
+        0u8 -> MR_OK,
+        1u8 -> MR_ERR_INVALID_WIDTH,
+        _ -> MR_ERR_VALUE_OUT_OF_RANGE
     }
 }
 
@@ -721,27 +652,14 @@ public machine mr_validate_repeated_aggregate(
 ) -> AggregateExtentResult
     reaches none
 {
-    transition element_byte_size == 0u64 || element_count == 0u64 {
-        true -> AggregateExtentResult { status: MR_ERR_ZERO_EXTENT, byte_size: 0u64 },
-        _ -> {
-            transition element_align == 0u64 {
-                true -> AggregateExtentResult { status: MR_ERR_INVALID_ALIGN, byte_size: 0u64 },
-                _ -> {
-                    let is_power_of_two: bool = (element_align & (element_align - 1u64)) == 0u64;
-                    transition !is_power_of_two {
-                        true -> AggregateExtentResult { status: MR_ERR_INVALID_ALIGN, byte_size: 0u64 },
-                        _ -> {
-                            let max_count: u64 = 18446744073709551615u64 / element_byte_size;
-                            transition element_count > max_count {
-                                true -> AggregateExtentResult { status: MR_ERR_EXTENT_OVERFLOW, byte_size: 0u64 },
-                                _ -> AggregateExtentResult { status: MR_OK, byte_size: element_byte_size *% element_count }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let checked: |sf|::RepeatedSchemaResult = |sf|::validate_repeated_aggregate_schema(element_byte_size, element_align, element_count);
+    let status: u8 = match checked.error {
+        0u8 -> MR_OK,
+        3u8 -> MR_ERR_ZERO_EXTENT,
+        4u8 -> MR_ERR_INVALID_ALIGN,
+        _ -> MR_ERR_EXTENT_OVERFLOW
+    };
+    AggregateExtentResult { status: status, byte_size: checked.byte_size }
 }
 
 // 1:1 port of Rust `scalar_fragments::materializer_scalar_window`.
@@ -756,69 +674,25 @@ public machine mr_materializer_scalar_window(
 ) -> ScalarWindowResult
     reaches none
 {
-    let effective_container_width: u64 = match placement_kind == MR_PLACE_AT {
-        true -> access_width_bits as u64,
-        false -> container_width
+    let placement: |sf|::LayoutPlacementReport = match placement_kind == MR_PLACE_AT {
+        true -> |sf|::placement_at(container_byte_offset),
+        false -> |sf|::placement_bits(container_byte_offset, container_width, destination_lsb, source_lsb, width)
     };
-    let effective_destination_lsb: u64 = match placement_kind == MR_PLACE_AT {
-        true -> 0u64,
-        false -> destination_lsb
+    let checked: |sf|::ScalarWindowResult = |sf|::materializer_scalar_window(placement, access_width_bits);
+    let status: u8 = match checked.error {
+        0u8 -> MR_OK,
+        6u8 -> MR_ERR_INVALID_CONTAINER,
+        7u8 -> MR_ERR_SOURCE_RANGE,
+        8u8 -> MR_ERR_SOURCE_RANGE,
+        _ -> MR_ERR_DEST_RANGE
     };
-    let effective_source_lsb: u64 = match placement_kind == MR_PLACE_AT {
-        true -> 0u64,
-        false -> source_lsb
-    };
-    let effective_width: u64 = match placement_kind == MR_PLACE_AT {
-        true -> access_width_bits as u64,
-        false -> width
-    };
-
-    transition effective_container_width == 0u64 || effective_container_width > 64u64 || (effective_container_width % 8u64) != 0u64 || effective_width == 0u64 {
-        true ->
-            ScalarWindowResult {
-                status: MR_ERR_INVALID_CONTAINER,
-                container_byte_offset: 0u64,
-                container_width_bits: 0u16,
-                destination_lsb: 0u16,
-                source_lsb: 0u16,
-                width: 0u16
-            },
-        _ -> {
-            let access_bits_u64: u64 = access_width_bits as u64;
-            transition effective_width > access_bits_u64 || effective_source_lsb > access_bits_u64 - effective_width {
-                true ->
-                    ScalarWindowResult {
-                        status: MR_ERR_SOURCE_RANGE,
-                        container_byte_offset: 0u64,
-                        container_width_bits: 0u16,
-                        destination_lsb: 0u16,
-                        source_lsb: 0u16,
-                        width: 0u16
-                    },
-                _ -> {
-                    transition effective_width > effective_container_width || effective_destination_lsb > effective_container_width - effective_width {
-                        true ->
-                            ScalarWindowResult {
-                                status: MR_ERR_DEST_RANGE,
-                                container_byte_offset: 0u64,
-                                container_width_bits: 0u16,
-                                destination_lsb: 0u16,
-                                source_lsb: 0u16,
-                                width: 0u16
-                            },
-                        _ ->
-                            ScalarWindowResult {
-                                status: MR_OK,
-                                container_byte_offset: container_byte_offset,
-                                container_width_bits: effective_container_width as u16,
-                                destination_lsb: effective_destination_lsb as u16,
-                                source_lsb: effective_source_lsb as u16,
-                                width: effective_width as u16
-                            }
-                    }
-                }
-            }
-        }
+    ScalarWindowResult {
+        status: status,
+        container_byte_offset: checked.fragment.container_byte_offset,
+        container_width_bits: checked.fragment.container_width_bits,
+        destination_lsb: checked.fragment.destination_lsb,
+        source_lsb: checked.fragment.source_lsb,
+        width: checked.fragment.width
     }
 }
 
@@ -832,31 +706,16 @@ public machine mr_validate_fragment(
 ) -> u8
     reaches none
 {
-    transition container_width_bits == 0u16 || container_width_bits > 64u16 || (container_width_bits % 8u16) != 0u16 {
-        true -> MR_ERR_INVALID_CONTAINER,
-        _ -> {
-            transition width == 0u16 || width > 64u16 || source_lsb > 64u16 - width {
+    match |sf|::validate_fragment(materialization_len, container_byte_offset, container_width_bits, destination_lsb, source_lsb, width) {
+        0u8 -> MR_OK,
+        11u8 -> MR_ERR_INVALID_CONTAINER,
+        12u8 ->
+            match width == 0u16 || width > 64u16 || source_lsb > 64u16 - width {
                 true -> MR_ERR_SOURCE_RANGE,
-                _ -> {
-                    transition width > container_width_bits || destination_lsb > container_width_bits - width {
-                        true -> MR_ERR_DEST_RANGE,
-                        _ -> {
-                            let container_bytes: u64 = (container_width_bits / 8u16) as u64;
-                            transition container_byte_offset > 18446744073709551615u64 - container_bytes {
-                                true -> MR_ERR_EXTENT_OVERFLOW,
-                                _ -> {
-                                    let end_offset: u64 = container_byte_offset + container_bytes;
-                                    transition end_offset > materialization_len {
-                                        true -> MR_ERR_OUTSIDE_BUFFER,
-                                        _ -> MR_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+                _ -> MR_ERR_DEST_RANGE
+            },
+        13u8 -> MR_ERR_EXTENT_OVERFLOW,
+        _ -> MR_ERR_OUTSIDE_BUFFER
     }
 }
 
@@ -1005,11 +864,12 @@ public machine mr_planned_entries_by_key(
     }
 }
 
-machine planned_lower_bound(
+machine planned_bound(
     table: @PlannedEntriesTable,
     lo: u64,
     span: u64,
-    target: FieldIdentityKey
+    target: FieldIdentityKey,
+    upper: bool
 ) -> u64
     reaches none
     requires lo <= MR_MAX_FIELDS
@@ -1024,53 +884,20 @@ machine planned_lower_bound(
             match half <= span_m1 && half < MR_MAX_FIELDS - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    match field_key_less_than(table.rows[mid].key, target) {
+                    let go_right: bool = match upper {
+                        true -> !field_key_less_than(target, table.rows[mid].key),
+                        false -> field_key_less_than(table.rows[mid].key, target)
+                    };
+                    match go_right {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let next_span: u64 = span_m1 - half;
                             match next_lo <= MR_MAX_FIELDS && next_span <= MR_MAX_FIELDS - next_lo {
-                                true -> planned_lower_bound(table, next_lo, next_span, target),
+                                true -> planned_bound(table, next_lo, next_span, target, upper),
                                 false -> next_lo
                             }
                         },
-                        false -> planned_lower_bound(table, lo, half, target)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
-}
-
-machine planned_upper_bound(
-    table: @PlannedEntriesTable,
-    lo: u64,
-    span: u64,
-    target: FieldIdentityKey
-) -> u64
-    reaches none
-    requires lo <= MR_MAX_FIELDS
-    requires span <= MR_MAX_FIELDS - lo
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < MR_MAX_FIELDS - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match field_key_less_than(target, table.rows[mid].key) {
-                        true -> planned_upper_bound(table, lo, half, target),
-                        false -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let next_span: u64 = span_m1 - half;
-                            match next_lo <= MR_MAX_FIELDS && next_span <= MR_MAX_FIELDS - next_lo {
-                                true -> planned_upper_bound(table, next_lo, next_span, target),
-                                false -> next_lo
-                            }
-                        }
+                        false -> planned_bound(table, lo, half, target, upper)
                     }
                 },
                 false -> lo
@@ -1102,7 +929,7 @@ public machine mr_planned_entries_range(
                         false -> {
                             let start: u64 = match mr_key_eq(first_key, target) {
                                 true -> 0u64,
-                                false -> planned_lower_bound(table, 0u64, n, target)
+                                false -> planned_bound(table, 0u64, n, target, false)
                             };
                             match start < n {
                                 false -> PlannedEntryRange { found: false, start: n, end: n },
@@ -1117,7 +944,7 @@ public machine mr_planned_entries_range(
                                                     match mr_key_eq(table.rows[next_index].key, target) {
                                                         false -> PlannedEntryRange { found: true, start: start, end: next_index },
                                                         true -> {
-                                                            let end: u64 = planned_upper_bound(table, next_index, n - next_index, target);
+                                                            let end: u64 = planned_bound(table, next_index, n - next_index, target, true);
                                                             PlannedEntryRange { found: start < end, start: start, end: end }
                                                         }
                                                     }
