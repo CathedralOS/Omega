@@ -6309,8 +6309,10 @@ public machine apply_cast(
                 let leaf: |psi|::Inst = ir.insts[def];
                 let place: u64 = leaf.arg0;
                 let moved: bool = leaf.op == |psi|::OP_MOVE && leaf.arg1 == |psi|::FIELD_WHOLE;
-                transition leaf.dst == value && (moved || leaf.op == |psi|::OP_READ) && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].type_id == lhs.type_id {
-                    true -> {
+                let whole: bool = moved || leaf.op == |psi|::OP_READ;
+                transition {
+                    !whole || leaf.dst != value -> value,
+                    place > 0 && place < |psi|::MAX_PLACES && ir.places[place].type_id == lhs.type_id -> {
                         // The cast borrows the referent. Replace the pending read
                         // or move in the same slots, before any consumer exists.
                         match moved {
@@ -6335,7 +6337,7 @@ public machine apply_cast(
         lhs: |lcor|::ExprResult,
         bty: u16,
         target: u16,
-        flags: u64,
+        flags: u8,
         access: u64,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
@@ -6345,7 +6347,7 @@ public machine apply_cast(
         transition target > 0 {
             true -> {
                 let source_value: u64 = recast_operand(lhs, bty, access, ir);
-                let imm: u64 = (flags << 8) | (access & 255);
+                let imm: u64 = ((flags as u64) << 8) | (access & 255);
                 transition source_value > 0 {
                     true -> |lcor|::emit_val_inst(|psi|::OP_RECAST, bty, source_value, target as u64, imm, pos, ir),
                     _ -> 0
@@ -6383,7 +6385,7 @@ public machine apply_cast(
             true -> |psi|::RECAST_FLAG_SLICE_TO_ARR,
             _ -> 0
         };
-        let vid: u64 = emit_storage_recast(lhs, bty, arr_tid, fl, access, pos, ir);
+        let vid: u64 = emit_storage_recast(lhs, bty, arr_tid, fl as u8, access, pos, ir);
         match vid > 0 && vid < 1024 {
             true -> {
                 ir.val_elem_types[vid] = |psi|::TY_ARRAY;
@@ -6514,7 +6516,7 @@ public machine apply_cast(
                 _ -> 0
             }
         );
-        let vid: u64 = emit_storage_recast(lhs, bty, dst_pt, fl, access, pos, ir);
+        let vid: u64 = emit_storage_recast(lhs, bty, dst_pt, fl as u8, access, pos, ir);
         match vid > 0 && vid < 1024 && destination_type_index < |arena|::MAX_TYPES {
             true -> {
                 ir.val_elem_types[vid] = |lcor|::resolve_type_entry_to_psi(prog, destination_type_index);

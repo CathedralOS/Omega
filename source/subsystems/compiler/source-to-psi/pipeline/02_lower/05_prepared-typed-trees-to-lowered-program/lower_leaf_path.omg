@@ -2364,7 +2364,7 @@ public machine emit_whole_reborrow(
     requires pid < |psi|::MAX_PLACES
     terminates?
 {
-    let vid: u64 = |lcor|::emit_val_inst(|psi|::OP_REBORROW, ty, pid, |psi|::FIELD_WHOLE, access << 32, pos, ir);
+    let vid: u64 = |lcor|::emit_val_inst(|psi|::OP_REBORROW, ty, pid, |psi|::FIELD_WHOLE, (access & 255) << 32, pos, ir);
     transition vid > 0 && vid < |psi|::MAX_VALS {
         true -> {
             ir.val_elem_types[vid] = ir.places[pid].elem_type;
