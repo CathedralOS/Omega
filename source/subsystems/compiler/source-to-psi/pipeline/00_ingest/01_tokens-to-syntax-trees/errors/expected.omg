@@ -3,6 +3,7 @@ use {stage01_parameters_and_properties}/properties.omg as props;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/token_stream.omg as text;
 use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/parse.omg as expressions;
 use {psi_tokens}/compact.omg as tokens;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
@@ -35,7 +36,8 @@ data Reason [copy] {
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
-    case StatementExpression(issue: |body|::Issue);
+    case Expression(issue: |expressions|::ExpressionError);
+    case DiscardNonCall;
     case BareArrow;
     case RetiredTrap;
     case RetiredRelax;
@@ -92,14 +94,32 @@ public machine token(
     here(stream, cursor, Reason::Token { code: code })
 }
 
+machine expression_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: |expressions|::ExpressionError
+) -> ParseError {
+    transition issue {
+        |expressions|::ExpressionError::ConstantPolicy { span, spelling_end } ->
+            ParseError {
+                start: span.start,
+                end: span.end,
+                reason: Reason::Expression { issue: issue },
+                ..
+            },
+        _ -> here(stream, cursor, Reason::Expression { issue: issue })
+    }
+}
+
 public machine type_error(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    issue: |refs|::TypeError
+    problem: |refs|::TypeError
 ) -> ParseError {
-    match issue {
+    match problem {
         |refs|::TypeError::Expected { code } -> token(stream, cursor, code),
-        _ -> here(stream, cursor, Reason::TypeReference { issue: issue })
+        |refs|::TypeError::Expression { issue } -> expression_error(stream, cursor, issue),
+        _ -> here(stream, cursor, Reason::TypeReference { issue: problem })
     }
 }
 
@@ -593,8 +613,21 @@ public machine error_message(
                 0,
                 "the `if` statement is retired; dispatch is `transition <guard> { true -> ..., _ -> ... }` (every arm set must provably cover all cases)"
             ),
+        Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
-        Reason::StatementExpression { issue } -> |src|::append_bytes(out, 0, |body|::expression_message(issue)),
+        Reason::Expression { issue } -> {
+            transition issue {
+                |expressions|::ExpressionError::ConstantPolicy { span, spelling_end } -> {
+                    let first: u64 = |src|::append_bytes(out, 0, "the policy operator `");
+                    let after: u64 = match span.start <= spelling_end && spelling_end <= source.length {
+                        true -> |src|::append_bytes(out, first, @source[span.start..spelling_end]),
+                        false -> first
+                    };
+                    |src|::append_bytes(out, after, |expressions|::error_message(issue))
+                },
+                _ -> |src|::append_bytes(out, 0, |expressions|::error_message(issue))
+            }
+        },
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
@@ -702,8 +735,8 @@ public machine statement_error(
     match issue {
         |body|::Issue::Expected { code } -> token(stream, cursor, code),
         |body|::Issue::UnknownCause { name } -> here(stream, cursor, Reason::MachineClause { issue: |clauses|::Issue::UnknownCause { name: name } }),
-        |body|::Issue::Expression { .. } -> here(stream, cursor, Reason::StatementExpression { issue: issue }),
-        |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::StatementExpression { issue: issue }),
+        |body|::Issue::Expression { error } -> expression_error(stream, cursor, error),
+        |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::DiscardNonCall),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
         |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),
         |body|::Issue::RetiredRelax -> here(stream, cursor, Reason::RetiredRelax),

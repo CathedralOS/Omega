@@ -212,7 +212,7 @@ CLI_DEPENDENCIES = {
         'compiler_foundation', 'compiler_psi',
         'omega_bignum', 'omega_source', 'proof_admission_integer_bounds_and_open_terms',
         'psi_application_identity', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_declaration_encoding',
-        'psi_publication_records', 'psi_tokens', 'source_lexer_literals', 'source_parser_token_input',
+        'psi_publication_records', 'psi_tokens', 'source_lexer_literals', 'source_parser_expressions', 'source_parser_token_input',
         'stage01_assembly_and_signatures', 'stage01_contracts', 'stage01_data_and_domain_declarations', 'stage01_declarations',
         'stage01_domain_propositions_and_namespaces', 'stage01_file_qualifiers', 'stage01_machines_and_math_bindings', 'stage01_parameters_and_properties',
         'stage01_statements_and_transitions', 'stage01_types_and_cast_entries',
