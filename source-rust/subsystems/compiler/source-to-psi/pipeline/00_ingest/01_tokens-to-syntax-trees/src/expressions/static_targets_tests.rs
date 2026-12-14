@@ -22,6 +22,34 @@ fn explicit_call_lifetimes_precede_the_other_static_arguments() {
 }
 
 #[test]
+fn evidence_projections_retain_identifiers_without_a_path() {
+    let source = "machine f() { g::<ev.part, | lib | :: ev.part, A::B>() } use lib.omg;";
+    let syntax = crate::tests::parse_source(source);
+    let call = syntax
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    let [plain, qualified, name] = &*call.machine_arguments else {
+        panic!("two projections and a name");
+    };
+    for (argument, term) in [(plain, "ev"), (qualified, "|lib|::ev")] {
+        let projection = argument.evidence_projection.as_ref().unwrap();
+        assert_eq!(projection.term.as_str(&syntax), term);
+        assert_eq!(projection.member.as_str(&syntax), "part");
+        assert!(argument.path.is_empty() && argument.application.is_none());
+    }
+    assert!(name.evidence_projection.is_none());
+    assert_eq!(name.path.len(), 2);
+    assert_eq!(name.path[0].as_str(&syntax), "A");
+    assert_eq!(name.path[1].as_str(&syntax), "B");
+    crate::tests::parse_error("machine f() { g::<| lib | :: ev.>() } use lib.omg;");
+}
+
+#[test]
 fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
     for (literal, omission, fields) in [
         ("Item { left: 7u32, right: 0u32 }", false, 2),

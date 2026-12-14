@@ -1,4 +1,6 @@
 use parse.omg;
+use static_calls.omg;
+use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
@@ -77,6 +79,38 @@ machine test_nested_calls_and_arrays_publish_only_their_own_values()
     check(page[0].arena_index == 3u32 && page[1].arena_index == 4u32 && page[1].generation == 7u32);
     check(page[2].arena_index == 2u32 && page[3].arena_index == 5u32 && page[4].arena_index == 6u32);
     check(page[5].arena_index == 1u32 && page[6].arena_index == 7u32 && page[7].arena_index == 8u32);
+}
+
+machine test_evidence_projection_fits_a_full_path_page()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "::<e.m>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 9u32);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT, 4u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 5u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 6u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 7u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 8u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable table: |values|::ExpressionTable;
+    table.path_count = table.path_members.length as u32;
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
+        source,
+        @stream,
+        start,
+        7u32,
+        @mutable table,
+        |rel|::PageHandle { .. }
+    );
+    check(result in |static_calls|::Result::Call);
+    check((table.path_count as u64) == table.path_members.length && table.static_count == 1);
+    check(table.static_arguments[0] in |values|::StaticMachineArgument::EvidenceProjection);
 }
 
 machine test_empty_list_preserves_the_parent_on_a_full_page()

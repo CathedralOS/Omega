@@ -14,6 +14,8 @@ const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 public data PathSpelling [copy] {
     case FullName;
     case LastMember;
+    // A projection keeps its term directly and returns an empty path span.
+    case StaticArgument;
 }
 
 public data PathResult [copy] {
@@ -147,7 +149,16 @@ machine append_members(
                 false -> member
             };
             transition {
-                part.kind == |ids|::IDENT_KIND_MISSING || slot < base || slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> PathResult::Full,
+                part.kind == |ids|::IDENT_KIND_MISSING || slot < base -> PathResult::Full,
+                // expressions/postfix.rs::parse_name_selection checks for a dot
+                // immediately after the head, before allocating path storage.
+                slot == base && requested in PathSpelling::StaticArgument && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT ->
+                    PathResult::Parsed {
+                        name: part,
+                        members: |rel|::PageHandleSpan { .. },
+                        rest: rest
+                    },
+                slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> PathResult::Full,
                 _ -> {
                     table.path_members[slot as u64] = part;
                     table.path_count = slot + 1u32;
@@ -180,7 +191,7 @@ machine append_members(
                             let extra: u64 = (slot - base) as u64;
                             let head: |ids|::Identifier = table.path_members[base as u64];
                             let name: |ids|::Identifier = match {
-                                slot == base || requested in PathSpelling::LastMember -> part,
+                                slot == base || !(requested in PathSpelling::FullName) -> part,
                                 head.kind == |ids|::IDENT_KIND_OWNED ->
                                     append_spelling(source, stream, spelling_start, cursor, 2 * extra, head, @mutable table.path_text),
                                 _ -> spelling(source, stream, spelling_start, cursor, generation, head_tokens + 2 * extra, @mutable table.path_text)
