@@ -404,9 +404,9 @@ machine dispatch_project(
             @mutable project.declarations
         );
         let load_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
-        let use_stream_p2: bool = loaded && pool.streaming_mode && (plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
-            || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.run_tests && !plan.compare_tests));
-        let admitted: bool = loaded && (plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, @project.program));
+        let use_stream_p2: bool = loaded && pool.streaming_mode && (plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |cli_spec|::SCMD_SCAN || (plan.cmd == |cli_spec|::SCMD_BUILD
+            && !plan.emit_psi && !plan.run_tests && !plan.compare_tests));
+        let admitted: bool = loaded && (plan.cmd == |cli_spec|::SCMD_SCAN || |loader|::admit_declarations(pool, @project.program));
         mutable publication: |build_report|::NativePublication = |build_report|::NativePublication { .. };
         let rc: i32 = match admitted && pool.len <= |loader|::POOL_CAP {
             true ->
@@ -1288,21 +1288,7 @@ public machine run_os_argv(
     reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
 {
     mutable plan: |cli_spec|::SpecCliPlan;
-    let is_sc: bool = is_scan_argv(av);
-    match is_sc {
-        true -> {
-            |cli_spec|::reset_spec_cli_plan(@mutable plan);
-            plan.cmd = |lr_hlp|::SCMD_LOCAL_SCAN;
-            plan.input_start = av.arg_start[1];
-            plan.input_len = av.arg_len[1];
-            plan.verbose = av.argc >= 3;
-        },
-        _ -> {}
-    };
-    let parse_rc: u8 = match is_sc {
-        true -> |cli_spec|::EXIT_COMPLETE,
-        _ -> |cli_spec|::parse_spec_cli(av, @mutable plan)
-    };
+    let parse_rc: u8 = |cli_spec|::parse_spec_cli(av, @mutable plan);
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
         true ->
             match {
@@ -1316,29 +1302,6 @@ public machine run_os_argv(
                     )
             },
         _ -> blocks? dispatch_plan(av, @plan)
-    }
-
-    machine is_scan_argv(
-        av: @|cli_spec|::CliArgv
-    ) -> bool
-        terminates?
-    {
-        transition av.argc >= 2 {
-            true -> chk_sc(av, av.arg_start[0] as u64, av.arg_len[0] as u64),
-            _ -> false
-        }
-        machine chk_sc(
-            av: @|cli_spec|::CliArgv,
-            s: u64,
-            l: u64
-        ) -> bool
-            terminates?
-        {
-            transition s <= |cli_spec|::ARG_BYTES && l <= |cli_spec|::ARG_BYTES - s {
-                true -> |lr_hlp|::slice_eq(@av.buf[s..s + l], "scan"),
-                _ -> false
-            }
-        }
     }
 
     machine dispatch_plan(
@@ -1435,6 +1398,7 @@ public machine run_os_argv(
         |console|::Console::write_line("  omega build [options] <root.omg|build.omg>");
         |console|::Console::write_line("  omega check | --check [<root.omg|build.omg>]");
         |console|::Console::write_line("  omega run [options] <root.omg|build.omg|file.psi>");
+        |console|::Console::write_line("  omega scan [--target <name>] [--verbose] [--timings] <root.omg>");
         |console|::Console::write_line("  omega batch-check | scan-list <manifest.txt>");
         |console|::Console::write_line("  omega psi inspect --machine <name> [--target <name>] [--output <file>] <root.omg>");
         |console|::Console::write_line("  omega psi inspect --artifact <file.psi> [--max-psi-input-bytes <bytes>]");
@@ -1488,7 +1452,7 @@ public machine run_os_argv(
         crashes? Abort
         reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
-        let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |cli_spec|::SCMD_BUILD || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
+        let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |cli_spec|::SCMD_BUILD || plan.cmd == |cli_spec|::SCMD_SCAN
             || plan.cmd == |cli_spec|::SCMD_RUN || plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT;
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;

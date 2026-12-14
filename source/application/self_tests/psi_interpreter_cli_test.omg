@@ -33,6 +33,7 @@ use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use cli/command_spec.omg as cspec;
+use cli/target_names.omg as targets;
 use cli/single_run_outputs.omg as outputs;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/build_test_groups_parse.omg as tg_parse;
@@ -1087,6 +1088,41 @@ machine m27_g6_host_services(
     crashes? Trap
 {
     |fix|::require_true(test_g6_host_services(arena, env));
+}
+
+machine scan_command_target(
+    argv: @mutable |cspec|::CliArgv
+)
+    satisfies |fix|::AppCliArgvTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable plan: |cspec|::SpecCliPlan;
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, "scan");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_USAGE_ERROR);
+    _ = |cspec|::argv_push(argv, "build.omg");
+    _ = |cspec|::argv_push(argv, "--target");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_USAGE_ERROR);
+    _ = |cspec|::argv_push(argv, "linux_x86_64");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_COMPLETE);
+    |fix|::require_true(plan.cmd == |cspec|::SCMD_SCAN && plan.target == |targets|::TGT_LINUX_X86_64 && !plan.verbose);
+    |fix|::require_true(plan.input_start == argv.arg_start[1] && plan.input_len == 9);
+    _ = |cspec|::argv_push(argv, "--verbose");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_COMPLETE && plan.verbose);
+    _ = |cspec|::argv_push(argv, "--target");
+    _ = |cspec|::argv_push(argv, "windows_x86_64");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_USAGE_ERROR);
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, "scan");
+    _ = |cspec|::argv_push(argv, "--target");
+    _ = |cspec|::argv_push(argv, "linux_x86_64");
+    _ = |cspec|::argv_push(argv, "--");
+    _ = |cspec|::argv_push(argv, "-src.omg");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_COMPLETE);
+    |fix|::require_true(plan.input_start == argv.arg_start[4] && plan.input_len == 8 && !plan.verbose);
+    _ = |cspec|::argv_push(argv, "other.omg");
+    |fix|::require_true(|cspec|::parse_spec_cli(argv, @mutable plan) == |cspec|::EXIT_USAGE_ERROR);
 }
 
 machine m27_g7_psi_inspect_and_profile(

@@ -1199,7 +1199,7 @@ public machine os_handle_stream_cmd(
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    let is_scan: bool = plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN;
+    let is_scan: bool = plan.cmd == |cli_spec|::SCMD_SCAN;
     let is_build: bool = plan.cmd == |cli_spec|::SCMD_BUILD;
     let eff_target: u8 = match plan.target == |cli|::TGT_NONE {
         true -> |cli|::TGT_WINDOWS_X86_64,
