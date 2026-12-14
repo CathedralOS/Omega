@@ -485,3 +485,51 @@ machine local_assembly_audit()
     body.insts[5].op = |psi|::OP_RETURN;
     require_true(!|evidence|::target_body_rows(@prog, @body, true));
 }
+
+machine checked_scalar_upgrade()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |chk|::CheckState;
+    prog.decl_count = 1;
+    start_worker(@mutable body);
+    body.decl_id = 1;
+    _ = |psi|::push_place(@mutable body, |psi|::Place { type_id: |psi|::TY_BORROW, elem_type: |psi|::TY_U64,.. }, 0);
+    _ = |psi|::push_val(@mutable body, |psi|::Val { type_id: |psi|::TY_BORROW_MUT, kind: |psi|::VAL_OP_RESULT, def_inst: 1,.. }, 0);
+    body.val_elem_types[1] = |psi|::TY_U64;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst {
+        op: |psi|::OP_NATIVE_UPGRADE_MUT, type_id: |psi|::TY_BORROW_MUT, dst: 1, arg0: 1,
+        arg1: |psi|::TY_U64 as u64, imm: |psi|::ACCESS_MUT,..
+    }, 0);
+    end_worker(@mutable body);
+    state.ok = true;
+    state.derived_reaches = |ptab|::REACH_BIT_BORROW_UPGRADE | |ptab|::REACH_BIT_UNSAFE;
+    require_true(|evidence|::bind_local(@prog, @body, @mutable state.local_progress));
+    require_true(!|evidence|::x64_publishable(@prog, @body, @state));
+    state.admitted_unsafe_mask = |ptab|::REACH_BIT_BORROW_UPGRADE;
+    require_true(!|evidence|::x64_publishable(@prog, @body, @state));
+    state.edge_unsafe_ceiling = |ptab|::REACH_BIT_BORROW_UPGRADE;
+    require_true(|evidence|::x64_publishable(@prog, @body, @state));
+    require_true(!|evidence|::target_publishable(@prog, @body, @state));
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    state.ok = false;
+    require_true(!|evidence|::x64_publishable(@prog, @body, @state));
+    state.ok = true;
+    body.inst_flags[1] = |psi|::INST_ERASED;
+    require_true(!|evidence|::scalar_upgrade(@body, 1));
+    body.inst_flags[1] = 0;
+    body.insts[1].arg1 = |psi|::TY_U32 as u64;
+    require_true(!|evidence|::scalar_upgrade(@body, 1));
+    body.insts[1].arg1 = |psi|::TY_U64 as u64;
+    body.places[1].type_id = |psi|::TY_ADDRESS;
+    require_true(!|evidence|::scalar_upgrade(@body, 1));
+    body.places[1].type_id = |psi|::TY_BORROW;
+    body.vals[1].def_inst = 2;
+    require_true(!|evidence|::scalar_upgrade(@body, 1));
+    body.vals[1].def_inst = 1;
+    body.insts[1].op = |psi|::OP_NATIVE_BORROW_AT;
+    require_true(!|evidence|::scalar_upgrade(@body, 1));
+    require_true(!|evidence|::x64_publishable(@prog, @body, @state));
+}

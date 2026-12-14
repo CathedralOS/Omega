@@ -63,6 +63,13 @@ Both admission and direct emission require an intact returning sequence
 of local records. Erased records, hardware controls, unreviewed instructions
 and mismatched clobbers fail. The checked verdict is still required.
 
+For a checked x86-64 body, a shared borrow of an integer or Boolean can
+be upgraded to a mutable borrow of the same element type. Publication
+requires the specific Build permission, dependency ceiling, derived
+effect and checked verdict. The emitter copies the pointer. The upgrade
+cannot create a borrow from an address. This native check grants no
+execution permission to saved Psi.
+
 Saved opcode 126 is a register observation. The interpreter's evaluator
 returns true immediately, so this exact opcode passes. A port write
 has the same report tag and fails. The exception applies only to saved

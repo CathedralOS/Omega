@@ -841,12 +841,53 @@ public machine target_body_rows(
     ir: @|psi|::TerminalMachine,
     x64: bool
 ) -> bool {
-    ordinary(prog, ir, x64, ir.inst_count, false, 0)
+    screen_target_rows(prog, ir, x64, false)
+}
+
+// The x86-64 lowering copies one already checked pointer. The operation
+// must retain the scalar pointee and identify a fresh mutable result.
+public machine scalar_upgrade(
+    ir: @|psi|::TerminalMachine,
+    i: u64
+) -> bool {
+    transition i > 0 && i <= ir.inst_count && i < |psi|::MAX_INSTS {
+        true -> {
+            let row: |psi|::Inst = ir.insts[i];
+            let place: u64 = row.arg0;
+            let value: u64 = row.dst;
+            row.op == |psi|::OP_NATIVE_UPGRADE_MUT && (ir.inst_flags[i] & |psi|::INST_ERASED) == 0
+                && row.type_id == |psi|::TY_BORROW_MUT && row.imm == |psi|::ACCESS_MUT
+                && place > 0 && place <= ir.place_count && place < |psi|::MAX_PLACES
+                && ir.places[place].type_id == |psi|::TY_BORROW && |psi|::int_bit_width(ir.places[place].elem_type) > 0
+                && row.arg1 == (ir.places[place].elem_type as u64)
+                && value > 0 && value <= ir.val_count && value < |psi|::MAX_VALS
+                && ir.vals[value].kind == |psi|::VAL_OP_RESULT && ir.vals[value].def_inst == i
+                && ir.vals[value].type_id == row.type_id && ir.val_elem_types[value] == ir.places[place].elem_type
+        },
+        _ -> false
+    }
+}
+
+public machine upgrade_admitted(
+    cs: @|chk|::CheckState
+) -> bool {
+    let required: u64 = |ptab|::REACH_BIT_BORROW_UPGRADE;
+    (cs.admitted_unsafe_mask & cs.edge_unsafe_ceiling & cs.derived_reaches & required) == required
+}
+
+machine screen_target_rows(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    x64: bool,
+    upgrades: bool
+) -> bool {
+    ordinary(prog, ir, x64, upgrades, ir.inst_count, false, 0)
 
     machine ordinary(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         x64: bool,
+        upgrades: bool,
         i: u64,
         audit: bool,
         clobbers: u64
@@ -860,17 +901,19 @@ public machine target_body_rows(
                 let row: |psi|::Inst = ir.insts[i];
                 transition {
                     (ir.inst_flags[i] & |psi|::INST_ERASED) != 0 || row.type_id != |psi|::TY_UNIT || row.dst != 0 -> false,
-                    !audit && row.imm == 1 && row.arg0 == 0 && row.arg1 == 0 -> ordinary(prog, ir, x64, i - 1, true, 0),
+                    !audit && row.imm == 1 && row.arg0 == 0 && row.arg1 == 0 -> ordinary(prog, ir, x64, upgrades, i - 1, true, 0),
                     audit && row.op == |psi|::OP_ASM_INST && local_instruction(row) ->
-                        ordinary(prog, ir, x64, i - 1, true, clobbers | row.arg1),
+                        ordinary(prog, ir, x64, upgrades, i - 1, true, clobbers | row.arg1),
                     audit && row.op == |psi|::OP_ASM_BEGIN && row.imm == 2 && row.arg1 == 0 && row.arg0 == clobbers ->
-                        ordinary(prog, ir, x64, i - 1, false, 0),
+                        ordinary(prog, ir, x64, upgrades, i - 1, false, 0),
                     _ -> false
                 }
             },
             ir.insts[i].op == |psi|::OP_HAVOC_INT && |psi|::valid_erased_havoc(ir, i, ir.insts[i]) ->
-                ordinary(prog, ir, x64, i - 1, false, 0),
-            executable(prog, ir, ir.insts[i]) -> ordinary(prog, ir, x64, i - 1, false, 0),
+                ordinary(prog, ir, x64, upgrades, i - 1, false, 0),
+            x64 && upgrades && ir.insts[i].op == |psi|::OP_NATIVE_UPGRADE_MUT && scalar_upgrade(ir, i) ->
+                ordinary(prog, ir, x64, upgrades, i - 1, false, 0),
+            executable(prog, ir, ir.insts[i]) -> ordinary(prog, ir, x64, upgrades, i - 1, false, 0),
             _ -> false
         }
     }
@@ -937,5 +980,5 @@ public machine x64_publishable(
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> bool {
-    target_body_rows(prog, ir, true) && publishable(prog, ir, cs)
+    screen_target_rows(prog, ir, true, upgrade_admitted(cs)) && publishable(prog, ir, cs)
 }
