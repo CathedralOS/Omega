@@ -74,7 +74,7 @@ machine parse_build_call_with_scan(
         };
         transition {
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_bind) -> do_bind(src, ts, idx + 3, cfg, st),
-            mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_sel) -> do_sel(src, ts, idx + 3, cfg, prov, st.cur_m),
+            mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_sel) -> do_sel(src, ts, idx + 3, cfg, st.cur_m),
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_nat) -> do_nat(src, ts, idx + 3, cfg, st),
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_eu) -> do_enable_unsafe(src, ts, idx + 3, cfg, prov, st),
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_es) -> do_exclude_service(ts, idx + 3, cfg, st.cur_m),
@@ -311,28 +311,14 @@ machine parse_build_call_with_scan(
         ts: @|lex|::TokenStream,
         i: u64,
         cfg: @mutable |sa_cor|::BuildConfig,
-        prov: @mutable |ptab|::ProviderTable,
         owner_m: u8
     ) -> u64
         terminates?
     {
-        prov.ok = true;
         transition i < 4093 && i + 2 <= ts.count && ts.tokens[i].kind == |lex|::TOK_COLON2 && ts.tokens[i + 1].kind == |lex|::TOK_LT {
             true -> parse_sel_refs(src, ts, i + 2, cfg, owner_m),
-            _ -> bump_sel_fallback(cfg, i)
+            _ -> i
         }
-    }
-    machine bump_sel_fallback(
-        cfg: @mutable |sa_cor|::BuildConfig,
-        i: u64
-    ) -> u64
-        terminates?
-    {
-        cfg.provider_count = match cfg.provider_count < 64 {
-            true -> cfg.provider_count + 1,
-            _ -> cfg.provider_count
-        };
-        i
     }
     machine parse_sel_refs(
         src: @[u8],
@@ -346,7 +332,7 @@ machine parse_build_call_with_scan(
         let r_slot: |sa_cor|::TypeRefRes = |sa_cor|::parse_type_ref(ts, i);
         match r_slot.ok && r_slot.next_tok < 4094 && r_slot.next_tok + 1 <= ts.count && ts.tokens[r_slot.next_tok].kind == |lex|::TOK_COMMA {
             true -> parse_sel_impl(src, ts, @r_slot, r_slot.next_tok + 1, cfg, owner_m),
-            _ -> bump_sel_fallback(cfg, i)
+            _ -> i
         }
     }
     machine parse_sel_impl(
@@ -366,7 +352,7 @@ machine parse_build_call_with_scan(
         match {
             closed_ok -> parse_sel_args(src, ts, r_slot, @r_impl, r_impl.next_tok + 1, cfg, owner_m),
             std_ok -> parse_sel_args(src, ts, r_slot, @r_impl, r_impl.next_tok + 2, cfg, owner_m),
-            _ -> bump_sel_fallback(cfg, i)
+            _ -> i
         }
     }
     machine parse_sel_args(
@@ -383,7 +369,7 @@ machine parse_build_call_with_scan(
         let sep: u64 = find_top_sep(ts, a0);
         transition sep > a0 && sep < 4092 && sep + 2 <= ts.count {
             true -> check_sel_args(src, ts, r_slot, r_impl, sep, cfg, owner_m),
-            _ -> bump_sel_fallback(cfg, a0)
+            _ -> a0
         }
     }
     machine check_sel_args(
@@ -419,20 +405,9 @@ machine parse_build_call_with_scan(
             rp_3rd > 0 && rp_3rd < 4096 -> (rp_3rd + 1),
             _ -> (sep + 1)
         };
-        transition valid_args {
-            true -> {
-                let slot_idx: u64 = cfg.sel_prov_count;
-                match slot_idx < 64 {
-                    true -> write_sel(cfg, slot_idx, r_slot, r_impl, tgt, owner_m),
-                    _ -> {}
-                };
-                cfg.provider_count = match cfg.provider_count < 64 {
-                    true -> cfg.provider_count + 1,
-                    _ -> cfg.provider_count
-                };
-                next_i
-            },
-            _ ->
+        let row: u64 = cfg.selection_count;
+        transition {
+            !valid_args ->
                 fail_cfg(
                     cfg,
                     |sa_cor|::CHK_BUILD_UNKNOWN_TARGET,
@@ -440,31 +415,29 @@ machine parse_build_call_with_scan(
                         true -> t2.start,
                         _ -> t1.start
                     }
-                )
+                ),
+            row >= |sa_cor|::MAX_BUILD_SEL_PROV -> fail_cfg(cfg, |arena|::CHK_SLAB_CAPACITY, r_slot.name_start),
+            _ -> {
+                cfg.selections[row] = |sa_cor|::ProviderSelection {
+                    slot: selection_name(r_slot),
+                    provider: selection_name(r_impl),
+                    target: tgt,
+                    owner: owner_m
+                };
+                cfg.selection_count = row + 1;
+                next_i
+            }
         }
     }
-    machine write_sel(
-        cfg: @mutable |sa_cor|::BuildConfig,
-        idx: u64,
-        r_slot: @|sa_cor|::TypeRefRes,
-        r_impl: @|sa_cor|::TypeRefRes,
-        tgt: u8,
-        owner_m: u8
-    )
-        requires idx < 64
-        terminates?
-    {
-        cfg.sel_slot_alias_start[idx] = r_slot.alias_start;
-        cfg.sel_slot_alias_len[idx] = r_slot.alias_len;
-        cfg.sel_slot_name_start[idx] = r_slot.name_start;
-        cfg.sel_slot_name_len[idx] = r_slot.name_len;
-        cfg.sel_impl_alias_start[idx] = r_impl.alias_start;
-        cfg.sel_impl_alias_len[idx] = r_impl.alias_len;
-        cfg.sel_impl_name_start[idx] = r_impl.name_start;
-        cfg.sel_impl_name_len[idx] = r_impl.name_len;
-        cfg.sel_target[idx] = tgt;
-        cfg.sel_owner_m[idx] = owner_m;
-        cfg.sel_prov_count = idx + 1;
+    machine selection_name(
+        reference: @|sa_cor|::TypeRefRes
+    ) -> |sa_cor|::SelectionName {
+        |sa_cor|::SelectionName {
+            alias_start: reference.alias_start,
+            alias_len: reference.alias_len,
+            name_start: reference.name_start,
+            name_len: reference.name_len
+        }
     }
     // Build::enable_unsafe::<Atom>(builder)
     machine do_enable_unsafe(
@@ -736,17 +709,27 @@ machine parse_build_call_with_scan(
             true -> binding_parameter(src, ts, ts.tokens[ti + 2], ti),
             _ -> 0
         };
-        let slot: u64 = cfg.nat_bind_count;
-        let sym: u8 = match formal > 0 && formal < |lex|::TOK_LAST && slot < 32 {
-            true -> {
-                cfg.nat_table_parameter[slot] = ts.tokens[formal];
-                |sa_cor|::NAT_BIND_FUNCTION_FIELD
-            },
+        let sym: u8 = match formal > 0 && formal < |lex|::TOK_LAST {
+            true -> |sa_cor|::NAT_BIND_FUNCTION_FIELD,
             _ -> scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, false, @mutable elf)
         };
-        transition tgt == |sa_cor|::TGT_NONE {
-            true -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
-            _ -> ok_nat(cfg, st, r_slot, op_s, op_l, tgt, sym, elf, ti + 1)
+        let row: u64 = cfg.nat_bind_count;
+        transition {
+            tgt == |sa_cor|::TGT_NONE -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
+            row >= |sa_cor|::MAX_BUILD_NATIVE_BINDINGS -> fail_cfg(cfg, |arena|::CHK_SLAB_CAPACITY, ttok.start),
+            _ -> {
+                cfg.native_bindings[row] = |sa_cor|::NativeBinding {
+                    slot: selection_name(r_slot),
+                    operation_start: op_s,
+                    operation_len: op_l,
+                    target: tgt,
+                    owner: st.cur_m,
+                    symbol: sym,
+                    elf: elf
+                };
+                cfg.nat_bind_count = row + 1;
+                ti + 1
+            }
         }
     }
     // Resolve the named binding in the current Build body, stopping at
@@ -986,60 +969,6 @@ machine parse_build_call_with_scan(
             }
         }
     }
-    machine ok_nat(
-        cfg: @mutable |sa_cor|::BuildConfig,
-        st: @mutable |sa_cor|::BuildScanState,
-        r_slot: @|sa_cor|::TypeRefRes,
-        op_s: u64,
-        op_l: u64,
-        tgt: u8,
-        sym: u8,
-        elf: |sa_cor|::ElfLiteralImport,
-        next_i: u64
-    ) -> u64
-        terminates?
-    {
-        let nc: u64 = st.nat_bind_count;
-        match nc < 32 {
-            true -> {
-                st.nat_bind_owner_m[nc] = st.cur_m;
-                st.nat_bind_count = nc + 1;
-            },
-            _ -> {}
-        };
-        let cn: u64 = cfg.nat_bind_count;
-        match r_slot.ok && op_l > 0 && cn < 32 {
-            true -> write_nat_cfg(cfg, cn, r_slot, op_s, op_l, tgt, sym, elf, st.cur_m),
-            _ -> {}
-        };
-        next_i
-    }
-    machine write_nat_cfg(
-        cfg: @mutable |sa_cor|::BuildConfig,
-        idx: u64,
-        r_slot: @|sa_cor|::TypeRefRes,
-        op_s: u64,
-        op_l: u64,
-        tgt: u8,
-        sym: u8,
-        elf: |sa_cor|::ElfLiteralImport,
-        owner_m: u8
-    )
-        requires idx < 32
-        terminates?
-    {
-        cfg.nat_slot_alias_start[idx] = r_slot.alias_start;
-        cfg.nat_slot_alias_len[idx] = r_slot.alias_len;
-        cfg.nat_slot_name_start[idx] = r_slot.name_start;
-        cfg.nat_slot_name_len[idx] = r_slot.name_len;
-        cfg.nat_op_name_start[idx] = op_s;
-        cfg.nat_op_name_len[idx] = op_l;
-        cfg.nat_target[idx] = tgt;
-        cfg.nat_owner_m[idx] = owner_m;
-        cfg.nat_sym_kind[idx] = sym;
-        cfg.nat_elf[idx] = elf;
-        cfg.nat_bind_count = idx + 1;
-    }
     machine record_elf_field(
         src: @[u8],
         token: |lex|::Token,
@@ -1135,6 +1064,108 @@ machine parse_build_call_with_scan(
     }
 }
 
+// A window ends at EOF or between declarations. Keep token positions
+// relative to the whole Build source, including after a refill. Reserve
+// the lookahead used by the policy and borrow scans.
+public machine policy_window(
+    src: @[u8],
+    start: u64,
+    ts: @mutable |lex|::TokenStream
+) -> u64
+    requires start <= src.length
+    terminates?
+{
+    let all: bool = |lex|::lex_slice(@src[start..], ts);
+    let limit: u64 = |lex|::TOK_CAP - 9;
+    let end: u64 = match {
+        all && ts.count <= limit -> src.length,
+        ts.count > limit -> boundary(ts, 1, limit, 0, 0),
+        _ -> 0
+    };
+    transition {
+        start > 1000000000 || src.length > 1000000000 -> refuse(ts, start),
+        all && ts.count <= limit -> accept(ts, start, src.length),
+        end > 0 && end < src.length - start && |lex|::lex_slice(@src[start..start + end], ts) -> accept(ts, start, start + end),
+        _ -> refuse(ts, start)
+    }
+
+    machine refuse(
+        ts: @mutable |lex|::TokenStream,
+        start: u64
+    ) -> u64 {
+        ts.ok = false;
+        match ts.err_pos <= 1000000000 && start <= 1000000000 {
+            true -> {
+                ts.err_pos = start + ts.err_pos;
+            },
+            _ -> {}
+        };
+        start
+    }
+
+    machine accept(
+        ts: @mutable |lex|::TokenStream,
+        start: u64,
+        end: u64
+    ) -> u64 {
+        |index_core|::shift_tokens(ts, start);
+        let count: u64 = ts.count;
+        match count < |lex|::TOK_CAP - 1 {
+            true -> clear_tail(ts, count + 1, 8),
+            _ -> {}
+        };
+        end
+    }
+
+    machine clear_tail(
+        ts: @mutable |lex|::TokenStream,
+        i: u64,
+        left: u64
+    )
+        terminates by left
+    {
+        transition i < |lex|::TOK_CAP && left > 0 {
+            true -> {
+                ts.tokens[i] = |lex|::Token { .. };
+                clear_tail(ts, i + 1, left - 1)
+            },
+            _ -> {}
+        }
+    }
+
+    // A binding may refer back to a local in the same Build machine.
+    // Never split the scope containing the declaration and the call.
+    machine boundary(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        limit: u64,
+        depth: u64,
+        last: u64
+    ) -> u64
+        terminates?
+    {
+        transition i <= limit && i < |lex|::TOK_CAP {
+            true -> {
+                let t: |lex|::Token = ts.tokens[i];
+                let open: bool = t.kind == |lex|::TOK_LPAREN || t.kind == |lex|::TOK_LBRACKET || t.kind == |lex|::TOK_LBRACE;
+                let close: bool = t.kind == |lex|::TOK_RPAREN || t.kind == |lex|::TOK_RBRACKET || t.kind == |lex|::TOK_RBRACE;
+                let next: u64 = match {
+                    open && depth < |lex|::TOK_CAP -> depth + 1,
+                    close && depth > 0 -> depth - 1,
+                    _ -> depth
+                };
+                let item: bool = t.kind == |lex|::TOK_MACHINE || t.kind == |lex|::TOK_DATA || t.kind == |lex|::TOK_USE || t.kind == |lex|::TOK_PUBLIC;
+                let cut: u64 = match i > 1 && depth == 0 && item && (ts.tokens[i - 1].kind == |lex|::TOK_SEMI || ts.tokens[i - 1].kind == |lex|::TOK_RBRACE) {
+                    true -> t.start,
+                    _ -> last
+                };
+                boundary(ts, i + 1, limit, next, cut)
+            },
+            _ -> last
+        }
+    }
+}
+
 public machine parse_build_file(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -1174,10 +1205,28 @@ machine parse_build_file_ex(
     |sa_cor|::reset_build_scan(@mutable st);
     st.allow_dup_bind = allow_dup_bind;
     st.requested_disabled = requested_disabled;
-    transition |lex|::lex_slice(src, ts) {
-        true -> walk(src, ts, 1, cfg, prov, @mutable st),
-        _ -> false
+    windows(src, ts, cfg, prov, @mutable st, 0)
+
+    machine windows(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        cfg: @mutable |sa_cor|::BuildConfig,
+        prov: @mutable |ptab|::ProviderTable,
+        st: @mutable |sa_cor|::BuildScanState,
+        start: u64
+    ) -> bool
+        requires start <= src.length
+        terminates?
+    {
+        let end: u64 = policy_window(src, start, ts);
+        transition {
+            !ts.ok || !walk(src, ts, 1, cfg, prov, st) -> false,
+            end == src.length -> finish(src, cfg, prov, st),
+            start < end && end < src.length -> windows(src, ts, cfg, prov, st, end),
+            _ -> false
+        }
     }
+
     machine walk(
         src: @[u8],
         ts: @|lex|::TokenStream,
@@ -1190,7 +1239,7 @@ machine parse_build_file_ex(
     {
         transition i <= ts.count && i < 4096 {
             true -> step(src, ts, i, cfg, prov, st),
-            _ -> finish(src, cfg, prov, st)
+            _ -> true
         }
     }
     machine step(
@@ -2022,8 +2071,7 @@ machine parse_build_file_ex(
                 cfg.bound_targets = 0;
                 cfg.hosted_entry_targets = 0;
                 let binds_ok: bool = reapply_binds(cfg, st, rm, 0);
-                cfg.native_bind_count = 0;
-                reapply_nat_binds(cfg, st, rm, 0);
+                cfg.native_bind_count = reachable_bindings(cfg, 0, 0);
                 // Recompute admitted_unsafe_mask strictly from build-reachable enable_unsafe calls:
                 prov.admitted_unsafe_mask = 0;
                 reapply_eu(cfg, prov, 0);
@@ -2166,38 +2214,23 @@ machine parse_build_file_ex(
             }
         }
     }
-    machine reapply_nat_binds(
-        cfg: @mutable |sa_cor|::BuildConfig,
-        st: @|sa_cor|::BuildScanState,
-        rm: |sa_cor|::ReachMask128,
-        k: u64
-    )
+    machine reachable_bindings(
+        cfg: @|sa_cor|::BuildConfig,
+        i: u64,
+        count: u64
+    ) -> u64
+        requires count <= i, i <= |sa_cor|::MAX_BUILD_NATIVE_BINDINGS
         terminates?
     {
-        transition k < st.nat_bind_count && k < 32 {
-            true -> step_nb(cfg, st, rm, k),
-            _ -> {}
-        }
-        machine step_nb(
-            cfg: @mutable |sa_cor|::BuildConfig,
-            st: @|sa_cor|::BuildScanState,
-            rm: |sa_cor|::ReachMask128,
-            k: u64
-        )
-            requires k < 32
-            terminates?
-        {
-            let om: u8 = st.nat_bind_owner_m[k];
-            let active: bool = om == 255 || (om < 128 && |sa_cor|::reach128_has(rm, om as u64));
-            match active && cfg.native_bind_count < 64 {
-                true -> {
-                    cfg.native_bind_count = cfg.native_bind_count + 1;
-                },
-                _ -> {}
-            };
-            transition {
-                _ -> reapply_nat_binds(cfg, st, rm, k + 1)
-            }
+        transition i < cfg.nat_bind_count && i < |sa_cor|::MAX_BUILD_NATIVE_BINDINGS {
+            true -> {
+                let next: u64 = match |sa_cor|::is_m_reachable(cfg, cfg.native_bindings[i].owner) {
+                    true -> count + 1,
+                    _ -> count
+                };
+                reachable_bindings(cfg, i + 1, next)
+            },
+            _ -> count
         }
     }
     machine compute_reach_mask(
@@ -2572,88 +2605,65 @@ public machine provider_declaration(
     }
 }
 
-public machine pol_count_slot_matches(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
-    use_idx: u64,
-    ns: u64,
-    nl: u64,
-    psrc: @[u8],
-    prog: @|pops|::ProgramArena,
-    did: u64,
-    cnt: u64
-) -> u64
-    terminates?
-{
-    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> step_cs(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did, cnt),
-        _ -> cnt
-    }
-    machine step_cs(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        ns: u64,
-        nl: u64,
-        psrc: @[u8],
-        prog: @|pops|::ProgramArena,
-        did: u64,
-        cnt: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let ok_k: bool = d.kind == |arena|::DECL_BOUNDARY || d.kind == |arena|::DECL_TRAIT;
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
-        let m: bool = ok_k && in_sc && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
-        let nc: u64 = match m && cnt < |arena|::MAX_DECLS {
-            true -> cnt + 1,
-            _ -> cnt
-        };
-        pol_count_slot_matches(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1, nc)
-    }
+// A slot may be absent from this batch, ambiguous, or uniquely resolved.
+// Service exclusion also needs to know about non-boundary names in scope.
+public data SlotLookup [copy] {
+    count: u64;
+    unique: u64;
+    shadowed: bool;
 }
 
-public machine pol_find_slot_decl(
+public machine lookup_slot(
     bsrc: @[u8],
     cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
+    slot: @|sa_cor|::SelectionName,
     use_idx: u64,
-    ns: u64,
-    nl: u64,
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    did: u64
-) -> u64
+    include_traits: bool
+) -> SlotLookup
     terminates?
 {
-    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> step_fs(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did),
-        _ -> 0
+    transition slot.alias_len == 0 || use_idx < |arena|::MAX_IMPORTS {
+        true -> walk(bsrc, cfg, slot, use_idx, psrc, prog, include_traits, 1, SlotLookup { .. }),
+        _ -> SlotLookup { .. }
     }
-    machine step_fs(
+
+    machine walk(
         bsrc: @[u8],
         cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
+        slot: @|sa_cor|::SelectionName,
         use_idx: u64,
-        ns: u64,
-        nl: u64,
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
+        include_traits: bool,
+        did: u64,
+        found: SlotLookup
+    ) -> SlotLookup
         terminates?
     {
-        let d: |ptab|::Decl = prog.decls[did];
-        let ok_k: bool = d.kind == |arena|::DECL_BOUNDARY || d.kind == |arena|::DECL_TRAIT;
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
-        transition ok_k && in_sc && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len) {
-            true -> did,
-            _ -> pol_find_slot_decl(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1)
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                let boundary: bool = d.kind == |arena|::DECL_BOUNDARY;
+                let candidate: bool = boundary || (include_traits && d.kind == |arena|::DECL_TRAIT);
+                let hit: bool = (candidate || (!include_traits && d.parent_decl == 0)) && |sa_cor|::spans_eq2(
+                    bsrc,
+                    slot.name_start,
+                    slot.name_len,
+                    psrc,
+                    d.name_start,
+                    d.name_len
+                ) && pol_decl_in_ref_scope(bsrc, cfg, slot.alias_len, use_idx, psrc, prog, d.file_id);
+                let next: SlotLookup = match {
+                    !hit -> found,
+                    !candidate -> SlotLookup { count: found.count, unique: found.unique, shadowed: true },
+                    found.count == 0 -> SlotLookup { count: 1, unique: did, shadowed: found.shadowed },
+                    _ -> SlotLookup { count: 2, unique: 0, shadowed: found.shadowed }
+                };
+                walk(bsrc, cfg, slot, use_idx, psrc, prog, include_traits, did + 1, next)
+            },
+            _ -> found
         }
     }
 }

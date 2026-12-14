@@ -48,9 +48,36 @@ public const CMD_RUN: u8 = 2;
 public const CMD_BUILD: u8 = 3;
 
 public const MAX_BUILD_EXCL_SVC: u64 = 16;
-public const MAX_BUILD_SEL_PROV: u64 = 64;
+// A Build lists choices for every target. Only the active choices enter
+// the provider table after machine reachability and target filtering.
+public const MAX_BUILD_SEL_PROV: u64 = 256;
+public const MAX_BUILD_NATIVE_BINDINGS: u64 = 512;
 public const MAX_BUILD_MACHINES: u64 = 128;
 public const MAX_BUILD_MCALLS: u64 = 512;
+
+public data SelectionName [copy] {
+    alias_start: u64;
+    alias_len: u64;
+    name_start: u64;
+    name_len: u64;
+}
+
+public data ProviderSelection [copy] {
+    slot: SelectionName;
+    provider: SelectionName;
+    target: u8;
+    owner: u8;
+}
+
+public data NativeBinding [copy] {
+    slot: SelectionName;
+    operation_start: u64;
+    operation_len: u64;
+    target: u8;
+    owner: u8;
+    symbol: u8;
+    elf: ElfLiteralImport;
+}
 
 public data BuildConfig {
     index_expansion_terms: u64;
@@ -63,7 +90,6 @@ public data BuildConfig {
     hosted_entry_targets: u16;
     target_entry_alias_start: [u64; 16];
     target_entry_alias_len: [u64; 16];
-    provider_count: u64;
     native_bind_count: u64;
     admitted_unsafe_mask: u64;
     unsafe_parent_rejected: bool;
@@ -84,17 +110,8 @@ public data BuildConfig {
     enable_unsafe_bit: [u8; 16];
     enable_unsafe_owner_m: [u8; 16];
     enable_unsafe_is_unqual: [bool; 16];
-    sel_prov_count: u64;
-    sel_slot_alias_start: [u64; 64];
-    sel_slot_alias_len: [u64; 64];
-    sel_slot_name_start: [u64; 64];
-    sel_slot_name_len: [u64; 64];
-    sel_impl_alias_start: [u64; 64];
-    sel_impl_alias_len: [u64; 64];
-    sel_impl_name_start: [u64; 64];
-    sel_impl_name_len: [u64; 64];
-    sel_target: [u8; 64];
-    sel_owner_m: [u8; 64];
+    selection_count: u64;
+    selections: [ProviderSelection; MAX_BUILD_SEL_PROV];
     has_system_dep: bool;
     has_interp_disallowed_policy: bool;
     uses_program_launch: bool;
@@ -103,17 +120,7 @@ public data BuildConfig {
     bad_opt_len: u64;
     bad_opt_pos: u64;
     nat_bind_count: u64;
-    nat_slot_alias_start: [u64; 32];
-    nat_slot_alias_len: [u64; 32];
-    nat_slot_name_start: [u64; 32];
-    nat_slot_name_len: [u64; 32];
-    nat_op_name_start: [u64; 32];
-    nat_op_name_len: [u64; 32];
-    nat_target: [u8; 32];
-    nat_owner_m: [u8; 32];
-    nat_sym_kind: [u8; 32];
-    nat_table_parameter: [|lex|::Token; 32];
-    nat_elf: [ElfLiteralImport; 32];
+    native_bindings: [NativeBinding; MAX_BUILD_NATIVE_BINDINGS];
     owner_pkg_id: u16;
     err_code: u8;
     err_pos: u64;
@@ -283,7 +290,6 @@ public machine reset_build_config(
     cfg.product_name_start = 0;
     cfg.product_name_len = 0;
     cfg.bound_targets = 0;
-    cfg.provider_count = 0;
     cfg.native_bind_count = 0;
     cfg.admitted_unsafe_mask = 0;
     cfg.unsafe_parent_rejected = false;
@@ -298,7 +304,7 @@ public machine reset_build_config(
     cfg.reachable_m_hi = 0;
     cfg.excl_svc_count = 0;
     cfg.enable_unsafe_count = 0;
-    cfg.sel_prov_count = 0;
+    cfg.selection_count = 0;
     cfg.has_system_dep = false;
     cfg.has_interp_disallowed_policy = false;
     cfg.uses_program_launch = false;
@@ -606,8 +612,6 @@ public data BuildScanState {
     bind_alias_start: [u64; 32];
     bind_alias_len: [u64; 32];
     bind_pos: [u64; 32];
-    nat_bind_count: u64;
-    nat_bind_owner_m: [u8; 32];
 }
 
 public machine reset_build_scan(
@@ -634,7 +638,6 @@ public machine reset_build_scan(
     st.requested_disabled = 0;
     st.interp_cand_count = 0;
     st.bind_count = 0;
-    st.nat_bind_count = 0;
 }
 
 // Parse `<Ident>`, `<|alias|::Ident>`, or `<alias::Ident>` starting at token `i` (after `<`),

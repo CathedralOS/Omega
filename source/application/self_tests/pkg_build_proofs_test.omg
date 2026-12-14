@@ -24,6 +24,7 @@ Windows' 1 MiB stack limit.
 */
 
 use {omega_source}/lexer.omg as lex;
+use {wire}/codec_bytes.omg as text_bytes;
 use cli/build_checks.omg as bchk;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -3246,6 +3247,131 @@ machine m19_g9_r7_eu_sel(
     mutable prov: |ptab|::ProviderTable;
     mutable ef: |sa_cor|::ExclFacts;
     |fix|::require_true(g9_r7_eu_sel(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+// Selections in an uncalled helper cannot displace a later active one.
+machine build_selection_after_inactive_rows(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 12288];
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    let start: u64 = |text_bytes|::write_bytes(@mutable source[..], 0, "machine unused(b: @mutable BuildPlan) {").next_pos;
+    let end: u64 = write_policy_rows(@mutable source[..], start, "Build::select_provider::<|s|::S,|p|::P>(b);", 200);
+    let tail: @[u8] = "} machine build(b: @mutable BuildPlan) { Build::select_provider::<|api|::Slot, |driver|::Actual>(b, linux_x86_64); }";
+    let size: u64 = |text_bytes|::write_bytes(@mutable source[..], end, tail).next_pos;
+    let src: @[u8] = match size <= source.length && size > end {
+        true -> @source[..size],
+        false -> @source[..0]
+    };
+    |fix|::require_true(src.length == size && size > end);
+    |fix|::require_true(|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable prov) && cfg.selection_count == 201);
+    mutable bad: u64 = 0;
+    |fix|::require_true(|bchk|::check_build_source_borrow_mutability(src, ts, @mutable bad));
+    let selected: |sa_cor|::ProviderSelection = cfg.selections[200];
+    |fix|::require_true(!|sa_cor|::is_m_reachable(@cfg, cfg.selections[0].owner) && |sa_cor|::is_m_reachable(@cfg, selected.owner));
+    |fix|::require_true(selected.target == |cli|::TGT_LINUX_X86_64);
+    |fix|::require_true(|sa_cor|::span_eq(src, selected.slot.alias_start, selected.slot.alias_len, "api"));
+    |fix|::require_true(|sa_cor|::span_eq(src, selected.slot.name_start, selected.slot.name_len, "Slot"));
+    |fix|::require_true(|sa_cor|::span_eq(src, selected.provider.alias_start, selected.provider.alias_len, "driver"));
+    |fix|::require_true(|sa_cor|::span_eq(src, selected.provider.name_start, selected.provider.name_len, "Actual"));
+}
+
+machine build_selection_limit_reports_first_excess(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 12288];
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    let first: u64 = |text_bytes|::write_bytes(@mutable source[..], 0, "machine build(b: @mutable BuildPlan) {").next_pos;
+    let end: u64 = write_policy_rows(@mutable source[..], first, "Build::select_provider::<|s|::S,|p|::P>(b);", |sa_cor|::MAX_BUILD_SEL_PROV);
+    let size: u64 = |text_bytes|::write_bytes(@mutable source[..], end, "Build::select_provider::<Extra,P>(b);}").next_pos;
+    let src: @[u8] = match size <= source.length && size > end {
+        true -> @source[..size],
+        false -> @source[..0]
+    };
+    |fix|::require_true(src.length == size && size > end);
+    |fix|::require_true(!|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable prov) && !cfg.ok && cfg.err_code == |arena|::CHK_SLAB_CAPACITY);
+    |fix|::require_true(cfg.selection_count == |sa_cor|::MAX_BUILD_SEL_PROV && |sa_cor|::span_eq(src, cfg.err_pos, 5, "Extra"));
+}
+
+machine write_policy_rows(
+    buffer: @mutable [u8],
+    pos: u64,
+    row: @[u8],
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let offset: u64 = match remaining == 110 {
+                true -> |text_bytes|::write_bytes(buffer, pos, "} machine more(b: @mutable BuildPlan) {").next_pos,
+                _ -> pos
+            };
+            let next: u64 = |text_bytes|::write_bytes(buffer, offset, row).next_pos;
+            write_policy_rows(buffer, next, row, remaining - 1)
+        },
+        false -> pos
+    }
+}
+
+machine build_policy_window_retains_borrow_checks(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 12288];
+    let header: @[u8] = "machine build(b: @mutable BuildPlan, view: @BuildPlan) { consume(view);";
+    let start: u64 = |text_bytes|::write_bytes(@mutable source[..], 0, header).next_pos;
+    let end: u64 = write_policy_rows(@mutable source[..], start, "Build::select_provider::<|s|::S,|p|::P>(b);", 200);
+    let tail: @[u8] = "} machine consume(plan: @mutable BuildPlan) {}";
+    let size: u64 = |text_bytes|::write_bytes(@mutable source[..], end, tail).next_pos;
+    let src: @[u8] = match size <= source.length && size > end {
+        true -> @source[..size],
+        false -> @source[..0]
+    };
+    |fix|::require_true(src.length == size && size > end);
+    mutable bad: u64 = 0;
+    |fix|::require_true(!|bchk|::check_build_source_borrow_mutability(src, ts, @mutable bad));
+    |fix|::require_true(|sa_cor|::span_eq(src, bad, 4, "view"));
+}
+
+machine build_native_after_inactive_rows(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4096];
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    let start: u64 = |text_bytes|::write_bytes(@mutable source[..], 0, "machine unused(b: @mutable BuildPlan) {").next_pos;
+    let end: u64 = write_policy_rows(@mutable source[..], start, "Build::bind_native::<|s|::S::first>(b, macos_arm64, lib);", 32);
+    let tail: @[u8] = "} machine build(b: @mutable BuildPlan) { Build::bind_native::<|api|::Probe::last>(b, linux_x86_64, lib); }";
+    let size: u64 = |text_bytes|::write_bytes(@mutable source[..], end, tail).next_pos;
+    let src: @[u8] = match size <= source.length && size > end {
+        true -> @source[..size],
+        false -> @source[..0]
+    };
+    |fix|::require_true(src.length == size && size > end);
+    |fix|::require_true(|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable prov) && cfg.nat_bind_count == 33 && cfg.native_bind_count == 1);
+    let binding: |sa_cor|::NativeBinding = cfg.native_bindings[32];
+    |fix|::require_true(binding.target == |cli|::TGT_LINUX_X86_64 && |sa_cor|::is_m_reachable(@cfg, binding.owner));
+    |fix|::require_true(|sa_cor|::span_eq(src, binding.slot.alias_start, binding.slot.alias_len, "api"));
+    |fix|::require_true(|sa_cor|::span_eq(src, binding.slot.name_start, binding.slot.name_len, "Probe"));
+    |fix|::require_true(|sa_cor|::span_eq(src, binding.operation_start, binding.operation_len, "last"));
 }
 
 // The name is in the catalog, but this compiler cannot run the pass yet.
