@@ -64,6 +64,81 @@ fn declarations(
 }
 
 #[test]
+fn returned_reference_extent_follows_the_retained_selector() {
+    use crate::descriptor_results::{
+        DescriptorResultContents, DescriptorResultSlot, DescriptorStoredOrigin,
+    };
+    use crate::storage::borrowed_storage::Projection;
+    use terminal_psi::ReferenceOriginProjection::{Element, Exact};
+
+    let shared = StructuralAccess::SharedBorrow;
+    let (mut types, _, result) = declarations(shared);
+    let mut array = types[0].clone();
+    array.id = StructuralTypeId::new(3).unwrap();
+    array.shape = StructuralTypeShape::FixedArray {
+        element: types[0].id,
+        length: terminal_psi::ArrayExtent::Literal(4),
+    };
+    let input = terminal_psi::StructuralParameterDeclaration {
+        place: PlaceId::new(1).unwrap(),
+        position: 0,
+        structural_type: array.id,
+        multiplicity: result.multiplicity,
+        access: shared,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    types.push(array);
+    let publish = |projection| {
+        let contents = DescriptorResultContents {
+            slots: vec![DescriptorResultSlot {
+                path: Vec::new(),
+                origins: vec![DescriptorStoredOrigin::Parameter {
+                    position: 0,
+                    projection,
+                }],
+            }],
+            unknown_contents: Vec::new(),
+            unresolved_slots: Vec::new(),
+            package_referents: Default::default(),
+            case_facts: Default::default(),
+        };
+        let mappings = crate::reference_result_contents(
+            &types,
+            std::slice::from_ref(&input),
+            &result,
+            &contents,
+        )
+        .unwrap();
+        let source = mappings[0].sources[0].parameter().unwrap();
+        (source.extent, source.path.clone())
+    };
+    let selector = StructuralPathSegment::RuntimeIndex {
+        index: semantic_vocabulary::ValueId::new(1).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let stripped = Projection::new(&[selector])
+        .at((BlockId::new(1).unwrap(), 0))
+        .without_runtime_coordinates();
+    assert_eq!(
+        publish(stripped),
+        (ReferenceOriginExtent::Projected, vec![Element])
+    );
+    let fixed = StructuralPathSegment::FixedIndex(0);
+    assert_eq!(
+        publish(Projection::new(std::slice::from_ref(&fixed))),
+        (ReferenceOriginExtent::Projected, vec![Exact(fixed)])
+    );
+    let mut forgotten = Projection::new(&[]);
+    forgotten.forget_address();
+    assert_eq!(
+        publish(forgotten),
+        (ReferenceOriginExtent::WithinRegion, Vec::new())
+    );
+}
+
+#[test]
 fn literal_views_require_an_exact_unique_slot_and_a_shared_region_for_each_leaf() {
     use crate::descriptor_lifetimes::DescriptorPathSegment;
     use crate::descriptor_results::{DescriptorResultSlot, DescriptorStoredOrigin};

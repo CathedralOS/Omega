@@ -1637,7 +1637,8 @@ impl Projection {
         position_exists: impl FnMut(Position) -> bool,
     ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
         self.validate_captured_element_steps(position_exists)?;
-        let (path, has_trailing_window) = self.origin_path_parts_with(|_, _| None)?;
+        let mut path = Vec::new();
+        let has_trailing_window = self.append_origin_path_with(&mut path, |_, _| None)?;
         has_trailing_window.then_some(path)
     }
 
@@ -2312,15 +2313,32 @@ impl Projection {
     /// region, or a stripped window not narrowed back to one element,
     /// whose start is unknown.
     pub fn stripped_origin_path(&self) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
-        if !self.address.as_ref()?.iter().any(|step| {
+        let mut path = Vec::new();
+        self.append_stripped_origin_path(&mut path).then_some(path)
+    }
+
+    /// Append into the caller's path. A failed capture must leave the original
+    /// prefix intact for the enclosing-region fallback.
+    pub(crate) fn append_stripped_origin_path(
+        &self,
+        path: &mut Vec<terminal_psi::ReferenceOriginProjection>,
+    ) -> bool {
+        if !self.address.iter().flatten().any(|step| {
             matches!(
                 step,
                 AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. }
             )
         }) {
-            return None;
+            return false;
         }
-        self.origin_path_with(|_, _| None)
+        let prefix_len = path.len();
+        match self.append_origin_path_with(path, |_, _| None) {
+            Some(false) => true,
+            Some(true) | None => {
+                path.truncate(prefix_len);
+                false
+            }
+        }
     }
 
     /// Coordinate-free origin path for an erased-element projection that
@@ -2381,19 +2399,22 @@ impl Projection {
         &self,
         known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
     ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
-        let (result, has_trailing_window) = self.origin_path_parts_with(known_unsigned)?;
+        let mut result = Vec::new();
+        let has_trailing_window = self.append_origin_path_with(&mut result, known_unsigned)?;
         (!has_trailing_window).then_some(result)
     }
 
-    fn origin_path_parts_with(
+    /// Returns whether the path ends in an unconsumed window. A failed walk
+    /// can leave partial steps in the destination.
+    fn append_origin_path_with(
         &self,
+        result: &mut Vec<terminal_psi::ReferenceOriginProjection>,
         known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
-    ) -> Option<(Vec<terminal_psi::ReferenceOriginProjection>, bool)> {
+    ) -> Option<bool> {
         use terminal_psi::ReferenceOriginProjection::{Element, Exact};
         if self.indirect {
             return None;
         }
-        let mut result = Vec::new();
         let mut window: Option<(Option<u64>, Option<u64>)> = None;
         let append_window = |window: &mut Option<(Option<u64>, Option<u64>)>,
                              start: Option<u64>,
@@ -2491,7 +2512,7 @@ impl Projection {
                 }
             }
         }
-        Some((result, window.is_some()))
+        Some(window.is_some())
     }
 
     pub fn then(&self, suffix: &Self) -> Self {
