@@ -8,6 +8,7 @@ helpers for the portable Psi representation (`source/subsystems/compiler/psi/`).
 use {compiler_foundation}/program.omg as program_arena;
 use {compiler_foundation}/program_ops.omg;
 use {compiler_foundation}/program_tables.omg;
+use {omega_source_text}/source_text.omg;
 
 const TY_U32: u16 = 4;
 const TY_ARRAY: u16 = 6;
@@ -46,74 +47,16 @@ public machine spans_equal(
     right_start: u64,
     right_length: u64
 ) -> bool {
-    transition {
-        left_length != right_length -> false,
-        left_length == 1 && left_start < source_bytes.length && right_start < source_bytes.length -> equal_one(source_bytes, left_start, right_start),
-        left_length == 2 && left_start < 1000000000 && right_start < 1000000000 && left_start + 2 <= source_bytes.length && right_start + 2 <= source_bytes.length ->
-            equal_two(source_bytes, left_start, right_start),
-        left_length == 3 && left_start < 1000000000 && right_start < 1000000000 && left_start + 3 <= source_bytes.length && right_start + 3 <= source_bytes.length ->
-            equal_three(source_bytes, left_start, right_start),
-        left_length == 4 && left_start < 1000000000 && right_start < 1000000000 && left_start + 4 <= source_bytes.length && right_start + 4 <= source_bytes.length ->
-            equal_four(source_bytes, left_start, right_start),
-        left_start <= source_bytes.length && left_length <= source_bytes.length - left_start && right_start <= source_bytes.length && right_length <= source_bytes.length - right_start ->
-            compare_bytes(source_bytes, left_start, right_start, left_length, 0),
+    transition left_length == right_length && left_start <= source_bytes.length && left_length <= source_bytes.length - left_start && right_start <= source_bytes.length
+            && right_length <= source_bytes.length - right_start {
+        true ->
+            |source_text|::source_bytes_eq(
+                source_bytes,
+                |source_text|::SourceByteRange { start: left_start, end: left_start + left_length },
+                source_bytes,
+                |source_text|::SourceByteRange { start: right_start, end: right_start + right_length }
+            ),
         _ -> false
-    }
-    machine equal_one(
-        source_bytes: @[u8],
-        left_offset: u64,
-        right_offset: u64
-    ) -> bool
-        requires left_offset < source_bytes.length, right_offset < source_bytes.length
-    {
-        source_bytes[left_offset] == source_bytes[right_offset]
-    }
-    machine equal_two(
-        source_bytes: @[u8],
-        left_offset: u64,
-        right_offset: u64
-    ) -> bool
-        requires left_offset < 1000000000, right_offset < 1000000000, left_offset + 2 <= source_bytes.length, right_offset + 2 <= source_bytes.length
-    {
-        source_bytes[left_offset] == source_bytes[right_offset] && source_bytes[left_offset + 1] == source_bytes[right_offset + 1]
-    }
-    machine equal_three(
-        source_bytes: @[u8],
-        left_offset: u64,
-        right_offset: u64
-    ) -> bool
-        requires left_offset < 1000000000, right_offset < 1000000000, left_offset + 3 <= source_bytes.length, right_offset + 3 <= source_bytes.length
-    {
-        source_bytes[left_offset] == source_bytes[right_offset] && source_bytes[left_offset + 1] == source_bytes[right_offset + 1] && source_bytes[left_offset + 2] == source_bytes[right_offset + 2]
-    }
-    machine equal_four(
-        source_bytes: @[u8],
-        left_offset: u64,
-        right_offset: u64
-    ) -> bool
-        requires left_offset < 1000000000, right_offset < 1000000000, left_offset + 4 <= source_bytes.length, right_offset + 4 <= source_bytes.length
-    {
-        source_bytes[left_offset] == source_bytes[right_offset] && source_bytes[left_offset + 1] == source_bytes[right_offset + 1] && source_bytes[left_offset + 2] == source_bytes[right_offset + 2]
-            && source_bytes[left_offset + 3] == source_bytes[right_offset + 3]
-    }
-    machine compare_bytes(
-        source_bytes: @[u8],
-        left_start: u64,
-        right_start: u64,
-        span_length: u64,
-        byte_index: u64
-    ) -> bool
-        requires byte_index <= span_length, left_start <= source_bytes.length, span_length <= source_bytes.length - left_start, right_start <= source_bytes.length, span_length <= source_bytes.length - right_start
-        terminates by span_length - byte_index
-    {
-        transition byte_index < span_length {
-            true ->
-                match source_bytes[left_start + byte_index] == source_bytes[right_start + byte_index] {
-                    true -> compare_bytes(source_bytes, left_start, right_start, span_length, byte_index + 1),
-                    _ -> false
-                },
-            _ -> true
-        }
     }
 }
 
@@ -124,26 +67,14 @@ public machine span_equals_literal(
     literal_bytes: @[u8]
 ) -> bool {
     transition span_length == literal_bytes.length && span_start <= source_bytes.length && span_length <= source_bytes.length - span_start {
-        true -> compare_bytes(source_bytes, span_start, literal_bytes, 0),
+        true ->
+            |source_text|::source_bytes_eq(
+                source_bytes,
+                |source_text|::SourceByteRange { start: span_start, end: span_start + span_length },
+                literal_bytes,
+                |source_text|::SourceByteRange { start: 0u64, end: literal_bytes.length }
+            ),
         _ -> false
-    }
-    machine compare_bytes(
-        source_bytes: @[u8],
-        span_start: u64,
-        literal_bytes: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires byte_index <= literal_bytes.length, span_start <= source_bytes.length, literal_bytes.length <= source_bytes.length - span_start
-        terminates by literal_bytes.length - byte_index
-    {
-        transition byte_index < literal_bytes.length {
-            true ->
-                match source_bytes[span_start + byte_index] == literal_bytes[byte_index] {
-                    true -> compare_bytes(source_bytes, span_start, literal_bytes, byte_index + 1),
-                    _ -> false
-                },
-            _ -> true
-        }
     }
 }
 

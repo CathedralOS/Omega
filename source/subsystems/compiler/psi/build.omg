@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use layouts/geometry/geometry_test.omg as gtest;
 use layouts/geometry/materialization_records_test.omg as mrtest;
+use psi_consolidation_test.omg as pct;
 use sync-executable/producer_test.omg as stest;
 use sync-executable/structured_test.omg;
 
@@ -8,10 +9,13 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_psi" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/default-integer-layouts" }));
     _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
     _ = builder.tests.group::<|mrtest|::MaterializationRecordsTests::run, |mrtest|::with_materialization_bufs>();
+    _ = builder.tests.group::<|pct|::PsiConsolidationTests::run>();
     _ = builder.tests.group::<|stest|::ProducerTests::run>();
     _ = builder.tests.group::<|structured_test|::StructuredProducerTests::run>();
 }
