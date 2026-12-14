@@ -33,6 +33,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/const_eval_and_canonical" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types_and_cast_entries" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/machines_and_math_bindings" })

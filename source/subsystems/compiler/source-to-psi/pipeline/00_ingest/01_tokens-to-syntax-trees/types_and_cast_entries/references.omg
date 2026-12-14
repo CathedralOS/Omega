@@ -1,0 +1,242 @@
+// types/references.rs. Enter each type head, then unwind the pending
+// constructors from the inside out. No recursive host stack per prefix.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/types.omg;
+use type_reference_dispatch.omg as dispatch;
+use static_names.omg as names;
+
+public data TypeError [copy] {
+    case Expected(code: u8);
+    case RetiredDyn;
+    case InlineCallable;
+    case RetiredRelaxed;
+    case RetiredBrackets;
+    case ExpectedExpression;
+}
+
+public data TypeResult [copy] {
+    case Parsed(handle: |spans|::PageHandle, rest: |input|::ParserCursor);
+    case Refused(error: TypeError, cursor: |input|::ParserCursor);
+    case Incomplete;
+}
+
+data TypeFrame [copy] {
+    case Borrow(access: |types|::ReferenceAccess, lifetime: |ids|::Identifier);
+    case BracketElement;
+}
+
+data Step [copy] {
+    case Enter(frame: TypeFrame, rest: |input|::ParserCursor);
+    case Emit(node: |types|::TypeReferenceNode, rest: |input|::ParserCursor);
+    case Stop(result: TypeResult);
+}
+
+machine expected(
+    cursor: |input|::ParserCursor,
+    code: u8
+) -> Step {
+    Step::Stop {
+        result: TypeResult::Refused { error: TypeError::Expected { code: code }, cursor: cursor }
+    }
+}
+
+machine borrow_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> Step {
+    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE {
+        false -> access_mode(source, stream, cursor, |ids|::ident_missing()),
+        true -> {
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |input|::take_identifier(stream, after, generation) {
+                |input|::IdentifierResult::Taken { member, rest } -> access_mode(source, stream, rest, member),
+                |input|::IdentifierResult::Refused { refusal } -> expected(after, |tokens|::KIND_IDENTIFIER)
+            }
+        }
+    }
+}
+
+machine access_mode(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    lifetime: |ids|::Identifier
+) -> Step {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let access: |types|::ReferenceAccess = match {
+        |keywords|::lexeme_equals(word, "mutable") -> |types|::ReferenceAccess::Mutable,
+        |keywords|::lexeme_equals(word, "write") -> |types|::ReferenceAccess::WriteOnly,
+        _ -> |types|::ReferenceAccess::Shared
+    };
+    let rest: |input|::ParserCursor = match access {
+        |types|::ReferenceAccess::Shared -> cursor,
+        _ -> |input|::cursor_advance(stream, cursor)
+    };
+    transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "relaxed") {
+        true -> Step::Stop {
+                result: TypeResult::Refused { error: TypeError::RetiredRelaxed, cursor: rest }
+            },
+        false -> Step::Enter {
+                frame: TypeFrame::Borrow { access: access, lifetime: lifetime },
+                rest: rest
+            }
+    }
+}
+
+machine enter_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |types|::TypeReferenceTable
+) -> Step {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let kind: u32 = |dispatch|::classify_enter_type_head(|input|::cursor_code(stream, cursor), word);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        kind == |dispatch|::ENTER_TYPE_BORROW -> borrow_prefix(source, stream, after, generation),
+        kind == |dispatch|::ENTER_TYPE_BRACKET -> Step::Enter { frame: TypeFrame::BracketElement, rest: after },
+        kind == |dispatch|::ENTER_TYPE_UNIT -> {
+            transition |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_PAREN {
+                true -> Step::Emit {
+                        node: |types|::TypeReferenceNode::Unit,
+                        rest: |input|::cursor_advance(stream, after)
+                    },
+                false -> expected(after, |input|::PUNCT_RIGHT_PAREN)
+            }
+        },
+        kind == |dispatch|::ENTER_TYPE_RETIRED_DYN -> Step::Stop {
+                result: TypeResult::Refused { error: TypeError::RetiredDyn, cursor: cursor }
+            },
+        kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
+                result: TypeResult::Refused { error: TypeError::InlineCallable, cursor: cursor }
+            },
+        _ -> {
+            transition |names|::parse_static_name(stream, cursor, generation, table) {
+                |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
+                |names|::NameResult::Expected { cursor: site, code } -> expected(site, code),
+                |names|::NameResult::Parsed { name, rest } -> {
+                    let next: u8 = |input|::cursor_code(stream, rest);
+                    transition {
+                        next == |input|::PUNCT_LEFT_BRACKET -> Step::Stop {
+                                result: TypeResult::Refused { error: TypeError::RetiredBrackets, cursor: rest }
+                            },
+                        |dispatch|::requires_named_post_check(next) -> Step::Stop { result: TypeResult::Incomplete },
+                        _ -> Step::Emit {
+                                node: |types|::TypeReferenceNode::Named { name: name },
+                                rest: rest
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unwind(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    frame: TypeFrame,
+    current: |spans|::PageHandle
+) -> Step {
+    transition frame {
+        TypeFrame::Borrow { access, lifetime } ->
+            Step::Emit {
+                node: |types|::TypeReferenceNode::Reference { referee: current, access: access, lifetime: lifetime },
+                rest: cursor
+            },
+        TypeFrame::BracketElement -> {
+            let code: u8 = |input|::cursor_code(stream, cursor);
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition {
+                code == |input|::PUNCT_RIGHT_BRACKET -> Step::Emit {
+                        node: |types|::TypeReferenceNode::Slice { element_type: current },
+                        rest: after
+                    },
+                code == |input|::PUNCT_SEMICOLON && after.pos == after.end ->
+                    Step::Stop {
+                        result: TypeResult::Refused { error: TypeError::ExpectedExpression, cursor: after }
+                    },
+                code == |input|::PUNCT_SEMICOLON -> Step::Stop { result: TypeResult::Incomplete },
+                _ -> expected(cursor, |input|::PUNCT_RIGHT_BRACKET)
+            }
+        }
+    }
+}
+
+public machine parse_type_reference_handle(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |types|::TypeReferenceTable
+) -> TypeResult {
+    mutable stack: [TypeFrame; 128];
+    let used: u64 = table.used;
+    let count: u64 = table.count;
+    let first: Step = enter_type(source, stream, cursor, generation, table);
+    let result: TypeResult = run_type_parser(source, stream, generation, table, @mutable stack[..], 0, first, 2 * |tokens|::COMPACT_MAX_TOKENS);
+    match result {
+        TypeResult::Parsed { handle, rest } -> {},
+        _ -> {
+            table.used = used;
+            table.count = count;
+        }
+    };
+    result
+}
+
+// Each token can open at most one frame and emit at most one node.
+machine run_type_parser(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |types|::TypeReferenceTable,
+    stack: @mutable [TypeFrame],
+    depth: u64,
+    step: Step,
+    remaining: u64
+) -> TypeResult
+    terminates by remaining
+{
+    transition step {
+        Step::Stop { result } -> result,
+        Step::Enter { frame, rest } -> {
+            transition depth < stack.length && remaining > 0 {
+                false -> TypeResult::Incomplete,
+                true -> {
+                    stack[depth] = frame;
+                    let next: Step = enter_type(source, stream, rest, generation, table);
+                    run_type_parser(source, stream, generation, table, stack, depth + 1, next, remaining - 1)
+                }
+            }
+        },
+        Step::Emit { node, rest } -> {
+            let slot: u64 = table.count;
+            transition slot < table.nodes.length {
+                false -> TypeResult::Incomplete,
+                true -> {
+                    table.nodes[slot] = node;
+                    table.count = slot + 1;
+                    let current: |spans|::PageHandle = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
+                    transition {
+                        depth == 0 -> TypeResult::Parsed { handle: current, rest: rest },
+                        depth > 0 && depth <= stack.length && remaining > 0 -> {
+                            let next: Step = unwind(stream, rest, stack[depth - 1], current);
+                            run_type_parser(source, stream, generation, table, stack, depth - 1, next, remaining - 1)
+                        },
+                        _ -> TypeResult::Incomplete
+                    }
+                }
+            }
+        }
+    }
+}
