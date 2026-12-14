@@ -58,3 +58,59 @@ fn interleaved_and_overlapping_merges_preserve_sorted_order_and_move_ownership()
     assert_eq!(left.source_text(h_c), "gamma");
     assert_eq!(left.source_text(h_d), "delta");
 }
+
+#[test]
+fn retaining_or_adopting_a_subset_keeps_the_existing_source_storage() {
+    let mut destination = SyntaxTextOwner::default();
+    let first = destination.retain(Arc::from("first"));
+    let mut subset = SyntaxTextOwner::default();
+    let middle = subset.retain(Arc::from("middle"));
+    destination.retain_from(&subset);
+    let last = destination.retain(Arc::from("last"));
+    let storage = destination.sources.as_ptr();
+
+    destination.retain_from(&subset);
+    assert_eq!(destination.sources.as_ptr(), storage);
+    subset.retain_from(&destination);
+    destination.adopt(subset);
+    assert_eq!(destination.sources.as_ptr(), storage);
+    assert_eq!(destination.sources.len(), 3);
+    assert_eq!(destination.source_text(first), "first");
+    assert_eq!(destination.source_text(middle), "middle");
+    assert_eq!(destination.source_text(last), "last");
+}
+
+#[test]
+fn every_small_owner_union_keeps_unique_generations_in_order() {
+    let mut original = SyntaxTextOwner::default();
+    for text in ["first", "", "third", "fourth"] {
+        original.retain(Arc::from(text));
+    }
+    let subset = |mask: usize| {
+        let mut owner = original.clone();
+        let mut bit = 1;
+        owner.sources.retain(|_| {
+            let keep = mask & bit != 0;
+            bit <<= 1;
+            keep
+        });
+        owner
+    };
+    for left in 0..16 {
+        for right in 0..16 {
+            let mut retained = subset(left);
+            let mut adopted = retained.clone();
+            let incoming = subset(right);
+            retained.retain_from(&incoming);
+            adopted.adopt(incoming);
+            let expected = subset(left | right);
+            for owner in [retained, adopted] {
+                assert_eq!(owner.sources.len(), expected.sources.len());
+                for (actual, source) in owner.sources.iter().zip(&expected.sources) {
+                    assert_eq!(actual.generation, source.generation);
+                    assert!(Arc::ptr_eq(&actual.text, &source.text));
+                }
+            }
+        }
+    }
+}

@@ -1,4 +1,5 @@
 use arena::Handle;
+use std::borrow::Borrow;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -33,70 +34,81 @@ impl SyntaxTextOwner {
     }
 
     pub fn retain_from(&mut self, other: &Self) {
-        if other.sources.is_empty() {
-            return;
-        }
-        if self.sources.is_empty() {
-            self.sources.clone_from(&other.sources);
-            return;
-        }
-        if self
-            .sources
-            .last()
-            .is_some_and(|last| last.generation < other.sources[0].generation)
-        {
-            self.sources.extend(other.sources.iter().cloned());
-            return;
-        }
-        let mut left = std::mem::take(&mut self.sources).into_iter().peekable();
-        let mut right = other.sources.iter().peekable();
-        let mut merged = Vec::with_capacity(left.len() + right.len());
-        while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
-            match l.generation.cmp(&r.generation) {
-                std::cmp::Ordering::Less => merged.push(left.next().unwrap()),
-                std::cmp::Ordering::Equal => {
-                    merged.push(left.next().unwrap());
-                    right.next();
-                }
-                std::cmp::Ordering::Greater => merged.push(right.next().unwrap().clone()),
-            }
-        }
-        merged.extend(left);
-        merged.extend(right.cloned());
-        self.sources = merged;
+        self.merge_sources(other.sources.iter(), RetainedSource::clone);
     }
 
     pub fn adopt(&mut self, other: Self) {
-        if other.sources.is_empty() {
-            return;
-        }
         if self.sources.is_empty() {
             self.sources = other.sources;
-            return;
+        } else {
+            self.merge_sources(other.sources.into_iter(), std::convert::identity);
         }
+    }
+
+    // Syntax copies often retain the same file repeatedly. Leave the destination
+    // in place until a new generation actually falls between existing entries.
+    fn merge_sources<Source: Borrow<RetainedSource>>(
+        &mut self,
+        incoming: impl ExactSizeIterator<Item = Source>,
+        retain: impl Fn(Source) -> RetainedSource,
+    ) {
+        let mut incoming = incoming.peekable();
+        let Some(first) = incoming.peek() else {
+            return;
+        };
+        let first_generation = first.borrow().generation;
         if self
             .sources
             .last()
-            .is_some_and(|last| last.generation < other.sources[0].generation)
+            .is_none_or(|last| last.generation < first_generation)
         {
-            self.sources.extend(other.sources);
+            self.sources.extend(incoming.map(retain));
             return;
         }
-        let mut left = std::mem::take(&mut self.sources).into_iter().peekable();
-        let mut right = other.sources.into_iter().peekable();
-        let mut merged = Vec::with_capacity(left.len() + right.len());
-        while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
-            match l.generation.cmp(&r.generation) {
-                std::cmp::Ordering::Less => merged.push(left.next().unwrap()),
+
+        let mut position = self
+            .sources
+            .partition_point(|entry| entry.generation < first_generation);
+        while let Some(source) = incoming.peek() {
+            let generation = source.borrow().generation;
+            while position < self.sources.len() && self.sources[position].generation < generation {
+                position += 1;
+            }
+            if position == self.sources.len() {
+                self.sources.extend(incoming.map(retain));
+                return;
+            }
+            if self.sources[position].generation != generation {
+                break;
+            }
+            incoming.next();
+            position += 1;
+        }
+        match incoming.len() {
+            0 => return,
+            1 => {
+                self.sources
+                    .insert(position, retain(incoming.next().unwrap()));
+                return;
+            }
+            _ => {}
+        }
+
+        let mut existing = std::mem::take(&mut self.sources).into_iter().peekable();
+        let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+        merged.extend(existing.by_ref().take(position));
+        while let (Some(previous), Some(next)) = (existing.peek(), incoming.peek()) {
+            match previous.generation.cmp(&next.borrow().generation) {
+                std::cmp::Ordering::Less => merged.push(existing.next().unwrap()),
                 std::cmp::Ordering::Equal => {
-                    merged.push(left.next().unwrap());
-                    right.next();
+                    merged.push(existing.next().unwrap());
+                    incoming.next();
                 }
-                std::cmp::Ordering::Greater => merged.push(right.next().unwrap()),
+                std::cmp::Ordering::Greater => merged.push(retain(incoming.next().unwrap())),
             }
         }
-        merged.extend(left);
-        merged.extend(right);
+        merged.extend(existing);
+        merged.extend(incoming.map(retain));
         self.sources = merged;
     }
 }

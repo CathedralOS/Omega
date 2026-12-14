@@ -112,11 +112,12 @@ public machine source_range(
 ) -> |spans|::SyntaxSpan
     ensures result.start <= result.end, result.end <= slab_len
 {
-    let found: |own|::OwnerLookupResult = |own|::owner_lookup(owner, sp.source_handle);
-    let base: u64 = found.entry.text_offset as u64;
+    let entry: |own|::RetainedSourceEntry = |own|::owner_lookup(owner, sp.source_handle);
+    let base: u64 = entry.text_offset as u64;
     let start: u64 = sp.span_start as u64;
     let end: u64 = sp.span_end as u64;
-    transition sp.kind == FLOAT_KIND_SOURCE_BACKED && found.found && start < end && end <= (found.entry.text_len as u64) && base <= slab_len && end <= slab_len - base {
+    transition sp.kind == FLOAT_KIND_SOURCE_BACKED && entry.generation != 0 && start < end && end <= (entry.text_len as u64) && base <= slab_len
+            && end <= slab_len - base {
         true -> |spans|::SyntaxSpan { start: base + start, end: base + end },
         false -> |spans|::SyntaxSpan { start: 0, end: 0 }
     }

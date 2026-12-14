@@ -21,12 +21,7 @@ public data RetainedSourceEntry [copy] {
 
 public data SyntaxTextOwner {
     count: u64;
-    sources: [RetainedSourceEntry; 32];
-}
-
-public data OwnerLookupResult [copy] {
-    found: bool;
-    entry: RetainedSourceEntry;
+    sources: [RetainedSourceEntry; MAX_RETAINED_SOURCES];
 }
 
 public machine owner_init(
@@ -46,35 +41,27 @@ public machine owner_retain(
     text_offset: u32,
     text_len: u32
 ) -> RetainedSourceHandle {
-    let n: u64 = owner.count;
-    match generation == 0u32 || n >= MAX_RETAINED_SOURCES {
-        true -> RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+    let count: u64 = owner.count;
+    transition {
+        generation == 0u32 || count >= MAX_RETAINED_SOURCES -> RetainedSourceHandle { .. },
+        count > 0 && owner.sources[count - 1].generation >= generation -> RetainedSourceHandle { .. },
         _ -> {
-            let monotonic: bool = match n > 0u64 {
-                true -> owner.sources[n - 1u64].generation < generation,
-                _ -> true
+            owner.sources[count] = RetainedSourceEntry {
+                generation: generation,
+                text_offset: text_offset,
+                text_len: text_len
             };
-            match monotonic {
-                false -> RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
-                _ -> {
-                    owner.sources[n] = RetainedSourceEntry {
-                        generation: generation,
-                        text_offset: text_offset,
-                        text_len: text_len
-                    };
-                    owner.count = n + 1u64;
-                    RetainedSourceHandle {
-                        arena_index: RETAINED_SOURCE_ARENA_INDEX,
-                        generation: generation
-                    }
-                }
+            owner.count = count + 1;
+            RetainedSourceHandle {
+                arena_index: RETAINED_SOURCE_ARENA_INDEX,
+                generation: generation
             }
         }
     }
 }
 
-machine bsearch_generation(
-    sources: @[RetainedSourceEntry; 32],
+machine search_generation(
+    sources: @[RetainedSourceEntry; MAX_RETAINED_SOURCES],
     low_index: u64,
     remaining_span: u64,
     generation: u32
@@ -96,8 +83,8 @@ machine bsearch_generation(
                         true -> mid_index,
                         _ -> {
                             transition entry_generation < generation {
-                                true -> bsearch_generation(sources, mid_index + 1u64, remaining_after_mid - half_span, generation),
-                                _ -> bsearch_generation(sources, low_index, half_span, generation)
+                                true -> search_generation(sources, mid_index + 1u64, remaining_after_mid - half_span, generation),
+                                _ -> search_generation(sources, low_index, half_span, generation)
                             }
                         }
                     }
@@ -108,75 +95,47 @@ machine bsearch_generation(
     }
 }
 
-// Resolves `handle` against `owner`: checks `arena_index == 1`, probes the
-// most recently retained source in O(1), then falls back to O(log n) binary search.
+// Generation zero means missing, even when an empty source at offset zero is valid.
+// Probe the last source first, then search only earlier generations.
 public machine owner_lookup(
     owner: @SyntaxTextOwner,
     handle: RetainedSourceHandle
-) -> OwnerLookupResult {
-    let empty: RetainedSourceEntry = RetainedSourceEntry { generation: 0u32, text_offset: 0u32, text_len: 0u32 };
-    let source_count: u64 = owner.count;
-    transition handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || source_count == 0u64 || source_count > MAX_RETAINED_SOURCES {
-        true -> OwnerLookupResult { found: false, entry: empty },
+) -> RetainedSourceEntry {
+    let count: u64 = owner.count;
+    transition {
+        handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || handle.generation == 0 -> RetainedSourceEntry { .. },
+        count == 0 || count > MAX_RETAINED_SOURCES -> RetainedSourceEntry { .. },
+        owner.sources[count - 1].generation == handle.generation -> owner.sources[count - 1],
         _ -> {
-            let last: RetainedSourceEntry = owner.sources[source_count - 1u64];
-            transition last.generation == handle.generation {
-                true -> OwnerLookupResult { found: true, entry: last },
-                _ -> {
-                    let found_index: u64 = bsearch_generation(@owner.sources, 0u64, source_count, handle.generation);
-                    transition found_index < source_count {
-                        true -> OwnerLookupResult { found: true, entry: owner.sources[found_index] },
-                        _ -> OwnerLookupResult { found: false, entry: empty }
-                    }
-                }
+            let index: u64 = search_generation(@owner.sources, 0, count - 1, handle.generation);
+            transition index < count {
+                true -> owner.sources[index],
+                false -> RetainedSourceEntry { .. }
             }
         }
     }
 }
 
+// Copy disjoint runs directly, including either empty owner.
 machine copy_entries(
-    src: @[RetainedSourceEntry; 32],
-    dst: @mutable [RetainedSourceEntry; 32],
-    entry_index: u64,
-    entry_count: u64
+    entries: @[RetainedSourceEntry],
+    destination: @mutable [RetainedSourceEntry],
+    index: u64
 )
-    requires entry_index <= entry_count && entry_count <= MAX_RETAINED_SOURCES
-    terminates by entry_count - entry_index
+    requires entries.length <= destination.length, index <= entries.length
+    terminates by entries.length - index
 {
-    transition entry_index < entry_count {
+    transition index < entries.length {
         true -> {
-            dst[entry_index] = src[entry_index];
-            copy_entries(src, dst, entry_index + 1u64, entry_count)
+            destination[index] = entries[index];
+            copy_entries(entries, destination, index + 1)
         },
-        _ -> {
-        }
+        false -> {}
     }
 }
 
-machine append_entries(
-    src: @[RetainedSourceEntry; 32],
-    dst: @mutable [RetainedSourceEntry; 32],
-    src_index: u64,
-    src_count: u64,
-    dst_index: u64
-)
-    requires src_index <= src_count && src_count <= MAX_RETAINED_SOURCES
-    requires dst_index <= MAX_RETAINED_SOURCES
-    terminates by src_count - src_index
-{
-    transition src_index < src_count && dst_index < MAX_RETAINED_SOURCES {
-        true -> {
-            dst[dst_index] = src[src_index];
-            append_entries(src, dst, src_index + 1u64, src_count, dst_index + 1u64)
-        },
-        _ -> {
-        }
-    }
-}
-
-// Linear O(n + m) merge of two strictly sorted source rosters into `out`,
-// preserving `left`'s entry on duplicate generations. Returns `false` if the
-// deduplicated union would exceed `MAX_RETAINED_SOURCES`.
+// Merge sorted generations with the left entry winning ties. If the union
+// cannot fit, leave the previous output and all its handles intact.
 public machine owner_merge_into(
     left: @SyntaxTextOwner,
     right: @SyntaxTextOwner,
@@ -184,125 +143,70 @@ public machine owner_merge_into(
 ) -> bool {
     let left_count: u64 = left.count;
     let right_count: u64 = right.count;
-    transition left_count > MAX_RETAINED_SOURCES || right_count > MAX_RETAINED_SOURCES {
-        true -> false,
+    transition {
+        left_count > MAX_RETAINED_SOURCES || right_count > MAX_RETAINED_SOURCES -> false,
         _ -> {
-            transition right_count == 0u64 {
-                true -> {
-                    copy_entries(@left.sources, @mutable out.sources, 0u64, left_count);
-                    out.count = left_count;
-                    true
-                },
-                _ -> {
-                    transition left_count == 0u64 {
+            let first: @[RetainedSourceEntry] = @left.sources[..left_count];
+            let second: @[RetainedSourceEntry] = @right.sources[..right_count];
+            transition {
+                left_count == 0 || right_count == 0 || first[left_count - 1].generation < second[0].generation -> {
+                    transition right_count <= MAX_RETAINED_SOURCES - left_count {
+                        false -> false,
                         true -> {
-                            copy_entries(@right.sources, @mutable out.sources, 0u64, right_count);
-                            out.count = right_count;
+                            copy_entries(first, @mutable out.sources[..left_count], 0);
+                            copy_entries(second, @mutable out.sources[left_count..], 0);
+                            out.count = left_count + right_count;
                             true
-                        },
-                        _ -> {
-                            // Fast path: disjoint strictly-greater tail append
-                            let can_append: bool = left.sources[left_count - 1u64].generation < right.sources[0u64].generation;
-                            transition can_append {
-                                true -> {
-                                    transition right_count <= MAX_RETAINED_SOURCES - left_count {
-                                        false -> false,
-                                        _ -> {
-                                            copy_entries(@left.sources, @mutable out.sources, 0u64, left_count);
-                                            append_entries(@right.sources, @mutable out.sources, 0u64, right_count, left_count);
-                                            out.count = left_count + right_count;
-                                            true
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    out.count = 0u64;
-                                    merge_step(left, right, 0u64, left_count, 0u64, right_count, out)
-                                }
-                            }
                         }
                     }
+                },
+                // Only a potentially oversized merge needs a count-only pass.
+                right_count > MAX_RETAINED_SOURCES - left_count && merge(first, second, @mutable out.sources[..0], 0, 0, 0) > MAX_RETAINED_SOURCES -> false,
+                _ -> {
+                    let count: u64 = merge(first, second, @mutable out.sources[..], 0, 0, 0);
+                    out.count = count;
+                    true
                 }
             }
         }
     }
 
-    machine merge_step(
-        left: @SyntaxTextOwner,
-        right: @SyntaxTextOwner,
+    machine merge(
+        left: @[RetainedSourceEntry],
+        right: @[RetainedSourceEntry],
+        destination: @mutable [RetainedSourceEntry],
         left_index: u64,
-        left_count: u64,
         right_index: u64,
-        right_count: u64,
-        out: @mutable SyntaxTextOwner
-    ) -> bool
-        requires left_index <= left_count && left_count <= MAX_RETAINED_SOURCES
-        requires right_index <= right_count && right_count <= MAX_RETAINED_SOURCES
-        requires out.count <= MAX_RETAINED_SOURCES
-        terminates by left_count - left_index + (right_count - right_index)
+        count: u64
+    ) -> u64
+        requires left_index <= left.length && left.length <= MAX_RETAINED_SOURCES
+        requires right_index <= right.length && right.length <= MAX_RETAINED_SOURCES
+        requires count <= MAX_RETAINED_SOURCES
+        terminates by left.length - left_index + (right.length - right_index)
     {
-        transition left_index < left_count && right_index < right_count {
-            true -> {
-                let left_entry: RetainedSourceEntry = left.sources[left_index];
-                let right_entry: RetainedSourceEntry = right.sources[right_index];
-                let out_index: u64 = out.count;
-                transition out_index >= MAX_RETAINED_SOURCES {
-                    true -> false,
-                    _ -> {
-                        transition left_entry.generation < right_entry.generation {
-                            true -> {
-                                out.sources[out_index] = left_entry;
-                                out.count = out_index + 1u64;
-                                merge_step(left, right, left_index + 1u64, left_count, right_index, right_count, out)
-                            },
-                            _ -> {
-                                transition left_entry.generation == right_entry.generation {
-                                    true -> {
-                                        out.sources[out_index] = left_entry;
-                                        out.count = out_index + 1u64;
-                                        merge_step(left, right, left_index + 1u64, left_count, right_index + 1u64, right_count, out)
-                                    },
-                                    _ -> {
-                                        out.sources[out_index] = right_entry;
-                                        out.count = out_index + 1u64;
-                                        merge_step(left, right, left_index, left_count, right_index + 1u64, right_count, out)
-                                    }
-                                }
-                            }
-                        }
-                    }
+        transition {
+            left_index == left.length && right_index == right.length -> count,
+            count == MAX_RETAINED_SOURCES -> count + 1,
+            right_index == right.length || (left_index < left.length && left[left_index].generation <= right[right_index].generation) -> {
+                match count < destination.length {
+                    true -> {
+                        destination[count] = left[left_index];
+                    },
+                    false -> {}
+                };
+                transition right_index < right.length && left[left_index].generation == right[right_index].generation {
+                    true -> merge(left, right, destination, left_index + 1, right_index + 1, count + 1),
+                    false -> merge(left, right, destination, left_index + 1, right_index, count + 1)
                 }
             },
             _ -> {
-                transition left_index < left_count {
+                match count < destination.length {
                     true -> {
-                        let out_index: u64 = out.count;
-                        transition out_index >= MAX_RETAINED_SOURCES {
-                            true -> false,
-                            _ -> {
-                                out.sources[out_index] = left.sources[left_index];
-                                out.count = out_index + 1u64;
-                                merge_step(left, right, left_index + 1u64, left_count, right_index, right_count, out)
-                            }
-                        }
+                        destination[count] = right[right_index];
                     },
-                    _ -> {
-                        transition right_index < right_count {
-                            true -> {
-                                let out_index: u64 = out.count;
-                                transition out_index >= MAX_RETAINED_SOURCES {
-                                    true -> false,
-                                    _ -> {
-                                        out.sources[out_index] = right.sources[right_index];
-                                        out.count = out_index + 1u64;
-                                        merge_step(left, right, left_index, left_count, right_index + 1u64, right_count, out)
-                                    }
-                                }
-                            },
-                            _ -> true
-                        }
-                    }
-                }
+                    false -> {}
+                };
+                merge(left, right, destination, left_index, right_index + 1, count + 1)
             }
         }
     }
