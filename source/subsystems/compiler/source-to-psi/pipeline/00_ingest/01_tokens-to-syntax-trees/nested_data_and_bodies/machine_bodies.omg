@@ -76,11 +76,16 @@ machine is_retired_entry_signature_tail(
                 false -> false,
                 true -> {
                     let word: @[u8] = @source[start..end];
-                    |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "crashes")
-                        || |keywords|::lexeme_equals(word, "reaches") || |keywords|::lexeme_equals(word, "blocks") || |keywords|::lexeme_equals(
-                        word,
-                        "suspends"
-                    )
+                    match word.length {
+                        6u64 -> |keywords|::lexeme_equals(word, "blocks"),
+                        7u64 ->
+                            |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(
+                                word,
+                                "reaches"
+                            ),
+                        8u64 -> |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "suspends"),
+                        _ -> false
+                    }
                 }
             }
         },
@@ -149,17 +154,38 @@ public machine classify_machine_body_member_start(
             },
         kind == STATE && |tokens|::compact_is_identifier_for_parser(|tokens|::code_at(kinds, |tokens|::following(kinds, first))) ->
             BODY_MEMBER_REFUSE_RETIRED_STATE,
-        at_contextual(source, stream, kinds, first, "boundary") && starts_machine_declaration(source, stream, kinds, |tokens|::following(kinds, first)) ->
-            BODY_MEMBER_NESTED_MACHINE,
-        at_contextual(source, stream, kinds, first, "entry") && starts_retired_entry_member(source, stream, kinds, |tokens|::following(kinds, first)) ->
-            BODY_MEMBER_REFUSE_RETIRED_ENTRY,
-        at_contextual(source, stream, kinds, first, "invariant") -> {
-            let name: u64 = |tokens|::following(kinds, first);
-            match |tokens|::compact_is_identifier_for_parser(|tokens|::code_at(kinds, name)) && |tokens|::code_at(kinds, |tokens|::following(kinds, name)) == |delimiters|::LEFT_BRACE {
-                true -> BODY_MEMBER_REFUSE_RETIRED_INVARIANT,
+        kind == |tokens|::KIND_IDENTIFIER -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, first);
+            transition span.start < span.end && (span.end as u64) <= source.length {
+                true -> contextual_member(source, stream, kinds, first, @source[span.start as u64..span.end as u64]),
                 false -> BODY_MEMBER_STATEMENT
             }
         },
         _ -> BODY_MEMBER_STATEMENT
+    }
+
+    // Keep ordinary statement heads on the single-spelling path. Only
+    // the three contextual words need to inspect the following token.
+    machine contextual_member(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        kinds: @[u8],
+        first: u64,
+        word: @[u8]
+    ) -> u8 {
+        transition {
+            |keywords|::lexeme_equals(word, "entry") && starts_retired_entry_member(source, stream, kinds, |tokens|::following(kinds, first)) ->
+                BODY_MEMBER_REFUSE_RETIRED_ENTRY,
+            |keywords|::lexeme_equals(word, "boundary") && starts_machine_declaration(source, stream, kinds, |tokens|::following(kinds, first)) ->
+                BODY_MEMBER_NESTED_MACHINE,
+            |keywords|::lexeme_equals(word, "invariant") -> {
+                let name: u64 = |tokens|::following(kinds, first);
+                match |tokens|::compact_is_identifier_for_parser(|tokens|::code_at(kinds, name)) && |tokens|::code_at(kinds, |tokens|::following(kinds, name)) == |delimiters|::LEFT_BRACE {
+                    true -> BODY_MEMBER_REFUSE_RETIRED_INVARIANT,
+                    false -> BODY_MEMBER_STATEMENT
+                }
+            },
+            _ -> BODY_MEMBER_STATEMENT
+        }
     }
 }

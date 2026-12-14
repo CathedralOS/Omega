@@ -81,6 +81,11 @@ fn retired_explicit_machine_entry_members_name_the_machine_body_migration() {
         "machine run { entry(other(value)) /* gap */ {} }",
         "machine run { entry(other(value)) -> u32 {} }",
         "machine run { entry() /* gap */ requires true {} }",
+        "machine run { entry() ensures true {} }",
+        "machine run { entry() crashes? Trap {} }",
+        "machine run { entry() reaches Access {} }",
+        "machine run { entry() blocks? {} }",
+        "machine run { entry() suspends? {} }",
     ] {
         let error = crate::tests::parse_error(retired);
         assert!(
