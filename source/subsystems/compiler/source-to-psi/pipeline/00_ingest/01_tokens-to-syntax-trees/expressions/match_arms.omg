@@ -22,13 +22,16 @@ public data Frame [copy] {
     input_end: u64;
     subjects: |rel|::PageHandleSpan;
     pattern: |rel|::PageHandle;
-    binds_subject: bool;
+    decomposition: |values|::TableDestructurePattern;
+    binding_base: u64;
+    duplicate: |tokens|::TokenSpan;
+    head_pos: u64;
     guard: |rel|::PageHandle;
 }
 
 public data Pending {
-    // A block-local shadow and an arm binding each consume a syntax row.
-    bindings: [|bindings|::BoundFieldDescriptor; 256];
+    // The statement, expression and match field pages each hold 128 rows.
+    bindings: [|bindings|::BoundFieldDescriptor; 384];
     bound: u64;
     arms: [|values|::TableMatchArm; 128];
     used: u64;
@@ -49,8 +52,8 @@ public machine bind_subject(
         |paths|::PathResult::Parsed { name, members,.. } -> {
             let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
             let binding: |rel|::PageHandle = |values|::insert(table, capture.generation, name.source_span, head);
-            let subject: |rel|::PageHandle = save_subject(table, capture);
-            transition binding.arena_index != 0 && subject.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), subject) {
+            let subject: |rel|::PageHandle = save_subject(table, capture, missing);
+            transition binding.arena_index != 0 && subject.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), subject, 0) {
                 true -> binding,
                 false -> missing
             }
@@ -59,16 +62,17 @@ public machine bind_subject(
     }
 }
 
-machine save_subject(
+public machine save_subject(
     table: @mutable |values|::ExpressionTable,
-    capture: |rel|::PageHandle
+    capture: |rel|::PageHandle,
+    head: |rel|::PageHandle
 ) -> |rel|::PageHandle {
     let id: u64 = capture.arena_index as u64;
     transition id > 0 && id <= table.subjects.length {
         false -> |rel|::PageHandle { .. },
         true -> {
             let original: u64 = table.subjects[id - 1].subject.arena_index as u64;
-            insert_saved(table, capture, original)
+            insert_saved(table, capture, original, head)
         }
     }
 }
@@ -76,13 +80,16 @@ machine save_subject(
 machine insert_saved(
     table: @mutable |values|::ExpressionTable,
     capture: |rel|::PageHandle,
-    original: u64
+    original: u64,
+    head: |rel|::PageHandle
 ) -> |rel|::PageHandle {
     transition original > 0 && original <= table.spans.length {
         false -> |rel|::PageHandle { .. },
         true -> {
             let span: |rel|::SyntaxSourceSpan = table.spans[original - 1];
-            let saved: |values|::ExpressionNode = |values|::ExpressionNode::SavedSubject { value: |values|::TableSavedSubject { capture: capture,.. } };
+            let saved: |values|::ExpressionNode = |values|::ExpressionNode::SavedSubject {
+                value: |values|::TableSavedSubject { capture: capture, pattern_head: head, .. }
+            };
             |values|::insert(table, capture.generation, span, saved)
         }
     }
@@ -99,16 +106,22 @@ machine token_span(
 
 // The resolver examines the innermost binding first. Store active names
 // from the end so a nested arm can shadow one without copying the rest.
-machine introduce(
+public machine introduce(
     pending: @mutable Pending,
     name: |tokens|::TokenSpan,
-    subject: |rel|::PageHandle
+    subject: |rel|::PageHandle,
+    member_id: u32
 ) -> bool {
     let count: u64 = pending.bound;
     transition count < pending.bindings.length {
         false -> false,
         true -> {
-            pending.bindings[pending.bindings.length - count - 1] = |bindings|::BoundFieldDescriptor { binding: name, subject_expression: subject, .. };
+            pending.bindings[pending.bindings.length - count - 1] = |bindings|::BoundFieldDescriptor {
+                binding: name,
+                subject_expression: subject,
+                member_id: member_id,
+                ..
+            };
             pending.bound = count + 1;
             true
         }
@@ -123,7 +136,7 @@ public machine shadow_local(
 ) -> bool {
     transition {
         pending.bound == 0 || span.start >= span.end -> true,
-        span.start <= 4294967295 && span.end <= 4294967295 -> introduce(pending, token_span(span), |rel|::PageHandle { .. }),
+        span.start <= 4294967295 && span.end <= 4294967295 -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0),
         _ -> false
     }
 }
@@ -153,12 +166,23 @@ public machine rewrite_name(
                         @pending.bindings[base..]
                     );
                     let saved: u64 = read.subject_expression.arena_index as u64;
-                    transition read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length {
-                        true -> {
+                    let field: u64 = read.member_id as u64;
+                    transition {
+                        read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length -> {
                             let value: |values|::ExpressionNode = table.nodes[saved - 1];
                             table.nodes[index - 1] = value;
                         },
-                        false -> {}
+                        read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length -> {
+                            let member: |values|::TableMatchField = table.match_fields[field - 1];
+                            let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
+                                receiver: read.subject_expression,
+                                member: member.member,
+                                selector: member.selector,
+                                ..
+                            };
+                            table.nodes[index - 1] = |values|::ExpressionNode::Member { value: projection };
+                        },
+                        _ -> {}
                     }
                 },
                 _ -> {}
@@ -197,7 +221,8 @@ public machine push(
 ) -> bool {
     let next: u64 = pending.used;
     let slot: u32 = table.pattern_count;
-    let has_pattern: bool = frame.pattern.arena_index != 0u32;
+    let destructure: bool = frame.decomposition.subject_binding.arena_index != 0 || frame.decomposition.head.arena_index != 0;
+    let has_pattern: bool = destructure || frame.pattern.arena_index != 0u32;
     transition {
         next >= pending.arms.length -> false,
         has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
@@ -205,11 +230,8 @@ public machine push(
             mutable patterns: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
             match has_pattern && (slot as u64) < table.patterns.length && slot < 4294967295u32 {
                 true -> {
-                    table.patterns[slot as u64] = match frame.binds_subject {
-                        true ->
-                            |values|::MatchPattern::Destructure {
-                                pattern: |values|::TableDestructurePattern { subject_binding: frame.pattern, has_rest: true, .. }
-                            },
+                    table.patterns[slot as u64] = match destructure {
+                        true -> |values|::MatchPattern::Destructure { pattern: frame.decomposition },
                         false -> |values|::MatchPattern::Value { value: frame.pattern }
                     };
                     table.pattern_count = slot + 1u32;
@@ -226,12 +248,7 @@ public machine push(
                     span: |rel|::SyntaxSpan { start: frame.arm_start, end: arm_end(stream, rest.pos) }
                 }
             };
-            match frame.binds_subject && pending.bound > 0 {
-                true -> {
-                    pending.bound = pending.bound - 1;
-                },
-                false -> {}
-            };
+            pending.bound = frame.binding_base;
             pending.used = next + 1;
             true
         }

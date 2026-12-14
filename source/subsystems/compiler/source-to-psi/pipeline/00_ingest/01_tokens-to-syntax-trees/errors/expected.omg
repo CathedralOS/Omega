@@ -758,6 +758,11 @@ public machine error_message(
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
             transition issue {
+                |expressions|::ExpressionError::DuplicateArmBinding { name } -> {
+                    let a: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));
+                    |src|::append_bytes(out, b, "` is introduced more than once in this arm")
+                },
                 |expressions|::ExpressionError::CarrierEntry { kind } -> {
                     let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
                     let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));

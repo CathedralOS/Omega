@@ -1,0 +1,183 @@
+// expressions/parse.rs::destructure_fields. A rest marker is a flag,
+// not a field. A waiver retains its written member without introducing a name.
+use match_arms.omg as arms;
+use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+
+public data Result [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case RetiredCase(site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    head: |rel|::PageHandle
+) -> Result {
+    let saved: |rel|::PageHandle = |arms|::save_subject(table, frame.subjects.start, head);
+    let first: u32 = table.match_field_count;
+    transition head.arena_index != 0 && saved.arena_index != 0 {
+        false -> Result::Incomplete,
+        true -> {
+            frame.decomposition.head = head;
+            let result: Result = fields(source, stream, |input|::cursor_advance(stream, opening), table, pending, frame, saved, |tokens|::COMPACT_MAX_TOKENS);
+            let end: u64 = table.match_field_count as u64;
+            let base: u64 = first as u64;
+            transition base <= end && end - base <= 4294967295u64 - base {
+                false -> Result::Incomplete,
+                true -> {
+                    frame.decomposition.fields = |values|::appended_span(first, head.generation, end - base);
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine fields(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
+        code == |input|::PUNCT_SEMICOLON || remaining == 0 -> Result::Incomplete,
+        _ -> {
+            let result: Result = match code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
+                true -> {
+                    frame.decomposition.has_rest = true;
+                    Result::Parsed { rest: |input|::cursor_advance(stream, cursor) }
+                },
+                false -> field(source, stream, cursor, table, pending, frame, saved)
+            };
+            transition result {
+                Result::Parsed { rest } -> {
+                    transition |input|::cursor_code(stream, rest) {
+                        |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                        |input|::PUNCT_COMMA -> fields(source, stream, |input|::cursor_advance(stream, rest), table, pending, frame, saved, remaining - 1),
+                        |input|::PUNCT_SEMICOLON -> Result::Incomplete,
+                        _ -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: rest }
+                    }
+                },
+                _ -> result
+            }
+        }
+    }
+}
+
+machine field(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle
+) -> Result {
+    transition |input|::take_identifier(stream, cursor, saved.generation) {
+        |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let rename: bool = code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS;
+            let target: |input|::ParserCursor = match rename {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> cursor
+            };
+            transition {
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Incomplete,
+                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "case") -> Result::RetiredCase { site: cursor },
+                _ -> {
+                    transition |input|::take_identifier(stream, target, saved.generation) {
+                        |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
+                        |input|::IdentifierResult::Taken { member as binding, rest as after } -> {
+                            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
+                            let waive: bool = rename && |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+                            let action: |values|::MatchFieldAction = match waive {
+                                true -> |values|::MatchFieldAction::Waive,
+                                false -> |values|::MatchFieldAction::Bind { binding: binding }
+                            };
+                            let id: u32 = append(table, member, action);
+                            transition {
+                                id == 0 -> Result::Incomplete,
+                                waive -> Result::Parsed { rest: after },
+                                !bind(source, pending, frame, saved, id, name) -> Result::Incomplete,
+                                _ -> Result::Parsed { rest: after }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    table: @mutable |values|::ExpressionTable,
+    member: |ids|::Identifier,
+    action: |values|::MatchFieldAction
+) -> u32 {
+    let slot: u32 = table.match_field_count;
+    transition slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
+        false -> 0,
+        true -> {
+            table.match_fields[slot as u64] = |values|::TableMatchField { member: member, action: action, .. };
+            table.match_field_count = slot + 1u32;
+            slot + 1u32
+        }
+    }
+}
+
+// Only bindings in this arm conflict. Syntax errors in the guard come
+// before duplicate-name diagnostics in patterns/rows.rs::into_pattern.
+machine bind(
+    source: @[u8],
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    id: u32,
+    name: |tokens|::TokenSpan
+) -> bool {
+    let count: u64 = pending.bound;
+    let base: u64 = frame.binding_base;
+    transition base <= count && count <= pending.bindings.length {
+        false -> false,
+        true -> {
+            let start: u64 = pending.bindings.length - count;
+            let end: u64 = pending.bindings.length - base;
+            transition start <= end && end <= pending.bindings.length {
+                false -> false,
+                true -> {
+                    let prior: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(source, false, 1, name, @pending.bindings[start..end]);
+                    match prior.kind != |bindings|::REWRITE_IDENTITY && frame.duplicate.end == 0 {
+                        true -> {
+                            frame.duplicate = name;
+                        },
+                        false -> {}
+                    };
+                    |arms|::introduce(pending, name, saved, id)
+                }
+            }
+        }
+    }
+}
