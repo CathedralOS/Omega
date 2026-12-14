@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -55,6 +54,14 @@ public machine test_integer_float_exact_and_closed_conversion()
 
     // Closed f64 -> i8: 42.0f64 (0x4045000000000000 = 4631107791820423168) -> exact
     require_true(|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY64, 4631107791820423168u64, i8_c));
+
+    // +0.0 with invalid integer carrier widths (0 or > 64) fails closed for both f32 and f64.
+    let bad_zero_bits: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: false, bits: 0u32 };
+    let bad_wide_bits: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: true, bits: 65u32 };
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 0u64, bad_zero_bits));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 0u64, bad_wide_bits));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY64, 0u64, bad_zero_bits));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY64, 0u64, bad_wide_bits));
 
     // Finite nonzero eligibility rejects +0.0, -0.0, Inf, NaN, accepts 1.5f32 & 42.0f64
     require_true(!|fic|::ieee_bits_is_finite_nonzero(|fic|::FMT_BINARY32, 0u64));

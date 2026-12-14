@@ -1129,6 +1129,7 @@ public data WalkWorkspace {
     invocation_len: u64;
     decl_out: [u32; 256];
     decl_len: u64;
+    overflow: bool;
 }
 
 public machine walk_init(
@@ -1141,6 +1142,7 @@ public machine walk_init(
     ws.call_len = 0u64;
     ws.invocation_len = 0u64;
     ws.decl_len = 0u64;
+    ws.overflow = false;
 }
 
 data CompareLevelResult [copy] {
@@ -1341,20 +1343,27 @@ machine resolve_static_bindings(
     let arg_start: u64 = arguments.start as u64;
     let arg_length: u64 = arguments.len as u64;
     let out_start: u64 = ws.rt_binding_count;
-    match arg_length > 0u64 && arg_start <= MAX_BINDINGS && arg_length <= MAX_BINDINGS - arg_start && out_start <= MAX_RT_BINDINGS && arg_length <= MAX_RT_BINDINGS - out_start {
-        true -> {
-            mutable work_slot: [u64; 32];
-            mutable work_args: [SymSpan; 32];
-            let next_count: u64 = out_start + arg_length;
-            ws.rt_binding_count = next_count;
-            let root: SymSpan = SymSpan { start: out_start as u32, len: arg_length as u32 };
-            let pushed: u64 = fill_level(g, ws, arg_start, arg_length, enclosing, out_start, @mutable work_slot, @mutable work_args, 0u64, 0u64);
-            let remaining_capacity: u64 = MAX_RT_BINDINGS - next_count;
-            let initial_measure: u64 = remaining_capacity * 33u64 + pushed;
-            drain_work(g, ws, enclosing, @mutable work_slot, @mutable work_args, pushed, remaining_capacity, initial_measure);
-            root
-        },
-        _ -> span_empty()
+    match arg_length == 0u64 {
+        true -> span_empty(),
+        _ ->
+            match arg_start <= MAX_BINDINGS && arg_length <= MAX_BINDINGS - arg_start && out_start <= MAX_RT_BINDINGS && arg_length <= MAX_RT_BINDINGS - out_start {
+                true -> {
+                    mutable work_slot: [u64; 32];
+                    mutable work_args: [SymSpan; 32];
+                    let next_count: u64 = out_start + arg_length;
+                    ws.rt_binding_count = next_count;
+                    let root: SymSpan = SymSpan { start: out_start as u32, len: arg_length as u32 };
+                    let pushed: u64 = fill_level(g, ws, arg_start, arg_length, enclosing, out_start, @mutable work_slot, @mutable work_args, 0u64, 0u64);
+                    let remaining_capacity: u64 = MAX_RT_BINDINGS - next_count;
+                    let initial_measure: u64 = remaining_capacity * 33u64 + pushed;
+                    drain_work(g, ws, enclosing, @mutable work_slot, @mutable work_args, pushed, remaining_capacity, initial_measure);
+                    root
+                },
+                _ -> {
+                    ws.overflow = true;
+                    span_empty()
+                }
+            }
     }
 
     machine fill_level(
@@ -1398,12 +1407,30 @@ machine resolve_static_bindings(
                             selected: static_binding.selected,
                             arg_span: span_empty()
                         };
-                        match static_binding.arguments.len > 0u32 && work_len < 32u64 {
-                            true -> {
-                                work_slot[work_len] = out_start + element_index;
-                                work_args[work_len] = static_binding.arguments;
-                                fill_level(g, ws, arg_start, arg_length, enclosing, out_start, work_slot, work_args, element_index + 1u64, work_len + 1u64)
-                            },
+                        match static_binding.arguments.len > 0u32 {
+                            true ->
+                                match work_len < 32u64 {
+                                    true -> {
+                                        work_slot[work_len] = out_start + element_index;
+                                        work_args[work_len] = static_binding.arguments;
+                                        fill_level(
+                                            g,
+                                            ws,
+                                            arg_start,
+                                            arg_length,
+                                            enclosing,
+                                            out_start,
+                                            work_slot,
+                                            work_args,
+                                            element_index + 1u64,
+                                            work_len + 1u64
+                                        )
+                                    },
+                                    _ -> {
+                                        ws.overflow = true;
+                                        fill_level(g, ws, arg_start, arg_length, enclosing, out_start, work_slot, work_args, element_index + 1u64, work_len)
+                                    }
+                                },
                             _ -> fill_level(g, ws, arg_start, arg_length, enclosing, out_start, work_slot, work_args, element_index + 1u64, work_len)
                         }
                     }
@@ -1444,10 +1471,13 @@ machine resolve_static_bindings(
                         let next_measure: u64 = next_remaining_capacity * 33u64 + next_work_len;
                         match next_measure < measure {
                             true -> drain_work(g, ws, enclosing, work_slot, work_args, next_work_len, next_remaining_capacity, next_measure),
-                            _ -> {}
+                            _ -> {
+                                ws.overflow = true;
+                            }
                         }
                     },
                     _ -> {
+                        ws.overflow = true;
                         let next_measure: u64 = remaining_capacity * 33u64 + top_index;
                         match next_measure < measure {
                             true -> drain_work(g, ws, enclosing, work_slot, work_args, top_index, remaining_capacity, next_measure),
@@ -1466,14 +1496,24 @@ machine push_unique_call(
     symbol: u32
 ) {
     let call_count: u64 = ws.call_len;
-    match symbol != 0u32 && call_count < MAX_SYMBOLS {
+    match symbol != 0u32 {
         true ->
-            match !slice_contains_u32(@ws.calls[..], call_count, symbol) {
-                true -> {
-                    ws.calls[call_count] = symbol;
-                    ws.call_len = call_count + 1u64;
-                },
-                _ -> {}
+            match call_count < MAX_SYMBOLS {
+                true ->
+                    match !slice_contains_u32(@ws.calls[..], call_count, symbol) {
+                        true -> {
+                            ws.calls[call_count] = symbol;
+                            ws.call_len = call_count + 1u64;
+                        },
+                        _ -> {}
+                    },
+                _ ->
+                    match !slice_contains_u32(@ws.calls[..], MAX_SYMBOLS, symbol) {
+                        true -> {
+                            ws.overflow = true;
+                        },
+                        _ -> {}
+                    }
             },
         _ -> {}
     };
@@ -1493,7 +1533,13 @@ machine push_unique_machine(
                 },
                 _ -> {}
             },
-        _ -> {}
+        _ ->
+            match !slice_contains_u32(@ws.machines[..], MAX_SYMBOLS, symbol) {
+                true -> {
+                    ws.overflow = true;
+                },
+                _ -> {}
+            }
     };
 }
 
@@ -1507,7 +1553,9 @@ machine push_pending(
             ws.pending[pending_count] = app;
             ws.pending_len = pending_count + 1u64;
         },
-        _ -> {}
+        _ -> {
+            ws.overflow = true;
+        }
     };
 }
 
@@ -1521,7 +1569,9 @@ machine push_edge(
             ws.invocations[edge_count] = edge;
             ws.invocation_len = edge_count + 1u64;
         },
-        _ -> {}
+        _ -> {
+            ws.overflow = true;
+        }
     };
 }
 
@@ -1995,61 +2045,98 @@ public machine walk_applications_with_mode(
                                     machine_id: machine_row.machine_id,
                                     bindings: raw_app.bindings
                                 };
-                                match !app_visited(ws, app) && remaining_visits > 0u64 && ws.visited_len < MAX_APPS {
-                                    true -> {
-                                        ws.visited[ws.visited_len] = app;
-                                        ws.visited_len = ws.visited_len + 1u64;
-                                        let machine_bit: u64 = 1u64 << machine_index;
-                                        let next_seen_machines_mask: u64 = match (seen_machines_mask & machine_bit) == 0u64 {
+                                match !app_visited(ws, app) {
+                                    true ->
+                                        match remaining_visits > 0u64 && ws.visited_len < MAX_APPS {
                                             true -> {
-                                                push_unique_machine(ws, machine_row.machine_id);
-                                                seen_machines_mask | machine_bit
+                                                ws.visited[ws.visited_len] = app;
+                                                ws.visited_len = ws.visited_len + 1u64;
+                                                let machine_bit: u64 = 1u64 << machine_index;
+                                                let next_seen_machines_mask: u64 = match (seen_machines_mask & machine_bit) == 0u64 {
+                                                    true -> {
+                                                        push_unique_machine(ws, machine_row.machine_id);
+                                                        seen_machines_mask | machine_bit
+                                                    },
+                                                    _ -> seen_machines_mask
+                                                };
+                                                let graph_index: u64 = graph_find_machine_with_order(graph, machine_row.machine_id, graph_machines_sorted);
+                                                match graph_index < graph.machine_count && graph_index < MAX_MACHINES {
+                                                    true -> {
+                                                        let graph_row: ProofCallMachine = graph.machines[graph_index];
+                                                        let call_start: u64 = graph_row.calls.start as u64;
+                                                        let call_count: u64 = graph_row.calls.len as u64;
+                                                        match call_start <= MAX_CALLS && call_count <= MAX_CALLS - call_start {
+                                                            true ->
+                                                                process_calls(
+                                                                    plan,
+                                                                    graph,
+                                                                    ws,
+                                                                    app,
+                                                                    call_start,
+                                                                    call_count,
+                                                                    provider_edges,
+                                                                    providers_sorted,
+                                                                    plan_machines_sorted,
+                                                                    collect_details,
+                                                                    0u64
+                                                                ),
+                                                            _ -> {
+                                                                ws.overflow = true;
+                                                            }
+                                                        };
+                                                        let cleanup_start: u64 = graph_row.cleanup.start as u64;
+                                                        let cleanup_count: u64 = graph_row.cleanup.len as u64;
+                                                        match cleanup_start <= MAX_CLEANUP && cleanup_count <= MAX_CLEANUP - cleanup_start {
+                                                            true -> process_cleanup(graph, ws, app, cleanup_start, cleanup_count, collect_details, 0u64),
+                                                            _ -> {
+                                                                ws.overflow = true;
+                                                            }
+                                                        };
+                                                        let dynamic_start: u64 = machine_row.dynamic_realizations.start as u64;
+                                                        let dynamic_count: u64 = machine_row.dynamic_realizations.len as u64;
+                                                        match dynamic_start <= MAX_SYMBOLS && dynamic_count <= MAX_SYMBOLS - dynamic_start {
+                                                            true -> process_dynamic(plan, ws, app, dynamic_start, dynamic_count, collect_details, 0u64),
+                                                            _ -> {
+                                                                ws.overflow = true;
+                                                            }
+                                                        };
+                                                    },
+                                                    _ -> {}
+                                                };
+                                                let next_pending: u64 = ws.pending_len;
+                                                match next_pending <= MAX_APPS {
+                                                    true -> {
+                                                        let next_remaining_visits: u64 = remaining_visits - 1u64;
+                                                        let next_measure: u64 = next_remaining_visits * 257u64 + next_pending;
+                                                        match next_measure < measure {
+                                                            true ->
+                                                                work_loop(
+                                                                    plan,
+                                                                    graph,
+                                                                    ws,
+                                                                    provider_edges,
+                                                                    providers_sorted,
+                                                                    plan_machines_sorted,
+                                                                    graph_machines_sorted,
+                                                                    collect_details,
+                                                                    next_seen_machines_mask,
+                                                                    next_remaining_visits,
+                                                                    next_pending,
+                                                                    next_measure
+                                                                ),
+                                                            _ -> {
+                                                                ws.overflow = true;
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        ws.overflow = true;
+                                                    }
+                                                }
                                             },
-                                            _ -> seen_machines_mask
-                                        };
-                                        let graph_index: u64 = graph_find_machine_with_order(graph, machine_row.machine_id, graph_machines_sorted);
-                                        match graph_index < graph.machine_count && graph_index < MAX_MACHINES {
-                                            true -> {
-                                                let graph_row: ProofCallMachine = graph.machines[graph_index];
-                                                let call_start: u64 = graph_row.calls.start as u64;
-                                                let call_count: u64 = graph_row.calls.len as u64;
-                                                match call_start <= MAX_CALLS && call_count <= MAX_CALLS - call_start {
-                                                    true ->
-                                                        process_calls(
-                                                            plan,
-                                                            graph,
-                                                            ws,
-                                                            app,
-                                                            call_start,
-                                                            call_count,
-                                                            provider_edges,
-                                                            providers_sorted,
-                                                            plan_machines_sorted,
-                                                            collect_details,
-                                                            0u64
-                                                        ),
-                                                    _ -> {}
-                                                };
-                                                let cleanup_start: u64 = graph_row.cleanup.start as u64;
-                                                let cleanup_count: u64 = graph_row.cleanup.len as u64;
-                                                match cleanup_start <= MAX_CLEANUP && cleanup_count <= MAX_CLEANUP - cleanup_start {
-                                                    true -> process_cleanup(graph, ws, app, cleanup_start, cleanup_count, collect_details, 0u64),
-                                                    _ -> {}
-                                                };
-                                                let dynamic_start: u64 = machine_row.dynamic_realizations.start as u64;
-                                                let dynamic_count: u64 = machine_row.dynamic_realizations.len as u64;
-                                                match dynamic_start <= MAX_SYMBOLS && dynamic_count <= MAX_SYMBOLS - dynamic_start {
-                                                    true -> process_dynamic(plan, ws, app, dynamic_start, dynamic_count, collect_details, 0u64),
-                                                    _ -> {}
-                                                };
-                                            },
-                                            _ -> {}
-                                        };
-                                        let next_pending: u64 = ws.pending_len;
-                                        match next_pending <= MAX_APPS {
-                                            true -> {
-                                                let next_remaining_visits: u64 = remaining_visits - 1u64;
-                                                let next_measure: u64 = next_remaining_visits * 257u64 + next_pending;
+                                            _ -> {
+                                                ws.overflow = true;
+                                                let next_measure: u64 = remaining_visits * 257u64 + top_index;
                                                 match next_measure < measure {
                                                     true ->
                                                         work_loop(
@@ -2061,17 +2148,15 @@ public machine walk_applications_with_mode(
                                                             plan_machines_sorted,
                                                             graph_machines_sorted,
                                                             collect_details,
-                                                            next_seen_machines_mask,
-                                                            next_remaining_visits,
-                                                            next_pending,
+                                                            seen_machines_mask,
+                                                            remaining_visits,
+                                                            top_index,
                                                             next_measure
                                                         ),
                                                     _ -> {}
                                                 }
-                                            },
-                                            _ -> {}
-                                        }
-                                    },
+                                            }
+                                        },
                                     _ -> {
                                         let next_measure: u64 = remaining_visits * 257u64 + top_index;
                                         match next_measure < measure {

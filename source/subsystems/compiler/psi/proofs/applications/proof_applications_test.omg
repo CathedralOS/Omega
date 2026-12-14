@@ -355,7 +355,15 @@ machine test_incremental_invocation_walk_reuses_visited_set(
     require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 1u32, calls: u1, cleanup: |pa|::span_empty() }));
     require_true(!|pa|::graph_machines_sorted_by_id(@bufs.graph));
     |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, false, @no_prov[0u64..0u64], true, @batch1[..]);
-    require_true(bufs.ws.machine_len == 2u64);
+    require_true(!bufs.ws.overflow && bufs.ws.machine_len == 2u64);
     require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 1u32));
     require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 2u32));
+
+    // Capacity saturation on WalkWorkspace must set `overflow = true` instead of silently truncating reachability.
+    add_selected_machine(@mutable bufs.plan, 4u32);
+    let batch4: [u32; 1] = [4u32];
+    |pa|::walk_init(@mutable bufs.ws);
+    bufs.ws.visited_len = |pa|::MAX_APPS;
+    |pa|::invocation_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch4[..]);
+    require_true(bufs.ws.overflow);
 }

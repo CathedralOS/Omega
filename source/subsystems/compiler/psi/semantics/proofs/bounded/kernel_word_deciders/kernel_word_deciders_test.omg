@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -124,6 +123,20 @@ public machine test_bitwise_relation_identities_and_early_exit()
     let r4: |bd|::BitwiseDecision = |bd|::decide_bitwise_relation(@tape[..], @mutable values[..], 2u64, 0u64, 2u8, 8u8, false, |bd|::BitwiseGoalKind::LessThan);
     require_true(!r4.holds);
     require_true(r4.rows_evaluated == 1u64);
+
+    // Soundness: Atom(1) == Constant(0) with atom_count = 1 MUST fail closed (not treat Atom(1) as 0).
+    let r_oob_atom: |bd|::BitwiseDecision = |bd|::decide_bitwise_relation(
+        @tape[..],
+        @mutable values[..],
+        1u64,
+        6u64,
+        1u8,
+        8u8,
+        false,
+        |bd|::BitwiseGoalKind::Equal
+    );
+    require_true(!r_oob_atom.holds);
+    require_true(r_oob_atom.rows_evaluated == 0u64);
 }
 
 public machine test_additive_automaton_wrapping_implications()
@@ -207,6 +220,8 @@ public machine test_additive_automaton_wrapping_implications()
     require_true(res_ok.final_states > 0u64);
 
     // Unguarded (required = 0): x < x +_wrap 1 FAILS on u8 (x = 255 wraps to 0)!
+    // Also pre-populate `seen` with all-ones to verify entry clears stale bits instead of dropping counterexamples!
+    seen[0u64] = 18446744073709551615u64;
     let res_fail: |aa|::AdditiveResult = |aa|::decide_additive_implication(
         @terms[..],
         @comparisons[..],
@@ -224,4 +239,62 @@ public machine test_additive_automaton_wrapping_implications()
     );
     require_true(res_fail.ok);
     require_true(!res_fail.holds);
+
+    // Soundness: tiny state buffer (len = 1) overflows and MUST return ok = false, holds = false (never silently drop counterexamples).
+    mutable tiny_cur: [u16; 1] = zero_value::<[u16; 1]>();
+    mutable tiny_next: [u16; 1] = zero_value::<[u16; 1]>();
+    let res_overflow: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+        @terms[..],
+        @comparisons[..],
+        @literals[..],
+        1u8,
+        8u8,
+        false,
+        4u16,
+        0u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable tiny_cur[..],
+        @mutable tiny_next[..]
+    );
+    require_true(!res_overflow.ok && !res_overflow.holds);
+
+    // Soundness: state bit >= 1024 (outside 1024-state seen table) MUST fail closed with ok = false.
+    let bad_cmp: [|aa|::AddComparison; 1] = [|aa|::AddComparison { left: 0u64, right: 2u64, bit: 1024u16, test: |aa|::OrderTest::Strict }];
+    let res_bad_bit: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+        @terms[..],
+        @bad_cmp[..],
+        @literals[..],
+        1u8,
+        8u8,
+        false,
+        0u16,
+        0u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable cur_states[..],
+        @mutable next_states[..]
+    );
+    require_true(!res_bad_bit.ok && !res_bad_bit.holds);
+
+    // Soundness: out-of-range comparison term index MUST fail closed.
+    let oob_cmp: [|aa|::AddComparison; 1] = [|aa|::AddComparison { left: 0u64, right: 99u64, bit: 2u16, test: |aa|::OrderTest::Strict }];
+    let res_oob_cmp: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+        @terms[..],
+        @oob_cmp[..],
+        @literals[..],
+        1u8,
+        8u8,
+        false,
+        0u16,
+        0u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable cur_states[..],
+        @mutable next_states[..]
+    );
+    require_true(!res_oob_cmp.ok && !res_oob_cmp.holds);
 }
