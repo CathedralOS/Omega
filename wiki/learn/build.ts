@@ -2,6 +2,7 @@
 // self-contained static bundle into dist/ (only the referenced HTML, CSS, JS,
 // woff2 fonts, and WebP/PNG plates — no source masters or scratch).
 import { chapters, type VectorStep } from "./src/chapters";
+import { walkthroughs, counterExcerpt } from "./src/walkthroughs";
 import { mkdirSync, rmSync } from "fs";
 import { dirname, join } from "path";
 
@@ -208,6 +209,67 @@ function staff(s: (typeof chapters)[0]["staves"][0]) {
     <div class="staff-grid">${fig}${wires}<div class="notes">${notes}</div></div></section>`;
 }
 
+// Reference the original figure instead of maintaining a second copy of its code.
+function walkthrough(id: string) {
+  const lesson = walkthroughs[id];
+  if (!lesson) throw Error(`Missing walkthrough for ${id}`);
+  const source = lesson.source ?? id;
+  const figure = chapters.find(c => c.id === source)?.staves.find(s => s.figure.kind === "code")?.figure;
+  const code = source === "ch-2" ? "\n".repeat(7) + counterExcerpt
+    : figure?.kind === "code" ? figure.code : "";
+  const lines = code.split("\n");
+  const { runs, fields, nodes, layout } = lesson;
+  if (!runs.length || runs.some(run => !run.steps.length) ||
+      (nodes.length !== 4 && !(nodes.length === 6 && layout === "path"))) {
+    throw Error(`Invalid walkthrough layout or empty example in ${id}`);
+  }
+  const steps = runs.flatMap(run => run.steps);
+  for (const [line, node, values] of steps) {
+    if (!lesson.lines.includes(line) || !lines[line - 1]?.trim() || !nodes[node] || values.length !== fields.length) {
+      throw Error(`Invalid walkthrough step in ${id} at line ${line}`);
+    }
+  }
+  const rows = lesson.lines.map((n, i) => {
+    if (!lines[n - 1]?.trim() || n <= lesson.lines[i - 1]) throw Error(`Invalid excerpt in ${id} at line ${n}`);
+    const gap = i && n !== lesson.lines[i - 1] + 1 ? " gap" : "";
+    const context = steps.some(s => s[0] === n) ? "" : " context";
+    return `<div class="walk-line${gap}${context}" data-n="${n}"><span>${syn(lines[n - 1])}</span></div>`;
+  }).join("");
+  // Leave every possible caption in the same grid cell to reserve the tallest
+  // one at the current width, even before playback starts.
+  const captions = steps.map(([, , , heading, why]) =>
+    `<div class="walk-caption"><strong>${esc(heading)}</strong><p>${esc(why)}</p></div>`
+  ).join("");
+  const labels = runs.map(run => `<span>${esc(run.label)}</span>`).join("");
+  const data = { nodes, layout, runs: runs.map(run => run.steps.map(([line, node, values, , , cells]) =>
+    ({ line, node, values, cells }))) };
+  return `<section class="walk" id="${id}-demo" aria-label="${esc(lesson.title)}">
+    <header>
+      <div><h3>${esc(lesson.title)}</h3><div class="walk-label">${labels}</div></div>
+      <div class="walk-controls">
+        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="next" aria-label="Next step">›</button>
+      </div>
+    </header>
+    <div class="walk-body">
+      <div class="walk-code" aria-label="Source excerpt">${rows}</div>
+      <div class="walk-visual">
+        <div class="walk-board">
+          <div class="walk-fields">${fields.map(f => `<div>${esc(f)}<b>—</b></div>`).join("")}</div>
+${steps.some(s => s[5]) ? '<div class="walk-cells" aria-label="Buffer slots"></div>' : ""}
+          <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
+          <div class="walk-end"></div>
+        </div>
+        <div class="walk-progress"><b></b><span></span></div>
+        <div class="walk-captions">${captions}</div>
+      </div>
+    </div>
+    <script type="application/json">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>
+  </section>`;
+}
+
 const head = `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Learn Omega | A guide to the language</title>
@@ -225,9 +287,11 @@ const head = `<!doctype html><html lang="en"><head>
 <link rel="preload" href="fonts/source-serif-4-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="assets/walkthroughs.css">
+<noscript><style>.walk { display: none; }</style></noscript>
 </head><body>`;
 
-const tail = `<script src="book.js"></script></body></html>`;
+const tail = `<script src="book.js"></script><script src="assets/walkthroughs.js"></script></body></html>`;
 
 const html = `${head}
 ${rail()}
@@ -248,7 +312,7 @@ ${rail()}
           )
           .join("")}
       </div>
-      <p class="coderef">The circled numbers connect lines of code to their explanations. Select a number to highlight the pair.</p>
+      <p class="coderef">Each animation follows a worked example. Use the arrows to step through the highlighted lines. The circled numbers connect lines of code to their explanations. Select a number to highlight the pair.</p>
     </div>
   </header>
   ${(await Promise.all(chapters
@@ -260,7 +324,7 @@ ${rail()}
       <h2 class="ch-title">${esc(c.title)}</h2>
       <p class="standfirst">${pro(c.standfirst)}</p>
     </header>
-${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div><script type="module" async src="assets/counter-lesson.js"></script>\n' : ""}    ${c.staves.map(staff).join("\n    ")}
+${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div><script type="module" async src="assets/counter-lesson.js"></script>\n' : walkthrough(c.id)}    ${c.staves.map(staff).join("\n    ")}
   </article>`
     ))).join("\n  ")}
   <section class="endmatter" id="glossary">
