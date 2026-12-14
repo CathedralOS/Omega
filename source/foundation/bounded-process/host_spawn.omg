@@ -473,7 +473,7 @@ public machine classify_captured_result(
     let agg_charge_out: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable aggregate_budget, captured.stdout_len);
     let agg_charge_err: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable aggregate_budget, captured.stderr_len);
     let base: HostSpawnOutcome = classify_run_result(captured.outcome, effective_elapsed_ns);
-    let budget_ok: bool = stdout_charge.ok && stderr_charge.ok && agg_charge_out.ok && agg_charge_err.ok;
+    let budget_ok: bool = stdout_charge.ok && stderr_charge.ok && agg_charge_out.ok && agg_charge_err.ok && !captured.stdout_truncated && !captured.stderr_truncated;
     let final_status: u8 = match !budget_ok {
         true -> HOST_SPAWN_ERR_CAPTURE_OVERFLOW,
         false -> base.status

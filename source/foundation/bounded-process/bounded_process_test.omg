@@ -172,6 +172,11 @@ public machine test_exit_status_rusage_and_private_root()
     require_true(!signaled_status.success && !signaled_status.has_code && signaled_status.has_unix_signal && signaled_status.unix_signal == 9i32
         && signaled_status.abnormal_termination);
 
+    // Stopped status (WIFSTOPPED: low 7 bits == 0x7f) is not WIFSIGNALED.
+    let stopped_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(4991u32, false);
+    require_true(!stopped_status.success && !stopped_status.has_code && !stopped_status.has_unix_signal && stopped_status.unix_signal == 0i32
+        && !stopped_status.abnormal_termination);
+
     // rusage timeval -> ns (including overflow boundary).
     let positive_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(2i64, 500i64);
     require_true(positive_timeval.some && positive_timeval.value == 2000500000u64);
@@ -722,4 +727,28 @@ public machine test_host_launch_admission_and_outcome_classification()
     let tight_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 8u64, 8u64, 16u64, 1000u64);
     let captured_overflow: |hspawn|::HostSpawnOutcome = |hspawn|::classify_captured_result(sample_captured, @tight_policy, 77777u64);
     require_true(captured_overflow.status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
+
+    // Negative: capture truncation flags fail closed even when lengths are within ceilings.
+    let trunc_stdout: |sys_launch|::CapturedRunResult = |sys_launch|::CapturedRunResult {
+        outcome: |sys_launch|::RunResult::Exited { status: 0u32 },
+        stdout_len: 12u64,
+        stderr_len: 4u64,
+        stdout_truncated: true,
+        stderr_truncated: false,
+        elapsed_ns: 0u64,
+        cpu_ns: 50000u64,
+        peak_rss_bytes: 2097152u64
+    };
+    require_true(|hspawn|::classify_captured_result(trunc_stdout, @policy, 77777u64).status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
+    let trunc_stderr: |sys_launch|::CapturedRunResult = |sys_launch|::CapturedRunResult {
+        outcome: |sys_launch|::RunResult::Exited { status: 0u32 },
+        stdout_len: 12u64,
+        stderr_len: 4u64,
+        stdout_truncated: false,
+        stderr_truncated: true,
+        elapsed_ns: 0u64,
+        cpu_ns: 50000u64,
+        peak_rss_bytes: 2097152u64
+    };
+    require_true(|hspawn|::classify_captured_result(trunc_stderr, @policy, 77777u64).status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
 }

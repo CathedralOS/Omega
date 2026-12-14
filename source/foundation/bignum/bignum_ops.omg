@@ -200,7 +200,7 @@ public machine bi_bitwise(
     b: |bn|::BigInt,
     op: u8
 ) -> |bn|::BigInt {
-    transition a.overflow != 0 || b.overflow != 0 {
+    transition a.overflow != 0 || b.overflow != 0 || op > 2u8 {
         true -> |bn|::bi_overflow(),
         _ -> run_bitwise(a, b, op)
     }
@@ -253,8 +253,15 @@ public machine bi_bitwise(
             true -> max_l + 1,
             _ -> 16
         };
+        let a_neg: bool = a.neg != 0;
+        let b_neg: bool = b.neg != 0;
+        let neg_res: bool = match op {
+            0u8 -> a_neg && b_neg,
+            1u8 -> a_neg || b_neg,
+            _ -> a_neg != b_neg
+        };
         mutable r: |bn|::BigInt = |bn|::bi_zero();
-        let neg_res: bool = combine(a, b, op, @mutable r, 0, wc, a.neg != 0, b.neg != 0);
+        combine(a, b, op, @mutable r, 0, wc, a_neg, b_neg);
         match neg_res {
             true -> {
                 let final_carry: bool = twos_negate(@mutable r, 0, wc, true);
@@ -339,16 +346,13 @@ public machine bi_bitwise(
         wc: u64,
         lc: bool,
         rc: bool
-    ) -> bool
+    )
         requires wc >= 1 && wc <= 16 && i <= wc
         terminates by 2 * (wc - i) + 1
     {
         transition i < wc {
             true -> step_word(a, b, op, r, i, wc, lc, rc),
-            _ -> {
-                let top: u64 = r.limbs[wc - 1];
-                (top >> 63) != 0
-            }
+            _ -> {}
         }
     }
 
@@ -361,7 +365,7 @@ public machine bi_bitwise(
         wc: u64,
         lc: bool,
         rc: bool
-    ) -> bool
+    )
         requires wc >= 1 && wc <= 16 && i < wc
         terminates by 2 * (wc - i)
     {
@@ -514,8 +518,12 @@ public machine bi_div_rem_1e9(
     a: |bn|::BigInt,
     rem_out: @mutable u64
 ) -> |bn|::BigInt {
-    transition a.overflow != 0 || a.len == 0 {
-        true -> {
+    transition {
+        a.overflow != 0 -> {
+            $rem_out = 0u64;
+            |bn|::bi_overflow()
+        },
+        a.len == 0 -> {
             $rem_out = 0u64;
             |bn|::bi_zero()
         },
