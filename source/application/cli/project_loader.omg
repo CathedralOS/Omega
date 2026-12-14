@@ -1006,7 +1006,7 @@ machine load_and_index_queued_files(
     }
 }
 
-// A contiguous load keeps the exported data shapes and their invariants
+// A contiguous load keeps exported data and boundary operation signatures
 // without checking or emitting the bundled provider bodies. Keep original
 // byte offsets and line breaks for diagnostics. Release the unused suffix.
 public machine retain_bundled_data(
@@ -1029,7 +1029,7 @@ public machine retain_bundled_data(
                 let stop: u64 = |index|::find_top_item_end_exact(@source[..], start, source.length);
                 transition {
                     stop <= start || stop > source.length -> retained,
-                    retained <= start && exported_data(@source[start..stop]) -> {
+                    retained <= start && exported_interface(@source[start..stop]) -> {
                         blank(@mutable source[retained..start], 0);
                         transition {
                             _ -> walk(source, stop, stop)
@@ -1042,14 +1042,14 @@ public machine retain_bundled_data(
         }
     }
 
-    machine exported_data(
+    machine exported_interface(
         item: @[u8]
     ) -> bool {
         // The small lexer preserves the prefix even for a long declaration.
         mutable tokens: |lex|::SmallTokenStream;
         _ = |lex|::lex_slice_small(item, @mutable tokens);
-        tokens.count >= 2 && tokens.tokens[1].kind == |lex|::TOK_PUBLIC && (tokens.tokens[2].kind == |lex|::TOK_DATA || (tokens.tokens[2].kind == |lex|::TOK_BOUNDARY
-            && tokens.count >= 3 && tokens.tokens[3].kind == |lex|::TOK_DATA))
+        let boundary: bool = tokens.count >= 3 && tokens.tokens[2].kind == |lex|::TOK_BOUNDARY && (tokens.tokens[3].kind == |lex|::TOK_DATA || tokens.tokens[3].kind == |lex|::TOK_TRAIT);
+        tokens.count >= 2 && tokens.tokens[1].kind == |lex|::TOK_PUBLIC && (tokens.tokens[2].kind == |lex|::TOK_DATA || boundary)
     }
 
     machine blank(
