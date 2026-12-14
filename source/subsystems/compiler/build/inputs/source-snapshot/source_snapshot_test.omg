@@ -41,8 +41,7 @@ machine copy_literal(
     terminates by src.length - idx
 {
     transition idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             pool[dst + idx] = src[idx];
             copy_literal(pool, dst, src, idx + 1u64)
@@ -363,4 +362,12 @@ public machine test_physical_modes_direct_children_required_members_and_requests
 
     mutable bad_name_req: [|ss|::CaptureRequestRow; 1] = [|ss|::CaptureRequestRow { name: p_bad_rel.span, required: true }];
     require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable bad_name_req[..], 1u64) == |ss|::SNAP_ERR_NON_CANONICAL_NAME);
+
+    // 4. Out-of-bounds spans fail closed instead of comparing equal to row 0.
+    let oob_name: |ss|::NameSpan = |ss|::NameSpan { offset: pool.length + 1u64, len: 2u64 };
+    require_true(|ss|::compare_spans(@pool[..], p_a.span, oob_name) == 2i8);
+    require_true(!|ss|::lookup_sorted_row(@pool[..], @tree[..], 7u64, oob_name).found);
+    require_true(|ss|::first_sorted_index_ge(@pool[..], @tree[..], 7u64, oob_name) == 7u64);
+    mutable oob_rows: [|ss|::CapturedMetadataRow; 1] = [make_dir_row(oob_name)];
+    require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable oob_rows[..], 1u64) == |ss|::SNAP_ERR_NON_CANONICAL_NAME);
 }

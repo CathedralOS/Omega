@@ -1508,4 +1508,8 @@ public machine test_package_construction_acceptance_and_refusals()
     // 13. Toolchain root disjointness positive and negative twins.
     require_true(|construct|::validate_toolchain_disjoint(@valid_packages[..], @string_pool[..], @string_pool[32..35]).status == |construct|::CONSTRUCT_OK);
     require_true(|construct|::validate_toolchain_disjoint(@valid_packages[..], @string_pool[..], @string_pool[35..37]).status == |construct|::CONSTRUCT_ERR_TOOLCHAIN_OVERLAP);
+
+    // 14. Out-of-bounds spans fail closed in span_cmp instead of returning EQUAL (0i8).
+    require_true(|dg|::span_cmp(@string_pool[..], 0u64, 3u64, string_pool.length + 1u64, 1u64) == 2i8);
+    require_true(|dg|::span_cmp(@string_pool[..], string_pool.length, 1u64, 0u64, 3u64) == 2i8);
 }

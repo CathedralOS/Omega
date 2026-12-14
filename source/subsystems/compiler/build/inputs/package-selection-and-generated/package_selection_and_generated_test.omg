@@ -62,8 +62,7 @@ machine copy_literal(
     terminates by src.length - idx
 {
     transition idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             pool[dst + idx] = src[idx];
             copy_literal(pool, dst, src, idx + 1u64)
@@ -355,4 +354,23 @@ public machine test_generated_files_mount_and_build_libraries()
         @mutable mounted_pkgs[..]
     );
     require_true(lib_res.status == |gen|::GEN_OK && lib_res.entry_count == 1u64 && lib_res.mounted_pkg_count == 1u64);
+
+    // Out-of-bounds logical_name spans fail closed in compare_spans and mount_generated_sources.
+    let oob_name: |gen|::TextSpan = |gen|::TextSpan { offset: pool.length + 1u64, len: 2u64 };
+    require_true(|gen|::compare_spans(@pool[..], p_a.span, oob_name) == 3u8);
+    let bad_span_src: [|gen|::GeneratedSourceInput; 1] = [|gen|::GeneratedSourceInput { logical_name: oob_name, is_valid_utf8: true, collides_with_captured_or_fs: false, source_handle: 2u64 }];
+    let bad_span_res: |gen|::MountOutcome = |gen|::mount_generated_sources(
+        @pool[..],
+        true,
+        100u64,
+        |sel|::SCOPE_PRODUCT,
+        |gen|::STRATUM_CURRENT_ACTIVATION,
+        @bad_span_src[..],
+        0u64,
+        1u64,
+        @mutable entries[..],
+        @mutable occupied[..],
+        0u64
+    );
+    require_true(bad_span_res.status == |gen|::GEN_ERR_INVALID_UTF8);
 }

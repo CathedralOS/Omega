@@ -137,19 +137,19 @@ machine spans_equal_loop(
     }
 }
 
-// Returns 0 if a == b, 1 if a < b, 2 if a > b.
+// Returns 0 if a == b, 1 if a < b, 2 if a > b, 3 if either span is out of bounds.
 public machine compare_spans(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
 ) -> u8 {
     transition a.offset <= pool.length && b.offset <= pool.length {
-        false -> 0u8,
+        false -> 3u8,
         true -> {
             let a_avail: u64 = pool.length - a.offset;
             let b_avail: u64 = pool.length - b.offset;
             transition a.len <= a_avail && b.len <= b_avail {
-                false -> 0u8,
+                false -> 3u8,
                 true -> {
                     let limit: u64 = match a.len < b.len {
                         true -> a.len,
@@ -157,7 +157,7 @@ public machine compare_spans(
                     };
                     transition limit <= a_avail && limit <= b_avail {
                         true -> compare_spans_loop(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
-                        false -> 0u8
+                        false -> 3u8
                     }
                 }
             }
@@ -721,8 +721,7 @@ machine sort_spans_if_needed(
 {
     transition len > 1u64 {
         true -> sort_spans_insertion(pool, items, len, 1u64),
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -737,8 +736,7 @@ machine sort_spans_insertion(
     terminates by len - idx
 {
     transition idx == len {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: TextSpan = items[idx];
             sift_span_left(pool, items, idx, key);
@@ -921,21 +919,26 @@ machine binary_search_span_loop(
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let cmp: u8 = compare_spans(pool, items[mid], target);
-            transition cmp == 0u8 {
-                true -> mid,
+            transition cmp == 3u8 {
+                true -> not_found,
                 false -> {
-                    transition cmp == 1u8 {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            transition hi - next_lo < hi - lo {
-                                true -> binary_search_span_loop(pool, items, next_lo, hi, not_found, target),
-                                _ -> not_found
-                            }
-                        },
+                    transition cmp == 0u8 {
+                        true -> mid,
                         false -> {
-                            transition mid - lo < hi - lo {
-                                true -> binary_search_span_loop(pool, items, lo, mid, not_found, target),
-                                _ -> not_found
+                            transition cmp == 1u8 {
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    transition hi - next_lo < hi - lo {
+                                        true -> binary_search_span_loop(pool, items, next_lo, hi, not_found, target),
+                                        _ -> not_found
+                                    }
+                                },
+                                false -> {
+                                    transition mid - lo < hi - lo {
+                                        true -> binary_search_span_loop(pool, items, lo, mid, not_found, target),
+                                        _ -> not_found
+                                    }
+                                }
                             }
                         }
                     }
