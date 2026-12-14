@@ -163,6 +163,10 @@ public machine test_wit_naming_owner_records_and_companions()
     require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_agree[..], @cpool[..]) == |pub_mod|::PUB_OK);
     require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_disagree[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_DISAGREE);
     require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_collide[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+
+    // Out-of-bounds component filename spans fail closed instead of being skipped.
+    let oob_comp_names: [|pub_mod|::TextSpan; 1] = [|pub_mod|::TextSpan { start: 20u64, len: 20u64 }];
+    require_true(|pub_mod|::check_companion_files(@out_exe[..], @oob_comp_names[..], @comp_agree[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
 }
 
 public machine test_completed_product_lifecycle_and_package_consistency()
@@ -188,6 +192,10 @@ public machine test_completed_product_lifecycle_and_package_consistency()
         128u64
     );
     require_true(|out_mod|::product_output_kind(retained.product_kind) == |out_mod|::OUTPUT_RETAINED_NATIVE_ARTIFACT);
+    require_true(|out_mod|::product_output_kind(8u8) == |out_mod|::OUTPUT_INVALID);
+    require_true(!|out_mod|::product_has_application(8u8));
+    require_true(|out_mod|::completed_from_native_checked(0u8, |out_mod|::OBJ_FMT_MACHO, true, 0u64, app, 3003u64, 4004u64, 5005u64, 128u64).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
+    require_true(|out_mod|::completed_from_native_checked(99u8, |out_mod|::OBJ_FMT_MACHO, true, 0u64, app, 3003u64, 4004u64, 5005u64, 128u64).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
     require_true(|out_mod|::can_retain_psi_program(retained));
     let nref: |out_mod|::RetainedNativeProgramRef = |out_mod|::retained_native_program(retained);
     require_true(nref.identity_kind == |out_mod|::NATIVE_ID_DIRECT && nref.identity_hash == 3003u64 && nref.psi_manifest_hash == 4004u64);

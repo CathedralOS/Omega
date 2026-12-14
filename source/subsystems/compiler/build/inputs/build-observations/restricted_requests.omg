@@ -114,65 +114,74 @@ public machine project_restricted_build_request(
     transition execution_mode != EXEC_MODE_GRANTED || is_private_snapshot_execution || filesystem_access == FS_ACCESS_VIRTUAL {
         true -> empty,
         _ -> {
-            let is_unscoped: bool = filesystem_access == FS_ACCESS_REAL_UNSCOPED;
-            let op: u8 = match is_unscoped {
-                true -> RESTRICTED_OP_UNSCOPED_FILESYSTEM,
-                _ -> RESTRICTED_OP_SCOPED_FILESYSTEM
-            };
-            let is_captured_scoped: bool = filesystem_access == FS_ACCESS_CAPTURED_SCOPED;
-            let eff_read_len: u64 = match is_unscoped {
-                true -> 0u64,
-                _ -> read_roots.length
-            };
-            let eff_write_len: u64 = match is_unscoped {
-                true -> 0u64,
-                _ -> write_roots.length
-            };
-            let extra_captured: u64 = match is_captured_scoped {
-                true -> 1u64,
-                _ -> 0u64
-            };
-            let fs_sponsor_present: bool = match filesystem_access {
-                2u8 -> true,
-                3u8 -> has_filesystem_sponsor,
-                _ -> false
-            };
-            transition eff_read_len > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_len || eff_write_len > write_grants_out.length {
-                true ->
-                    RestrictedRequestSummary {
-                        has_request: false,
-                        overflow: true,
-                        operation: op,
-                        read_grant_count: 0u64,
-                        write_grant_count: 0u64,
-                        has_filesystem_sponsor: fs_sponsor_present,
-                        has_evaluation_sponsor: has_evaluation_sponsor,
-                        artifact_only: artifact_only
-                    },
+            let known_granted_access: bool = filesystem_access == FS_ACCESS_REAL_SCOPED || filesystem_access == FS_ACCESS_REAL_SCOPED_SPONSORED
+                || filesystem_access == FS_ACCESS_CAPTURED_SCOPED || filesystem_access == FS_ACCESS_REAL_UNSCOPED;
+            transition !known_granted_access {
+                true -> empty,
                 _ -> {
-                    copy_grants(read_roots, eff_read_len, has_captured_source_inventory, read_grants_out, 0u64);
-                    match is_captured_scoped && eff_read_len < read_grants_out.length {
-                        true -> {
-                            read_grants_out[eff_read_len] = ProjectedGrant {
-                                root_kind: GRANT_ROOT_SOURCE_INVENTORY,
-                                other_identity: 0u64,
-                                canonical_metadata: true,
-                                has_captured_inventory: true
-                            };
-                        },
-                        _ -> {
-                        }
+                    let is_unscoped: bool = filesystem_access == FS_ACCESS_REAL_UNSCOPED;
+                    let op: u8 = match is_unscoped {
+                        true -> RESTRICTED_OP_UNSCOPED_FILESYSTEM,
+                        _ -> RESTRICTED_OP_SCOPED_FILESYSTEM
                     };
-                    copy_grants(write_roots, eff_write_len, has_captured_source_inventory, write_grants_out, 0u64);
-                    RestrictedRequestSummary {
-                        has_request: true,
-                        overflow: false,
-                        operation: op,
-                        read_grant_count: eff_read_len + extra_captured,
-                        write_grant_count: eff_write_len,
-                        has_filesystem_sponsor: fs_sponsor_present,
-                        has_evaluation_sponsor: has_evaluation_sponsor,
-                        artifact_only: artifact_only
+                    let is_captured_scoped: bool = filesystem_access == FS_ACCESS_CAPTURED_SCOPED;
+                    let eff_read_len: u64 = match is_unscoped {
+                        true -> 0u64,
+                        _ -> read_roots.length
+                    };
+                    let eff_write_len: u64 = match is_unscoped {
+                        true -> 0u64,
+                        _ -> write_roots.length
+                    };
+                    let extra_captured: u64 = match is_captured_scoped {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    let fs_sponsor_present: bool = match filesystem_access == FS_ACCESS_REAL_SCOPED_SPONSORED {
+                        true -> true,
+                        _ ->
+                            match filesystem_access == FS_ACCESS_CAPTURED_SCOPED {
+                                true -> has_filesystem_sponsor,
+                                _ -> false
+                            }
+                    };
+                    transition eff_read_len > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_len || eff_write_len > write_grants_out.length {
+                        true ->
+                            RestrictedRequestSummary {
+                                has_request: false,
+                                overflow: true,
+                                operation: op,
+                                read_grant_count: 0u64,
+                                write_grant_count: 0u64,
+                                has_filesystem_sponsor: fs_sponsor_present,
+                                has_evaluation_sponsor: has_evaluation_sponsor,
+                                artifact_only: artifact_only
+                            },
+                        _ -> {
+                            copy_grants(read_roots, eff_read_len, has_captured_source_inventory, read_grants_out, 0u64);
+                            match is_captured_scoped && eff_read_len < read_grants_out.length {
+                                true -> {
+                                    read_grants_out[eff_read_len] = ProjectedGrant {
+                                        root_kind: GRANT_ROOT_SOURCE_INVENTORY,
+                                        other_identity: 0u64,
+                                        canonical_metadata: true,
+                                        has_captured_inventory: true
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            copy_grants(write_roots, eff_write_len, has_captured_source_inventory, write_grants_out, 0u64);
+                            RestrictedRequestSummary {
+                                has_request: true,
+                                overflow: false,
+                                operation: op,
+                                read_grant_count: eff_read_len + extra_captured,
+                                write_grant_count: eff_write_len,
+                                has_filesystem_sponsor: fs_sponsor_present,
+                                has_evaluation_sponsor: has_evaluation_sponsor,
+                                artifact_only: artifact_only
+                            }
+                        }
                     }
                 }
             }
@@ -194,8 +203,7 @@ public machine project_restricted_build_request(
                 dst[idx] = project_filesystem_grant(src[idx], has_captured);
                 copy_grants(src, count, has_captured, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

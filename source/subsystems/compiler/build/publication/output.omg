@@ -5,6 +5,7 @@
 public const OUTPUT_TERMINAL_ARTIFACT: u8 = 0u8;
 public const OUTPUT_RETAINED_NATIVE_ARTIFACT: u8 = 1u8;
 public const OUTPUT_NATIVE_EXECUTABLE: u8 = 2u8;
+public const OUTPUT_INVALID: u8 = 255u8;
 
 // CompileProduct variants (mirrors `output.rs::CompileProduct`).
 public const PRODUCT_TERMINAL_ARTIFACT: u8 = 0u8;
@@ -157,9 +158,12 @@ public machine product_output_kind(
         0u8 -> OUTPUT_TERMINAL_ARTIFACT,
         1u8 -> OUTPUT_TERMINAL_ARTIFACT,
         2u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
+        3u8 -> OUTPUT_NATIVE_EXECUTABLE,
         4u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
+        5u8 -> OUTPUT_NATIVE_EXECUTABLE,
         6u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
-        _ -> OUTPUT_NATIVE_EXECUTABLE
+        7u8 -> OUTPUT_NATIVE_EXECUTABLE,
+        _ -> OUTPUT_INVALID
     }
 }
 
@@ -167,9 +171,59 @@ public machine product_has_application(
     product_kind: u8
 ) -> bool {
     match product_kind {
-        0u8 -> false,
-        1u8 -> false,
-        _ -> true
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        _ -> false
+    }
+}
+
+// Fail-closed constructor mirroring `CompletedProduct::from_native`: refuses unknown `requested_kind`.
+public machine completed_from_native_checked(
+    requested_kind: u8,
+    target_object_format: u8,
+    has_runtime_provisions: bool,
+    component_count: u64,
+    application: NativeApplicationMeta,
+    native_identity_hash: u64,
+    psi_manifest_hash: u64,
+    psi_semantic_hash: u64,
+    psi_byte_len: u64
+) -> ProductTransitionResult {
+    match requested_kind == NATIVE_ID_DIRECT || requested_kind == NATIVE_ID_DYNAMIC_ELF || requested_kind == NATIVE_ID_WASM {
+        false ->
+            ProductTransitionResult {
+                status: OUT_ERR_WRONG_PRODUCT_KIND,
+                product: completed_from_native(
+                    NATIVE_ID_DIRECT,
+                    target_object_format,
+                    has_runtime_provisions,
+                    component_count,
+                    application,
+                    native_identity_hash,
+                    psi_manifest_hash,
+                    psi_semantic_hash,
+                    psi_byte_len
+                )
+            },
+        true ->
+            ProductTransitionResult {
+                status: OUT_OK,
+                product: completed_from_native(
+                    requested_kind,
+                    target_object_format,
+                    has_runtime_provisions,
+                    component_count,
+                    application,
+                    native_identity_hash,
+                    psi_manifest_hash,
+                    psi_semantic_hash,
+                    psi_byte_len
+                )
+            }
     }
 }
 

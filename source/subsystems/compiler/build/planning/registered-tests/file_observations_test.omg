@@ -191,6 +191,15 @@ public machine test_sorted_file_observations_and_comparison()
     ];
     let cmp_len: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @short_native[..]);
     require_true(cmp_len.verdict == |fo|::CMP_NAMES_DIFFER);
+
+    // Unknown expectation and observation kinds fail closed instead of matching as bytes/present.
+    let exp_bad_kind: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_a, kind: 99u8, expected: content_ok }];
+    require_true(|fo|::check_file_expectations(@pool[..], @exp_bad_kind[..], @pool[..], @psi_files[..]).verdict == |fo|::CHECK_INVALID_KIND);
+
+    let obs_bad_kind: [|fo|::ObservedFileEntry; 1] = [|fo|::ObservedFileEntry { path: path_a, kind: 99u8, content: content_ok }];
+    let exp_valid_a: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_a, kind: |fo|::FILE_EXP_BYTES, expected: content_ok }];
+    require_true(|fo|::check_file_expectations(@pool[..], @exp_valid_a[..], @pool[..], @obs_bad_kind[..]).verdict == |fo|::CHECK_INVALID_KIND);
+    require_true(|fo|::compare_observed_files(@pool[..], @obs_bad_kind[..], @pool[..], @obs_bad_kind[..]).verdict == |fo|::CMP_INVALID_KIND);
 }
 
 public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()

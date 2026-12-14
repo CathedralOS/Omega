@@ -430,34 +430,76 @@ public machine test_input_identity_framing()
 
     // Deterministic digest for identical inputs.
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    |id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]);
-    |id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]);
-    |id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]);
+    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
+    require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d1: [u8; 32] = |de|::dde_finish(@enc);
 
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    |id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]);
-    |id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]);
-    |id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]);
+    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
+    require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d2: [u8; 32] = |de|::dde_finish(@enc);
 
     // Changing root_role changes the digest.
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    |id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_PACKAGE, @pkgs[..], @edges[..], @pool[..]);
-    |id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]);
-    |id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]);
+    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_PACKAGE, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
+    require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d_role: [u8; 32] = |de|::dde_finish(@enc);
 
     // Changing domain separates handoff from inputs.
     |de|::dde_init(@mutable enc, @dom_handoff[..]);
-    |id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]);
-    |id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]);
-    |id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]);
+    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
+    require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d_dom: [u8; 32] = |de|::dde_finish(@enc);
 
     require_true(bytes32_eq(@d1, @d2));
     require_true(!bytes32_eq(@d1, @d_role));
     require_true(!bytes32_eq(@d1, @d_dom));
+
+    // Closure with per-edge max_reach services differs from empty-reach closure.
+    let svc_spans: [|id|::ByteSpan; 1] = [|id|::ByteSpan { offset: 0u64, len: 4u64 }];
+    let edge_ranges: [|id|::ByteSpan; 1] = [|id|::ByteSpan { offset: 0u64, len: 1u64 }];
+    |de|::dde_init(@mutable enc, @dom_inputs[..]);
+    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    let d_no_reach: [u8; 32] = |de|::dde_finish(@enc);
+    |de|::dde_init(@mutable enc, @dom_inputs[..]);
+    require_true(|id|::encode_dependency_closure_with_reach(
+        @mutable enc,
+        @p1,
+        |dg|::DECL_APPLICATION,
+        @pkgs[..],
+        @edges[..],
+        @pool[..],
+        @edge_ranges[..],
+        @svc_spans[..],
+        @pool[..]
+    ));
+    let d_with_reach: [u8; 32] = |de|::dde_finish(@enc);
+    require_true(!bytes32_eq(@d_no_reach, @d_with_reach));
+
+    // Unknown metadata row.kind and out-of-bounds ByteSpan fail closed instead of aliasing.
+    let bad_kind_rows: [|id|::MetadataRowRecord; 1] = [|id|::MetadataRowRecord { path: |id|::ByteSpan { offset: 0u64, len: 4u64 }, kind: 3u8, byte_length: 0u64, executable: false }];
+    |de|::dde_init(@mutable enc, @dom_inputs[..]);
+    require_true(!|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @bad_kind_rows[..], @pool[..]));
+
+    let bad_span_comp: |id|::ComponentDescriptionRecord = |id|::ComponentDescriptionRecord {
+        package: p2,
+        vocabulary_marker: 7u64,
+        program_fingerprint: make_digest(5u8).bytes,
+        description: |id|::ByteSpan { offset: 999u64, len: 4u64 }
+    };
+    |de|::dde_init(@mutable enc, @dom_inputs[..]);
+    require_true(!|id|::encode_component_description(@mutable enc, @bad_span_comp, @suppliers[..], @pool[..]));
+
+    // RequiredInstanceTable with entry_count > MAX_HANDOFF_INSTANCES fails closed even if overflowed == false.
+    mutable bad_req: |handoffs|::RequiredInstanceTable;
+    bad_req.entry_count = |handoffs|::MAX_HANDOFF_INSTANCES + 1u64;
+    bad_req.overflowed = false;
+    let empty_bundles: [|handoffs|::HandoffBundleRow; 0] = [];
+    require_true(|handoffs|::validate_dependency_handoff_bundle(@p1, @pkgs[..], @bad_req, @empty_bundles[..]).status == |handoffs|::BUNDLE_ERR_CAPACITY_EXCEEDED);
 }
 
 public machine test_handoff_observation_and_provider_selections()

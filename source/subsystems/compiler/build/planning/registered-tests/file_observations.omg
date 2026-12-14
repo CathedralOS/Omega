@@ -14,11 +14,13 @@ public const CHECK_NO_OBSERVATION: u8 = 1u8;
 public const CHECK_EXPECTED_MISSING_GOT_PRESENT: u8 = 2u8;
 public const CHECK_EXPECTED_PRESENT_GOT_MISSING: u8 = 3u8;
 public const CHECK_BYTE_DIFF: u8 = 4u8;
+public const CHECK_INVALID_KIND: u8 = 5u8;
 
 public const CMP_AGREES: u8 = 0u8;
 public const CMP_NAMES_DIFFER: u8 = 1u8;
 public const CMP_PRESENCE_DIFF: u8 = 2u8;
 public const CMP_BYTE_DIFF: u8 = 3u8;
+public const CMP_INVALID_KIND: u8 = 4u8;
 
 public data ByteSpan [copy] {
     start: u64;
@@ -249,56 +251,73 @@ machine check_single_expectation(
     obs: ObservedFileEntry,
     entry_index: u64
 ) -> ExpectCheckResult {
-    match exp.kind == FILE_EXP_OBSERVE {
-        true -> ExpectCheckResult {
-                verdict: CHECK_OK,
+    match obs.kind == FILE_OBS_ABSENT || obs.kind == FILE_OBS_PRESENT {
+        false -> ExpectCheckResult {
+                verdict: CHECK_INVALID_KIND,
                 entry_index: entry_index,
                 diff_offset: 0u64
             },
-        false ->
-            match exp.kind == FILE_EXP_MISSING {
-                true ->
-                    match obs.kind == FILE_OBS_ABSENT {
-                        true -> ExpectCheckResult {
-                                verdict: CHECK_OK,
-                                entry_index: entry_index,
-                                diff_offset: 0u64
-                            },
-                        false -> ExpectCheckResult {
-                                verdict: CHECK_EXPECTED_MISSING_GOT_PRESENT,
-                                entry_index: entry_index,
-                                diff_offset: 0u64
-                            }
+        true ->
+            match exp.kind == FILE_EXP_OBSERVE {
+                true -> ExpectCheckResult {
+                        verdict: CHECK_OK,
+                        entry_index: entry_index,
+                        diff_offset: 0u64
                     },
                 false ->
-                    match obs.kind == FILE_OBS_ABSENT {
-                        true -> ExpectCheckResult {
-                                verdict: CHECK_EXPECTED_PRESENT_GOT_MISSING,
-                                entry_index: entry_index,
-                                diff_offset: 0u64
-                            },
-                        false ->
-                            match exp.expected.start <= exp_pool.length && exp.expected.len <= exp_pool.length - exp.expected.start && obs.content.start <= obs_pool.length
-                                    && obs.content.len <= obs_pool.length - obs.content.start {
-                                true -> {
-                                    let diff: ByteDiff = first_span_diff_at(exp_pool, exp.expected, obs_pool, obs.content, 0u64);
-                                    match diff.differs {
-                                        true -> ExpectCheckResult {
-                                                verdict: CHECK_BYTE_DIFF,
-                                                entry_index: entry_index,
-                                                diff_offset: diff.offset
-                                            },
-                                        false -> ExpectCheckResult {
-                                                verdict: CHECK_OK,
-                                                entry_index: entry_index,
-                                                diff_offset: 0u64
-                                            }
-                                    }
-                                },
-                                false -> ExpectCheckResult {
-                                        verdict: CHECK_BYTE_DIFF,
+                    match exp.kind == FILE_EXP_MISSING {
+                        true ->
+                            match obs.kind == FILE_OBS_ABSENT {
+                                true -> ExpectCheckResult {
+                                        verdict: CHECK_OK,
                                         entry_index: entry_index,
                                         diff_offset: 0u64
+                                    },
+                                false -> ExpectCheckResult {
+                                        verdict: CHECK_EXPECTED_MISSING_GOT_PRESENT,
+                                        entry_index: entry_index,
+                                        diff_offset: 0u64
+                                    }
+                            },
+                        false ->
+                            match exp.kind == FILE_EXP_BYTES {
+                                false -> ExpectCheckResult {
+                                        verdict: CHECK_INVALID_KIND,
+                                        entry_index: entry_index,
+                                        diff_offset: 0u64
+                                    },
+                                true ->
+                                    match obs.kind == FILE_OBS_ABSENT {
+                                        true -> ExpectCheckResult {
+                                                verdict: CHECK_EXPECTED_PRESENT_GOT_MISSING,
+                                                entry_index: entry_index,
+                                                diff_offset: 0u64
+                                            },
+                                        false ->
+                                            match exp.expected.start <= exp_pool.length && exp.expected.len <= exp_pool.length - exp.expected.start
+                                                    && obs.content.start <= obs_pool.length && obs.content.len <= obs_pool.length - obs.content.start {
+                                                true -> {
+                                                    let diff: ByteDiff = first_span_diff_at(exp_pool, exp.expected, obs_pool, obs.content, 0u64);
+                                                    match diff.differs {
+                                                        true ->
+                                                            ExpectCheckResult {
+                                                                verdict: CHECK_BYTE_DIFF,
+                                                                entry_index: entry_index,
+                                                                diff_offset: diff.offset
+                                                            },
+                                                        false -> ExpectCheckResult {
+                                                                verdict: CHECK_OK,
+                                                                entry_index: entry_index,
+                                                                diff_offset: 0u64
+                                                            }
+                                                    }
+                                                },
+                                                false -> ExpectCheckResult {
+                                                        verdict: CHECK_BYTE_DIFF,
+                                                        entry_index: entry_index,
+                                                        diff_offset: 0u64
+                                                    }
+                                            }
                                     }
                             }
                     }
@@ -382,30 +401,39 @@ machine compare_sorted_files_from(
                                 diff_offset: 0u64
                             },
                         false ->
-                            match p.kind != n.kind {
-                                true -> CompareFilesResult {
-                                        verdict: CMP_PRESENCE_DIFF,
+                            match (p.kind == FILE_OBS_ABSENT || p.kind == FILE_OBS_PRESENT) && (n.kind == FILE_OBS_ABSENT || n.kind == FILE_OBS_PRESENT) {
+                                false -> CompareFilesResult {
+                                        verdict: CMP_INVALID_KIND,
                                         entry_index: idx,
                                         diff_offset: 0u64
                                     },
-                                false ->
-                                    match p.kind == FILE_OBS_ABSENT {
-                                        true -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, idx + 1u64),
+                                true ->
+                                    match p.kind != n.kind {
+                                        true -> CompareFilesResult {
+                                                verdict: CMP_PRESENCE_DIFF,
+                                                entry_index: idx,
+                                                diff_offset: 0u64
+                                            },
                                         false ->
-                                            match p.content.start <= psi_pool.length && p.content.len <= psi_pool.length - p.content.start && n.content.start <= native_pool.length
-                                                    && n.content.len <= native_pool.length - n.content.start {
-                                                true -> {
-                                                    let diff: ByteDiff = first_span_diff_at(psi_pool, p.content, native_pool, n.content, 0u64);
-                                                    match diff.differs {
-                                                        true -> CompareFilesResult {
-                                                                verdict: CMP_BYTE_DIFF,
-                                                                entry_index: idx,
-                                                                diff_offset: diff.offset
-                                                            },
-                                                        false -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, idx + 1u64)
+                                            match p.kind == FILE_OBS_ABSENT {
+                                                true -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, idx + 1u64),
+                                                false ->
+                                                    match p.content.start <= psi_pool.length && p.content.len <= psi_pool.length - p.content.start
+                                                            && n.content.start <= native_pool.length && n.content.len <= native_pool.length - n.content.start {
+                                                        true -> {
+                                                            let diff: ByteDiff = first_span_diff_at(psi_pool, p.content, native_pool, n.content, 0u64);
+                                                            match diff.differs {
+                                                                true ->
+                                                                    CompareFilesResult {
+                                                                        verdict: CMP_BYTE_DIFF,
+                                                                        entry_index: idx,
+                                                                        diff_offset: diff.offset
+                                                                    },
+                                                                false -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, idx + 1u64)
+                                                            }
+                                                        },
+                                                        false -> CompareFilesResult { verdict: CMP_BYTE_DIFF, entry_index: idx, diff_offset: 0u64 }
                                                     }
-                                                },
-                                                false -> CompareFilesResult { verdict: CMP_BYTE_DIFF, entry_index: idx, diff_offset: 0u64 }
                                             }
                                     }
                             }

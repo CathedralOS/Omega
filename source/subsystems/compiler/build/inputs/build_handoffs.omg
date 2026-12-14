@@ -315,47 +315,52 @@ machine insert_required_instance(
 ) -> bool
     reaches none
 {
-    let count: u64 = match table.entry_count <= MAX_HANDOFF_INSTANCES {
-        true -> table.entry_count,
-        false -> MAX_HANDOFF_INSTANCES
-    };
-    let append_tail: bool = match count == 0u64 {
-        true -> true,
-        false -> compare_instance_key(table.entries[count - 1u64], key) < 0i8
-    };
-    transition append_tail {
+    transition table.entry_count > MAX_HANDOFF_INSTANCES {
         true -> {
-            transition count >= MAX_HANDOFF_INSTANCES {
-                true -> {
-                    table.overflowed = true;
-                    false
-                },
-                _ -> {
-                    table.entries[count] = key;
-                    table.entry_count = count + 1u64;
-                    true
-                }
-            }
+            table.overflowed = true;
+            false
         },
-        _ -> {
-            let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
-            let already_present: bool = match slot_index < count {
-                true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
-                false -> false
+        false -> {
+            let count: u64 = table.entry_count;
+            let append_tail: bool = match count == 0u64 {
+                true -> true,
+                false -> compare_instance_key(table.entries[count - 1u64], key) < 0i8
             };
-            transition already_present {
-                true -> false,
-                _ -> {
+            transition append_tail {
+                true -> {
                     transition count >= MAX_HANDOFF_INSTANCES {
                         true -> {
                             table.overflowed = true;
                             false
                         },
                         _ -> {
-                            shift_instances_right(table, slot_index, count);
-                            table.entries[slot_index] = key;
+                            table.entries[count] = key;
                             table.entry_count = count + 1u64;
                             true
+                        }
+                    }
+                },
+                _ -> {
+                    let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
+                    let already_present: bool = match slot_index < count {
+                        true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
+                        false -> false
+                    };
+                    transition already_present {
+                        true -> false,
+                        _ -> {
+                            transition count >= MAX_HANDOFF_INSTANCES {
+                                true -> {
+                                    table.overflowed = true;
+                                    false
+                                },
+                                _ -> {
+                                    shift_instances_right(table, slot_index, count);
+                                    table.entries[slot_index] = key;
+                                    table.entry_count = count + 1u64;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -370,14 +375,16 @@ public machine required_table_contains(
 ) -> bool
     reaches none
 {
-    let count: u64 = match table.entry_count <= MAX_HANDOFF_INSTANCES {
-        true -> table.entry_count,
-        false -> MAX_HANDOFF_INSTANCES
-    };
-    let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
-    match slot_index < count {
-        true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
-        false -> false
+    transition table.overflowed || table.entry_count > MAX_HANDOFF_INSTANCES {
+        true -> false,
+        false -> {
+            let count: u64 = table.entry_count;
+            let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
+            match slot_index < count {
+                true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
+                false -> false
+            }
+        }
     }
 }
 
@@ -529,7 +536,7 @@ public machine validate_dependency_handoff_bundle(
 ) -> BundleValidationResult
     reaches none
 {
-    transition required.overflowed {
+    transition required.overflowed || required.entry_count > MAX_HANDOFF_INSTANCES {
         true -> BundleValidationResult { status: BUNDLE_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
         _ -> {
             mutable seen: RequiredInstanceTable;
@@ -538,13 +545,7 @@ public machine validate_dependency_handoff_bundle(
             let row_check: BundleValidationResult = check_bundle_rows(root_package, known_packages, required, bundles, @mutable seen, 0u64);
             transition row_check.status != BUNDLE_OK {
                 true -> row_check,
-                _ -> {
-                    let required_count: u64 = match required.entry_count <= MAX_HANDOFF_INSTANCES {
-                        true -> required.entry_count,
-                        false -> MAX_HANDOFF_INSTANCES
-                    };
-                    check_all_required_present(required, @seen, required_count, 0u64)
-                }
+                _ -> check_all_required_present(required, @seen, required.entry_count, 0u64)
             }
         }
     }
