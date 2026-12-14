@@ -43,6 +43,7 @@ public data Machine [copy] {
     return_type: |spans|::PageHandle;
     is_public: bool;
     bodyless: bool;
+    statements: |spans|::PageHandleSpan;
     terminates_guarantee: bool;
     suspend_modality: u8;
     block_modality: u8;

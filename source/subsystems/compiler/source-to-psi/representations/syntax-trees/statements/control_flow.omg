@@ -18,3 +18,40 @@ public data DispatchArm [copy] {
     target: |rel|::PageHandle;
     source_span: |rel|::SyntaxSourceSpan;
 }
+
+// statements/control_flow.rs. A statement refers to its target by handle.
+// Keep target and statement ranges independent for continued dispatches.
+public data TransitionTargetNode [copy] {
+    case Terminal;
+    case Named(expression: |rel|::PageHandle);
+    case Value(expression: |rel|::PageHandle);
+}
+
+public data TransitionExit [copy] {
+    case Ordinary;
+    case Crash(cause: u32);
+}
+
+public data TableTransition [copy] {
+    patterns: |rel|::PageHandleSpan;
+    target: |rel|::PageHandle;
+    continuation: |rel|::PageHandle;
+    guard: TransitionGuardNode;
+    proof_selectors: |rel|::PageHandleSpan;
+    exit: TransitionExit;
+    subject_count: u32;
+    ends_dispatch: bool;
+    source_span: |rel|::SyntaxSourceSpan;
+}
+
+public data StatementNode [copy] {
+    case Transition(value: TableTransition);
+    case Expression(expression: |rel|::PageHandle);
+}
+
+public data StatementTable {
+    statements: [StatementNode; 128];
+    targets: [TransitionTargetNode; 128];
+    count: u32;
+    target_count: u32;
+}
