@@ -1,4 +1,5 @@
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/delimiters.omg;
 use pattern_rows.omg as pr;
 
 public data Trap {}
@@ -25,13 +26,30 @@ public machine test_dispatch_row_routing()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
-    assert_true(|pr|::classify_dispatch_row_path(0u64, false, false, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, false, true, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, true, false, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, true, true, false) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, false, false, true) == |pr|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, false, false, false) == |pr|::ROW_PATH_SINGLE_VALUE);
-    assert_true(|pr|::classify_dispatch_row_path(2u64, true, true, false) == |pr|::ROW_PATH_TUPLE_PATTERN);
+    // (ready(a, b)), next
+    let guard: [u8; 11] = [
+        |cm|::KIND_WHITESPACE,
+        |delimiters|::LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |delimiters|::LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |delimiters|::COMMA,
+        |cm|::KIND_IDENTIFIER,
+        |delimiters|::RIGHT_PAREN,
+        |delimiters|::RIGHT_PAREN,
+        |delimiters|::COMMA,
+        |cm|::KIND_IDENTIFIER
+    ];
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[..], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[2u64..8u64], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..8u64], false) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], true) == |pr|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], false) == |pr|::ROW_PATH_SINGLE_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], false) == |pr|::ROW_PATH_MULTI_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], true) == |pr|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], false) == |pr|::ROW_PATH_TUPLE_PATTERN);
+    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], false) == |pr|::ROW_PATH_SINGLE_VALUE);
 
     assert_true(!|pr|::needs_arm_duplicate_check(0u64, 0u64));
     assert_true(!|pr|::needs_arm_duplicate_check(1u64, 0u64));

@@ -82,13 +82,13 @@ impl Decomposition {
 }
 
 pub(crate) struct ParsedRow {
-    pub(crate) guard: Option<ExpressionHandle>,
+    pub(crate) guard: ExpressionHandle,
     pub(crate) patterns: Box<[DispatchPattern]>,
     pub(crate) bindings: Vec<DestructureBindings>,
 }
 
 impl ParsedRow {
-    pub(crate) fn guard(guard: Option<ExpressionHandle>) -> Self {
+    pub(crate) fn guard(guard: ExpressionHandle) -> Self {
         Self {
             guard,
             patterns: Box::default(),
@@ -130,58 +130,46 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         return Ok((condition, rest));
     }
 
-    // Without a subject an arm is one guard, which may itself start with a
-    // parenthesis, as in `(a + b) > a -> grow()`. Only a parenthesized list
-    // with a top-level comma is read as a tuple pattern, which is refused
-    // below with its own message.
+    // Tuple patterns were handled above. The remaining rows can keep only
+    // one component. Parse the entire list to preserve syntax and arity errors.
+    // A subjectless guard such as (a + b) > a is one ordinary expression.
+    let component_list = if subject.is_empty() {
+        pattern_input.leading_paren_group_has_top_level_comma()
+    } else {
+        pattern_input.at_punctuation(PunctuationKind::LeftParen)
+    };
+    let (component, count, pattern_rest) = if component_list {
+        let mut component = ExpressionHandle::invalid();
+        let mut count = 0;
+        let tail = parse_component_list(syntax_trees, pattern_input, true, |value| {
+            component = value;
+            count += 1;
+        })?;
+        (component, count, tail)
+    } else {
+        let (value, tail) = parse_component(syntax_trees, pattern_input, true)?;
+        (value, 1, tail)
+    };
+
     if subject.is_empty() {
-        if !pattern_input.leading_paren_group_has_top_level_comma() {
-            let (guard, pattern_rest) =
-                parse_component::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
-            if !pattern_rest.is_empty() {
-                return Err(pattern_rest.error_here("expected transition pattern"));
-            }
-            return Ok((ParsedRow::guard(guard), rest));
-        }
-        let (patterns, pattern_rest) = parse_components(syntax_trees, pattern_input, true)?;
         if !pattern_rest.is_empty() {
             return Err(pattern_rest.error_here("expected transition pattern"));
         }
-        if patterns.len() == 1 {
-            let guard = patterns.into_iter().next().flatten();
-            return Ok((ParsedRow::guard(guard), rest));
+        if count != 1 {
+            return Err(
+                input.error_here("anonymous transition blocks do not support tuple patterns")
+            );
         }
-        return Err(input.error_here("anonymous transition blocks do not support tuple patterns"));
+        return Ok((ParsedRow::guard(component), rest));
     }
 
-    if subject.len() == 1 && !pattern_input.at_punctuation(PunctuationKind::LeftParen) {
-        let (pattern, pattern_rest) =
-            parse_component::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
-        let guard = parse_row_guard(syntax_trees, pattern_rest, &[])?;
-        if pattern.is_none() {
-            return Ok((ParsedRow::guard(guard), rest));
-        }
-        return Ok((
-            ParsedRow {
-                guard,
-                patterns: Box::new([value_pattern(pattern)]),
-                bindings: Vec::new(),
-            },
-            rest,
-        ));
-    }
-
-    let (patterns, pattern_rest) =
-        parse_components::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
     let guard = parse_row_guard(syntax_trees, pattern_rest, &[])?;
-    if patterns.len() == 1 && patterns[0].is_none() {
+    if count == 1 && !component.is_valid() {
         return Ok((ParsedRow::guard(guard), rest));
     }
-
-    if subject.len() != patterns.len() {
+    if count != subject.len() {
         return Err(input.error_here(format!(
-            "pattern arity {} does not match subject arity {}",
-            patterns.len(),
+            "pattern arity {count} does not match subject arity {}",
             subject.len()
         )));
     }
@@ -189,7 +177,7 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
     Ok((
         ParsedRow {
             guard,
-            patterns: patterns.into_iter().map(value_pattern).collect(),
+            patterns: Box::new([value_pattern(component)]),
             bindings: Vec::new(),
         },
         rest,
@@ -321,9 +309,9 @@ fn parse_row_guard(
     syntax_trees: &mut SyntaxTrees,
     tail: Input<'_, '_>,
     bindings: &[DestructureBindings],
-) -> Result<Option<ExpressionHandle>, ParseError> {
+) -> Result<ExpressionHandle, ParseError> {
     if tail.is_empty() {
-        return Ok(None);
+        return Ok(ExpressionHandle::invalid());
     }
     if !tail.at_keyword(KeywordKind::If) {
         return Err(tail.error_here("expected `if` or `->` after this pattern"));
@@ -333,12 +321,16 @@ fn parse_row_guard(
     if !rest.is_empty() {
         return Err(rest.error_here("expected the end of the row guard"));
     }
-    Ok(Some(rewrite_row_bindings(syntax_trees, guard, bindings)))
+    Ok(rewrite_row_bindings(syntax_trees, guard, bindings))
 }
 
-fn value_pattern(value: Option<ExpressionHandle>) -> DispatchPattern {
+fn value_pattern(value: ExpressionHandle) -> DispatchPattern {
     DispatchPattern {
-        pattern: value.map_or(MatchPattern::Wildcard, MatchPattern::Value),
+        pattern: if value.is_valid() {
+            MatchPattern::Value(value)
+        } else {
+            MatchPattern::Wildcard
+        },
         capture: Default::default(),
     }
 }
@@ -347,71 +339,43 @@ pub(crate) fn parse_dispatch_subjects<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Vec<ExpressionHandle>> {
-    parse_components(syntax_trees, input, false)
+    if !input.leading_paren_group_has_top_level_comma() {
+        let (subject, rest) = parse_expression_handle_without_struct_literals(syntax_trees, input)?;
+        return Ok((vec![subject], rest));
+    }
+    let mut subjects = Vec::new();
+    let rest = parse_component_list(syntax_trees, input, false, |subject| subjects.push(subject))?;
+    Ok((subjects, rest))
 }
 
-fn parse_components<'tokens, 'source, T>(
+fn parse_component_list<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     allow_wildcard: bool,
-) -> ParseResult<'tokens, 'source, Vec<T>>
-where
-    T: FromDispatchComponent,
-{
-    let parenthesized = if allow_wildcard {
-        input.at_punctuation(PunctuationKind::LeftParen)
-    } else {
-        input.leading_paren_group_has_top_level_comma()
-    };
-    if parenthesized {
-        let input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-        let (values, input) =
-            parse_components_after_open_paren(syntax_trees, input, allow_wildcard)?;
-        let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
-        Ok((values, input))
-    } else {
-        let (value, input) = parse_component(syntax_trees, input, allow_wildcard)?;
-        Ok((vec![value], input))
-    }
-}
-
-fn parse_components_after_open_paren<'tokens, 'source, T>(
-    syntax_trees: &mut SyntaxTrees,
-    mut input: Input<'tokens, 'source>,
-    allow_wildcard: bool,
-) -> ParseResult<'tokens, 'source, Vec<T>>
-where
-    T: FromDispatchComponent,
-{
-    let mut values = Vec::new();
+    mut accept: impl FnMut(ExpressionHandle),
+) -> Result<Input<'tokens, 'source>, ParseError> {
+    let mut input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     while !input.at_punctuation(PunctuationKind::RightParen) {
         let (value, rest) = parse_component(syntax_trees, input, allow_wildcard)?;
-        values.push(value);
+        accept(value);
         input = rest;
-        if input.at_punctuation(PunctuationKind::Comma) {
-            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-        } else {
+        if !input.at_punctuation(PunctuationKind::Comma) {
             break;
         }
+        input = input.take_punctuation(PunctuationKind::Comma, ",")?;
     }
-    Ok((values, input))
+    input.take_punctuation(PunctuationKind::RightParen, ")")
 }
 
-fn parse_component<'tokens, 'source, T>(
+fn parse_component<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     allow_wildcard: bool,
-) -> ParseResult<'tokens, 'source, T>
-where
-    T: FromDispatchComponent,
-{
+) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     if allow_wildcard && input.at_contextual("_") {
-        let input = input.take_contextual("_")?;
-        return Ok((T::from_wildcard(), input));
+        return Ok((ExpressionHandle::invalid(), input.take_contextual("_")?));
     }
-
-    let (expression, input) = parse_expression_handle_without_struct_literals(syntax_trees, input)?;
-    Ok((T::from_expression(expression), input))
+    parse_expression_handle_without_struct_literals(syntax_trees, input)
 }
 
 fn parse_decomposition<'tokens, 'source>(
@@ -573,31 +537,6 @@ fn parse_decomposition<'tokens, 'source>(
         )),
         pattern_rest,
     ))
-}
-
-trait FromDispatchComponent {
-    fn from_expression(expression: ExpressionHandle) -> Self;
-    fn from_wildcard() -> Self;
-}
-
-impl FromDispatchComponent for ExpressionHandle {
-    fn from_expression(expression: ExpressionHandle) -> Self {
-        expression
-    }
-
-    fn from_wildcard() -> Self {
-        ExpressionHandle::invalid()
-    }
-}
-
-impl FromDispatchComponent for Option<ExpressionHandle> {
-    fn from_expression(expression: ExpressionHandle) -> Self {
-        Some(expression)
-    }
-
-    fn from_wildcard() -> Self {
-        None
-    }
 }
 
 #[cfg(test)]

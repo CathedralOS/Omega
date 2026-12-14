@@ -249,6 +249,8 @@ fn dispatch_accepts_single_and_guarded_arms_with_optional_trailing_commas() {
 
     for source in [
         "machine f() { transition { ready(1, 2) -> {}, _ -> again(1, 2), } }",
+        "machine f() { transition { (ready(1, 2)) -> {}, _ -> {} } }",
+        "machine f() { transition { (ready(),) -> {}, _ -> {} } }",
         "machine f(a: Flag, b: i64) { transition (a, b) { (Flag { tag }, _) if tag -> again(), (_, _) -> {} } }",
     ] {
         crate::tests::parse_source(source);
@@ -433,8 +435,63 @@ fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
 }
 
 #[test]
+fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct() {
+    let source = "match input { (1) -> 10, (_) if ready() -> 20, _ -> 30 }";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+    assert!(rest.is_empty());
+    let table = &trees.expressions;
+    let ExpressionNode::Match(dispatch) = table.expression(expression) else {
+        panic!("expected a match")
+    };
+    let [value, guarded, fallback] = table.match_arms(dispatch.arms) else {
+        panic!("expected three arms")
+    };
+    assert!(matches!(
+        table.match_patterns(value.patterns),
+        [MatchPattern::Value(handle)] if handle.is_valid()
+    ));
+    assert!(!value.guard.is_valid());
+    assert!(guarded.patterns.is_empty());
+    assert!(matches!(
+        table.expression(guarded.guard),
+        ExpressionNode::Call(_)
+    ));
+    assert!(fallback.patterns.is_empty() && !fallback.guard.is_valid());
+}
+
+#[test]
+fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
+    let trees =
+        crate::tests::parse_source("machine choose() { match input { () -> 1, (item, _) -> 2 } }");
+    let table = &trees.expressions;
+    let dispatch = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(*dispatch),
+            _ => None,
+        })
+        .unwrap();
+    let [empty, pair] = table.match_arms(dispatch.arms) else {
+        panic!("expected two positional arms")
+    };
+    for (arm, count) in [(empty, 0), (pair, 2)] {
+        let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
+            panic!("expected a positional pattern")
+        };
+        assert_eq!(pattern.fields.len(), count);
+    }
+    let error = crate::tests::parse_error("machine choose() { match input { (1,) -> 1 } }");
+    crate::tests::expect_error(&error, "positional patterns only allow bindings");
+}
+
+#[test]
 fn a_value_row_must_pair_each_pattern_with_one_subject() {
     for (row, diagnostic) in [
+        ("1", "pattern arity 1 does not match subject arity 2"),
         ("(1)", "pattern arity 1 does not match subject arity 2"),
         ("(1, 2, 3)", "more than the 2 components"),
         (

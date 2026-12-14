@@ -634,6 +634,36 @@ fn parses_trait_machine_contract_clauses() {
 }
 
 #[test]
+fn tuple_transition_keeps_its_guard_on_the_row() {
+    use syntax_trees::expression::MatchPattern;
+    use syntax_trees::statement::TransitionGuardNode;
+
+    let parsed = crate::tests::parse_source(
+        "machine choose() {
+            transition (item, flag) {
+                (Item { count }, _) if count > 0 -> {},
+                _ -> {}
+            }
+        }",
+    );
+    let machine = crate::tests::root_machine(&parsed, "machine root item");
+    let entry = crate::tests::entry_state_handle(&parsed, machine);
+    let state = parsed.items.state(entry);
+    let dispatch = crate::tests::dispatch(&parsed, parsed.items.statements(state.statements)[0]);
+    let [row, fallback] = dispatch.arms.as_ref() else {
+        panic!("expected a guarded row and a fallback")
+    };
+    let MatchPattern::Destructure(pattern) = row.patterns[0].pattern else {
+        panic!("expected a record pattern")
+    };
+    assert!(!pattern.guard.is_valid());
+    assert!(matches!(row.patterns[1].pattern, MatchPattern::Wildcard));
+    assert!(matches!(row.guard, TransitionGuardNode::When(guard) if guard.is_valid()));
+    assert!(matches!(fallback.guard, TransitionGuardNode::Always));
+    assert!(fallback.patterns.is_empty());
+}
+
+#[test]
 fn parses_data_destructure_transition_guard_as_subject_member_guard() {
     let source = r#"
         data Player {
