@@ -18,6 +18,60 @@ public data DomainHashResult [copy] {
     digest: [u8; 32];
 }
 
+// Feed one separately borrowed segment, using the same framing as a
+// segment of a contiguous byte pool.
+public machine hash_segment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    bytes: @[u8]
+) {
+    hash_segment_chunked(enc, bytes, PARALLEL_HASH_CHUNK_BYTES, PARALLEL_HASH_CHUNK_BYTES * 2u64)
+}
+
+machine hash_segment_chunked(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    slice: @[u8],
+    chunk_bytes: u64,
+    threshold: u64
+)
+    requires chunk_bytes > 0u64
+{
+    let s_len: u64 = slice.length;
+    |dde|::dde_u64(enc, s_len);
+    match s_len >= threshold {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            hash_chunks(enc, slice, 0u64, slice.length, chunk_bytes);
+        },
+        _ -> {
+            |dde|::dde_byte(enc, 0u8);
+            |dde|::dde_raw(enc, slice);
+        }
+    };
+    machine hash_chunks(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        src: @[u8],
+        pos: u64,
+        rem: u64,
+        chunk_bytes: u64
+    )
+        requires pos <= src.length && rem <= src.length - pos && chunk_bytes > 0u64
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let step: u64 = match rem > chunk_bytes {
+                    true -> chunk_bytes,
+                    _ -> rem
+                };
+                let leaf: [u8; 32] = |dde|::content_identity(@src[pos..(pos + step)]);
+                |dde|::dde_raw(enc, @leaf[..]);
+                hash_chunks(enc, src, pos + step, rem - step, chunk_bytes)
+            },
+            _ -> {}
+        }
+    }
+}
+
 // Hashes `domain` and `segments` using exact `core_artifact_store.rs::blake3_hash_domain_with_workers`
 // framing with configurable `chunk_bytes` (so tests can exercise multi-chunk leaf folding cleanly).
 public machine blake3_hash_domain_chunked(
@@ -42,31 +96,6 @@ public machine blake3_hash_domain_chunked(
         }
     }
 
-    machine hash_chunks(
-        enc: @mutable |dde|::DomainDigestEncoder,
-        src: @[u8],
-        pos: u64,
-        rem: u64,
-        chunk_bytes: u64
-    )
-        requires pos <= src.length && rem <= src.length - pos && chunk_bytes > 0u64
-        terminates by rem
-    {
-        transition rem > 0u64 {
-            true -> {
-                let step: u64 = match rem > chunk_bytes {
-                    true -> chunk_bytes,
-                    _ -> rem
-                };
-                let leaf: [u8; 32] = |dde|::content_identity(@src[pos..(pos + step)]);
-                |dde|::dde_raw(enc, @leaf[..]);
-                hash_chunks(enc, src, pos + step, rem - step, chunk_bytes)
-            },
-            _ -> {
-            }
-        }
-    }
-
     machine hash_segments(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
@@ -86,17 +115,7 @@ public machine blake3_hash_domain_chunked(
                 transition s_start <= pool.length && s_len <= pool.length - s_start {
                     true -> {
                         let slice: @[u8] = @pool[s_start..(s_start + s_len)];
-                        |dde|::dde_u64(enc, s_len);
-                        match s_len >= threshold {
-                            true -> {
-                                |dde|::dde_byte(enc, 1u8);
-                                hash_chunks(enc, slice, 0u64, slice.length, chunk_bytes);
-                            },
-                            _ -> {
-                                |dde|::dde_byte(enc, 0u8);
-                                |dde|::dde_raw(enc, slice);
-                            }
-                        };
+                        hash_segment_chunked(enc, slice, chunk_bytes, threshold);
                         hash_segments(enc, pool, segs, chunk_bytes, threshold, idx + 1u64)
                     },
                     _ -> false

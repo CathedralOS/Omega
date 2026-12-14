@@ -1,7 +1,10 @@
+use {source_files}/source_files.omg as files;
+use {wire}/digest_encoder.omg as dde;
+use {compiler_build_inputs_core_artifact_store}/core_artifact_store.omg as backend;
 use source_bytes.omg;
 
 // In-process portion of parse_source_batch/toolchain_store.rs. Callers
-// supply the full parse key and keep source spans in one captured byte arena.
+// retain the captured byte arena for the lifetime of the store.
 public const MAX_IN_PROCESS_UNITS: u64 = 512;
 
 public data RetainedParseSlot [copy] {
@@ -154,6 +157,181 @@ public machine insert_retained_parse_sorted(
             true -> {
                 entries[index] = entries[index + 1];
                 shift_left(entries, index + 1, end)
+            }
+        }
+    }
+}
+
+// The registered backend in core_artifact_store.rs frames each segment
+// separately. Do not concatenate compiler, library and source bytes.
+public machine parse_key_with_identities(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    compiler_id: @[u8],
+    toolchain_id: @[u8],
+    source: @[u8]
+) -> [u8; 32] {
+    |dde|::dde_init(enc, "");
+    |dde|::dde_bytes(enc, "omega-toolchain-parse-key-v1");
+    |backend|::hash_segment(enc, compiler_id);
+    |backend|::hash_segment(enc, toolchain_id);
+    |backend|::hash_segment(enc, source);
+    |dde|::dde_finish(enc)
+}
+
+// A missing toolchain identity disables both reuse and publication. Keep
+// requests in their original slots. A zero unit is available for parsing.
+public data ParseIdentities [copy] {
+    toolchain_available: bool;
+    compiler: |files|::ByteSliceRange;
+    toolchain: |files|::ByteSliceRange;
+}
+
+data Request [copy] {
+    case Skip;
+    case Ready(slot: RetainedParseSlot);
+}
+
+machine request_slot(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    file: |files|::LoadedSourceRecord
+) -> Request {
+    let c: u64 = identities.compiler.offset;
+    let t: u64 = identities.toolchain.offset;
+    let s: u64 = file.text.offset;
+    let cl: u64 = identities.compiler.len;
+    let tl: u64 = identities.toolchain.len;
+    let sl: u64 = file.text.len;
+    transition identities.toolchain_available && |files|::source_origin_is_toolchain(file.origin) && c <= identity_bytes.length && cl <= identity_bytes.length - c
+            && t <= identity_bytes.length && tl <= identity_bytes.length - t && s <= sources.length && sl <= sources.length - s {
+        true ->
+            Request::Ready {
+                slot: RetainedParseSlot {
+                    key: parse_key_with_identities(enc, @identity_bytes[c..c + cl], @identity_bytes[t..t + tl], @sources[s..s + sl]),
+                    source_start: s,
+                    source_end: s + sl,
+                    ..
+                }
+            },
+        false -> Request::Skip
+    }
+}
+
+public machine load_retained_parses(
+    store: @RetainedParseStore,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    requests: @[|files|::LoadedSourceRecord],
+    units: @mutable [u64]
+)
+    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    load(store, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
+
+    machine load(
+        store: @RetainedParseStore,
+        identity_bytes: @[u8],
+        identities: ParseIdentities,
+        sources: @[u8],
+        requests: @[|files|::LoadedSourceRecord],
+        units: @mutable [u64],
+        enc: @mutable |dde|::DomainDigestEncoder,
+        index: u64
+    )
+        requires requests.length == units.length, index <= requests.length, store.count <= MAX_IN_PROCESS_UNITS
+        terminates by requests.length - index
+    {
+        transition index < requests.length {
+            false -> {},
+            true -> {
+                match units[index] == 0 {
+                    true -> {
+                        match request_slot(enc, identity_bytes, identities, sources, requests[index]) {
+                            Request::Skip -> {},
+                            Request::Ready { slot } -> {
+                                let start: u64 = slot.source_start;
+                                let end: u64 = slot.source_end;
+                                match start <= end && end <= sources.length {
+                                    true -> {
+                                        units[index] = lookup_retained_parse(store, @slot.key, sources, @sources[start..end]);
+                                    },
+                                    false -> {}
+                                }
+                            }
+                        }
+                    },
+                    false -> {}
+                };
+                load(store, identity_bytes, identities, sources, requests, units, enc, index + 1)
+            }
+        }
+    }
+}
+
+public machine store_retained_parses(
+    store: @mutable RetainedParseStore,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    requests: @[|files|::LoadedSourceRecord],
+    units: @[u64]
+)
+    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
+    ensures store.count <= MAX_IN_PROCESS_UNITS
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    save(store, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
+
+    machine save(
+        store: @mutable RetainedParseStore,
+        identity_bytes: @[u8],
+        identities: ParseIdentities,
+        sources: @[u8],
+        requests: @[|files|::LoadedSourceRecord],
+        units: @[u64],
+        enc: @mutable |dde|::DomainDigestEncoder,
+        index: u64
+    )
+        requires requests.length == units.length, index <= requests.length, store.count <= MAX_IN_PROCESS_UNITS
+        ensures store.count <= MAX_IN_PROCESS_UNITS
+        terminates by requests.length - index
+    {
+        transition index < requests.length {
+            false -> {},
+            true -> {
+                save_one(store, identity_bytes, identities, sources, requests[index], units[index], enc);
+                save(store, identity_bytes, identities, sources, requests, units, enc, index + 1)
+            }
+        }
+    }
+}
+
+machine save_one(
+    store: @mutable RetainedParseStore,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    file: |files|::LoadedSourceRecord,
+    unit: u64,
+    enc: @mutable |dde|::DomainDigestEncoder
+)
+    requires store.count <= MAX_IN_PROCESS_UNITS
+    ensures store.count <= MAX_IN_PROCESS_UNITS
+{
+    transition unit > 0 {
+        false -> {},
+        true -> {
+            transition request_slot(enc, identity_bytes, identities, sources, file) {
+                Request::Skip -> {},
+                Request::Ready { slot } -> {
+                    mutable entry: RetainedParseSlot = slot;
+                    entry.unit_id = unit;
+                    insert_retained_parse_sorted(store, entry)
+                }
             }
         }
     }
