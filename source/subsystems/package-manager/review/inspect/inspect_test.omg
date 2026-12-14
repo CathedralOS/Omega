@@ -44,8 +44,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -94,6 +93,45 @@ public machine test_git_lineage_positional_and_labelled_rendering_and_context(
     let exp_ctx: [u8; 61] = "review occurrence product target linux_x86_64 execution none\n";
     assert_true(w_ctx.len == 61u64);
     assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..61u64], @exp_ctx[..]));
+
+    // Negative twins: unknown purpose, lineage kind, git transport, git field mode, and resolution tags/lengths fail closed without partial writes.
+    mutable w_bad: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::render_checked_context(@mutable w_bad, @mutable bufs.out_buf[..], @pfx[..], 9u8, @tgt[..], false, @exe[..]) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
+
+    mutable bad_lineage: |ren|::SourceLineageView = lineage;
+    bad_lineage.kind = 9u8;
+    assert_true(|ren|::render_source_lineage(@mutable w_bad, @mutable bufs.out_buf[..], @pool_exact[..], @bad_lineage, |ren|::GIT_FIELDS_POSITIONAL) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
+
+    bad_lineage.kind = |ren|::LINEAGE_GIT;
+    bad_lineage.git_transport = 9u8;
+    assert_true(|ren|::render_source_lineage(@mutable w_bad, @mutable bufs.out_buf[..], @pool_exact[..], @bad_lineage, |ren|::GIT_FIELDS_POSITIONAL) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
+
+    assert_true(|ren|::render_source_lineage(@mutable w_bad, @mutable bufs.out_buf[..], @pool_exact[..], @lineage, 9u8) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
+
+    mutable bad_res: |ren|::ResolutionView = |ren|::ResolutionView {
+        kind: 9u8,
+        commit_len: 20u64,
+        commit: zero_d,
+        tree_len: 20u64,
+        tree: zero_d,
+        content: zero_d
+    };
+    assert_true(|ren|::render_resolution(@mutable w_bad, @mutable bufs.out_buf[..], @pfx[..], @bad_res) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
+
+    bad_res.kind = |ren|::RES_GIT;
+    bad_res.commit_len = 33u64;
+    assert_true(|ren|::render_resolution(@mutable w_bad, @mutable bufs.out_buf[..], @pfx[..], @bad_res) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
+
+    bad_res.commit_len = 20u64;
+    bad_res.tree_len = 33u64;
+    assert_true(|ren|::render_resolution(@mutable w_bad, @mutable bufs.out_buf[..], @pfx[..], @bad_res) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_bad.len == 0u64);
 }
 
 public machine test_source_inspection_request_parsing_and_report_rendering(

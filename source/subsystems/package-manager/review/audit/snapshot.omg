@@ -106,8 +106,37 @@ machine entries_equal(
                         @base_pool[a.payload_start..a.payload_start + a.payload_len],
                         @cand_pool[b.payload_start..b.payload_start + b.payload_len]
                     ),
-                _ -> true
+                _ -> false
             }
+    }
+}
+
+machine snapshot_entry_valid(
+    pool_len: u64,
+    e: SnapshotEntry
+) -> bool {
+    let kind_ok: bool = e.kind == ENTRY_DIRECTORY || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
+    let path_ok: bool = e.path_start <= pool_len && e.path_len <= pool_len - e.path_start;
+    let payload_ok: bool = e.kind == ENTRY_DIRECTORY || (e.payload_start <= pool_len && e.payload_len <= pool_len - e.payload_start);
+    kind_ok && path_ok && payload_ok
+}
+
+machine snapshot_entries_valid(
+    pool_len: u64,
+    entries: @[SnapshotEntry],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= entries.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match snapshot_entry_valid(pool_len, entries[i]) {
+                true -> snapshot_entries_valid(pool_len, entries, n, i + 1u64),
+                _ -> false
+            },
+        _ -> true
     }
 }
 
@@ -126,7 +155,10 @@ public machine merge_changed_entries(
     requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 64u64 && cand_n <= 64u64
 {
     out_count.value = 0u64;
-    step(base_pool, base_entries, base_n, 0u64, cand_pool, cand_entries, cand_n, 0u64, out_changed, 0u64, out_count)
+    match snapshot_entries_valid(base_pool.length, base_entries, base_n, 0u64) && snapshot_entries_valid(cand_pool.length, cand_entries, cand_n, 0u64) {
+        false -> |au|::AUDIT_ERR_INVALID_INPUT,
+        _ -> step(base_pool, base_entries, base_n, 0u64, cand_pool, cand_entries, cand_n, 0u64, out_changed, 0u64, out_count)
+    }
 
     machine step(
         base_pool: @[u8],
@@ -330,27 +362,34 @@ public machine classify_file_content_review(
     has_cand: bool,
     cand_e: SnapshotEntry
 ) -> u8 {
-    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE && base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start;
-    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE && cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start;
+    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
+    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
     match !base_is_file && !cand_is_file {
         true -> CONTENT_REVIEW_NON_FILE,
         _ -> {
-            let empty: [u8; 0] = "";
-            let base_bytes: @[u8] = match base_is_file {
-                true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
-                _ -> @empty[..]
-            };
-            let cand_bytes: @[u8] = match cand_is_file {
-                true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
-                _ -> @empty[..]
-            };
-            match base_is_file && cand_is_file && |au|::bytes_equal(base_bytes, cand_bytes) {
-                true -> CONTENT_REVIEW_UNCHANGED,
-                _ ->
-                    match !|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes) {
-                        true -> CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8,
-                        _ -> CONTENT_REVIEW_COMPLETE_TEXT_PATCH
+            let base_ok: bool = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
+            let cand_ok: bool = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
+            match base_ok && cand_ok {
+                false -> CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8,
+                _ -> {
+                    let empty: [u8; 0] = "";
+                    let base_bytes: @[u8] = match base_is_file {
+                        true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
+                        _ -> @empty[..]
+                    };
+                    let cand_bytes: @[u8] = match cand_is_file {
+                        true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
+                        _ -> @empty[..]
+                    };
+                    match base_is_file && cand_is_file && |au|::bytes_equal(base_bytes, cand_bytes) {
+                        true -> CONTENT_REVIEW_UNCHANGED,
+                        _ ->
+                            match !|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes) {
+                                true -> CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8,
+                                _ -> CONTENT_REVIEW_COMPLETE_TEXT_PATCH
+                            }
                     }
+                }
             }
         }
     }
@@ -385,7 +424,7 @@ machine push_kind_token(
                 1u8 -> |au|::bounded_output_push(out_state, out_buf, @t_dir[..]),
                 2u8 -> |au|::bounded_output_push(out_state, out_buf, @t_file[..]),
                 3u8 -> |au|::bounded_output_push(out_state, out_buf, @t_sym[..]),
-                _ -> |au|::bounded_output_push(out_state, out_buf, @t_abs[..])
+                _ -> |au|::AUDIT_ERR_INVALID_INPUT
             }
     }
 }
@@ -423,218 +462,233 @@ public machine render_entry(
     cand_e: SnapshotEntry,
     scratch: @mutable EntryRenderScratch
 ) -> u8 {
-    let p_entry: [u8; 6] = "entry ";
-    let p_bkind: [u8; 15] = "\nbaseline_kind ";
-    let p_ckind: [u8; 16] = "\ncandidate_kind ";
-    let p_btgt: [u8; 16] = "baseline_target ";
-    let p_ctgt: [u8; 17] = "candidate_target ";
-    let p_bexec: [u8; 20] = "baseline_executable ";
-    let p_cexec: [u8; 22] = "\ncandidate_executable ";
-    let p_unch: [u8; 25] = "content_review unchanged\n";
-    let p_bin: [u8; 46] = "content_review unavailable_binary_or_non_utf8\n";
-    let p_txt: [u8; 35] = "content_review complete_text_patch\n";
-    let p_bbytes: [u8; 15] = "baseline_bytes ";
-    let p_cbytes: [u8; 16] = "candidate_bytes ";
-    let p_abs: [u8; 6] = "absent";
-    let p_end: [u8; 10] = "end_entry\n";
+    let base_kind_ok: bool = !has_base || (base_e.kind == ENTRY_DIRECTORY || base_e.kind == ENTRY_FILE || base_e.kind == ENTRY_SYMLINK);
+    let cand_kind_ok: bool = !has_cand || (cand_e.kind == ENTRY_DIRECTORY || cand_e.kind == ENTRY_FILE || cand_e.kind == ENTRY_SYMLINK);
+    match base_kind_ok && cand_kind_ok {
+        false -> |au|::AUDIT_ERR_INVALID_INPUT,
+        _ -> {
+            let p_entry: [u8; 6] = "entry ";
+            let p_bkind: [u8; 15] = "\nbaseline_kind ";
+            let p_ckind: [u8; 16] = "\ncandidate_kind ";
+            let p_btgt: [u8; 16] = "baseline_target ";
+            let p_ctgt: [u8; 17] = "candidate_target ";
+            let p_bexec: [u8; 20] = "baseline_executable ";
+            let p_cexec: [u8; 22] = "\ncandidate_executable ";
+            let p_unch: [u8; 25] = "content_review unchanged\n";
+            let p_bin: [u8; 46] = "content_review unavailable_binary_or_non_utf8\n";
+            let p_txt: [u8; 35] = "content_review complete_text_patch\n";
+            let p_bbytes: [u8; 15] = "baseline_bytes ";
+            let p_cbytes: [u8; 16] = "candidate_bytes ";
+            let p_abs: [u8; 6] = "absent";
+            let p_end: [u8; 10] = "end_entry\n";
 
-    let s0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_entry[..]);
-    let s1: u8 = match s0 == |au|::AUDIT_OK {
-        true -> |au|::bounded_output_push_escaped(out_state, out_buf, path),
-        _ -> s0
-    };
-    let s2: u8 = match s1 == |au|::AUDIT_OK {
-        true -> |au|::bounded_output_push(out_state, out_buf, @p_bkind[..]),
-        _ -> s1
-    };
-    let s3: u8 = match s2 == |au|::AUDIT_OK {
-        true -> push_kind_token(out_state, out_buf, has_base, base_e.kind),
-        _ -> s2
-    };
-    let s4: u8 = match s3 == |au|::AUDIT_OK {
-        true -> |au|::bounded_output_push(out_state, out_buf, @p_ckind[..]),
-        _ -> s3
-    };
-    let s5: u8 = match s4 == |au|::AUDIT_OK {
-        true -> push_kind_token(out_state, out_buf, has_cand, cand_e.kind),
-        _ -> s4
-    };
-    let s6: u8 = match s5 == |au|::AUDIT_OK {
-        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-        _ -> s5
-    };
-    let s7: u8 = match s6 == |au|::AUDIT_OK && has_base && base_e.kind == ENTRY_SYMLINK {
-        true ->
-            match base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start {
-                true -> {
-                    let a0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_btgt[..]);
-                    let a1: u8 = match a0 == |au|::AUDIT_OK {
-                        true ->
-                            |au|::bounded_output_push_escaped(out_state, out_buf, @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len]),
-                        _ -> a0
-                    };
-                    match a1 == |au|::AUDIT_OK {
-                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-                        _ -> a1
-                    }
-                },
-                _ -> |au|::AUDIT_ERR_CAPACITY
-            },
-        _ -> s6
-    };
-    let s8: u8 = match s7 == |au|::AUDIT_OK && has_cand && cand_e.kind == ENTRY_SYMLINK {
-        true ->
-            match cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start {
-                true -> {
-                    let b0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_ctgt[..]);
-                    let b1: u8 = match b0 == |au|::AUDIT_OK {
-                        true ->
-                            |au|::bounded_output_push_escaped(out_state, out_buf, @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len]),
-                        _ -> b0
-                    };
-                    match b1 == |au|::AUDIT_OK {
-                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-                        _ -> b1
-                    }
-                },
-                _ -> |au|::AUDIT_ERR_CAPACITY
-            },
-        _ -> s7
-    };
-    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
-    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
-    let s9: u8 = match s8 == |au|::AUDIT_OK && (base_is_file || cand_is_file) {
-        true -> {
-            let f0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bexec[..]);
-            let f1: u8 = match f0 == |au|::AUDIT_OK {
-                true -> push_opt_bool_token(out_state, out_buf, base_is_file, base_e.executable),
-                _ -> f0
+            let s0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_entry[..]);
+            let s1: u8 = match s0 == |au|::AUDIT_OK {
+                true -> |au|::bounded_output_push_escaped(out_state, out_buf, path),
+                _ -> s0
             };
-            let f2: u8 = match f1 == |au|::AUDIT_OK {
-                true -> |au|::bounded_output_push(out_state, out_buf, @p_cexec[..]),
-                _ -> f1
+            let s2: u8 = match s1 == |au|::AUDIT_OK {
+                true -> |au|::bounded_output_push(out_state, out_buf, @p_bkind[..]),
+                _ -> s1
             };
-            let f3: u8 = match f2 == |au|::AUDIT_OK {
-                true -> push_opt_bool_token(out_state, out_buf, cand_is_file, cand_e.executable),
-                _ -> f2
+            let s3: u8 = match s2 == |au|::AUDIT_OK {
+                true -> push_kind_token(out_state, out_buf, has_base, base_e.kind),
+                _ -> s2
             };
-            let f4: u8 = match f3 == |au|::AUDIT_OK {
+            let s4: u8 = match s3 == |au|::AUDIT_OK {
+                true -> |au|::bounded_output_push(out_state, out_buf, @p_ckind[..]),
+                _ -> s3
+            };
+            let s5: u8 = match s4 == |au|::AUDIT_OK {
+                true -> push_kind_token(out_state, out_buf, has_cand, cand_e.kind),
+                _ -> s4
+            };
+            let s6: u8 = match s5 == |au|::AUDIT_OK {
                 true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-                _ -> f3
+                _ -> s5
             };
-            match f4 != |au|::AUDIT_OK {
-                true -> f4,
-                _ -> {
-                    let base_ok: bool = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
-                    let cand_ok: bool = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
-                    match base_ok && cand_ok {
-                        false -> |au|::AUDIT_ERR_CAPACITY,
+            let s7: u8 = match s6 == |au|::AUDIT_OK && has_base && base_e.kind == ENTRY_SYMLINK {
+                true ->
+                    match base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start {
+                        true -> {
+                            let a0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_btgt[..]);
+                            let a1: u8 = match a0 == |au|::AUDIT_OK {
+                                true ->
+                                    |au|::bounded_output_push_escaped(
+                                        out_state,
+                                        out_buf,
+                                        @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len]
+                                    ),
+                                _ -> a0
+                            };
+                            match a1 == |au|::AUDIT_OK {
+                                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                                _ -> a1
+                            }
+                        },
+                        _ -> |au|::AUDIT_ERR_CAPACITY
+                    },
+                _ -> s6
+            };
+            let s8: u8 = match s7 == |au|::AUDIT_OK && has_cand && cand_e.kind == ENTRY_SYMLINK {
+                true ->
+                    match cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start {
+                        true -> {
+                            let b0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_ctgt[..]);
+                            let b1: u8 = match b0 == |au|::AUDIT_OK {
+                                true ->
+                                    |au|::bounded_output_push_escaped(
+                                        out_state,
+                                        out_buf,
+                                        @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len]
+                                    ),
+                                _ -> b0
+                            };
+                            match b1 == |au|::AUDIT_OK {
+                                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                                _ -> b1
+                            }
+                        },
+                        _ -> |au|::AUDIT_ERR_CAPACITY
+                    },
+                _ -> s7
+            };
+            let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
+            let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
+            let s9: u8 = match s8 == |au|::AUDIT_OK && (base_is_file || cand_is_file) {
+                true -> {
+                    let f0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bexec[..]);
+                    let f1: u8 = match f0 == |au|::AUDIT_OK {
+                        true -> push_opt_bool_token(out_state, out_buf, base_is_file, base_e.executable),
+                        _ -> f0
+                    };
+                    let f2: u8 = match f1 == |au|::AUDIT_OK {
+                        true -> |au|::bounded_output_push(out_state, out_buf, @p_cexec[..]),
+                        _ -> f1
+                    };
+                    let f3: u8 = match f2 == |au|::AUDIT_OK {
+                        true -> push_opt_bool_token(out_state, out_buf, cand_is_file, cand_e.executable),
+                        _ -> f2
+                    };
+                    let f4: u8 = match f3 == |au|::AUDIT_OK {
+                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                        _ -> f3
+                    };
+                    match f4 != |au|::AUDIT_OK {
+                        true -> f4,
                         _ -> {
-                            let empty: [u8; 0] = "";
-                            let base_bytes: @[u8] = match base_is_file {
-                                true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
-                                _ -> @empty[..]
-                            };
-                            let cand_bytes: @[u8] = match cand_is_file {
-                                true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
-                                _ -> @empty[..]
-                            };
-                            match base_is_file && cand_is_file && |au|::bytes_equal(base_bytes, cand_bytes) {
-                                true -> |au|::bounded_output_push(out_state, out_buf, @p_unch[..]),
-                                _ ->
-                                    match !|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes) {
-                                        true -> {
-                                            let u0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bin[..]);
-                                            let u1: u8 = match u0 == |au|::AUDIT_OK {
-                                                true -> |au|::bounded_output_push(out_state, out_buf, @p_bbytes[..]),
-                                                _ -> u0
-                                            };
-                                            let u2: u8 = match u1 == |au|::AUDIT_OK {
-                                                true ->
-                                                    match base_is_file {
-                                                        true -> |au|::bounded_output_push_u64(out_state, out_buf, base_bytes.length),
-                                                        _ -> |au|::bounded_output_push(out_state, out_buf, @p_abs[..])
-                                                    },
-                                                _ -> u1
-                                            };
-                                            let u3: u8 = match u2 == |au|::AUDIT_OK {
-                                                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-                                                _ -> u2
-                                            };
-                                            let u4: u8 = match u3 == |au|::AUDIT_OK {
-                                                true -> |au|::bounded_output_push(out_state, out_buf, @p_cbytes[..]),
-                                                _ -> u3
-                                            };
-                                            let u5: u8 = match u4 == |au|::AUDIT_OK {
-                                                true ->
-                                                    match cand_is_file {
-                                                        true -> |au|::bounded_output_push_u64(out_state, out_buf, cand_bytes.length),
-                                                        _ -> |au|::bounded_output_push(out_state, out_buf, @p_abs[..])
-                                                    },
-                                                _ -> u4
-                                            };
-                                            match u5 == |au|::AUDIT_OK {
-                                                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-                                                _ -> u5
-                                            }
-                                        },
-                                        _ -> {
-                                            let t0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_txt[..]);
-                                            match t0 != |au|::AUDIT_OK {
-                                                true -> t0,
+                            let base_ok: bool = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
+                            let cand_ok: bool = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
+                            match base_ok && cand_ok {
+                                false -> |au|::AUDIT_ERR_CAPACITY,
+                                _ -> {
+                                    let empty: [u8; 0] = "";
+                                    let base_bytes: @[u8] = match base_is_file {
+                                        true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
+                                        _ -> @empty[..]
+                                    };
+                                    let cand_bytes: @[u8] = match cand_is_file {
+                                        true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
+                                        _ -> @empty[..]
+                                    };
+                                    match base_is_file && cand_is_file && |au|::bytes_equal(base_bytes, cand_bytes) {
+                                        true -> |au|::bounded_output_push(out_state, out_buf, @p_unch[..]),
+                                        _ ->
+                                            match !|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes) {
+                                                true -> {
+                                                    let u0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bin[..]);
+                                                    let u1: u8 = match u0 == |au|::AUDIT_OK {
+                                                        true -> |au|::bounded_output_push(out_state, out_buf, @p_bbytes[..]),
+                                                        _ -> u0
+                                                    };
+                                                    let u2: u8 = match u1 == |au|::AUDIT_OK {
+                                                        true ->
+                                                            match base_is_file {
+                                                                true -> |au|::bounded_output_push_u64(out_state, out_buf, base_bytes.length),
+                                                                _ -> |au|::bounded_output_push(out_state, out_buf, @p_abs[..])
+                                                            },
+                                                        _ -> u1
+                                                    };
+                                                    let u3: u8 = match u2 == |au|::AUDIT_OK {
+                                                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                                                        _ -> u2
+                                                    };
+                                                    let u4: u8 = match u3 == |au|::AUDIT_OK {
+                                                        true -> |au|::bounded_output_push(out_state, out_buf, @p_cbytes[..]),
+                                                        _ -> u3
+                                                    };
+                                                    let u5: u8 = match u4 == |au|::AUDIT_OK {
+                                                        true ->
+                                                            match cand_is_file {
+                                                                true -> |au|::bounded_output_push_u64(out_state, out_buf, cand_bytes.length),
+                                                                _ -> |au|::bounded_output_push(out_state, out_buf, @p_abs[..])
+                                                            },
+                                                        _ -> u4
+                                                    };
+                                                    match u5 == |au|::AUDIT_OK {
+                                                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                                                        _ -> u5
+                                                    }
+                                                },
                                                 _ -> {
-                                                    let b_lc: u64 = |au|::source_line_count(base_bytes);
-                                                    let c_lc: u64 = |au|::source_line_count(cand_bytes);
-                                                    let t1: u8 = |au|::diff_budget_add_lines(budget, b_lc, c_lc);
-                                                    match t1 != |au|::AUDIT_OK {
-                                                        true -> t1,
+                                                    let t0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_txt[..]);
+                                                    match t0 != |au|::AUDIT_OK {
+                                                        true -> t0,
                                                         _ -> {
-                                                            mutable b_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
-                                                            mutable c_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
-                                                            let t2: u8 = |au|::split_lines(base_bytes, @mutable scratch.base_lines[..], @mutable b_cnt);
-                                                            let t3: u8 = match t2 == |au|::AUDIT_OK {
-                                                                true -> |au|::split_lines(cand_bytes, @mutable scratch.cand_lines[..], @mutable c_cnt),
-                                                                _ -> t2
-                                                            };
-                                                            match t3 == |au|::AUDIT_OK && b_cnt.value <= |au|::MAX_SIDE_LINES && c_cnt.value <= |au|::MAX_SIDE_LINES {
-                                                                false ->
-                                                                    match t3 != |au|::AUDIT_OK {
-                                                                        true -> t3,
-                                                                        _ -> |au|::AUDIT_ERR_TOO_MANY_LINES
-                                                                    },
+                                                            let b_lc: u64 = |au|::source_line_count(base_bytes);
+                                                            let c_lc: u64 = |au|::source_line_count(cand_bytes);
+                                                            let t1: u8 = |au|::diff_budget_add_lines(budget, b_lc, c_lc);
+                                                            match t1 != |au|::AUDIT_OK {
+                                                                true -> t1,
                                                                 _ -> {
-                                                                    mutable e_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
-                                                                    let t4: u8 = |au|::myers_diff(
-                                                                        base_bytes,
-                                                                        @scratch.base_lines[..],
-                                                                        b_cnt.value,
-                                                                        cand_bytes,
-                                                                        @scratch.cand_lines[..],
-                                                                        c_cnt.value,
-                                                                        budget,
-                                                                        @mutable scratch.myers,
-                                                                        @mutable scratch.edits[..],
-                                                                        @mutable e_cnt
-                                                                    );
-                                                                    match t4 == |au|::AUDIT_OK && e_cnt.value <= |au|::MAX_EDITS {
-                                                                        true ->
-                                                                            |au|::render_hunks_streaming(
-                                                                                out_state,
-                                                                                out_buf,
+                                                                    mutable b_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+                                                                    mutable c_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+                                                                    let t2: u8 = |au|::split_lines(base_bytes, @mutable scratch.base_lines[..], @mutable b_cnt);
+                                                                    let t3: u8 = match t2 == |au|::AUDIT_OK {
+                                                                        true -> |au|::split_lines(cand_bytes, @mutable scratch.cand_lines[..], @mutable c_cnt),
+                                                                        _ -> t2
+                                                                    };
+                                                                    match t3 == |au|::AUDIT_OK && b_cnt.value <= |au|::MAX_SIDE_LINES && c_cnt.value <= |au|::MAX_SIDE_LINES {
+                                                                        false ->
+                                                                            match t3 != |au|::AUDIT_OK {
+                                                                                true -> t3,
+                                                                                _ -> |au|::AUDIT_ERR_TOO_MANY_LINES
+                                                                            },
+                                                                        _ -> {
+                                                                            mutable e_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+                                                                            let t4: u8 = |au|::myers_diff(
                                                                                 base_bytes,
                                                                                 @scratch.base_lines[..],
                                                                                 b_cnt.value,
                                                                                 cand_bytes,
                                                                                 @scratch.cand_lines[..],
                                                                                 c_cnt.value,
-                                                                                @scratch.edits[..],
-                                                                                e_cnt.value
-                                                                            ),
-                                                                        _ ->
-                                                                            match t4 != |au|::AUDIT_OK {
-                                                                                true -> t4,
-                                                                                _ -> |au|::AUDIT_ERR_CAPACITY
+                                                                                budget,
+                                                                                @mutable scratch.myers,
+                                                                                @mutable scratch.edits[..],
+                                                                                @mutable e_cnt
+                                                                            );
+                                                                            match t4 == |au|::AUDIT_OK && e_cnt.value <= |au|::MAX_EDITS {
+                                                                                true ->
+                                                                                    |au|::render_hunks_streaming(
+                                                                                        out_state,
+                                                                                        out_buf,
+                                                                                        base_bytes,
+                                                                                        @scratch.base_lines[..],
+                                                                                        b_cnt.value,
+                                                                                        cand_bytes,
+                                                                                        @scratch.cand_lines[..],
+                                                                                        c_cnt.value,
+                                                                                        @scratch.edits[..],
+                                                                                        e_cnt.value
+                                                                                    ),
+                                                                                _ ->
+                                                                                    match t4 != |au|::AUDIT_OK {
+                                                                                        true -> t4,
+                                                                                        _ -> |au|::AUDIT_ERR_CAPACITY
+                                                                                    }
                                                                             }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -642,18 +696,18 @@ public machine render_entry(
                                                     }
                                                 }
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
-                }
+                },
+                _ -> s8
+            };
+            match s9 == |au|::AUDIT_OK {
+                true -> |au|::bounded_output_push(out_state, out_buf, @p_end[..]),
+                _ -> s9
             }
-        },
-        _ -> s8
-    };
-    match s9 == |au|::AUDIT_OK {
-        true -> |au|::bounded_output_push(out_state, out_buf, @p_end[..]),
-        _ -> s9
+        }
     }
 }

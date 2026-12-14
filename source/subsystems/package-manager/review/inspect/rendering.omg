@@ -27,6 +27,7 @@ public const PURPOSE_BUILD: u8 = 1u8;
 
 public const RENDER_OK: u8 = 0u8;
 public const RENDER_ERR_CAPACITY: u8 = 1u8;
+public const RENDER_ERR_INVALID_INPUT: u8 = 2u8;
 
 const HEX_DIGITS: [u8; 16] = "0123456789abcdef";
 
@@ -365,48 +366,53 @@ public machine render_checked_context(
     has_exec: bool,
     exec_name: @[u8]
 ) -> u8 {
-    let l_occ: [u8; 12] = " occurrence ";
-    let l_prod: [u8; 7] = "product";
-    let l_bld: [u8; 5] = "build";
-    let l_tgt: [u8; 8] = " target ";
-    let l_exe: [u8; 11] = " execution ";
-    let l_none: [u8; 4] = "none";
-    let s0: u8 = writer_push(w, buf, prefix);
-    let s1: u8 = match s0 == RENDER_OK {
-        true -> writer_push(w, buf, @l_occ[..]),
-        _ -> s0
-    };
-    let s2: u8 = match s1 == RENDER_OK {
-        true ->
-            match purpose == PURPOSE_BUILD {
-                true -> writer_push(w, buf, @l_bld[..]),
-                _ -> writer_push(w, buf, @l_prod[..])
-            },
-        _ -> s1
-    };
-    let s3: u8 = match s2 == RENDER_OK {
-        true -> writer_push(w, buf, @l_tgt[..]),
-        _ -> s2
-    };
-    let s4: u8 = match s3 == RENDER_OK {
-        true -> writer_push(w, buf, target_name),
-        _ -> s3
-    };
-    let s5: u8 = match s4 == RENDER_OK {
-        true -> writer_push(w, buf, @l_exe[..]),
-        _ -> s4
-    };
-    let s6: u8 = match s5 == RENDER_OK {
-        true ->
-            match has_exec {
-                true -> writer_push(w, buf, exec_name),
-                _ -> writer_push(w, buf, @l_none[..])
-            },
-        _ -> s5
-    };
-    match s6 == RENDER_OK {
-        true -> writer_push_byte(w, buf, 10u8),
-        _ -> s6
+    match purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD {
+        true -> RENDER_ERR_INVALID_INPUT,
+        _ -> {
+            let l_occ: [u8; 12] = " occurrence ";
+            let l_prod: [u8; 7] = "product";
+            let l_bld: [u8; 5] = "build";
+            let l_tgt: [u8; 8] = " target ";
+            let l_exe: [u8; 11] = " execution ";
+            let l_none: [u8; 4] = "none";
+            let s0: u8 = writer_push(w, buf, prefix);
+            let s1: u8 = match s0 == RENDER_OK {
+                true -> writer_push(w, buf, @l_occ[..]),
+                _ -> s0
+            };
+            let s2: u8 = match s1 == RENDER_OK {
+                true ->
+                    match purpose == PURPOSE_BUILD {
+                        true -> writer_push(w, buf, @l_bld[..]),
+                        _ -> writer_push(w, buf, @l_prod[..])
+                    },
+                _ -> s1
+            };
+            let s3: u8 = match s2 == RENDER_OK {
+                true -> writer_push(w, buf, @l_tgt[..]),
+                _ -> s2
+            };
+            let s4: u8 = match s3 == RENDER_OK {
+                true -> writer_push(w, buf, target_name),
+                _ -> s3
+            };
+            let s5: u8 = match s4 == RENDER_OK {
+                true -> writer_push(w, buf, @l_exe[..]),
+                _ -> s4
+            };
+            let s6: u8 = match s5 == RENDER_OK {
+                true ->
+                    match has_exec {
+                        true -> writer_push(w, buf, exec_name),
+                        _ -> writer_push(w, buf, @l_none[..])
+                    },
+                _ -> s5
+            };
+            match s6 == RENDER_OK {
+                true -> writer_push_byte(w, buf, 10u8),
+                _ -> s6
+            }
+        }
     }
 }
 
@@ -462,69 +468,74 @@ public machine render_source_lineage(
             let lbl_host: [u8; 5] = "host ";
             let lbl_port: [u8; 5] = "port ";
             let lbl_path: [u8; 5] = "path ";
+            let git_tags_ok: bool = (git_fields == GIT_FIELDS_POSITIONAL || git_fields == GIT_FIELDS_LABELLED) && lineage.git_transport <= GIT_TRANSPORT_SCP;
             let labelled: bool = git_fields == GIT_FIELDS_LABELLED;
-            match lineage.b.start <= pool.length && lineage.b.len <= pool.length - lineage.b.start && lineage.c.start <= pool.length && lineage.c.len <= pool.length - lineage.c.start {
-                false -> RENDER_ERR_CAPACITY,
-                _ -> {
-                    let g0: u8 = writer_push(w, buf, @p_git[..]);
-                    let g1: u8 = match g0 == RENDER_OK {
-                        true ->
-                            match lineage.git_transport {
-                                0u8 -> writer_push(w, buf, @t_https[..]),
-                                1u8 -> writer_push(w, buf, @t_ssh[..]),
-                                _ -> writer_push(w, buf, @t_scp[..])
-                            },
-                        _ -> g0
-                    };
-                    let g2: u8 = match g1 == RENDER_OK {
-                        true -> writer_push_byte(w, buf, 32u8),
-                        _ -> g1
-                    };
-                    let g3: u8 = match g2 == RENDER_OK && labelled {
-                        true -> writer_push(w, buf, @lbl_user[..]),
-                        _ -> g2
-                    };
-                    let g4: u8 = match g3 == RENDER_OK {
-                        true -> push_opt_quoted(w, buf, lineage.has_a, pool, lineage.a),
-                        _ -> g3
-                    };
-                    let g5: u8 = match g4 == RENDER_OK {
-                        true -> writer_push_byte(w, buf, 32u8),
-                        _ -> g4
-                    };
-                    let g6: u8 = match g5 == RENDER_OK && labelled {
-                        true -> writer_push(w, buf, @lbl_host[..]),
-                        _ -> g5
-                    };
-                    let g7: u8 = match g6 == RENDER_OK {
-                        true -> writer_push_quoted(w, buf, @pool[lineage.b.start..lineage.b.start + lineage.b.len]),
-                        _ -> g6
-                    };
-                    let g8: u8 = match g7 == RENDER_OK {
-                        true -> writer_push_byte(w, buf, 32u8),
-                        _ -> g7
-                    };
-                    let g9: u8 = match g8 == RENDER_OK && labelled {
-                        true -> writer_push(w, buf, @lbl_port[..]),
-                        _ -> g8
-                    };
-                    let g10: u8 = match g9 == RENDER_OK {
-                        true -> push_opt_u16(w, buf, lineage.has_port, lineage.port),
-                        _ -> g9
-                    };
-                    let g11: u8 = match g10 == RENDER_OK {
-                        true -> writer_push_byte(w, buf, 32u8),
-                        _ -> g10
-                    };
-                    let g12: u8 = match g11 == RENDER_OK && labelled {
-                        true -> writer_push(w, buf, @lbl_path[..]),
-                        _ -> g11
-                    };
-                    match g12 == RENDER_OK {
-                        true -> writer_push_quoted(w, buf, @pool[lineage.c.start..lineage.c.start + lineage.c.len]),
-                        _ -> g12
+            match !git_tags_ok {
+                true -> RENDER_ERR_INVALID_INPUT,
+                _ ->
+                    match lineage.b.start <= pool.length && lineage.b.len <= pool.length - lineage.b.start && lineage.c.start <= pool.length && lineage.c.len <= pool.length - lineage.c.start {
+                        false -> RENDER_ERR_CAPACITY,
+                        _ -> {
+                            let g0: u8 = writer_push(w, buf, @p_git[..]);
+                            let g1: u8 = match g0 == RENDER_OK {
+                                true ->
+                                    match lineage.git_transport {
+                                        0u8 -> writer_push(w, buf, @t_https[..]),
+                                        1u8 -> writer_push(w, buf, @t_ssh[..]),
+                                        _ -> writer_push(w, buf, @t_scp[..])
+                                    },
+                                _ -> g0
+                            };
+                            let g2: u8 = match g1 == RENDER_OK {
+                                true -> writer_push_byte(w, buf, 32u8),
+                                _ -> g1
+                            };
+                            let g3: u8 = match g2 == RENDER_OK && labelled {
+                                true -> writer_push(w, buf, @lbl_user[..]),
+                                _ -> g2
+                            };
+                            let g4: u8 = match g3 == RENDER_OK {
+                                true -> push_opt_quoted(w, buf, lineage.has_a, pool, lineage.a),
+                                _ -> g3
+                            };
+                            let g5: u8 = match g4 == RENDER_OK {
+                                true -> writer_push_byte(w, buf, 32u8),
+                                _ -> g4
+                            };
+                            let g6: u8 = match g5 == RENDER_OK && labelled {
+                                true -> writer_push(w, buf, @lbl_host[..]),
+                                _ -> g5
+                            };
+                            let g7: u8 = match g6 == RENDER_OK {
+                                true -> writer_push_quoted(w, buf, @pool[lineage.b.start..lineage.b.start + lineage.b.len]),
+                                _ -> g6
+                            };
+                            let g8: u8 = match g7 == RENDER_OK {
+                                true -> writer_push_byte(w, buf, 32u8),
+                                _ -> g7
+                            };
+                            let g9: u8 = match g8 == RENDER_OK && labelled {
+                                true -> writer_push(w, buf, @lbl_port[..]),
+                                _ -> g8
+                            };
+                            let g10: u8 = match g9 == RENDER_OK {
+                                true -> push_opt_u16(w, buf, lineage.has_port, lineage.port),
+                                _ -> g9
+                            };
+                            let g11: u8 = match g10 == RENDER_OK {
+                                true -> writer_push_byte(w, buf, 32u8),
+                                _ -> g10
+                            };
+                            let g12: u8 = match g11 == RENDER_OK && labelled {
+                                true -> writer_push(w, buf, @lbl_path[..]),
+                                _ -> g11
+                            };
+                            match g12 == RENDER_OK {
+                                true -> writer_push_quoted(w, buf, @pool[lineage.c.start..lineage.c.start + lineage.c.len]),
+                                _ -> g12
+                            }
+                        }
                     }
-                }
             }
         },
         3u8 -> {
@@ -562,7 +573,7 @@ public machine render_source_lineage(
                 }
             }
         },
-        _ -> {
+        5u8 -> {
             let p: [u8; 6] = "local ";
             match lineage.a.start <= pool.length && lineage.a.len <= pool.length - lineage.a.start {
                 false -> RENDER_ERR_CAPACITY,
@@ -574,7 +585,8 @@ public machine render_source_lineage(
                     }
                 }
             }
-        }
+        },
+        _ -> RENDER_ERR_INVALID_INPUT
     };
     match s0 == RENDER_OK {
         true -> writer_push_byte(w, buf, 10u8),
@@ -627,73 +639,71 @@ public machine render_resolution(
     prefix: @[u8],
     res: @ResolutionView
 ) -> u8 {
-    let s0: u8 = writer_push(w, buf, prefix);
-    let s1: u8 = match s0 == RENDER_OK {
-        true ->
-            match res.kind {
-                0u8 -> {
-                    let p_c: [u8; 12] = " git commit ";
-                    let p_t: [u8; 6] = " tree ";
-                    let p_ct: [u8; 9] = " content ";
-                    let cl: u64 = match res.commit_len <= 32u64 {
-                        true -> res.commit_len,
-                        _ -> 32u64
-                    };
-                    let tl: u64 = match res.tree_len <= 32u64 {
-                        true -> res.tree_len,
-                        _ -> 32u64
-                    };
-                    let g0: u8 = writer_push(w, buf, @p_c[..]);
-                    let g1: u8 = match g0 == RENDER_OK {
-                        true -> writer_push_hex(w, buf, @res.commit[0u64..cl]),
-                        _ -> g0
-                    };
-                    let g2: u8 = match g1 == RENDER_OK {
-                        true -> writer_push(w, buf, @p_t[..]),
-                        _ -> g1
-                    };
-                    let g3: u8 = match g2 == RENDER_OK {
-                        true -> writer_push_hex(w, buf, @res.tree[0u64..tl]),
-                        _ -> g2
-                    };
-                    let g4: u8 = match g3 == RENDER_OK {
-                        true -> writer_push(w, buf, @p_ct[..]),
-                        _ -> g3
-                    };
-                    match g4 == RENDER_OK {
-                        true -> writer_push_hex(w, buf, @res.content[..]),
-                        _ -> g4
-                    }
-                },
-                1u8 -> {
-                    let p: [u8; 17] = " bundled content ";
-                    let b0: u8 = writer_push(w, buf, @p[..]);
-                    match b0 == RENDER_OK {
-                        true -> writer_push_hex(w, buf, @res.content[..]),
-                        _ -> b0
-                    }
-                },
-                2u8 -> {
-                    let p: [u8; 19] = " workspace content ";
-                    let b0: u8 = writer_push(w, buf, @p[..]);
-                    match b0 == RENDER_OK {
-                        true -> writer_push_hex(w, buf, @res.content[..]),
-                        _ -> b0
-                    }
-                },
-                _ -> {
-                    let p: [u8; 15] = " local content ";
-                    let b0: u8 = writer_push(w, buf, @p[..]);
-                    match b0 == RENDER_OK {
-                        true -> writer_push_hex(w, buf, @res.content[..]),
-                        _ -> b0
-                    }
-                }
-            },
-        _ -> s0
-    };
-    match s1 == RENDER_OK {
-        true -> writer_push_byte(w, buf, 10u8),
-        _ -> s1
+    let valid: bool = res.kind <= RES_EXTERNAL_LOCAL && (res.kind != RES_GIT || (res.commit_len <= 32u64 && res.tree_len <= 32u64));
+    match !valid {
+        true -> RENDER_ERR_INVALID_INPUT,
+        _ -> {
+            let s0: u8 = writer_push(w, buf, prefix);
+            let s1: u8 = match s0 == RENDER_OK {
+                true ->
+                    match res.kind {
+                        0u8 -> {
+                            let p_c: [u8; 12] = " git commit ";
+                            let p_t: [u8; 6] = " tree ";
+                            let p_ct: [u8; 9] = " content ";
+                            let g0: u8 = writer_push(w, buf, @p_c[..]);
+                            let g1: u8 = match g0 == RENDER_OK {
+                                true -> writer_push_hex(w, buf, @res.commit[0u64..res.commit_len]),
+                                _ -> g0
+                            };
+                            let g2: u8 = match g1 == RENDER_OK {
+                                true -> writer_push(w, buf, @p_t[..]),
+                                _ -> g1
+                            };
+                            let g3: u8 = match g2 == RENDER_OK {
+                                true -> writer_push_hex(w, buf, @res.tree[0u64..res.tree_len]),
+                                _ -> g2
+                            };
+                            let g4: u8 = match g3 == RENDER_OK {
+                                true -> writer_push(w, buf, @p_ct[..]),
+                                _ -> g3
+                            };
+                            match g4 == RENDER_OK {
+                                true -> writer_push_hex(w, buf, @res.content[..]),
+                                _ -> g4
+                            }
+                        },
+                        1u8 -> {
+                            let p: [u8; 17] = " bundled content ";
+                            let b0: u8 = writer_push(w, buf, @p[..]);
+                            match b0 == RENDER_OK {
+                                true -> writer_push_hex(w, buf, @res.content[..]),
+                                _ -> b0
+                            }
+                        },
+                        2u8 -> {
+                            let p: [u8; 19] = " workspace content ";
+                            let b0: u8 = writer_push(w, buf, @p[..]);
+                            match b0 == RENDER_OK {
+                                true -> writer_push_hex(w, buf, @res.content[..]),
+                                _ -> b0
+                            }
+                        },
+                        _ -> {
+                            let p: [u8; 15] = " local content ";
+                            let b0: u8 = writer_push(w, buf, @p[..]);
+                            match b0 == RENDER_OK {
+                                true -> writer_push_hex(w, buf, @res.content[..]),
+                                _ -> b0
+                            }
+                        }
+                    },
+                _ -> s0
+            };
+            match s1 == RENDER_OK {
+                true -> writer_push_byte(w, buf, 10u8),
+                _ -> s1
+            }
+        }
     }
 }
