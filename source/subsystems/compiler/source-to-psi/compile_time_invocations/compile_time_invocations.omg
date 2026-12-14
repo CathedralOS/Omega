@@ -1,0 +1,124 @@
+use {compiler_compile_time_calls_arguments}/arguments.omg as cti_00;
+use {compiler_compile_time_calls_execution}/execution.omg as cti_01;
+use {compiler_compile_time_calls_program}/calls_program.omg as cti_02;
+use {compiler_compile_time_calls_round_callers}/round_callers.omg as cti_03;
+use {compiler_compile_time_calls_schema_input}/schema_input.omg as cti_04;
+use {compiler_compile_time_calls_source_selection}/source_selection.omg as cti_05;
+use {compiler_compile_time_calls_typed_call}/typed_call.omg as cti_06;
+use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as cti_07;
+use {compiler_compile_time_constants_arguments}/constants_arguments.omg as cti_08;
+use {compiler_compile_time_constants_initializers}/initializers.omg as cti_09;
+use {compiler_compile_time_constants_providers}/providers.omg as cti_10;
+use {compiler_compile_time_constants_validation}/constants_validation.omg as cti_11;
+use {compiler_compile_time_demand_order}/demand_order.omg as cti_12;
+use {compiler_compile_time_demanded_values}/demanded_values.omg as cti_13;
+use {source_to_psi_demands_and_frontier}/compile_time_invocations.omg as cti_14;
+use {source_to_psi_domain_access_plans}/reflection.omg as cti_15;
+use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg as cti_16;
+use {compiler_compile_time_fixed_layouts_placements}/placements.omg as cti_17;
+use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as cti_18;
+use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as cti_19;
+use {compiler_compile_time_fixed_layouts_validation}/validation.omg as cti_20;
+use {compiler_compile_time_demand_order}/demand_order.omg as cti_13_u_order;
+
+public const ENVELOPE_OK: u64 = 0u64;
+public const ENVELOPE_ERR_GATE: u64 = 1u64;
+
+public data EnvelopeResult [copy] {
+    status: u64;
+    gate_ok: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_envelope(
+    domain_scope: u8,
+    description_scope: u8
+) -> EnvelopeResult {
+    let ok: bool = |cti_15|::dependency_scope_compatible(domain_scope, description_scope);
+    transition !ok {
+        true -> {
+            EnvelopeResult {
+                status: ENVELOPE_ERR_GATE,
+                gate_ok: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |cti_00|::classify_argument_binding_mode(false, false, false, false, 0u64);
+            _ = |cti_01|::classify_terminal_interpret_error(false);
+            _ = |cti_02|::uses_target_layout(0u64, 0u64);
+            _ = |cti_03|::shared_policy_key_eq(
+                |cti_03|::PlannedCallRow {
+                    requester: 0u64,
+                    callee_symbol: 0u64,
+                    args_hash: 0u64,
+                    selected_symbol: 0u64,
+                    target_id: 0u64,
+                    callee_is_requirement: false,
+                    has_selected: false,
+                    has_target: false,
+                    publication: 0u8,
+                    will_refuse: false,
+                    has_schema_type: false
+                },
+                |cti_03|::PlannedCallRow {
+                    requester: 0u64,
+                    callee_symbol: 0u64,
+                    args_hash: 0u64,
+                    selected_symbol: 0u64,
+                    target_id: 0u64,
+                    callee_is_requirement: false,
+                    has_selected: false,
+                    has_target: false,
+                    publication: 0u8,
+                    will_refuse: false,
+                    has_schema_type: false
+                }
+            );
+            _ = |cti_04|::integer_admits(|cti_04|::IntSpec { is_signed: false, width_bits: 0u8 }, 0i64);
+            _ = |cti_05|::zero_span();
+            _ = |cti_06|::validate_unique_caller_position(0u64);
+            let e_7_0: [|cti_07|::MachineDesc; 0] = [];
+            let e_7_1: [u32; 0] = [];
+            mutable m_7_2: [u32; 0] = [];
+            _ = |cti_07|::collect_reflect_callable_targets(@e_7_0[..], @e_7_1[..], @mutable m_7_2[..]);
+            _ = |cti_08|::should_defer_array_extent(false, false, false);
+            _ = |cti_09|::should_defer_to_target(false, 0u64, false, false, false);
+            _ = |cti_10|::provider_identity(0u64, 0u64, 0u64, 0u64);
+            _ = |cti_11|::zero_sym();
+            let e_12_0: [|cti_12|::SliceSpan; 0] = [];
+            let e_12_1: [|cti_12|::SymbolKey; 0] = [];
+            let e_12_2: [|cti_12|::SliceSpan; 0] = [];
+            let e_12_3: [|cti_12|::SymbolKey; 0] = [];
+            let e_12_4: [bool; 0] = [];
+            mutable zm_12_5: |cti_12|::DemandOrder;
+            _ = |cti_12|::demand_order_build(@e_12_0[..], @e_12_1[..], @e_12_2[..], @e_12_3[..], @e_12_4[..], @mutable zm_12_5);
+            let e_13_0: [|cti_13|::SymbolDependencyRow; 0] = [];
+            let e_13_1: [|cti_13_u_order|::SymbolKey; 0] = [];
+            let e_13_2: [|cti_13_u_order|::SymbolKey; 0] = [];
+            let e_13_3: [|cti_13_u_order|::SymbolKey; 0] = [];
+            mutable m_13_4: [|cti_13_u_order|::SymbolKey; 0] = [];
+            mutable m_13_5: [|cti_13_u_order|::SymbolKey; 0] = [];
+            _ = |cti_13|::computation_reach(@e_13_0[..], @e_13_1[..], @e_13_2[..], @e_13_3[..], @mutable m_13_4[..], @mutable m_13_5[..]);
+            _ = |cti_14|::specialized_scope_table_empty();
+            let e_16_0: [|cti_16|::ConstrainedTypeNode; 0] = [];
+            _ = |cti_16|::has_access_policy_domain(@e_16_0[..], 0u64);
+            _ = |cti_17|::validate_bit_fragment_container(0u64, 0u64, 0u64, 0u64);
+            let e_18_0: [|cti_18|::TypeRefNode; 0] = [];
+            _ = |cti_18|::unconstrained_type_ref(@e_18_0[..], 0u32);
+            _ = |cti_19|::returned_case_tag_entry(0u64, 0u64, 0u64, 0u64);
+            _ = |cti_20|::returned_record_at(0u64, 0u64);
+            EnvelopeResult {
+                status: ENVELOPE_OK,
+                gate_ok: true,
+                checked_subpackages: 21u64
+            }
+        }
+    }
+}
+
+public machine compile_time_invocations_ready(
+) -> bool {
+    let res: EnvelopeResult = validate_envelope(1u8, 1u8);
+    res.status == ENVELOPE_OK && res.gate_ok && res.checked_subpackages == 21u64
+}

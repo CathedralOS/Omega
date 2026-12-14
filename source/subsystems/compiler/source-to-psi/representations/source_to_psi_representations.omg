@@ -1,0 +1,136 @@
+use {checked_program}/checked_program.omg as srep_00;
+use {source_completion_accounting}/accounting.omg as srep_01;
+use {lowered_program_names}/machine_values.omg as srep_02;
+use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as srep_03;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as srep_04;
+use {lowered_program_width_inventory}/width_inventory.omg as srep_05;
+use {lowered_source_publication}/source_roster.omg as srep_06;
+use {prepared_source}/prepared_source.omg as srep_07;
+use {provider_choice_inputs}/provider_choice_inputs.omg as srep_08;
+use {published_source_invocation}/invocation.omg as srep_09;
+use {published_target_program}/published_target_program.omg as srep_10;
+use {source_provider_publication}/publication.omg as srep_11;
+use {retained_product_selections}/selections.omg as srep_12;
+use {bundled_declarations}/bundled_declarations.omg as srep_13;
+use {symbol_resolved_trees_callable_values}/callable_values.omg as srep_14;
+use {symbol_resolved_trees_continuations_and_lookups}/allocation_extension_and_spans.omg as srep_15;
+use {source_declarations}/domain_contracts.omg as srep_16;
+use {symbol_resolved_trees_display_and_names}/diagnostic_names.omg as srep_17;
+use {symbol_resolved_trees_expression_table_copies}/expression_table_copies.omg as srep_18;
+use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as srep_19;
+use {symbol_resolved_trees_modules_and_child_batches}/module_namespace_resolution.omg as srep_20;
+use {symbol_resolved_trees_positions_and_selection_rebase}/flat_symbol_position_map.omg as srep_21;
+use {symbol_resolved_trees_source_inputs}/source_inputs.omg as srep_22;
+use {symbol_resolved_trees_state_bodies_and_headers}/state_header_and_roots.omg as srep_23;
+use {symbol_resolved_trees_statements_and_selections}/statements_and_selections.omg as srep_24;
+use {symbol_table}/storage.omg as srep_25;
+use {symbol_resolved_trees_symbol_copies}/symbol_copies.omg as srep_26;
+use {symbol_resolved_trees_type_system}/type_system.omg as srep_27;
+use {syntax_trees_display_and_root_bindings}/operator_display.omg as srep_28;
+use {syntax_trees_paths_and_copying}/body_copy_rules.omg as srep_29;
+
+public const ENVELOPE_OK: u64 = 0u64;
+public const ENVELOPE_ERR_GATE: u64 = 1u64;
+
+public data EnvelopeResult [copy] {
+    status: u64;
+    gate_ok: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_envelope(
+    candidate_count: u64
+) -> EnvelopeResult {
+    let ok: bool = |srep_20|::top_level_needs_disambiguation(candidate_count);
+    transition !ok {
+        true -> {
+            EnvelopeResult {
+                status: ENVELOPE_ERR_GATE,
+                gate_ok: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |srep_00|::publish_invocation_status(false);
+            _ = |srep_01|::symbol_key_eq(
+                |srep_01|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+                |srep_01|::SymbolKey { arena_index: 0u32, generation: 0u32 }
+            );
+            _ = |srep_02|::mv_default();
+            _ = |srep_03|::call_closure_is_analyzable(|srep_03|::ModuleReachFlags { has_callbacks: false, has_interrupts: false, has_task_activations: false });
+            _ = |srep_04|::classify_formal_scalar(false, false, false, 0u64);
+            let e_5_1: [u64; 0] = [];
+            let e_5_2: [u64; 0] = [];
+            _ = |srep_05|::lookup_width_type(0u64, @e_5_1[..], @e_5_2[..]);
+            _ = |srep_06|::empty_calling_selections();
+            _ = |srep_07|::entry_application_new(0u64, 0u32);
+            _ = |srep_08|::provider_application_id_default();
+            _ = |srep_09|::published_invocation_program_new(|srep_09|::PublicationIssuer { token: 0u32 }, 0u64);
+            _ = |srep_10|::toolchain_digest_slot_empty();
+            _ = |srep_11|::empty_demand();
+            _ = |srep_12|::is_operator_family_member_kind(0u8);
+            _ = |srep_13|::float_operations_path();
+            _ = |srep_14|::is_value_symbol_kind(0u8);
+            let e_15_2: [u64; 0] = [];
+            let e_15_3: [u64; 0] = [];
+            let e_15_4: [u64; 0] = [];
+            let e_15_5: [u64; 0] = [];
+            _ = |srep_15|::validate_allocation_extension(false, false, @e_15_2[..], @e_15_3[..], @e_15_4[..], @e_15_5[..]);
+            _ = |srep_16|::domain_semantic_roles_empty();
+            _ = |srep_17|::diagnostic_name_missing();
+            _ = |srep_18|::invalid_handle_key();
+            _ = |srep_19|::lookup_not_found();
+            _ = |srep_21|::invalid_symbol_key();
+            _ = |srep_22|::reference_can_see_stratum_at(0u8, 0u8);
+            _ = |srep_23|::has_same_header_as(
+                |srep_23|::StateRecord {
+                    symbol_index: 0u32,
+                    symbol_gen: 0u32,
+                    name_id: 0u32,
+                    params_start: 0u32,
+                    params_len: 0u32,
+                    has_return_type: false,
+                    return_type_id: 0u32,
+                    contracts_start: 0u32,
+                    contracts_len: 0u32,
+                    construction_stmts_start: 0u32,
+                    construction_stmts_len: 0u32,
+                    stmt_nodes_start: 0u32,
+                    stmt_nodes_len: 0u32
+                },
+                |srep_23|::StateRecord {
+                    symbol_index: 0u32,
+                    symbol_gen: 0u32,
+                    name_id: 0u32,
+                    params_start: 0u32,
+                    params_len: 0u32,
+                    has_return_type: false,
+                    return_type_id: 0u32,
+                    contracts_start: 0u32,
+                    contracts_len: 0u32,
+                    construction_stmts_start: 0u32,
+                    construction_stmts_len: 0u32,
+                    stmt_nodes_start: 0u32,
+                    stmt_nodes_len: 0u32
+                }
+            );
+            _ = |srep_24|::span_transplant_mode(0u64, false);
+            _ = |srep_25|::sym_handle_invalid();
+            _ = |srep_26|::small_handle_map_new();
+            _ = |srep_27|::empty_opening_span();
+            _ = |srep_28|::binary_operator_len(0u8);
+            _ = |srep_29|::decide_supplied_type_disposition(false, 0u64);
+            EnvelopeResult {
+                status: ENVELOPE_OK,
+                gate_ok: true,
+                checked_subpackages: 30u64
+            }
+        }
+    }
+}
+
+public machine source_to_psi_representations_ready(
+) -> bool {
+    let res: EnvelopeResult = validate_envelope(2u64);
+    res.status == ENVELOPE_OK && res.gate_ok && res.checked_subpackages == 30u64
+}
