@@ -286,7 +286,9 @@ machine build(builder: @mutable Build) {
             }) => Some((
                 alias.as_str(&trees),
                 !qualifiers.is_empty()
-                    && qualifiers
+                    && trees
+                        .items
+                        .file_qualifiers(*qualifiers)
                         .iter()
                         .all(|usage| usage.role == syntax_trees::item::FileQualifierRole::Product),
             )),
@@ -331,7 +333,9 @@ machine build(builder: @mutable BuildPlan) {
                 alias, qualifiers, ..
             }) => Some((
                 alias.as_str(&trees),
-                qualifiers
+                trees
+                    .items
+                    .file_qualifiers(*qualifiers)
                     .iter()
                     .map(|usage| usage.role)
                     .collect::<Vec<_>>(),
@@ -372,7 +376,9 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
         panic!("expected the types file import");
     };
     assert_eq!(
-        qualifiers
+        trees
+            .items
+            .file_qualifiers(*qualifiers)
             .iter()
             .map(|usage| usage.role)
             .collect::<Vec<_>>(),
@@ -389,6 +395,39 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
 }
 
 #[test]
+fn import_qualifiers_follow_their_syntax_page_and_copy_in_source_order() {
+    let source = "use z.omg; use idle.omg; use a.omg;
+        machine run() { |a|::first(); |z|::second(); |a|::third(); }";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let mut page = SyntaxTrees::new_with_generation(SourceId(2), 2);
+    let roots = parse(&mut page, SourceId(2), &tokens).unwrap();
+    let mut trees = SyntaxTrees::new(SourceId(1));
+    trees.adopt_page(page);
+    let mut copied = SyntaxTrees::new(SourceId(3));
+    for (index, alias) in ["z", "idle", "a"].into_iter().enumerate() {
+        let item = trees.root_item(roots.items[index]);
+        let Item::Use(import) = item else {
+            panic!("expected import")
+        };
+        let rows = trees.items.file_qualifiers(import.qualifiers);
+        assert!(
+            rows.iter().map(|usage| usage.offset).eq(source
+                .match_indices(&format!("|{alias}|"))
+                .map(|(offset, _)| offset))
+        );
+        let Item::Use(copy) = copied.copy_item_from(&trees, item) else {
+            panic!("expected import")
+        };
+        assert_eq!(copied.items.file_qualifiers(copy.qualifiers), rows);
+        if alias == "idle" {
+            assert_eq!(copy.qualifiers, Default::default());
+        } else {
+            assert_ne!(copy.qualifiers, import.qualifiers);
+        }
+    }
+}
+
+#[test]
 fn file_qualifiers_keep_their_enclosing_declaration() {
     use syntax_trees::item::UseItem;
     let source = "use util.omg; machine first(a: |util|::Byte) -> u8 {
@@ -401,7 +440,9 @@ fn file_qualifiers_keep_their_enclosing_declaration() {
     let Item::Use(UseItem { qualifiers, .. }) = trees.root_item(roots.items[0]) else {
         panic!("expected the file import");
     };
-    let owners: Vec<_> = qualifiers
+    let owners: Vec<_> = trees
+        .items
+        .file_qualifiers(*qualifiers)
         .iter()
         .map(|usage| {
             assert!(usage.declaration.end <= usage.offset);
@@ -572,6 +613,7 @@ fn nested_build_binders_keep_the_inner_schema_and_qualifier_owner() {
     let Some(Item::Use(UseItem { qualifiers, .. })) = parsed.root_items().next() else {
         panic!("expected the values import");
     };
+    let qualifiers = parsed.items.file_qualifiers(*qualifiers);
     assert_eq!(qualifiers.len(), 14);
     for (index, usage) in qualifiers.iter().enumerate() {
         let (owner, role) = if index < 12 {
@@ -615,7 +657,9 @@ fn root_operand_file_roles_follow_the_declared_build_record() {
         let import = parsed.root_items().find_map(|item| match item {
             Item::Use(UseItem { qualifiers, .. }) => Some(
                 !qualifiers.is_empty()
-                    && qualifiers
+                    && parsed
+                        .items
+                        .file_qualifiers(*qualifiers)
                         .iter()
                         .all(|usage| usage.role == syntax_trees::item::FileQualifierRole::Product),
             ),
@@ -638,7 +682,9 @@ fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
     let qualifiers = parsed
         .root_items()
         .find_map(|item| match item {
-            Item::Use(UseItem { qualifiers, .. }) => Some(qualifiers),
+            Item::Use(UseItem { qualifiers, .. }) => {
+                Some(parsed.items.file_qualifiers(*qualifiers))
+            }
             _ => None,
         })
         .expect("provider use item");
@@ -669,7 +715,9 @@ fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
             Item::Use(UseItem {
                 alias, qualifiers, ..
             }) if alias.as_str(&parsed) == "model" => Some(
-                qualifiers
+                parsed
+                    .items
+                    .file_qualifiers(*qualifiers)
                     .iter()
                     .map(|qualifier| qualifier.role)
                     .collect::<Vec<_>>(),

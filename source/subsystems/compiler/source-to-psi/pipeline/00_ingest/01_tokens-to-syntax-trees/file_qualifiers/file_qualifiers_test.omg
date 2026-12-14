@@ -1,3 +1,4 @@
+use {syntax_trees_text}/import_qualifiers.omg as imports;
 use file_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/relocation.omg as rel;
 
@@ -10,6 +11,7 @@ machine check(
     condition: bool
 )
     crashes? Trap
+    ensures condition
 {
     transition condition {
         true -> {},
@@ -146,13 +148,54 @@ machine test_file_qualifier_role_resolution()
 {
     let query: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::Description { api: span(10, 16) };
     let bound: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { arena_index: 1, generation: 2 } };
-    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Product, false, false, false) in |qualifiers|::FileQualifierRole::Product);
-    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Host, false, false, false) in |qualifiers|::FileQualifierRole::Code);
-    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Service, false, false, false) in |qualifiers|::FileQualifierRole::Description);
-    check(|qualifiers|::resolve_file_qualifier_role(query, true, false, false) in |qualifiers|::FileQualifierRole::Description);
-    check(|qualifiers|::resolve_file_qualifier_role(query, false, false, false) in |qualifiers|::FileQualifierRole::Code);
-    check(|qualifiers|::resolve_file_qualifier_role(operand(0).role, false, false, true) in |qualifiers|::FileQualifierRole::Product);
-    check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, false) in |qualifiers|::FileQualifierRole::Product);
-    check(|qualifiers|::resolve_file_qualifier_role(bound, false, true, false) in |qualifiers|::FileQualifierRole::Code);
-    check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, true) in |qualifiers|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Product, false, false, false) in |imports|::FileQualifierRole::Product);
+    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Host, false, false, false) in |imports|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Service, false, false, false) in |imports|::FileQualifierRole::Description);
+    check(|qualifiers|::resolve_file_qualifier_role(query, true, false, false) in |imports|::FileQualifierRole::Description);
+    check(|qualifiers|::resolve_file_qualifier_role(query, false, false, false) in |imports|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(operand(0).role, false, false, true) in |imports|::FileQualifierRole::Product);
+    check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, false) in |imports|::FileQualifierRole::Product);
+    check(|qualifiers|::resolve_file_qualifier_role(bound, false, true, false) in |imports|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, true) in |imports|::FileQualifierRole::Code);
+}
+
+machine test_import_spans_preserve_owners_and_source_order()
+    satisfies Stage01FileQualifiersTests::run
+    crashes? Trap
+{
+    mutable uses: [|qualifiers|::Occurrence; 3] = [
+        usage(10, |qualifiers|::QualifierUse::Host),
+        usage(30, |qualifiers|::QualifierUse::Product),
+        usage(50, |qualifiers|::QualifierUse::Service)
+    ];
+    |qualifiers|::close_declaration(@mutable uses[..], span(1, 60), span(1, 5), span(20, 60));
+    let rows: [|imports|::FileQualifier; 3] = [
+        |qualifiers|::file_qualifier(uses[1], false, false, false),
+        |qualifiers|::file_qualifier(uses[0], false, false, false),
+        |qualifiers|::file_qualifier(uses[2], false, false, false)
+    ];
+    mutable page: [|imports|::FileQualifier; 3];
+    let first: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 0, 2, @rows[0..1]);
+    let empty: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 1, 2, @rows[1..1]);
+    let last: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 1, 2, @rows[1..3]);
+    check(first.start.arena_index == 1 && first.start.generation == 2 && first.count == 1);
+    check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
+    check(last.start.arena_index == 2 && last.start.generation == 2 && last.count == 2);
+    check(page[0].offset == 30 && page[0].role in |imports|::FileQualifierRole::Product);
+    check(page[1].offset == 10 && !page[1].in_machine_body);
+    check(page[2].offset == 50 && page[2].in_machine_body && page[2].declaration.start == 1);
+    check(page[2].role in |imports|::FileQualifierRole::Description);
+    check(|imports|::file_qualifiers(@page[..], 2, empty).length == 0);
+    let source: @[|imports|::FileQualifier] = |imports|::file_qualifiers(@page[..], 2, last);
+    mutable destination: [|imports|::FileQualifier; 2];
+    transition source.length == 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let copy: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable destination[..], 0u32, 3u32, @source[0u64..2u64]);
+            check(copy.start.generation == 3 && copy.start.arena_index == 1);
+            check(destination[0].offset == 10 && destination[1].offset == 50);
+        }
+    }
 }

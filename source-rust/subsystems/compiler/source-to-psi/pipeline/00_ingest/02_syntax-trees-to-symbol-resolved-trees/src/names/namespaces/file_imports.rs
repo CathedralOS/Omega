@@ -40,8 +40,8 @@ impl NamespaceDeclarations {
         import: &syntax_trees::item::UseItem,
     ) {
         use syntax_trees::item::FileQualifierRole;
-        if !import
-            .qualifiers
+        let qualifiers = syntax.items.file_qualifiers(import.qualifiers);
+        if !qualifiers
             .iter()
             .any(|usage| usage.role != FileQualifierRole::Product)
         {
@@ -57,8 +57,7 @@ impl NamespaceDeclarations {
         path.push_str(".omg");
         self.file_imports.push(FileImport {
             span: import.span,
-            has_code: import
-                .qualifiers
+            has_code: qualifiers
                 .iter()
                 .any(|usage| usage.role == FileQualifierRole::Code),
             root: import

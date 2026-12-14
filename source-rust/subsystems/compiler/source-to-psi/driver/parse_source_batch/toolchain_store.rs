@@ -9,7 +9,7 @@ use record_storage::RecordLimits;
 use source_files::SourceOrigin;
 use std::sync::{Arc, Mutex, OnceLock};
 
-const PARSE_MAGIC: &[u8; 8] = b"OMGPSE03";
+const PARSE_MAGIC: &[u8; 8] = b"OMGPSE04";
 const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v1";
 const SUMMARY_DOMAIN: &[u8] = b"omega-toolchain-parse-summary-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-toolchain-parse-payload-v1";
@@ -288,10 +288,11 @@ mod tests {
 
     #[test]
     fn parse_entry_rejects_tampered_bytes_and_source_mismatch() {
+        let source = "use values.omg; machine id(x: u64) -> u64 { |values|::id(x) }";
         let sources: LoadedSources = [LoadedSource {
             source_id: SourceId(0),
             path: std::path::PathBuf::from("core/sample.omg"),
-            source: Arc::from("machine id(x: u64) -> u64 { x }"),
+            source: Arc::from(source),
             origin: Some(SourceOrigin::Toolchain),
             scope: DependencyScope::Product,
         }]
@@ -304,21 +305,40 @@ mod tests {
             .next()
             .expect("one unit");
         let bytes = encode_parse_entry(&unit).expect("encode");
-        let loaded = decode_parse_entry(&bytes, "machine id(x: u64) -> u64 { x }")
-            .expect("decode valid entry");
-        assert!(loaded.summary().is_some());
-        assert!(loaded.parsed_unit().is_ok());
-        assert!(decode_parse_entry(&bytes, "machine id(x: u64) -> u64 { x + 1 }").is_none());
+        let loaded = decode_parse_entry(&bytes, source).expect("decode valid entry");
+        let import = &loaded.summary().unwrap().imports[0];
+        assert!(import.requires_build_binding());
+        assert!(!import.used_in_declaration_query(DependencyScope::Product));
+        let parsed = loaded.parsed_unit().unwrap();
+        let syntax_trees::item::Item::Use(item) = parsed.syntax.root_item(parsed.root_items()[0])
+        else {
+            panic!("expected values import");
+        };
+        assert_eq!(
+            parsed.syntax.items.file_qualifiers(item.qualifiers),
+            import.qualifiers.as_ref()
+        );
+
+        let mut previous = bytes.clone();
+        previous[..PARSE_MAGIC.len()].copy_from_slice(b"OMGPSE03");
+        assert!(decode_parse_entry(&previous, source).is_none());
+        assert!(
+            decode_parse_entry(
+                &bytes,
+                "use values.omg; machine id(x: u64) -> u64 { |values|::id(x + 1) }"
+            )
+            .is_none()
+        );
 
         let mut tampered_summary = bytes.clone();
         let summary_byte = PARSE_MAGIC.len() + 32 + 4;
         tampered_summary[summary_byte] ^= 0xff;
-        assert!(decode_parse_entry(&tampered_summary, "machine id(x: u64) -> u64 { x }").is_none());
+        assert!(decode_parse_entry(&tampered_summary, source).is_none());
 
         let mut tampered_syntax = bytes;
         let last = tampered_syntax.len() - 1;
         tampered_syntax[last] ^= 0xff;
-        let deferred = decode_parse_entry(&tampered_syntax, "machine id(x: u64) -> u64 { x }")
+        let deferred = decode_parse_entry(&tampered_syntax, source)
             .expect("summary still valid before syntax materialization");
         assert!(deferred.parsed_unit().is_err());
     }

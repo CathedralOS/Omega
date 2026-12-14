@@ -1,3 +1,4 @@
+use {syntax_trees_text}/import_qualifiers.omg as imports;
 use parsed_files.omg as files_mod;
 
 public trait CompilerDriverParsedFilesTests {
@@ -12,8 +13,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -24,8 +24,14 @@ public machine test_source_import_qualifier_scope_classification()
     satisfies CompilerDriverParsedFilesTests::run
     crashes? Trap
 {
-    let desc_in_body: [|files_mod|::FileQualifierSummary; 1] = [|files_mod|::FileQualifierSummary { role: |files_mod|::QUALIFIER_ROLE_DESCRIPTION, in_machine_body: true }];
-    let code_outside_body: [|files_mod|::FileQualifierSummary; 1] = [|files_mod|::FileQualifierSummary { role: |files_mod|::QUALIFIER_ROLE_CODE, in_machine_body: false }];
+    let desc_in_body: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Description, in_machine_body: true,.. }];
+    let code_outside_body: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Code,.. }];
+
+    let product: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Product,.. }];
+    require_true(!|files_mod|::import_requires_build_binding(@product[..]));
+    require_true(!|files_mod|::import_used_in_scope(true, @product[..], |files_mod|::SCOPE_BUILD));
+    require_true(|files_mod|::import_used_in_scope(false, @product[..], |files_mod|::SCOPE_PRODUCT));
+    require_true(!|files_mod|::import_used_in_scope(false, @product[0..0], |files_mod|::SCOPE_PRODUCT));
 
     // Local (no root) description does not import into Build, but root-qualified does
     require_true(!|files_mod|::import_requires_build_binding(desc_in_body[0u64..1u64]));
