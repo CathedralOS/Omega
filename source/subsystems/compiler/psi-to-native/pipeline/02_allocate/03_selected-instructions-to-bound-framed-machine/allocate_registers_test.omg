@@ -2,6 +2,20 @@ use instruction_roster.omg as ir;
 use invariants.omg as inv;
 use physical_facts.omg as pf;
 use physical_stack_demand.omg as psd;
+use allocate_registers.omg as ar;
+use {native03_call_plans}/descriptor_input.omg as s3_cp;
+use {cold_call_split}/cold_call_split.omg as s3_ccs;
+use {native_entry_planning}/activation_and_imports.omg as s3_ep;
+use {native03_fixed_occurrences}/fixed_occurrences.omg as s3_fo;
+use {fixed_view_copy_recovery}/fixed_view_copy.omg as s3_fvc;
+use {native_stage03_frame_protocol}/frame_protocol.omg as s3_fp;
+use {home_assignment}/chordal_structure.omg as s3_ha;
+use {native03_origins_and_returns}/assembly_returns.omg as s3_or;
+use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
+use {post_allocation_opt}/optimization.omg as s3_pao;
+use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
+use {runtime_spill_uses}/dominance.omg as s3_rsu;
+use {stage03_runtime_split}/admission.omg as s3_rsplit;
 
 public trait AllocateRegistersTests {
     machine run()
@@ -405,4 +419,139 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         @mutable out_foreign[..]
     );
     require_ok(bad_res.error == |psd|::STACK_ERR_FOREIGN_MISSING_INST);
+}
+
+public machine test_stage03_allocation_envelope()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    let guard_spec: |s3_cp|::DescriptorGuardSpec = |s3_cp|::DescriptorGuardSpec {
+        operation: 0u64,
+        count_arg_index: 0u64,
+        count_type_tag: 0u64,
+        max_bytes: 64u64,
+        call_instruction_id: 0u32,
+        has_guard: false,
+        has_operation: false
+    };
+    let scalar_args: [u64; 0] = [];
+    let block_insts: [|s3_cp|::DescriptorBlockInst; 0] = [];
+    let vregs: [|s3_cp|::DescriptorVreg; 0] = [];
+    let mask_a: |s3_ccs|::UnitMask128 = |s3_ccs|::UnitMask128 { lo: 3u64, hi: 0u64 };
+    let mask_b: |s3_ccs|::UnitMask128 = |s3_ccs|::UnitMask128 { lo: 2u64, hi: 0u64 };
+    let occ_refs: [|s3_fo|::OccurrenceRef; 0] = [];
+    let fvc_segments: [|s3_fvc|::SegmentRow; 0] = [];
+    mutable fvc_out: [|s3_fvc|::AuthenticatedBoundary; 0] = [];
+    let vertex_ids: [u64; 2] = [1u64, 2u64];
+    let graph_edges: [|s3_ha|::GraphEdge; 0] = [];
+    let protocol_rows: [|s3_or|::FunctionProtocolMeta; 0] = [];
+    let manifest_roots: |s3_pam|::ManifestRoots = |s3_pam|::ManifestRoots {
+        legality_selected_id: 1u64,
+        ranges_selected_id: 1u64,
+        homes_selected_id: 1u64,
+        homes_env_id: 2u64,
+        legality_env_id: 2u64,
+        homes_avail_id: 3u64,
+        legality_avail_id: 3u64,
+        homes_func_count: 1u64,
+        ranges_func_count: 1u64,
+        legality_func_count: 1u64,
+        entry_transition_count: 0u64,
+        interference_count: 0u64
+    };
+    let transforms: [u8; 0] = [];
+    let assigned_views: [u16; 0] = [];
+    mutable overflow_scratch: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    let callee_saved: [u16; 2] = [3u16, 12u16];
+    mutable callee_high_out: [u16; 2] = [0u16, 0u16];
+    mutable slot_parents: [u64; 2] = [0u64, 1u64];
+    let alloc_views: [|s3_rssp|::AllocatableViewRow; 0] = [];
+    let dom_ws: |s3_rsu|::BlockDominanceWorkspace;
+    let copy_row: |s3_rsplit|::CopyRowSpec = |s3_rsplit|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+
+    // Positive path through all 21 Stage 03 sub-packages.
+    let ok_res: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(ok_res.status == |ar|::STAGE03_OK);
+    require_ok(ok_res.aligned_frame_bytes == 32u64);
+    require_ok(ok_res.frame_codec == |s3_fp|::CODEC_X86_64);
+    require_ok(ok_res.chordal_vertex_count == 2u64);
+    require_ok(ok_res.clobbers_frame_family && ok_res.masks_intersect);
+    require_ok(ok_res.remat_sum == 32u64 && ok_res.pressure_sum == 40u64);
+
+    // Negative twin: unknown ABI must be refused at frame-protocol codec check.
+    let bad_abi: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        99u8,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_abi.status == |ar|::STAGE03_ERR_FRAME_PROTOCOL_CODEC);
 }
