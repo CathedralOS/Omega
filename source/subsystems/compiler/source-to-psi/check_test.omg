@@ -4588,6 +4588,33 @@ machine check_explicit_result_bounds(
     require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
 }
 
+machine check_match_literal_alternatives(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let align: @[u8] = "machine align(isa:u8)->u64 ensures result == 4u64 || result == 1u64 { match isa { 1u8 -> 4u64, _ -> 1u64 } }";
+    let power: @[u8] = "machine power(isa:u8)->u8 ensures result == 12u8 || result == 14u8 { match isa { 1u8 -> 14u8, _ -> 12u8 } }";
+    let gap: @[u8] = "machine read(f:bool)->u64 ensures result != 3u64 { match f { true -> 1u64, _ -> 4u64 } }";
+    let third: @[u8] = "machine read(x:u8)->u64 ensures result == 1u64 || result == 4u64 { match x { 0u8 -> 1u64, 1u8 -> 3u64, _ -> 4u64 } }";
+    let unknown: @[u8] = "machine read(f:bool,x:u64)->u64 ensures result == 1u64 || result == 4u64 { match f { true -> 1u64, _ -> x } }";
+    let denied: @[u8] = "machine read(f:bool)->u64 ensures result != 1u64 { match f { true -> 1u64, _ -> 4u64 } }";
+    let mixed: @[u8] = "machine read(f:bool,x:u64)->u64 ensures result == 1u64 || x == 4u64 { match f { true -> 1u64, _ -> 4u64 } }";
+    require_true(compile_and_check_mono(align, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(power, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(gap, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(third, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    require_true(!compile_and_check_mono(unknown, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    require_true(!compile_and_check_mono(denied, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    require_true(!compile_and_check_mono(mixed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_symbolic_postcondition_arithmetic(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

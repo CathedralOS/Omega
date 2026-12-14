@@ -3569,6 +3569,93 @@ machine split_literal(
     }
 }
 
+// A join keeps the interval hull. For example, choosing 4 or 1 leaves
+// [1, 4], which cannot establish either disjunct in isolation. Check the
+// literal writes to the anonymous result slot without narrowing that hull.
+machine proves_literal_choice(
+    ir: @|psi|::TerminalMachine,
+    predicate: u64,
+    before: u64
+) -> bool {
+    let root: u64 = |psi|::defining_inst(ir, predicate, before);
+    transition root > 0 && root < |psi|::MAX_INSTS {
+        true -> {
+            let test: |psi|::Inst = ir.insts[root];
+            let left: u64 = |psi|::defining_inst(ir, test.arg0, root);
+            let right: u64 = |psi|::defining_inst(ir, test.arg1, root);
+            transition {
+                test.op == |psi|::OP_CMP_NEQ -> {
+                    let comparison: LiteralOperand = split_literal(ir, test, root);
+                    from_read(ir, comparison.other, root, comparison.literal, comparison.literal, false)
+                },
+                test.op == |psi|::OP_LOG_OR && left > 0 && left < |psi|::MAX_INSTS && right > 0 && right < |psi|::MAX_INSTS && ir.insts[left].op == |psi|::OP_CMP_EQ && ir.insts[right].op == |psi|::OP_CMP_EQ -> {
+                    let a: LiteralOperand = split_literal(ir, ir.insts[left], left);
+                    let b: LiteralOperand = split_literal(ir, ir.insts[right], right);
+                    a.other == b.other && from_read(ir, a.other, left, a.literal, b.literal, true)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine from_read(
+        ir: @|psi|::TerminalMachine,
+        value: u64,
+        before: u64,
+        first: u64,
+        second: u64,
+        included: bool
+    ) -> bool {
+        let read: u64 = |psi|::defining_inst(ir, value, before);
+        transition read > 0 && read < |psi|::MAX_INSTS && ir.insts[read].op == |psi|::OP_READ {
+            true -> {
+                let slot: u64 = ir.insts[read].arg0;
+                let ty: u16 = ir.insts[read].type_id;
+                let unsigned: bool = ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U64;
+                unsigned && slot > 0 && slot <= ir.place_count && slot < |psi|::MAX_PLACES && ir.places[slot].kind == |psi|::PLACE_LOCAL && ir.places[slot].name_len == 0
+                    && ir.places[slot].type_id == ty && ir.places[slot].field_count == 1 && writes_agree(ir, slot, read, first, second, included, 1, false)
+            },
+            _ -> false
+        }
+    }
+    // Check all writers, including loop backedges. An indirect write, a
+    // call or a nonliteral store makes this proof unavailable.
+    machine writes_agree(
+        ir: @|psi|::TerminalMachine,
+        slot: u64,
+        read: u64,
+        first: u64,
+        second: u64,
+        included: bool,
+        i: u64,
+        seen: bool
+    ) -> bool
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition {
+            i > ir.inst_count -> seen,
+            i < |psi|::MAX_INSTS -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                transition {
+                    ins.op == |psi|::OP_STORE && ins.dst == slot -> {
+                        let number: |cint|::SmOpt = natural_literal(ir, ins.arg0, i);
+                        let accepted: bool = number.val.mag == first || number.val.mag == second;
+                        transition number.ok && accepted == included {
+                            true -> writes_agree(ir, slot, read, first, second, included, i + 1, seen || i < read),
+                            _ -> false
+                        }
+                    },
+                    ins.op == |psi|::OP_DEREF_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE || ins.op == |psi|::OP_CALL -> false,
+                    |cint|::is_non_mutating_for_place(ir, ins, slot) -> writes_agree(ir, slot, read, first, second, included, i + 1, seen),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine parameter_upper_bound(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -4289,12 +4376,8 @@ public machine check_assert_inst(
     {
         let is_req: bool = ins.op == |psi|::OP_ASSERT_REQ;
         let pid: u64 = ins.arg1;
-        let proved: bool = prove_assert_tree(prog, ir, cs, cv, idx, is_req, 0) || (ins.op == |psi|::OP_ASSERT_ENS && boundary_result_membership(
-            prog,
-            ir,
-            cv,
-            idx
-        ));
+        let proved: bool = prove_assert_tree(prog, ir, cs, cv, idx, is_req, 0) || (ins.op == |psi|::OP_ASSERT_ENS && proves_literal_choice(ir, cv, idx))
+            || (ins.op == |psi|::OP_ASSERT_ENS && boundary_result_membership(prog, ir, cv, idx));
 
         let skip_recast_uninit: bool = is_req && ins.imm == |psi|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |psi|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |psi|::PLACE_LOCAL;
