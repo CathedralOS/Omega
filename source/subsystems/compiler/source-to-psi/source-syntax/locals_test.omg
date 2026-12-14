@@ -1,3 +1,4 @@
+use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
@@ -324,9 +325,10 @@ public machine test_pattern_refusal_rewinds_only_the_new_sequence()
     check(file.roots.tables.expressions.match_field_count == 1 && file.roots.tables.expressions.count == 2);
     check(file.roots.tables.expressions.path_count == 1 && file.roots.tables.expressions.path_text.owned_len == 0);
     check(file.roots.tables.type_references.count == 0);
-    file.roots.tables.statements.count = 127u32;
+    let almost_full: u32 = (file.roots.tables.statements.statements.length - 1) as u32;
+    file.roots.tables.statements.count = almost_full;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.statements.count == 127 && file.roots.tables.expressions.match_field_count == 1);
+    check(file.roots.tables.statements.count == almost_full && file.roots.tables.expressions.match_field_count == 1);
     check(file.roots.tables.statements.generated_names.owned_len == bytes && file.roots.tables.expressions.path_text.owned_len == 0);
 }
 
@@ -352,4 +354,67 @@ public machine test_record_pattern_around_a_block_keeps_separate_statement_lists
             crash Trap;
         }
     }
+}
+
+machine write_statements(
+    bytes: @mutable [u8],
+    offset: u64,
+    remaining: u64
+) -> u64
+    requires offset <= bytes.length
+    ensures result <= bytes.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> offset,
+        false -> {
+            let next: u64 = |src|::append_bytes(bytes, offset, "0;");
+            write_statements(bytes, next, remaining - 1)
+        }
+    }
+}
+
+public machine test_statement_handles_across_machine_bodies()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine a() { 0; } machine b() { 1; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.handle_count == 2);
+    let source: @[u8] = "2; 3; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+
+    // Leave one free slot for two statements. The refused sequence must
+    // rewind both pages before the retry with two slots.
+    let capacity: u32 = file.roots.tables.statements.statements.length as u32;
+    check(capacity >= 512 && file.roots.tables.statements.handles.length == (capacity as u64));
+    file.roots.tables.statements.count = capacity - 1u32;
+    file.roots.tables.statements.handle_count = capacity - 1u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.statements.count == capacity - 1u32 && file.roots.tables.statements.handle_count == capacity - 1u32);
+    check(file.roots.tables.expressions.count == 2);
+    file.roots.tables.statements.count = capacity - 2u32;
+    file.roots.tables.statements.handle_count = capacity - 2u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.statements.count == capacity && file.roots.tables.statements.handle_count == capacity);
+    check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 2);
+    check(file.roots.tables.statements.handles[(capacity as u64) - 2].arena_index == capacity - 1u32 && file.roots.tables.statements.handles[(capacity as u64) - 1].arena_index == capacity);
+}
+
+public machine test_large_nested_block_keeps_its_own_statement_range()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 360];
+    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; transition x { _ -> {");
+    let end: u64 = write_statements(@mutable source[..], first, 129);
+    let length: u64 = |src|::append_bytes(@mutable source[..], end, "} } }");
+    check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 131 && file.roots.tables.statements.handle_count == 2);
+    check(file.roots.tables.statements.block_count == 129 && file.roots.tables.statements.block_statements[0].arena_index == 2);
+    check(file.roots.tables.statements.block_statements[128].arena_index == 130);
+    check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 131);
 }
