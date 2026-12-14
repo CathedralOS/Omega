@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "commit": "c12722be003e38f5e988b5e29e8b1b93511836b7",
+  "commit": "f4ba8abf4ebed5125014928352b4689ee6bab6c9",
   "profile": "release",
-  "release_url": null,
+  "release_url": "https://github.com/CathedralOS/Omega/releases/tag/v0.1.0-alpha.5",
   "inventory": {
     "total_samples": 2033,
     "groups": {
@@ -333,15 +333,15 @@
       "status": "pass",
       "mode": "full gate",
       "dirty": false,
-      "report_sha256": "5897e884dc664309c058886fcfb342c89c7cc06df3bca806c0deacd31bfad1ac",
+      "report_sha256": "949c5af0a49732a2ac7015dd7753133acfcdd0ec53c5f3f26cd5e5e629831799",
       "counts": {
         "total": 2033,
-        "pass": 1124,
+        "pass": 1125,
         "rejected": 747,
         "incomplete": 2,
         "checked": 84,
         "no_oracle": 68,
-        "not_host_runnable": 8,
+        "not_host_runnable": 7,
         "fail": 0
       }
     },
@@ -367,15 +367,15 @@
       "status": "pass",
       "mode": "full gate",
       "dirty": false,
-      "report_sha256": "bd4fddb53c312d1cb0bf862d2a854c98d07cc68d4a4f921472aa14bb0b185c3c",
+      "report_sha256": "666d1ef704ab05e11b975f744881ba243cefca57a8237bf779ce4b8ea3844f49",
       "counts": {
         "total": 2033,
-        "pass": 1111,
+        "pass": 1113,
         "rejected": 747,
         "incomplete": 2,
         "checked": 84,
         "no_oracle": 71,
-        "not_host_runnable": 18,
+        "not_host_runnable": 16,
         "fail": 0
       }
     },
@@ -401,15 +401,15 @@
       "status": "pass",
       "mode": "full gate",
       "dirty": false,
-      "report_sha256": "4b04085846c13c5585252d0d4355d25d53b6f8bfee8a65a75d0c1a1d2d45204d",
+      "report_sha256": "1e818fc8f462195a59a199d7375c69cc51605ccdab613bd4739d2e3194e20fb6",
       "counts": {
         "total": 2033,
-        "pass": 1123,
+        "pass": 1126,
         "rejected": 747,
         "incomplete": 2,
         "checked": 84,
         "no_oracle": 71,
-        "not_host_runnable": 6,
+        "not_host_runnable": 3,
         "fail": 0
       }
     },
@@ -472,7 +472,7 @@
         "windows_arm64": "not_run",
         "windows_x86_64": "partial"
       },
-      "note": "Requires build-declarations and source-acquisition nextest + doctest runs."
+      "note": "Requires project-build, package-compilation, package-manager, review-evidence, and sibling build crate nextest + doctest runs."
     },
     {
       "id": "RC-NATIVE-MATRIX",
@@ -792,12 +792,12 @@
           "group": "spec",
           "counts": {
             "total": 260,
-            "pass": 159,
+            "pass": 160,
             "rejected": 97,
             "incomplete": 0,
             "checked": 0,
             "no_oracle": 3,
-            "not_host_runnable": 1,
+            "not_host_runnable": 0,
             "fail": 0
           }
         },
@@ -1049,12 +1049,12 @@
           "group": "spec",
           "counts": {
             "total": 193,
-            "pass": 96,
+            "pass": 97,
             "rejected": 88,
             "incomplete": 1,
             "checked": 3,
             "no_oracle": 4,
-            "not_host_runnable": 1,
+            "not_host_runnable": 0,
             "fail": 0
           }
         },
@@ -1063,12 +1063,12 @@
           "group": "spec",
           "counts": {
             "total": 888,
-            "pass": 470,
+            "pass": 471,
             "rejected": 351,
             "incomplete": 0,
             "checked": 41,
             "no_oracle": 12,
-            "not_host_runnable": 14,
+            "not_host_runnable": 13,
             "fail": 0
           }
         },
@@ -1362,12 +1362,12 @@
           "group": "spec",
           "counts": {
             "total": 193,
-            "pass": 94,
+            "pass": 95,
             "rejected": 88,
             "incomplete": 1,
             "checked": 3,
             "no_oracle": 4,
-            "not_host_runnable": 3,
+            "not_host_runnable": 2,
             "fail": 0
           }
         },
@@ -1376,12 +1376,12 @@
           "group": "spec",
           "counts": {
             "total": 888,
-            "pass": 483,
+            "pass": 484,
             "rejected": 351,
             "incomplete": 0,
             "checked": 41,
             "no_oracle": 12,
-            "not_host_runnable": 1,
+            "not_host_runnable": 0,
             "fail": 0
           }
         },
@@ -1418,12 +1418,12 @@
           "group": "spec",
           "counts": {
             "total": 260,
-            "pass": 159,
+            "pass": 160,
             "rejected": 97,
             "incomplete": 0,
             "checked": 0,
             "no_oracle": 3,
-            "not_host_runnable": 1,
+            "not_host_runnable": 0,
             "fail": 0
           }
         },
