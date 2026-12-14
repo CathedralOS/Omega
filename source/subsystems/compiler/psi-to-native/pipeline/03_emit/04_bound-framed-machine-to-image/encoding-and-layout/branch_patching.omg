@@ -14,6 +14,7 @@ public const PATCH_MISSING_TARGET: u8 = 1u8;
 public const PATCH_FALLTHROUGH_MISMATCH: u8 = 2u8;
 public const PATCH_OVERFLOW: u8 = 3u8;
 public const PATCH_DISPLACEMENT_OVERFLOW: u8 = 4u8;
+public const PATCH_INVALID_BRANCH_KIND: u8 = 5u8;
 
 public data InsertionPoint [copy] {
     position: u64;
@@ -94,21 +95,23 @@ public machine cond_branch_reaches(
     target_offset: u64
 ) -> bool {
     match arch == |tp|::ARCH_X86_64 {
-        true -> {
-            let ref_off: u64 = match row_len <= 18446744073709551615u64 - row_offset {
-                true -> row_offset + row_len,
-                _ -> row_offset
-            };
-            let d: |lg|::OptI64 = |lg|::byte_displacement(target_offset, ref_off);
-            match !d.some {
+        true ->
+            match row_len > 18446744073709551615u64 - row_offset {
                 true -> false,
-                _ ->
-                    match row_len == 2u64 {
-                        true -> d.value >= -128i64 && d.value <= 127i64,
-                        _ -> d.value >= -2147483648i64 && d.value <= 2147483647i64
+                _ -> {
+                    let ref_off: u64 = row_offset + row_len;
+                    let d: |lg|::OptI64 = |lg|::byte_displacement(target_offset, ref_off);
+                    match !d.some {
+                        true -> false,
+                        _ ->
+                            match row_len {
+                                2u64 -> d.value >= -128i64 && d.value <= 127i64,
+                                6u64 -> d.value >= -2147483648i64 && d.value <= 2147483647i64,
+                                _ -> false
+                            }
                     }
-            }
-        },
+                }
+            },
         _ ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> {
@@ -116,9 +119,10 @@ public machine cond_branch_reaches(
                     match !d.some {
                         true -> false,
                         _ ->
-                            match row_len == 4u64 {
-                                true -> |lg|::aarch64_cond_branch_in_range(d.value),
-                                _ -> d.value >= -134217728i64 && d.value <= 134217724i64 && (d.value & 3i64) == 0i64
+                            match row_len {
+                                4u64 -> |lg|::aarch64_cond_branch_in_range(d.value),
+                                8u64 -> d.value >= -134217728i64 && d.value <= 134217724i64 && (d.value & 3i64) == 0i64,
+                                _ -> false
                             }
                     }
                 },
@@ -200,29 +204,28 @@ public machine widen_and_patch_branches(
                                             widened_count: widened_so_far,
                                             total_growth: growth_so_far
                                         },
-                                    _ -> {
-                                        let next_w: u64 = match collect.widened_count <= 18446744073709551615u64 - widened_so_far {
-                                            true -> widened_so_far + collect.widened_count,
-                                            _ -> widened_so_far
-                                        };
-                                        let next_g: u64 = match collect.total_growth <= 18446744073709551615u64 - growth_so_far {
-                                            true -> growth_so_far + collect.total_growth,
-                                            _ -> growth_so_far
-                                        };
-                                        widen_loop(
-                                            arch,
-                                            blocks,
-                                            block_count,
-                                            insts,
-                                            inst_count,
-                                            epilogue_offsets,
-                                            epilogue_count,
-                                            offsets,
-                                            next_w,
-                                            next_g,
-                                            rem - 1u64
-                                        )
-                                    }
+                                    _ ->
+                                        match collect.widened_count > 18446744073709551615u64 - widened_so_far || collect.total_growth > 18446744073709551615u64 - growth_so_far {
+                                            true -> PatchOutcome {
+                                                    status: PATCH_OVERFLOW,
+                                                    widened_count: widened_so_far,
+                                                    total_growth: growth_so_far
+                                                },
+                                            _ ->
+                                                widen_loop(
+                                                    arch,
+                                                    blocks,
+                                                    block_count,
+                                                    insts,
+                                                    inst_count,
+                                                    epilogue_offsets,
+                                                    epilogue_count,
+                                                    offsets,
+                                                    widened_so_far + collect.widened_count,
+                                                    growth_so_far + collect.total_growth,
+                                                    rem - 1u64
+                                                )
+                                        }
                                 }
                             }
                         }
@@ -331,8 +334,7 @@ public machine widen_and_patch_branches(
                         }
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -352,8 +354,7 @@ public machine widen_and_patch_branches(
                     insert_sorted(offsets, i, e);
                     copy_sort(blocks, offsets, i + 1u64, n)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -502,7 +503,9 @@ public machine widen_and_patch_branches(
                                                 },
                                             _ -> {
                                                 let growth: u64 = wider.value - row.byte_len;
-                                                match row.byte_len > 18446744073709551615u64 - row.offset || growth > 18446744073709551615u64 - cum_growth {
+                                                let cur_blk: |br|::BlockLayout = blocks[b_idx];
+                                                match row.byte_len > 18446744073709551615u64 - row.offset || growth > 18446744073709551615u64 - cum_growth
+                                                        || growth > 18446744073709551615u64 - cur_blk.byte_count {
                                                     true -> PatchOutcome {
                                                             status: PATCH_OVERFLOW,
                                                             widened_count: ins_count,
@@ -523,11 +526,7 @@ public machine widen_and_patch_branches(
                                                             fallthrough_offset: row.fallthrough_offset,
                                                             displacement: row.displacement
                                                         };
-                                                        let cur_blk: |br|::BlockLayout = blocks[b_idx];
-                                                        let new_bc: u64 = match growth <= 18446744073709551615u64 - cur_blk.byte_count {
-                                                            true -> cur_blk.byte_count + growth,
-                                                            _ -> cur_blk.byte_count
-                                                        };
+                                                        let new_bc: u64 = cur_blk.byte_count + growth;
                                                         blocks[b_idx] = |br|::BlockLayout {
                                                             block_id: cur_blk.block_id,
                                                             offset: cur_blk.offset,
@@ -755,69 +754,16 @@ public machine widen_and_patch_branches(
                                                         patch_rows(arch, insts, i + 1u64, inst_count, offsets, block_count, widened_so_far, growth_so_far)
                                                     }
                                                 },
-                                            _ -> {
-                                                let ref_off: u64 = match arch == |tp|::ARCH_X86_64 {
-                                                    true ->
-                                                        match row.byte_len <= 18446744073709551615u64 - row.offset {
-                                                            true -> row.offset + row.byte_len,
-                                                            _ -> row.offset
-                                                        },
-                                                    _ -> row.offset
-                                                };
-                                                let disp: |lg|::OptI64 = |lg|::byte_displacement(tgt.value, ref_off);
-                                                match !disp.some {
+                                            _ ->
+                                                match arch == |tp|::ARCH_X86_64 && row.byte_len > 18446744073709551615u64 - row.offset {
                                                     true -> PatchOutcome {
                                                             status: PATCH_OVERFLOW,
                                                             widened_count: widened_so_far,
                                                             total_growth: growth_so_far
                                                         },
                                                     _ -> {
-                                                        insts[i] = |br|::InstRow {
-                                                            inst_id: row.inst_id,
-                                                            offset: row.offset,
-                                                            byte_len: row.byte_len,
-                                                            branch_kind: row.branch_kind,
-                                                            target_block: row.target_block,
-                                                            fallthrough_block: row.fallthrough_block,
-                                                            target_offset: tgt.value,
-                                                            fallthrough_offset: row.fallthrough_offset,
-                                                            displacement: disp.value
-                                                        };
-                                                        patch_rows(arch, insts, i + 1u64, inst_count, offsets, block_count, widened_so_far, growth_so_far)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
-                            },
-                            _ -> {
-                                let tgt: |cb|::OptU64 = find_block_offset(offsets, block_count, row.target_block);
-                                let ft: |cb|::OptU64 = find_block_offset(offsets, block_count, row.fallthrough_block);
-                                match !tgt.some || !ft.some {
-                                    true -> PatchOutcome {
-                                            status: PATCH_MISSING_TARGET,
-                                            widened_count: widened_so_far,
-                                            total_growth: growth_so_far
-                                        },
-                                    _ ->
-                                        match row.byte_len > 18446744073709551615u64 - row.offset {
-                                            true -> PatchOutcome {
-                                                    status: PATCH_OVERFLOW,
-                                                    widened_count: widened_so_far,
-                                                    total_growth: growth_so_far
-                                                },
-                                            _ -> {
-                                                let end_off: u64 = row.offset + row.byte_len;
-                                                match ft.value != end_off {
-                                                    true ->
-                                                        PatchOutcome {
-                                                            status: PATCH_FALLTHROUGH_MISMATCH,
-                                                            widened_count: widened_so_far,
-                                                            total_growth: growth_so_far
-                                                        },
-                                                    _ -> {
                                                         let ref_off: u64 = match arch == |tp|::ARCH_X86_64 {
-                                                            true -> end_off,
+                                                            true -> row.offset + row.byte_len,
                                                             _ -> row.offset
                                                         };
                                                         let disp: |lg|::OptI64 = |lg|::byte_displacement(tgt.value, ref_off);
@@ -837,7 +783,7 @@ public machine widen_and_patch_branches(
                                                                     target_block: row.target_block,
                                                                     fallthrough_block: row.fallthrough_block,
                                                                     target_offset: tgt.value,
-                                                                    fallthrough_offset: ft.value,
+                                                                    fallthrough_offset: row.fallthrough_offset,
                                                                     displacement: disp.value
                                                                 };
                                                                 patch_rows(
@@ -854,10 +800,85 @@ public machine widen_and_patch_branches(
                                                         }
                                                     }
                                                 }
-                                            }
                                         }
                                 }
-                            }
+                            },
+                            _ ->
+                                match row.branch_kind == |br|::BRANCH_CONDITIONAL {
+                                    false -> PatchOutcome {
+                                            status: PATCH_INVALID_BRANCH_KIND,
+                                            widened_count: widened_so_far,
+                                            total_growth: growth_so_far
+                                        },
+                                    true -> {
+                                        let tgt: |cb|::OptU64 = find_block_offset(offsets, block_count, row.target_block);
+                                        let ft: |cb|::OptU64 = find_block_offset(offsets, block_count, row.fallthrough_block);
+                                        match !tgt.some || !ft.some {
+                                            true -> PatchOutcome {
+                                                    status: PATCH_MISSING_TARGET,
+                                                    widened_count: widened_so_far,
+                                                    total_growth: growth_so_far
+                                                },
+                                            _ ->
+                                                match row.byte_len > 18446744073709551615u64 - row.offset {
+                                                    true -> PatchOutcome {
+                                                            status: PATCH_OVERFLOW,
+                                                            widened_count: widened_so_far,
+                                                            total_growth: growth_so_far
+                                                        },
+                                                    _ -> {
+                                                        let end_off: u64 = row.offset + row.byte_len;
+                                                        match ft.value != end_off {
+                                                            true ->
+                                                                PatchOutcome {
+                                                                    status: PATCH_FALLTHROUGH_MISMATCH,
+                                                                    widened_count: widened_so_far,
+                                                                    total_growth: growth_so_far
+                                                                },
+                                                            _ -> {
+                                                                let ref_off: u64 = match arch == |tp|::ARCH_X86_64 {
+                                                                    true -> end_off,
+                                                                    _ -> row.offset
+                                                                };
+                                                                let disp: |lg|::OptI64 = |lg|::byte_displacement(tgt.value, ref_off);
+                                                                match !disp.some {
+                                                                    true ->
+                                                                        PatchOutcome {
+                                                                            status: PATCH_OVERFLOW,
+                                                                            widened_count: widened_so_far,
+                                                                            total_growth: growth_so_far
+                                                                        },
+                                                                    _ -> {
+                                                                        insts[i] = |br|::InstRow {
+                                                                            inst_id: row.inst_id,
+                                                                            offset: row.offset,
+                                                                            byte_len: row.byte_len,
+                                                                            branch_kind: row.branch_kind,
+                                                                            target_block: row.target_block,
+                                                                            fallthrough_block: row.fallthrough_block,
+                                                                            target_offset: tgt.value,
+                                                                            fallthrough_offset: ft.value,
+                                                                            displacement: disp.value
+                                                                        };
+                                                                        patch_rows(
+                                                                            arch,
+                                                                            insts,
+                                                                            i + 1u64,
+                                                                            inst_count,
+                                                                            offsets,
+                                                                            block_count,
+                                                                            widened_so_far,
+                                                                            growth_so_far
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
                         }
                 }
             },
