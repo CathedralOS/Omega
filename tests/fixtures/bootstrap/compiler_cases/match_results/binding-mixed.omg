@@ -1,0 +1,8 @@
+machine main() -> u8 {
+    let answer: u8 = match false { false -> { let x: u8 = fetch(); x }, _ -> 0 };
+    answer
+}
+
+machine fetch() -> u8 { 42 }
+
+machine noop() {}

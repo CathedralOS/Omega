@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable x: u8 = 42;
+    let n: u8 = match true { true -> { let y: u8 = 1; }, _ -> {} };
+    n
+}
