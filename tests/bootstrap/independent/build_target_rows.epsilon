@@ -17,6 +17,10 @@ machine Main::unit(@mutable self, index: i32, path: i32, start: i32, end: i32) {
     self.compiler.parser.sources.units[index].end = end;
 }
 
+machine Main::appended(@mutable self, source: @[u8], requested: OmegaRelativeSpan) -> i32 {
+    return self.compiler.check_build_scope(source, 2, 1, requested, 1, 2, OmegaBuildScope::CheckedProduct);
+}
+
 machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.packages[0].name.end = 3;
@@ -44,7 +48,20 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     assert self.compiler.parser.defer_free_bodies == 0;
     self.compiler.parser.sources.units[2].start = 81;
     assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 0;
+    // With a checked prefix the new row must still follow the Product,
+    // belong to a real package and lie entirely within this source view.
+    assert self.appended(source, requested) == 0;
     self.compiler.parser.sources.units[2].start = 82;
+    self.compiler.parser.sources.units[2].package = 1;
+    assert self.appended(source, requested) == 0;
+    self.compiler.parser.sources.units[2].package = 0;
+    self.compiler.parser.sources.units[2].path.end = source.len + 1;
+    assert self.appended(source, requested) == 0;
+    self.compiler.parser.sources.units[2].path.end = 22;
+    self.compiler.parser.sources.units[2].end = source.len + 1;
+    assert self.appended(source, requested) == 0;
+    self.compiler.parser.sources.units[2].end = source.len;
+    assert self.appended(source, requested) == 1;
     self.compiler.parser.sources.units[0].end = 53;
     assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 0;
     self.compiler.parser.sources.units[0].end = 52;

@@ -160,13 +160,19 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
         }
     }
     machine unit_shape(index: i32, previous_end: i32, row: OmegaSourceUnit) {
-        transition (row.package >= 0) && (row.package < self.package_count) &&
-            (row.start >= previous_end) && (row.end >= row.start) && (row.end <= source.len) &&
-            (row.path.start >= 0) && (row.path.end >= row.path.start) && (row.path.end <= source.len) {
+        transition self.valid_unit(source, previous_end, row) {
             true -> unit(index + 1, row.end)
             _ -> return 0
         }
     }
+}
+
+// A temporary Build occupies the row just after the last Product source.
+// Apply the same interval, owner and path checks as for every other row.
+machine OmegaSourceSet::valid_unit(@mutable self, source: @[u8], previous_end: i32, row: OmegaSourceUnit) -> i32 {
+    return (row.package >= 0) && (row.package < self.package_count) &&
+        (row.start >= previous_end) && (row.end >= row.start) && (row.end <= source.len) &&
+        (row.path.start >= 0) && (row.path.end >= row.path.start) && (row.path.end <= source.len);
 }
 
 // Validation orders the disjoint, half-open source intervals by their start.
