@@ -5,6 +5,8 @@
 //   - `match_exact_add_subtract_immediate`, `match_compare_immediate`
 //   - single-use same-block constant folding (`is_folded_constant`)
 
+use arithmetic_policies_and_shifts.omg as policies;
+
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
@@ -280,54 +282,53 @@ public machine match_exact_add_subtract_immediate(
     }
 }
 
-public data CompareImmediateMatch [copy] {
-    matched: bool;
+public data CompareOperand [copy] {
+    value_id: u64;
+    scalar_type: |policies|::ScalarTypeDesc;
+    has_matching_constant: bool;
+    constant: ConstantInteger;
+}
+
+public data FoldedCompareImmediate [copy] {
     operand_value_id: u64;
+    // Zero means that neither operand supplied an encodable constant.
     constant_value_id: u64;
     immediate: u64;
     invert_branch: bool;
 }
 
+machine no_compare_immediate(
+) -> FoldedCompareImmediate {
+    FoldedCompareImmediate {
+        operand_value_id: 0u64,
+        constant_value_id: 0u64,
+        immediate: 0u64,
+        invert_branch: false
+    }
+}
+
 machine try_compare_candidate(
     operand_value_id: u64,
-    constant_value_id: u64,
-    plus_one_and_invert: bool,
-    operand_is_integer: bool,
-    has_constant: bool,
-    constant_matches_type: bool,
-    constant: ConstantInteger,
+    candidate: @CompareOperand,
+    invert_branch: bool,
     capabilities: ImmediateCapabilities
-) -> CompareImmediateMatch {
-    match !has_constant || !constant_matches_type || (plus_one_and_invert && !operand_is_integer) {
-        true -> CompareImmediateMatch {
-                matched: false,
-                operand_value_id: 0u64,
-                constant_value_id: 0u64,
-                immediate: 0u64,
-                invert_branch: false
-            },
-        false -> {
-            let decoded: DecodedImmediate = match plus_one_and_invert {
-                true -> decode_u12_plus_one(constant),
-                false -> decode_u12(constant)
+) -> FoldedCompareImmediate {
+    match candidate.has_matching_constant {
+        false -> no_compare_immediate(),
+        true -> {
+            let decoded: DecodedImmediate = match invert_branch {
+                true -> decode_u12_plus_one(candidate.constant),
+                false -> decode_u12(candidate.constant)
             };
-            let allowed: bool = decoded.ok && (decoded.immediate == 0u64 || capabilities.compare_i64_immediate);
-            match allowed {
+            match decoded.ok && (decoded.immediate == 0u64 || capabilities.compare_i64_immediate) {
                 true ->
-                    CompareImmediateMatch {
-                        matched: true,
+                    FoldedCompareImmediate {
                         operand_value_id: operand_value_id,
-                        constant_value_id: constant_value_id,
+                        constant_value_id: candidate.value_id,
                         immediate: decoded.immediate,
-                        invert_branch: plus_one_and_invert
+                        invert_branch: invert_branch
                     },
-                false -> CompareImmediateMatch {
-                        matched: false,
-                        operand_value_id: 0u64,
-                        constant_value_id: 0u64,
-                        immediate: 0u64,
-                        invert_branch: false
-                    }
+                false -> no_compare_immediate()
             }
         }
     }
@@ -335,125 +336,38 @@ machine try_compare_candidate(
 
 public machine match_compare_immediate(
     predicate: u8,
-    operand_is_integer: bool,
+    result_type_tag: u64,
     is_branch_compare: bool,
-    left_value_id: u64,
-    right_value_id: u64,
-    left_has_constant: bool,
-    left_matches_type: bool,
-    left_constant: ConstantInteger,
-    right_has_constant: bool,
-    right_matches_type: bool,
-    right_constant: ConstantInteger,
+    left: @CompareOperand,
+    right: @CompareOperand,
     capabilities: ImmediateCapabilities
-) -> CompareImmediateMatch {
-    match predicate == CMP_EQUAL {
-        true -> {
-            let right_first: CompareImmediateMatch = try_compare_candidate(
-                left_value_id,
-                right_value_id,
-                false,
-                operand_is_integer,
-                right_has_constant,
-                right_matches_type,
-                right_constant,
-                capabilities
-            );
-            match right_first.matched {
-                true -> right_first,
-                false ->
-                    try_compare_candidate(
-                        right_value_id,
-                        left_value_id,
-                        false,
-                        operand_is_integer,
-                        left_has_constant,
-                        left_matches_type,
-                        left_constant,
-                        capabilities
-                    )
+) -> FoldedCompareImmediate {
+    let left_type: |policies|::ScalarTypeDesc = left.scalar_type;
+    let right_type: |policies|::ScalarTypeDesc = right.scalar_type;
+    let compatible: bool = match {
+        left_type.tag != right_type.tag -> false,
+        left_type.tag == |policies|::SCALAR_BOOL -> predicate == CMP_EQUAL,
+        left_type.tag == |policies|::SCALAR_INT ->
+            left_type.bits > 0u64 && left_type.bits <= 64u64 && left_type.bits == right_type.bits && left_type.signed == right_type.signed,
+        _ -> false
+    };
+    match result_type_tag != |policies|::SCALAR_BOOL || !compatible || predicate > CMP_LESS_OR_EQUAL || left.value_id == 0u64 || right.value_id == 0u64 {
+        true -> no_compare_immediate(),
+        false -> {
+            // Branch lowering swaps the inputs of <=. Try the direct encoding first.
+            let swap: bool = is_branch_compare && predicate == CMP_LESS_OR_EQUAL;
+            let direct: FoldedCompareImmediate = match swap {
+                true -> try_compare_candidate(right.value_id, left, false, capabilities),
+                false -> try_compare_candidate(left.value_id, right, false, capabilities)
+            };
+            match {
+                direct.constant_value_id != 0u64 -> direct,
+                predicate == CMP_EQUAL -> try_compare_candidate(right.value_id, left, false, capabilities),
+                !is_branch_compare -> no_compare_immediate(),
+                swap -> try_compare_candidate(left.value_id, right, true, capabilities),
+                _ -> try_compare_candidate(right.value_id, left, true, capabilities)
             }
-        },
-        false ->
-            match predicate == CMP_LESS_THAN {
-                true -> {
-                    let right_first: CompareImmediateMatch = try_compare_candidate(
-                        left_value_id,
-                        right_value_id,
-                        false,
-                        operand_is_integer,
-                        right_has_constant,
-                        right_matches_type,
-                        right_constant,
-                        capabilities
-                    );
-                    match right_first.matched || !is_branch_compare {
-                        true -> right_first,
-                        false ->
-                            try_compare_candidate(
-                                right_value_id,
-                                left_value_id,
-                                true,
-                                operand_is_integer,
-                                left_has_constant,
-                                left_matches_type,
-                                left_constant,
-                                capabilities
-                            )
-                    }
-                },
-                false ->
-                    match predicate == CMP_LESS_OR_EQUAL {
-                        true ->
-                            match is_branch_compare {
-                                true -> {
-                                    let left_first: CompareImmediateMatch = try_compare_candidate(
-                                        right_value_id,
-                                        left_value_id,
-                                        false,
-                                        operand_is_integer,
-                                        left_has_constant,
-                                        left_matches_type,
-                                        left_constant,
-                                        capabilities
-                                    );
-                                    match left_first.matched {
-                                        true -> left_first,
-                                        false ->
-                                            try_compare_candidate(
-                                                left_value_id,
-                                                right_value_id,
-                                                true,
-                                                operand_is_integer,
-                                                right_has_constant,
-                                                right_matches_type,
-                                                right_constant,
-                                                capabilities
-                                            )
-                                    }
-                                },
-                                false ->
-                                    try_compare_candidate(
-                                        left_value_id,
-                                        right_value_id,
-                                        false,
-                                        operand_is_integer,
-                                        right_has_constant,
-                                        right_matches_type,
-                                        right_constant,
-                                        capabilities
-                                    )
-                            },
-                        false ->
-                            CompareImmediateMatch {
-                                matched: false,
-                                operand_value_id: 0u64,
-                                constant_value_id: 0u64,
-                                immediate: 0u64,
-                                invert_branch: false
-                            }
-                    }
-            }
+        }
     }
 }
 

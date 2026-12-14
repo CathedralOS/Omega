@@ -795,6 +795,37 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
     assert_eq!(neg_lt.immediate, 0);
     assert!(neg_lt.invert_branch);
 
+    // Comparing against zero has a dedicated form even without general immediates.
+    let zero_only = ImmediateCapabilities {
+        compare_i64_immediate: false,
+        ..caps
+    };
+    let instructions = &func.blocks[0].instructions;
+    let zero = analyzed
+        .compare_immediate(&instructions[3], zero_only, true)
+        .unwrap();
+    assert_eq!(zero.constant, v_km1);
+    assert_eq!(zero.immediate, 0);
+    assert!(zero.invert_branch);
+    assert!(
+        analyzed
+            .compare_immediate(&instructions[1], zero_only, true)
+            .is_none()
+    );
+
+    // A matching literal cannot justify changing the result or operand types.
+    let mut invalid = instructions[1].clone();
+    invalid.result.as_mut().unwrap().scalar_type = i64_type;
+    assert!(analyzed.compare_immediate(&invalid, caps, true).is_none());
+    let mut mixed = instructions[1].clone();
+    if let LegalizedScalarInstructionKind::Compare {
+        right_operand_type, ..
+    } = &mut mixed.kind
+    {
+        *right_operand_type = u64_type;
+    }
+    assert!(analyzed.compare_immediate(&mixed, caps, true).is_none());
+
     // Positive: `u <= 4094` folds to `u < 4095` with `invert_branch` canceling `LessOrEqual`'s
     // normal `(when_false, when_true)` polarity swap.
     let right_le = analyzed

@@ -622,15 +622,7 @@ impl<'a> ImmediateConstants<'a> {
         capabilities: ImmediateCapabilities,
         is_branch_compare: bool,
     ) -> Option<FoldedCompareImmediate<'a>> {
-        let (operand, constant, entry, immediate, invert_branch) =
-            match_compare_immediate(operation, &self.constants, capabilities, is_branch_compare)?;
-        Some(FoldedCompareImmediate {
-            operand,
-            constant,
-            immediate,
-            invert_branch,
-            folded_constant: entry.folded_for(operation.operation),
-        })
+        match_compare_immediate(operation, &self.constants, capabilities, is_branch_compare)
     }
 }
 
@@ -726,19 +718,14 @@ fn match_exact_add_subtract_immediate<'b, 'a>(
     None
 }
 
-#[allow(clippy::type_complexity)]
-fn match_compare_immediate<'b, 'a>(
+fn match_compare_immediate<'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    constants: &'b ConstantTable<'a>,
+    constants: &ConstantTable<'a>,
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
-) -> Option<(
-    semantic_vocabulary::ValueId,
-    semantic_vocabulary::ValueId,
-    &'b ConstantEntry<'a>,
-    u16,
-    bool,
-)> {
+) -> Option<FoldedCompareImmediate<'a>> {
+    use legalized_operations::LegalizedScalarComparison::{Equal, LessOrEqual};
+
     let LegalizedScalarInstructionKind::Compare {
         predicate,
         operand_type,
@@ -756,65 +743,45 @@ fn match_compare_immediate<'b, 'a>(
     {
         return None;
     }
-    // Each candidate is `(constant_value, other_operand, plus_one_and_invert)`.
-    // For branch compares on 64-bit normalized integer carriers:
-    // - `k < x`  <=> `!(x < k + 1)` (`plus_one_and_invert = true`, flips branch polarity)
-    // - `x <= k` <=> `x < k + 1`    (`plus_one_and_invert = true`, cancels LessOrEqual's swap)
-    let candidates: &[(
-        semantic_vocabulary::ValueId,
-        semantic_vocabulary::ValueId,
-        bool,
-    )] = match predicate {
-        legalized_operations::LegalizedScalarComparison::Equal => {
-            &[(right, left, false), (left, right, false)]
-        }
-        legalized_operations::LegalizedScalarComparison::LessThan => {
-            if is_branch_compare {
-                &[(right, left, false), (left, right, true)]
-            } else {
-                &[(right, left, false)]
-            }
-        }
-        legalized_operations::LegalizedScalarComparison::LessOrEqual => {
-            if is_branch_compare {
-                // Branch lowering swaps operands for `LessOrEqual` so `CompareI64(right, left)`
-                // sets `<` when `right < left` (i.e. `!(left <= right)`).
-                &[(left, right, false), (right, left, true)]
-            } else {
-                &[(right, left, false)]
-            }
-        }
-    };
-    for &(constant_value, other, plus_one_and_invert) in candidates {
-        let Some(entry) = constants.get(constant_value) else {
-            continue;
-        };
+    let try_candidate = |operand, constant, invert_branch: bool| {
+        let entry = constants.get(constant)?;
         if entry.scalar_type != operand_type {
-            continue;
+            return None;
         }
-        let immediate = if plus_one_and_invert {
-            if !matches!(
-                operand_type,
-                semantic_vocabulary::ClosedScalarType::Integer(_)
-            ) {
-                continue;
-            }
-            let Some(imm) = decode_u12_plus_one(entry.constant) else {
-                continue;
-            };
-            imm
+        let immediate = if invert_branch {
+            decode_u12_plus_one(entry.constant)?
         } else {
-            let Some(imm) = decode_u12(entry.constant) else {
-                continue;
-            };
-            imm
+            decode_u12(entry.constant)?
         };
         if immediate != 0 && !capabilities.compare_i64_immediate {
-            continue;
+            return None;
         }
-        return Some((other, constant_value, entry, immediate, plus_one_and_invert));
-    }
-    None
+        Some(FoldedCompareImmediate {
+            operand,
+            constant,
+            immediate,
+            invert_branch,
+            folded_constant: entry.folded_for(instruction.operation),
+        })
+    };
+
+    // Branch lowering swaps the inputs of <=. Try the direct encoding first.
+    let (operand, constant) = if is_branch_compare && predicate == LessOrEqual {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    try_candidate(operand, constant, false).or_else(|| {
+        if predicate == Equal {
+            try_candidate(constant, operand, false)
+        } else if is_branch_compare {
+            // Only integer ordering reaches here. k < x becomes !(x < k + 1),
+            // and x <= k becomes x < k + 1 by cancelling the branch swap.
+            try_candidate(constant, operand, true)
+        } else {
+            None
+        }
+    })
 }
 
 fn decode_integer_constant_bits(value: IntegerValue) -> Option<u64> {
@@ -1034,10 +1001,10 @@ fn selected_constant_for(
     {
         return folded_entry.map(|entry| entry.value);
     }
-    if let Some((_, constant, _, _, _)) =
+    if let Some(folded) =
         match_compare_immediate(instruction, constants, capabilities, is_branch_compare)
     {
-        return Some(constant);
+        return Some(folded.constant);
     }
     if let Some(constant) =
         match_byte_subslice_index(instruction, constants, capabilities, subslice_byte_places)
