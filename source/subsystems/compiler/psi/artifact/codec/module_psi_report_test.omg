@@ -315,9 +315,103 @@ machine put_machine_body(
     put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
 }
 
-machine build_populated_semantic(
+data ReportFixture [copy] {
+    case Machines;
+    case Populated;
+    case Sealed;
+    case Boundary;
+}
+
+machine put_report_declarations(
+    fixture: ReportFixture,
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    // Stage 3: structural_types (record + primitive_scalar Address(64) + shared borrow ref)
+    put_u32(writer, target, 3u32);
+    put_bytes(
+        writer,
+        target,
+        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+    );
+    put_bytes(writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
+    put_id(writer, target, 7u64);
+    put_u8(writer, target, 2u8);
+
+    // Stage 4: structural_referents (id=7, identity=1)
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 7u64);
+    put_u32(writer, target, 1u32);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+
+    // Stage 5: structural_domains
+    put_u32(writer, target, 2u32);
+    put_domain(writer, target, 1u64, 4u32);
+    put_domain(writer, target, 2u64, 2u32);
+
+    // Stage 6: post_domain_service_reach (service 3 inherits from service 1)
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 2u32);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 4u32);
+    put_u32(writer, target, 0u32);
+    put_id(writer, target, 3u64);
+    put_u32(writer, target, 2u32);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 3u64);
+    put_u32(writer, target, 0u32);
+
+    // Stage 7: access_and_calling
+    put_zero_u32_list(writer, target, 4u64);
+    match fixture {
+        ReportFixture::Boundary -> {
+            put_u32(writer, target, 1u32);
+            put_boundary_machine_with_details(writer, target);
+        },
+        _ -> put_u32(writer, target, 0u32)
+    };
+    put_zero_u32_list(writer, target, 3u64);
+}
+
+machine put_publication_schema(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    // Stage 8: provider_and_schema (1 service_schema + 1 program_entry_contract + 7 empty lists)
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 5u32);
+    put_u32(writer, target, 6u32);
+    put_u32(writer, target, 2u32);
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "EntryApp");
+    put_bool(writer, target, false);
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 1u32);
+    put_bool(writer, target, false);
+    put_zero_u32_list(writer, target, 3u64);
+    put_u32(writer, target, 0u32);
+
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "linux_x86_64");
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 5u32);
+    put_u32(writer, target, 6u32);
+    let entry_digest: [u8; 32] = fill_digest(0x42u8);
+    put_bytes(writer, target, @entry_digest[..]);
+    put_zero_u32_list(writer, target, 7u64);
+}
+
+machine build_report_semantic(
     target: @mutable [u8],
-    with_safety_op: bool
+    fixture: ReportFixture
 ) -> u64
     ensures result <= 4096u64
     crashes? Trap
@@ -353,69 +447,16 @@ machine build_populated_semantic(
     put_bool(@mutable writer, target, false);
     put_zero_u32_list(@mutable writer, target, 8u64);
 
-    // Stage 3: structural_types (record + primitive_scalar Address(64) + shared borrow ref)
-    put_u32(@mutable writer, target, 3u32);
-    put_bytes(
-        @mutable writer,
-        target,
-        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
-    );
-    put_bytes(@mutable writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
-    put_id(@mutable writer, target, 7u64);
-    put_u8(@mutable writer, target, 2u8);
+    match fixture {
+        ReportFixture::Machines -> {
+            put_zero_u32_list(@mutable writer, target, 3u64); // structural types, referents, domains
+            put_zero_u32_list(@mutable writer, target, 4u64); // qualification changes, services, concrete reach, dependencies
+            put_zero_u32_list(@mutable writer, target, 8u64); // access and calling
+        },
+        _ -> put_report_declarations(fixture, @mutable writer, target)
+    };
 
-    // Stage 4: structural_referents (id=7, identity=1)
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 7u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_bool(@mutable writer, target, false);
-    put_bool(@mutable writer, target, false);
-
-    // Stage 5: structural_domains
-    put_u32(@mutable writer, target, 2u32);
-    put_domain(@mutable writer, target, 1u64, 4u32);
-    put_domain(@mutable writer, target, 2u64, 2u32);
-
-    // Stage 6: post_domain_service_reach (service 3 inherits from service 1)
-    put_u32(@mutable writer, target, 0u32);
-    put_u32(@mutable writer, target, 2u32);
-    put_id(@mutable writer, target, 1u64);
-    put_u32(@mutable writer, target, 4u32);
-    put_u32(@mutable writer, target, 0u32);
-    put_id(@mutable writer, target, 3u64);
-    put_u32(@mutable writer, target, 2u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 1u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 3u64);
-    put_u32(@mutable writer, target, 0u32);
-
-    // Stage 7: access_and_calling (8 empty lists)
-    put_zero_u32_list(@mutable writer, target, 8u64);
-
-    // Stage 8: provider_and_schema (1 service_schema + 1 program_entry_contract + 7 empty lists)
-    put_u32(@mutable writer, target, 1u32);
-    put_u32(@mutable writer, target, 5u32);
-    put_u32(@mutable writer, target, 6u32);
-    put_u32(@mutable writer, target, 2u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_string(@mutable writer, target, "EntryApp");
-    put_bool(@mutable writer, target, false);
-    put_u32(@mutable writer, target, 1u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_bool(@mutable writer, target, false);
-    put_zero_u32_list(@mutable writer, target, 3u64);
-    put_u32(@mutable writer, target, 0u32);
-
-    put_u32(@mutable writer, target, 1u32);
-    put_string(@mutable writer, target, "linux_x86_64");
-    put_id(@mutable writer, target, 1u64);
-    put_u32(@mutable writer, target, 5u32);
-    put_u32(@mutable writer, target, 6u32);
-    let entry_digest: [u8; 32] = fill_digest(0x42u8);
-    put_bytes(@mutable writer, target, @entry_digest[..]);
-    put_zero_u32_list(@mutable writer, target, 7u64);
+    put_publication_schema(@mutable writer, target);
 
     // Stage 9: callables + Stage 10: proof_and_crash
     put_zero_u32_list(@mutable writer, target, 5u64);
@@ -427,8 +468,15 @@ machine build_populated_semantic(
 
     // Stage 12: machines (machine 1 + machine 2)
     put_u32(@mutable writer, target, 2u32);
-    put_machine_body(@mutable writer, target, 1u64, with_safety_op);
-    put_minimal_machine_contract(@mutable writer, target, 100u64, true);
+    let sealed: bool = match fixture {
+        ReportFixture::Sealed -> true,
+        _ -> false
+    };
+    put_machine_body(@mutable writer, target, 1u64, sealed);
+    match fixture {
+        ReportFixture::Boundary -> put_rich_machine_contract(@mutable writer, target, 100u64, true),
+        _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true)
+    };
     put_machine_body(@mutable writer, target, 2u64, false);
     put_minimal_machine_contract(@mutable writer, target, 200u64, false);
 
@@ -645,13 +693,35 @@ machine verify_populated_report(
     require_ok(pos == actual.length);
 }
 
+public machine test_module_report_refuses_machine_only_contracts(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Machines);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let artifact: @[u8] = @bufs.artifact[0..art_len];
+    let limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();
+    // The catalog can read these contracts even though the scalar checker
+    // cannot discharge them. A signature-only report would hide that failure.
+    match |mi|::read(artifact, limits, @mutable bufs.identities[..], @mutable bufs.declaration_scratch[..], @mutable bufs.metadata, @mutable bufs.tables) {
+        |mi|::ModuleInspection::Module { summary } -> require_ok(summary.counts.machine_count == 2 && summary.counts.declaration_contract_count == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
+    require_ok(!result.ok && result.written == 0);
+}
+
 public machine test_module_report_populated_and_fail_closed(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_populated_semantic(@mutable bufs.semantic[..], false);
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Populated);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
     let n: u64 = inspected.written;
@@ -805,7 +875,7 @@ public machine test_module_report_proof_sealed(
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_populated_semantic(@mutable bufs.semantic[..], true);
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Sealed);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, true);
     let refused: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
     require_ok(!refused.ok && refused.written == 0);
@@ -1001,140 +1071,6 @@ machine put_rich_machine_contract(
     put_zero_u32_list(writer, target, 7u64);
 }
 
-machine build_boundary_and_contract_semantic(
-    target: @mutable [u8]
-) -> u64
-    ensures result <= 4096u64
-    crashes? Trap
-{
-    let identity_text: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
-    mutable live_identities: [|prefix|::IdentitySlot; 6];
-    live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 }; // 1: "main"
-    live_identities[1u64] = |prefix|::IdentitySlot { start: 4u64, end: 12u64 }; // 2: "ServiceA"
-    live_identities[2u64] = |prefix|::IdentitySlot { start: 12u64, end: 19u64 }; // 3: "Address"
-    live_identities[3u64] = |prefix|::IdentitySlot { start: 19u64, end: 25u64 }; // 4: "Borrow"
-    live_identities[4u64] = |prefix|::IdentitySlot { start: 25u64, end: 34u64 }; // 5: "EntryDecl"
-    live_identities[5u64] = |prefix|::IdentitySlot { start: 34u64, end: 42u64 }; // 6: "EntryApp"
-    let prefix_write: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
-        target,
-        |prefix|::CallableEntry::Machine { id: 1u64 },
-        identity_text,
-        @live_identities[..]
-    );
-    require_ok(prefix_write.ok);
-    mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    writer.offset = prefix_write.next_pos;
-
-    // Stage 2: prelude_and_proof_scope
-    put_zero_u32_list(@mutable writer, target, 5u64);
-    put_zero_u32_list(@mutable writer, target, 2u64);
-    put_zero_u32_list(@mutable writer, target, 8u64);
-    put_zero_u32_list(@mutable writer, target, 3u64);
-    put_bool(@mutable writer, target, true);
-    put_string(@mutable writer, target, "linux_x86_64");
-    put_u32(@mutable writer, target, 0u32);
-    put_zero_u32_list(@mutable writer, target, 7u64);
-    put_bool(@mutable writer, target, false);
-    put_bool(@mutable writer, target, false);
-    put_zero_u32_list(@mutable writer, target, 8u64);
-
-    // Stage 3: structural_types
-    put_u32(@mutable writer, target, 3u32);
-    put_bytes(
-        @mutable writer,
-        target,
-        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
-    );
-    put_bytes(@mutable writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
-    put_id(@mutable writer, target, 7u64);
-    put_u8(@mutable writer, target, 2u8);
-
-    // Stage 4: structural_referents
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 7u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_bool(@mutable writer, target, false);
-    put_bool(@mutable writer, target, false);
-
-    // Stage 5: structural_domains
-    put_u32(@mutable writer, target, 2u32);
-    put_domain(@mutable writer, target, 1u64, 4u32);
-    put_domain(@mutable writer, target, 2u64, 2u32);
-
-    // Stage 6: post_domain_service_reach (service 3 inherits from service 1)
-    put_u32(@mutable writer, target, 0u32);
-    put_u32(@mutable writer, target, 2u32);
-    put_id(@mutable writer, target, 1u64);
-    put_u32(@mutable writer, target, 4u32);
-    put_u32(@mutable writer, target, 0u32);
-    put_id(@mutable writer, target, 3u64);
-    put_u32(@mutable writer, target, 2u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 1u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 3u64);
-    put_u32(@mutable writer, target, 0u32);
-
-    // Stage 7: access_and_calling (4 empty lists, 1 boundary machine, 3 empty lists)
-    put_zero_u32_list(@mutable writer, target, 4u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_boundary_machine_with_details(@mutable writer, target);
-    put_zero_u32_list(@mutable writer, target, 3u64);
-
-    // Stage 8: provider_and_schema
-    put_u32(@mutable writer, target, 1u32);
-    put_u32(@mutable writer, target, 5u32);
-    put_u32(@mutable writer, target, 6u32);
-    put_u32(@mutable writer, target, 2u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_string(@mutable writer, target, "EntryApp");
-    put_bool(@mutable writer, target, false);
-    put_u32(@mutable writer, target, 1u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_u32(@mutable writer, target, 1u32);
-    put_bool(@mutable writer, target, false);
-    put_zero_u32_list(@mutable writer, target, 3u64);
-    put_u32(@mutable writer, target, 0u32);
-
-    put_u32(@mutable writer, target, 1u32);
-    put_string(@mutable writer, target, "linux_x86_64");
-    put_id(@mutable writer, target, 1u64);
-    put_u32(@mutable writer, target, 5u32);
-    put_u32(@mutable writer, target, 6u32);
-    let entry_digest: [u8; 32] = fill_digest(0x42u8);
-    put_bytes(@mutable writer, target, @entry_digest[..]);
-    put_zero_u32_list(@mutable writer, target, 7u64);
-
-    // Stage 9: callables + Stage 10: proof_and_crash
-    put_zero_u32_list(@mutable writer, target, 5u64);
-    put_zero_u32_list(@mutable writer, target, 15u64);
-
-    // Stage 11: declaration_contracts
-    put_u32(@mutable writer, target, 1u32);
-    put_minimal_machine_contract(@mutable writer, target, 10u64, false);
-
-    // Stage 12: machines (machine 1 with rich contract + machine 2 minimal)
-    put_u32(@mutable writer, target, 2u32);
-    put_machine_body(@mutable writer, target, 1u64, false);
-    put_rich_machine_contract(@mutable writer, target, 100u64, true);
-    put_machine_body(@mutable writer, target, 2u64, false);
-    put_minimal_machine_contract(@mutable writer, target, 200u64, false);
-
-    // Stage 13: layouts + Stage 14: tail_applications
-    put_zero_u32_list(@mutable writer, target, 2u64);
-    put_zero_u32_list(@mutable writer, target, 8u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 1u64);
-    put_id(@mutable writer, target, 5u64);
-
-    transition writer.offset <= 4096u64 {
-        true -> writer.offset,
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 machine verify_boundary_and_contract_report(
     actual: @[u8],
     fingerprint: @[u8; 32]
@@ -1188,7 +1124,7 @@ public machine test_module_report_boundary_and_contract_details(
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_boundary_and_contract_semantic(@mutable bufs.semantic[..]);
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Boundary);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     match |mi|::read(
             @bufs.artifact[0u64..art_len],
