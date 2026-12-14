@@ -106,17 +106,11 @@ machine test_index_exact_file_imports_and_refusals(
         && (!|index|::scan_file(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n10[..], ts, prog)
         && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 
-    // Negative builtin type aliases.
-    let b1: [u8; 16] = "use a.omg as u8;";
-    let b2: [u8; 17] = "use a.omg as i32;";
-    let b3: [u8; 16] = "use a.omg as u0;";
-    let b4: [u8; 18] = "use a.omg as bool;";
-    let ok_bi: bool = (!|index|::scan_file(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS) && (!|index|::scan_file(
-        @b2[..],
-        ts,
-        prog
-    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS) && (!|index|::scan_file(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS);
+    // Aliases occupy the file namespace, including the short alias used by runtime-spill tests.
+    let aliases: @[u8] = "use a.omg as u8; use b.omg as i32; use c.omg as u0; use d.omg as bool; use uses.omg as u;";
+    let duplicate: @[u8] = "use u8.omg; use other.omg as u8;";
+    let ok_bi: bool = |index|::scan_file(aliases, ts, prog) && prog.ok && prog.import_count == 5 && !|index|::scan_file(duplicate, ts, prog) && !prog.ok
+        && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS;
 
     // Negative duplicate aliases in one file (default stem and explicit).
     let d1: [u8; 25] = "use a/x.omg; use b/x.omg;";
@@ -2413,6 +2407,18 @@ machine index_qualified_unsigned_constants(
     crashes? Trap
     terminates?
 {
+    let stem_alias: @[u8] = "u8.omgmain.omgpublic const LIMIT: u8 = 7; use u8.omg; const LIMIT: u8 = 3; public const RESULT: u8 = |u8|::LIMIT;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(stem_alias, |arena|::PKG_ROOT, 0, 0, 6, 14, 28, ts, prog));
+    require_true(|index|::scan_file_in_pkg(stem_alias, |arena|::PKG_ROOT, 0, 6, 8, 42, 71, ts, prog));
+    require_true(prog.decl_count == 3 && prog.decls[3].alias_type_len == 0 && prog.decls[3].const_val == 7);
+
+    let explicit_alias: @[u8] = "a.omgmain.omgpublic const LIMIT: u8 = 7; use a.omg as u8; const LIMIT: u8 = 3; public const RESULT: u8 = |u8|::LIMIT;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(explicit_alias, |arena|::PKG_ROOT, 0, 0, 5, 13, 28, ts, prog));
+    require_true(|index|::scan_file_in_pkg(explicit_alias, |arena|::PKG_ROOT, 0, 5, 8, 41, 76, ts, prog));
+    require_true(prog.decl_count == 3 && prog.decls[3].alias_type_len == 0 && prog.decls[3].const_val == 7);
+
     let renamed: @[u8] = "a.omgb.omgpublic const CAP: u64 = 256; use a.omg as src; const CAP: u64 = 3; public const LIMIT: u64 = |src|::CAP;";
     |arena|::reset_program(prog);
     require_true(|index|::scan_file_in_pkg(renamed, |arena|::PKG_ROOT, 0, 0, 5, 10, 29, ts, prog));
