@@ -116,6 +116,215 @@ machine internal_proof_term(
     (flags & (|psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION)) == |psi|::INST_ERASED
 }
 
+// Independent intervals lose the correlation in a guard such as
+// x <= a || (x == b && y <= c). Prove the sum separately on each arm.
+// The product has already passed its own exact arithmetic check.
+data UnsignedSum [copy] {
+    left: u64;
+    right: u64;
+    left_hi: u64;
+    right_hi: u64;
+    limit: u64;
+    ty: u16;
+}
+
+machine guarded_unsigned_sum(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    sum: UnsignedSum,
+    before: u64
+) -> bool {
+    walk(ir, cs, sum, before, 1)
+    machine walk(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        sum: UnsignedSum,
+        before: u64,
+        block: u64
+    ) -> bool
+        requires block <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - block
+    {
+        transition block <= ir.block_count && block < |psi|::MAX_BLOCKS {
+            true -> {
+                let end: u64 = ir.blocks[block].term_inst;
+                let proven: bool = end > 0 && end < before && end < |psi|::MAX_INSTS && ir.insts[end].op == |psi|::OP_BRANCH && guarded(
+                    ir,
+                    cs,
+                    sum,
+                    block,
+                    ir.insts[end].arg0,
+                    end
+                );
+                transition proven {
+                    true -> true,
+                    _ -> walk(ir, cs, sum, before, block + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine guarded(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        sum: UnsignedSum,
+        block: u64,
+        guard: u64,
+        end: u64
+    ) -> bool
+        requires block < |psi|::MAX_BLOCKS
+    {
+        let def: u64 = |psi|::defining_inst(ir, guard, end);
+        transition guard > 0 && guard < |psi|::MAX_VALS && cs.val_known[guard] == 1 && cs.val_lo[guard] == 1 && cs.val_hi[guard] == 1 && def > 0
+                && def < |psi|::MAX_INSTS {
+            true -> {
+                let item: |psi|::Inst = ir.insts[def];
+                transition {
+                    item.op == |psi|::OP_LOG_OR -> arm(ir, cs, sum, item.arg0, def) && arm(ir, cs, sum, item.arg1, def),
+                    item.op == |psi|::OP_READ && item.type_id == |psi|::TY_BOOL && block > 1 && ir.blocks[block].first_inst == def && item.arg0 > 0 && item.arg0 < |psi|::MAX_PLACES ->
+                        all_edges(ir, cs, sum, block, item.arg0, 1, false),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    // A short-circuit OR either took a true edge or stored its final
+    // operand immediately before jumping to the Boolean read. Every edge
+    // must justify the sum, including any extra arms of a longer chain.
+    machine all_edges(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        sum: UnsignedSum,
+        join: u64,
+        place: u64,
+        block: u64,
+        seen: bool
+    ) -> bool
+        requires block <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - block
+    {
+        transition {
+            block > ir.block_count -> seen,
+            block < |psi|::MAX_BLOCKS -> {
+                let end: u64 = ir.blocks[block].term_inst;
+                transition end > 0 && end < |psi|::MAX_INSTS {
+                    true -> {
+                        let term: |psi|::Inst = ir.insts[end];
+                        let branch: bool = term.op == |psi|::OP_BRANCH && term.arg1 == join;
+                        let jump: bool = term.op == |psi|::OP_JUMP && term.arg0 == join;
+                        transition {
+                            term.op == |psi|::OP_BRANCH && term.imm == join -> false,
+                            branch && !arm(ir, cs, sum, term.arg0, end) -> false,
+                            jump && !(end > 1 && end > ir.blocks[block].first_inst && ir.insts[end - 1].op == |psi|::OP_STORE && ir.insts[end - 1].dst == place && arm(ir, cs, sum, ir.insts[end - 1].arg0, end - 1)) ->
+                                false,
+                            _ -> all_edges(ir, cs, sum, join, place, block + 1, seen || branch || jump)
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine arm(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        sum: UnsignedSum,
+        value: u64,
+        before: u64
+    ) -> bool {
+        let def: u64 = |psi|::defining_inst(ir, value, before);
+        transition def > 0 && def < |psi|::MAX_INSTS {
+            true -> {
+                let item: |psi|::Inst = ir.insts[def];
+                match item.op == |psi|::OP_LOG_AND {
+                    true -> comparison(ir, cs, sum, item.arg0, def) || comparison(ir, cs, sum, item.arg1, def),
+                    _ -> comparison(ir, cs, sum, value, before)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine comparison(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        sum: UnsignedSum,
+        value: u64,
+        before: u64
+    ) -> bool {
+        let def: u64 = |psi|::defining_inst(ir, value, before);
+        transition def > 0 && def < |psi|::MAX_INSTS {
+            true -> {
+                let cmp: |psi|::Inst = ir.insts[def];
+                let lit: u64 = |psi|::defining_inst(ir, cmp.arg1, def);
+                transition (cmp.op == |psi|::OP_CMP_LE || cmp.op == |psi|::OP_CMP_EQ || cmp.op == |psi|::OP_CMP_LT) && lit > 0 && lit < |psi|::MAX_INSTS
+                        && ir.insts[lit].op == |psi|::OP_CONST_INT && ir.insts[lit].arg0 == 0 && ir.insts[lit].type_id == sum.ty {
+                    true -> {
+                        let bound: u64 = ir.insts[lit].imm;
+                        let hi: u64 = match cmp.op == |psi|::OP_CMP_LT && bound > 0 {
+                            true -> bound - 1,
+                            _ -> bound
+                        };
+                        (sum.right_hi <= sum.limit && fits(ir, cs, sum.ty, sum.left, cmp.arg0, hi, sum.limit - sum.right_hi)) || (sum.left_hi <= sum.limit
+                            && fits(ir, cs, sum.ty, sum.right, cmp.arg0, hi, sum.limit - sum.left_hi))
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine fits(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        ty: u16,
+        term: u64,
+        subject: u64,
+        hi: u64,
+        room: u64
+    ) -> bool {
+        let def: u64 = |psi|::defining_inst(ir, term, |psi|::MAX_INSTS);
+        transition {
+            hi <= room && same_scalar(ir, cs, ty, term, subject) -> true,
+            def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_MUL_TRAP && ir.insts[def].imm == |psi|::ARITH_EXACT && ir.insts[def].type_id == ty -> {
+                let mul: |psi|::Inst = ir.insts[def];
+                let first: bool = same_scalar(ir, cs, ty, mul.arg0, subject);
+                let other: u64 = match first {
+                    true -> mul.arg1,
+                    _ -> mul.arg0
+                };
+                let k: u64 = |psi|::defining_inst(ir, other, def);
+                (first || same_scalar(ir, cs, ty, mul.arg1, subject)) && k > 0 && k < |psi|::MAX_INSTS && ir.insts[k].op == |psi|::OP_CONST_INT
+                    && ir.insts[k].arg0 == 0 && ir.insts[k].type_id == ty && ir.insts[k].imm > 0 && hi <= room / ir.insts[k].imm
+            },
+            _ -> false
+        }
+    }
+    // A skipped operand may have lost its value key at the join. Only
+    // recover it for reads of the exact same immutable scalar binding.
+    machine same_scalar(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        ty: u16,
+        a: u64,
+        b: u64
+    ) -> bool {
+        let da: u64 = |psi|::defining_inst(ir, a, |psi|::MAX_INSTS);
+        let db: u64 = |psi|::defining_inst(ir, b, |psi|::MAX_INSTS);
+        transition a > 0 && a < |psi|::MAX_VALS && b > 0 && b < |psi|::MAX_VALS && da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS
+                && ir.vals[a].type_id == ty && ir.vals[b].type_id == ty {
+            true -> {
+                let p: u64 = ir.insts[da].arg0;
+                a == b || (ir.insts[da].op == |psi|::OP_READ && ir.insts[db].op == |psi|::OP_READ && ir.insts[db].arg0 == p && p > 0 && p < |psi|::MAX_PLACES
+                    && (ir.places[p].kind == |psi|::PLACE_PARAM || ir.places[p].kind == |psi|::PLACE_LOCAL) && ir.places[p].type_id == ty && ir.places[p].mutable_flag == 0
+                    && ir.places[p].field_count == 1 && cs.place_loan_id[p] == 0)
+            },
+            _ -> false
+        }
+    }
+}
+
 public machine check_add_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -188,11 +397,31 @@ public machine check_add_inst(
         let rhi_sb_ok: bool = rhi_raw.ok || sb.ok;
         let rhi_val: |cint|::SmInt = compute_rhi_val(has_sub_lim, rhi_sb_ok, rhi_sb, sub_lim_hi);
         let rhi_ok: bool = rhi_sb_ok || has_sub_lim;
-        let db_add_ok: bool = !internal && !(rlo.ok && rhi_ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi_val, cmax)) && rlo.ok && |cint|::sm_le(
-            cmin,
-            rlo.val
-        ) && (cs.rel_count > 0 || cs.rel_le_count > 0) && |crel|::db_prove_add_le(ir, cs, a0, a1, hi0, hi1, cmax);
-        let exact_safe: bool = (rlo.ok && rhi_ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi_val, cmax)) || db_add_ok;
+        let lower_ok: bool = rlo.ok && |cint|::sm_le(cmin, rlo.val);
+        let interval_ok: bool = lower_ok && rhi_ok && |cint|::sm_le(rhi_val, cmax);
+        let db_add_ok: bool = !internal && !interval_ok && lower_ok && (((cs.rel_count > 0 || cs.rel_le_count > 0) && |crel|::db_prove_add_le(
+            ir,
+            cs,
+            a0,
+            a1,
+            hi0,
+            hi1,
+            cmax
+        )) || (ins.imm == |psi|::ARITH_EXACT && (bty == |psi|::TY_U8 || bty == |psi|::TY_U16 || bty == |psi|::TY_U32 || bty == |psi|::TY_U64)
+            && hi0.neg == 0 && hi1.neg == 0 && guarded_unsigned_sum(
+            ir,
+            cs,
+            UnsignedSum {
+                left: a0,
+                right: a1,
+                left_hi: hi0.mag,
+                right_hi: hi1.mag,
+                limit: cmax.mag,
+                ty: bty
+            },
+            idx
+        )));
+        let exact_safe: bool = interval_ok || db_add_ok;
         let raw_interval_safe: bool = rlo.ok && rhi_raw.ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi_raw.val, cmax);
         let needs_beyond_floor: bool = !internal && exact_safe && !raw_interval_safe && ins.imm != |psi|::ARITH_WRAP && ins.imm != |psi|::ARITH_SAT;
         let floor_blocked: bool = needs_beyond_floor && cs.floor_only_mode != 0;

@@ -9597,6 +9597,39 @@ machine emit_payload_test_value(
     ) == instruction);
 }
 
+machine guarded_unsigned_accumulation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let digit: @[u8] = "machine parse(a:u64, b:u8)->u64 { match b >= 48u8 && b <= 57u8 { true -> { let d:u64 = (b - 48u8) as u64; match a <= 1844674407370955160u64 || (a == 1844674407370955161u64 && d <= 5u64) { true -> a * 10u64 + d, _ -> 0 } }, _ -> 0 } }";
+    require_true(compile_and_check_mono(digit, ts, prog, mono, ir, cs));
+    let reversed: @[u8] = "machine parse(a:u32,d:u32,x:u32)->u32 requires d <= 9u32 { match a <= 429496728u32 || (a == 429496729u32 && d <= 5u32) { true -> d + 10u32 * a, _ -> 0 } }";
+    require_true(compile_and_check_mono(reversed, ts, prog, mono, ir, cs));
+    let byte: @[u8] = "machine parse(a:u8,d:u8,x:u8)->u8 requires d <= 9u8 { match a <= 24u8 || (a == 25u8 && d <= 5u8) { true -> a * 10u8 + d, _ -> 0 } }";
+    require_true(compile_and_check_mono(byte, ts, prog, mono, ir, cs));
+    let ternary: @[u8] = "machine parse(a:u64,d:u64,x:u64)->u64 requires d <= 2u64 { match a <= 6148914691236517204u64 || (a == 6148914691236517205u64 && d <= 0u64) { true -> a * 3u64 + d, _ -> 0 } }";
+    require_true(compile_and_check_mono(ternary, ts, prog, mono, ir, cs));
+    let loose: @[u8] = "machine parse(a:u64,d:u64,x:u64)->u64 requires d <= 9u64 { match a <= 1844674407370955160u64 || (a == 1844674407370955161u64 && d <= 6u64) { true -> a * 10u64 + d, _ -> 0 } }";
+    require_true(!compile_and_check_mono(loose, ts, prog, mono, ir, cs));
+    let unsafe_bound: @[u8] = "machine parse(a:u64,d:u64,x:u64)->u64 requires d <= 9u64 { match a <= 1844674407370955161u64 || (a == 1844674407370955161u64 && d <= 5u64) { true -> a * 10u64 + d, _ -> 0 } }";
+    require_true(!compile_and_check_mono(unsafe_bound, ts, prog, mono, ir, cs));
+    let unrelated: @[u8] = "machine parse(a:u8,d:u8,x:u8)->u8 requires d <= 9u8 { match a <= 24u8 || (a == 25u8 && x <= 5u8) { true -> a * 10u8 + d, _ -> 0 } }";
+    require_true(!compile_and_check_mono(unrelated, ts, prog, mono, ir, cs));
+    let extra: @[u8] = "machine parse(a:u32,d:u32,x:u32)->u32 requires d <= 9u32 { match a <= 429496728u32 || (a == 429496729u32 && d <= 5u32) || a == 429496729u32 { true -> a * 10u32 + d, _ -> 0 } }";
+    require_true(!compile_and_check_mono(extra, ts, prog, mono, ir, cs));
+    let changed: @[u8] = "machine parse(a:u8,d:u8)->u8 requires d <= 9u8 { mutable y:u8=d; match a <= 24u8 || (a == 25u8 && y <= 5u8) { true -> { y = 9u8; a * 10u8 + y }, _ -> 0 } }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs));
+    let bypass: @[u8] = "machine parse(a:u8,d:u8)->u8 requires d <= 9u8 { match a <= 24u8 || (a == 25u8 && d <= 5u8) { true -> a * 10u8 + d, _ -> a * 10u8 + d } }";
+    require_true(!compile_and_check_mono(bypass, ts, prog, mono, ir, cs));
+}
+
 machine computed_local_nonzero_guard(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
