@@ -2,10 +2,12 @@
 Natural-loop depth analysis and conditional cold-call discounting for stage 02_allocate/03.
 1:1 Omega port of `compute_loop_topology` + `discount_conditional_cold_call_blocks`
 from Rust `candidates.rs` (#10761): discounts the effective loop depth by 1 for
-call-containing blocks inside loops that do not dominate any back-edge latch, and
+call-containing blocks inside loops that do not dominate any back-edge latch,
+delegates irreducible-cycle Tarjan SCCs to canonical `{allocate_ipra}`, and
 accumulates loop-depth weighted use scores for every Val.
 */
 
+use {allocate_ipra}/ipra.omg as canonical_ipra;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
@@ -35,18 +37,15 @@ public machine blk_succ0(
 {
     let ti: u64 = ir.blocks[bi].term_inst;
     transition ti > 0 && ti < 1024 {
-        true -> rd_s0(ir.insts[ti], bc),
+        true -> {
+            let ins: |psi|::Inst = ir.insts[ti];
+            match {
+                ins.op == |psi|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bc -> ins.arg0,
+                ins.op == |psi|::OP_BRANCH && ins.arg1 > 0 && ins.arg1 <= bc -> ins.arg1,
+                _ -> 0
+            }
+        },
         _ -> 0
-    }
-    machine rd_s0(
-        ins: |psi|::Inst,
-        bc: u64
-    ) -> u64 {
-        transition {
-            ins.op == |psi|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bc -> ins.arg0,
-            ins.op == |psi|::OP_BRANCH && ins.arg1 > 0 && ins.arg1 <= bc -> ins.arg1,
-            _ -> 0
-        }
     }
 }
 
@@ -59,17 +58,14 @@ public machine blk_succ1(
 {
     let ti: u64 = ir.blocks[bi].term_inst;
     transition ti > 0 && ti < 1024 {
-        true -> rd_s1(ir.insts[ti], bc),
+        true -> {
+            let ins: |psi|::Inst = ir.insts[ti];
+            match ins.op == |psi|::OP_BRANCH && ins.imm > 0 && ins.imm <= bc {
+                true -> ins.imm,
+                _ -> 0
+            }
+        },
         _ -> 0
-    }
-    machine rd_s1(
-        ins: |psi|::Inst,
-        bc: u64
-    ) -> u64 {
-        transition ins.op == |psi|::OP_BRANCH && ins.imm > 0 && ins.imm <= bc {
-            true -> ins.imm,
-            _ -> 0
-        }
     }
 }
 
@@ -82,6 +78,7 @@ machine intersect_idom(
         true -> b,
         _ -> walk_int(idom, a, b, 0)
     }
+
     machine walk_int(
         idom: @[u16; 512],
         f1: u64,
@@ -89,32 +86,21 @@ machine intersect_idom(
         steps: u64
     ) -> u64
         requires steps <= 512
-        terminates by 2 * (512 - steps) + 1
+        terminates by 512 - steps
     {
         transition f1 != f2 && f1 > 0 && f1 < 512 && f2 > 0 && f2 < 512 && steps < 512 {
-            true -> step_int(idom, f1, f2, steps),
+            true -> {
+                let nf1: u64 = match f1 > f2 {
+                    true -> (idom[f1] as u64),
+                    _ -> f1
+                };
+                let nf2: u64 = match f2 > f1 {
+                    true -> (idom[f2] as u64),
+                    _ -> f2
+                };
+                walk_int(idom, nf1, nf2, steps + 1)
+            },
             _ -> f1
-        }
-    }
-    machine step_int(
-        idom: @[u16; 512],
-        f1: u64,
-        f2: u64,
-        steps: u64
-    ) -> u64
-        requires f1 < 512, f2 < 512, steps < 512
-        terminates by 2 * (512 - steps)
-    {
-        let nf1: u64 = match f1 > f2 {
-            true -> (idom[f1] as u64),
-            _ -> f1
-        };
-        let nf2: u64 = match f2 > f1 {
-            true -> (idom[f2] as u64),
-            _ -> f2
-        };
-        transition {
-            _ -> walk_int(idom, nf1, nf2, steps + 1)
         }
     }
 }
@@ -125,6 +111,7 @@ machine idom_dominates(
     b: u64
 ) -> bool {
     walk_dom(idom, a, b, 0)
+
     machine walk_dom(
         idom: @[u16; 512],
         a: u64,
@@ -132,37 +119,29 @@ machine idom_dominates(
         steps: u64
     ) -> bool
         requires steps <= 512
-        terminates by 2 * (512 - steps) + 1
+        terminates by 512 - steps
     {
         transition {
             cur == a && a > 0 -> true,
             cur <= 1 || cur >= 512 || steps >= 512 -> false,
-            _ -> step_dom(idom, a, cur, steps)
-        }
-    }
-    machine step_dom(
-        idom: @[u16; 512],
-        a: u64,
-        cur: u64,
-        steps: u64
-    ) -> bool
-        requires cur < 512, steps < 512
-        terminates by 2 * (512 - steps)
-    {
-        let p: u64 = idom[cur] as u64;
-        transition p == 0 || p == cur {
-            true -> false,
-            _ -> walk_dom(idom, a, p, steps + 1)
+            _ -> {
+                let p: u64 = idom[cur] as u64;
+                transition p == 0 || p == cur {
+                    true -> false,
+                    _ -> walk_dom(idom, a, p, steps + 1)
+                }
+            }
         }
     }
 }
 
-machine block_has_self_tail(
+machine block_scan_calls(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
-    bi: u64
+    bi: u64,
+    want_self_tail: bool
 ) -> bool
     requires bi < 512
 {
@@ -179,101 +158,37 @@ machine block_has_self_tail(
         true -> (s + c),
         _ -> 1024
     };
-    walk_bst(prog, ir, arch, self_sret, s, end_i)
-    machine walk_bst(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        arch: u8,
-        self_sret: bool,
-        idx: u64,
-        end_i: u64
-    ) -> bool
-        requires idx <= 1024
-        terminates by 2 * (1024 - idx) + 1
-    {
-        transition idx < end_i && idx < 1024 {
-            true -> step_bst(prog, ir, arch, self_sret, idx, end_i),
-            _ -> false
-        }
-    }
-    machine step_bst(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        arch: u8,
-        self_sret: bool,
-        idx: u64,
-        end_i: u64
-    ) -> bool
-        requires idx < 1024
-        terminates by 2 * (1024 - idx)
-    {
-        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        let hit: bool = !er && ir.insts[idx].op == |psi|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
-        transition hit {
-            true -> true,
-            _ -> walk_bst(prog, ir, arch, self_sret, idx + 1, end_i)
-        }
-    }
-}
+    walk(prog, ir, arch, self_sret, s, end_i, want_self_tail)
 
-machine block_has_real_call(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    arch: u8,
-    self_sret: bool,
-    bi: u64
-) -> bool
-    requires bi < 512
-{
-    let b: |psi|::Block = ir.blocks[bi];
-    let s: u64 = match b.first_inst < 1024 {
-        true -> b.first_inst,
-        _ -> 0
-    };
-    let c: u64 = match b.inst_count <= 1024 {
-        true -> b.inst_count,
-        _ -> 0
-    };
-    let end_i: u64 = match s + c <= 1024 {
-        true -> (s + c),
-        _ -> 1024
-    };
-    walk_brc(prog, ir, arch, self_sret, s, end_i)
-    machine walk_brc(
+    machine walk(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         idx: u64,
-        end_i: u64
+        end_i: u64,
+        want_self_tail: bool
     ) -> bool
         requires idx <= 1024
-        terminates by 2 * (1024 - idx) + 1
+        terminates by 1024 - idx
     {
         transition idx < end_i && idx < 1024 {
-            true -> step_brc(prog, ir, arch, self_sret, idx, end_i),
+            true -> {
+                let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                let op: u8 = ir.insts[idx].op;
+                let is_st: bool = !er && op == |psi|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+                let hit: bool = match want_self_tail {
+                    true -> is_st,
+                    _ ->
+                        !er && ((op == |psi|::OP_CALL && !is_st) || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_IO_CALL || op == |psi|::OP_FOREIGN_CALL
+                            || op == |psi|::OP_PROCESS_EXIT)
+                };
+                transition hit {
+                    true -> true,
+                    _ -> walk(prog, ir, arch, self_sret, idx + 1, end_i, want_self_tail)
+                }
+            },
             _ -> false
-        }
-    }
-    machine step_brc(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        arch: u8,
-        self_sret: bool,
-        idx: u64,
-        end_i: u64
-    ) -> bool
-        requires idx < 1024
-        terminates by 2 * (1024 - idx)
-    {
-        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        let op: u8 = ir.insts[idx].op;
-        let is_st: bool = !er && op == |psi|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
-        let is_rc: bool = !er && ((op == |psi|::OP_CALL && !is_st) || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_IO_CALL || op == |psi|::OP_FOREIGN_CALL
-            || op == |psi|::OP_PROCESS_EXIT);
-        transition is_rc {
-            true -> true,
-            _ -> walk_brc(prog, ir, arch, self_sret, idx + 1, end_i)
         }
     }
 }
@@ -287,34 +202,24 @@ machine dominates_any_latch(
     requires bc < 512
 {
     walk_dl(idom, is_latch, bc, bi, 1)
+
     machine walk_dl(
         idom: @[u16; 512],
         is_latch: @[u8; 512],
         bc: u64,
         bi: u64,
-        l: u64
+        latch_id: u64
     ) -> bool
-        requires bc < 512, l <= 512
-        terminates by 2 * (512 - l) + 1
+        requires bc < 512, latch_id <= 512
+        terminates by 512 - latch_id
     {
-        transition l <= bc && l < 512 {
-            true -> step_dl(idom, is_latch, bc, bi, l),
+        transition latch_id <= bc && latch_id < 512 {
+            true ->
+                match is_latch[latch_id] != 0 && idom_dominates(idom, bi, latch_id) {
+                    true -> true,
+                    _ -> walk_dl(idom, is_latch, bc, bi, latch_id + 1)
+                },
             _ -> false
-        }
-    }
-    machine step_dl(
-        idom: @[u16; 512],
-        is_latch: @[u8; 512],
-        bc: u64,
-        bi: u64,
-        l: u64
-    ) -> bool
-        requires bc < 512, l < 512
-        terminates by 2 * (512 - l)
-    {
-        transition is_latch[l] != 0 && idom_dominates(idom, bi, l) {
-            true -> true,
-            _ -> walk_dl(idom, is_latch, bc, bi, l + 1)
         }
     }
 }
@@ -324,22 +229,9 @@ public data LoopExits {
     second: [u16; 512];
 }
 
-// Irreducible cycles have no dominating header. Give their SCC-only
-// members a depth of one and charge exits from the component.
-data LoopComponents {
-    indices: [u16; 512];
-    low: [u16; 512];
-    active: [bool; 512];
-    stack: [u16; 512];
-    component: [u16; 512];
-    size: [u16; 512];
-    depth: u64;
-    next_index: u16;
-    frames: [u16; 512];
-    next_edge: [u8; 512];
-    frame_count: u64;
-}
-
+// Irreducible cycles have no dominating header. Compute strongly connected
+// components via canonical `{allocate_ipra}::compute_csr_sccs`, give SCC-only
+// cycle members a depth of one, and charge exits from the component.
 machine record_scc_loops(
     ir: @|psi|::TerminalMachine,
     count: u64,
@@ -348,255 +240,102 @@ machine record_scc_loops(
 )
     requires count < 512
 {
-    mutable state: LoopComponents;
-    walk_components(ir, count, 1, @mutable state);
-    mark_component_loops(ir, count, 1, @state, depths, exits);
-}
+    mutable adj_offsets: [u64; 512];
+    mutable adj_targets: [u32; 1024];
+    mutable comp_root: [u32; 512];
+    mutable comp_size: [u32; 512];
+    adj_offsets[0u64] = 0u64;
+    let edge_count: u64 = build_cfg_csr(ir, count, 1u64, 0u64, @mutable adj_offsets, @mutable adj_targets);
+    |canonical_ipra|::compute_csr_sccs(count, @adj_offsets[..], @adj_targets[0u64..edge_count], @mutable comp_root[..], @mutable comp_size[..]);
+    mark_component_loops(ir, count, 1u64, @comp_root, @comp_size, depths, exits);
 
-machine walk_components(
-    ir: @|psi|::TerminalMachine,
-    count: u64,
-    block_id: u64,
-    state: @mutable LoopComponents
-)
-    requires count < 512, block_id <= 512
-    terminates by 512 - block_id
-{
-    transition block_id <= count && block_id < 512 {
-        true -> {
-            match state.indices[block_id] == 0u16 {
-                true -> {
-                    enter_component(block_id, state);
-                    walk_component_frames(ir, count, 2048, state);
-                },
-                _ -> {
-                }
-            };
-            transition {
-                _ -> walk_components(ir, count, block_id + 1, state)
-            }
-        },
-        _ -> {
+    machine build_cfg_csr(
+        ir: @|psi|::TerminalMachine,
+        count: u64,
+        block_id: u64,
+        cursor: u64,
+        adj_offsets: @mutable [u64; 512],
+        adj_targets: @mutable [u32; 1024]
+    ) -> u64
+        requires count < 512 && block_id >= 1u64 && block_id <= 512 && cursor <= 1024u64
+        ensures result <= 1024u64
+        terminates by 512 - block_id
+    {
+        transition block_id <= count && block_id < 512 {
+            true -> {
+                let first: u64 = blk_succ0(ir, count, block_id);
+                let second: u64 = blk_succ1(ir, count, block_id);
+                let cur1: u64 = match first > 0 && first <= count && cursor < 1024u64 {
+                    true -> {
+                        adj_targets[cursor] = (first - 1u64) as u32;
+                        cursor + 1u64
+                    },
+                    _ -> cursor
+                };
+                let cur2: u64 = match second > 0 && second <= count && cur1 < 1024u64 {
+                    true -> {
+                        adj_targets[cur1] = (second - 1u64) as u32;
+                        cur1 + 1u64
+                    },
+                    _ -> cur1
+                };
+                adj_offsets[block_id] = cur2;
+                build_cfg_csr(ir, count, block_id + 1u64, cur2, adj_offsets, adj_targets)
+            },
+            _ -> cursor
         }
     }
-}
 
-machine enter_component(
-    block_id: u64,
-    state: @mutable LoopComponents
-)
-    requires block_id < 512
-{
-    let top: u64 = state.depth;
-    let frame: u64 = state.frame_count;
-    let index: u16 = state.next_index;
-    match top < 512 && frame < 512 && index < 511u16 {
-        true -> {
-            let stamp: u16 = index + 1u16;
-            state.next_index = stamp;
-            state.indices[block_id] = stamp;
-            state.low[block_id] = stamp;
-            state.active[block_id] = true;
-            state.stack[top] = block_id as u16;
-            state.depth = top + 1;
-            state.frames[frame] = block_id as u16;
-            state.next_edge[frame] = 0u8;
-            state.frame_count = frame + 1;
-        },
-        _ -> {
-        }
-    };
-}
-
-machine walk_component_frames(
-    ir: @|psi|::TerminalMachine,
-    count: u64,
-    remaining: u64,
-    state: @mutable LoopComponents
-)
-    requires count < 512, remaining <= 2048
-    terminates by 2 * remaining + 1
-{
-    let frames: u64 = state.frame_count;
-    transition remaining > 0 && frames > 0 && frames <= 512 {
-        true -> step_component_frame(ir, count, frames - 1, remaining, state),
-        _ -> {
-        }
-    }
-}
-
-machine step_component_frame(
-    ir: @|psi|::TerminalMachine,
-    count: u64,
-    frame: u64,
-    remaining: u64,
-    state: @mutable LoopComponents
-)
-    requires count < 512, frame < 512, remaining > 0, remaining <= 2048
-    terminates by 2 * remaining
-{
-    let block_id: u64 = state.frames[frame] as u64;
-    match block_id > 0 && block_id < 512 {
-        true -> {
-            let edge: u8 = state.next_edge[frame];
-            match edge < 2u8 {
-                true -> {
-                    state.next_edge[frame] = edge + 1u8;
-                    let target: u64 = match edge == 0u8 {
-                        true -> blk_succ0(ir, count, block_id),
-                        _ -> blk_succ1(ir, count, block_id)
-                    };
-                    scan_component_edge(block_id, target, state);
-                },
-                _ -> finish_component_frame(block_id, frame, state)
-            };
-        },
-        _ -> {
-            state.frame_count = 0;
-        }
-    };
-    transition {
-        _ -> walk_component_frames(ir, count, remaining - 1, state)
-    }
-}
-
-machine scan_component_edge(
-    source: u64,
-    target: u64,
-    state: @mutable LoopComponents
-)
-    requires source < 512
-{
-    match target > 0 && target < 512 {
-        true -> {
-            let reached: u16 = state.indices[target];
-            match {
-                reached == 0u16 -> enter_component(target, state),
-                state.active[target] && reached < state.low[source] -> {
-                    state.low[source] = reached;
-                },
-                _ -> {
-                }
-            };
-        },
-        _ -> {
-        }
-    };
-}
-
-machine finish_component_frame(
-    block_id: u64,
-    frame: u64,
-    state: @mutable LoopComponents
-)
-    requires block_id < 512, frame < 512
-{
-    let low: u16 = state.low[block_id];
-    state.frame_count = frame;
-    match low == state.indices[block_id] {
-        true -> pop_component(block_id, 512, state),
-        _ -> {
-        }
-    };
-    match frame > 0u64 {
-        true -> {
-            let parent: u64 = state.frames[frame - 1u64] as u64;
-            match parent > 0 && parent < 512 && low < state.low[parent] {
-                true -> {
-                    state.low[parent] = low;
-                },
-                _ -> {
-                }
-            };
-        },
-        _ -> {
-        }
-    };
-}
-
-machine pop_component(
-    root: u64,
-    remaining: u64,
-    state: @mutable LoopComponents
-)
-    requires root < 512, remaining <= 512
-    terminates by remaining
-{
-    let depth: u64 = state.depth;
-    transition remaining > 0 && depth > 0 && depth <= 512 {
-        true -> {
-            let at: u64 = depth - 1;
-            let block_id: u64 = state.stack[at] as u64;
-            state.depth = at;
-            match block_id > 0 && block_id < 512 {
-                true -> {
-                    state.active[block_id] = false;
-                    state.component[block_id] = root as u16;
-                    let size: u16 = state.size[root];
-                    match size < 511u16 {
-                        true -> {
-                            state.size[root] = size + 1u16;
-                        },
-                        _ -> {
-                        }
-                    };
-                },
-                _ -> {
-                }
-            };
-            transition block_id == root {
-                true -> {
-                },
-                _ -> pop_component(root, remaining - 1, state)
-            }
-        },
-        _ -> {
-        }
-    }
-}
-
-machine mark_component_loops(
-    ir: @|psi|::TerminalMachine,
-    count: u64,
-    block_id: u64,
-    state: @LoopComponents,
-    depths: @mutable [u8; 512],
-    exits: @mutable LoopExits
-)
-    requires count < 512, block_id <= 512
-    terminates by 512 - block_id
-{
-    transition block_id <= count && block_id < 512 {
-        true -> {
-            let root: u64 = state.component[block_id] as u64;
-            let first: u64 = blk_succ0(ir, count, block_id);
-            let second: u64 = blk_succ1(ir, count, block_id);
-            match depths[block_id] == 0u8 && root > 0 && root < 512 && (state.size[root] > 1u16 || first == block_id || second == block_id) {
-                true -> {
-                    depths[block_id] = 1u8;
-                    match first > 0 && first < 512 && (state.component[first] as u64) != root {
-                        true -> {
-                            exits.first[block_id] = 1u16;
-                        },
-                        _ -> {
-                        }
-                    };
-                    match second > 0 && second < 512 && (state.component[second] as u64) != root {
-                        true -> {
-                            exits.second[block_id] = 1u16;
-                        },
-                        _ -> {
-                        }
-                    };
-                },
-                _ -> {
-                }
-            };
-            transition {
-                _ -> mark_component_loops(ir, count, block_id + 1, state, depths, exits)
-            }
-        },
-        _ -> {
+    machine mark_component_loops(
+        ir: @|psi|::TerminalMachine,
+        count: u64,
+        block_id: u64,
+        comp_root: @[u32; 512],
+        comp_size: @[u32; 512],
+        depths: @mutable [u8; 512],
+        exits: @mutable LoopExits
+    )
+        requires count < 512 && block_id >= 1u64 && block_id <= 512
+        terminates by 512 - block_id
+    {
+        transition block_id <= count && block_id < 512 {
+            true -> {
+                let root: u64 = comp_root[block_id - 1u64] as u64;
+                let first: u64 = blk_succ0(ir, count, block_id);
+                let second: u64 = blk_succ1(ir, count, block_id);
+                match depths[block_id] == 0u8 && root < count && root < 512 && (comp_size[root] > 1u32 || first == block_id || second == block_id) {
+                    true -> {
+                        depths[block_id] = 1u8;
+                        match first > 0 && first <= count {
+                            true -> {
+                                let first_idx: u64 = first - 1u64;
+                                match first_idx < 512 && (comp_root[first_idx] as u64) != root {
+                                    true -> {
+                                        exits.first[block_id] = 1u16;
+                                    },
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                        match second > 0 && second <= count {
+                            true -> {
+                                let second_idx: u64 = second - 1u64;
+                                match second_idx < 512 && (comp_root[second_idx] as u64) != root {
+                                    true -> {
+                                        exits.second[block_id] = 1u16;
+                                    },
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                mark_component_loops(ir, count, block_id + 1u64, comp_root, comp_size, depths, exits)
+            },
+            _ -> {}
         }
     }
 }
@@ -618,8 +357,7 @@ public machine compute_loop_depths_and_weights(
     clear_exits(exits, 1, bc);
     match bc > 0 && bc < 512 && backedge_count > 0 {
         true -> run_ld(prog, ir, arch, self_sret, has_self_tail, bc, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted, exits),
-        _ -> {
-        }
+        _ -> {}
     };
     walk_vlw_b(ir, 1, block_loop_depth, val_loop_weight);
 
@@ -648,74 +386,52 @@ public machine compute_loop_depths_and_weights(
             true -> {
                 headers[1] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, 1, @idom, @headers, @mutable is_latch, block_loop_depth, exits);
         record_scc_loops(ir, bc, block_loop_depth, exits);
         walk_dcc(prog, ir, arch, self_sret, bc, 1, @idom, @is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted);
     }
+
     machine clear_ld_arrs(
         idom: @mutable [u16; 512],
         is_latch: @mutable [u8; 512],
-        i: u64,
+        idx: u64,
         bc: u64
     )
-        requires i <= 512
-        terminates by 2 * (512 - i) + 1
+        requires idx <= 512
+        terminates by 512 - idx
     {
-        transition i <= bc && i < 512 {
-            true -> step_clda(idom, is_latch, i, bc),
-            _ -> {
-            }
+        transition idx <= bc && idx < 512 {
+            true -> {
+                idom[idx] = 0;
+                is_latch[idx] = 0;
+                clear_ld_arrs(idom, is_latch, idx + 1, bc)
+            },
+            _ -> {}
         }
     }
-    machine step_clda(
-        idom: @mutable [u16; 512],
-        is_latch: @mutable [u8; 512],
-        i: u64,
-        bc: u64
-    )
-        requires i < 512
-        terminates by 2 * (512 - i)
-    {
-        idom[i] = 0;
-        is_latch[i] = 0;
-        transition {
-            _ -> clear_ld_arrs(idom, is_latch, i + 1, bc)
-        }
-    }
-    machine solve_idom(
-        ir: @|psi|::TerminalMachine,
-        bc: u64,
-        pass: u64,
+
+    machine relax_edge(
+        u: u64,
+        v: u64,
         idom: @mutable [u16; 512]
-    )
-        requires bc < 512, pass <= 16
-        terminates by 2 * (16 - pass) + 1
-    {
-        transition pass < 16 {
-            true -> step_idom_pass(ir, bc, pass, idom),
-            _ -> {
-            }
+    ) -> bool {
+        transition v > 1 && v < 512 {
+            true -> {
+                let old_d: u64 = idom[v] as u64;
+                let new_d: u64 = intersect_idom(idom, old_d, u);
+                let diff: bool = new_d != old_d && new_d < 512;
+                idom[v] = match diff {
+                    true -> (new_d as u16),
+                    _ -> idom[v]
+                };
+                diff
+            },
+            _ -> false
         }
     }
-    machine step_idom_pass(
-        ir: @|psi|::TerminalMachine,
-        bc: u64,
-        pass: u64,
-        idom: @mutable [u16; 512]
-    )
-        requires bc < 512, pass < 16
-        terminates by 2 * (16 - pass)
-    {
-        let changed: bool = relax_idom_blocks(ir, bc, 1, false, idom);
-        transition changed {
-            true -> solve_idom(ir, bc, pass + 1, idom),
-            _ -> {
-            }
-        }
-    }
+
     machine relax_idom_blocks(
         ir: @|psi|::TerminalMachine,
         bc: u64,
@@ -724,61 +440,44 @@ public machine compute_loop_depths_and_weights(
         idom: @mutable [u16; 512]
     ) -> bool
         requires bc < 512, u <= 512
-        terminates by 2 * (512 - u) + 1
+        terminates by 512 - u
     {
         transition u <= bc && u < 512 {
-            true -> step_rib(ir, bc, u, ch, idom),
+            true -> {
+                let c0: bool = match idom[u] != 0 {
+                    true -> relax_edge(u, blk_succ0(ir, bc, u), idom),
+                    _ -> false
+                };
+                let c1: bool = match idom[u] != 0 {
+                    true -> relax_edge(u, blk_succ1(ir, bc, u), idom),
+                    _ -> false
+                };
+                relax_idom_blocks(ir, bc, u + 1, ch || c0 || c1, idom)
+            },
             _ -> ch
         }
     }
-    machine step_rib(
+
+    machine solve_idom(
         ir: @|psi|::TerminalMachine,
         bc: u64,
-        u: u64,
-        ch: bool,
+        pass: u64,
         idom: @mutable [u16; 512]
-    ) -> bool
-        requires bc < 512, u < 512
-        terminates by 2 * (512 - u)
+    )
+        requires bc < 512, pass <= 16
+        terminates by 16 - pass
     {
-        let c0: bool = match idom[u] != 0 {
-            true -> relax_edge(u, blk_succ0(ir, bc, u), idom),
-            _ -> false
-        };
-        let c1: bool = match idom[u] != 0 {
-            true -> relax_edge(u, blk_succ1(ir, bc, u), idom),
-            _ -> false
-        };
-        transition {
-            _ -> relax_idom_blocks(ir, bc, u + 1, ch || c0 || c1, idom)
+        transition pass < 16 {
+            true -> {
+                transition relax_idom_blocks(ir, bc, 1, false, idom) {
+                    true -> solve_idom(ir, bc, pass + 1, idom),
+                    _ -> {}
+                }
+            },
+            _ -> {}
         }
     }
-    machine relax_edge(
-        u: u64,
-        v: u64,
-        idom: @mutable [u16; 512]
-    ) -> bool {
-        transition v > 1 && v < 512 {
-            true -> do_re(u, v, idom),
-            _ -> false
-        }
-    }
-    machine do_re(
-        u: u64,
-        v: u64,
-        idom: @mutable [u16; 512]
-    ) -> bool
-        requires v < 512
-    {
-        let old_d: u64 = idom[v] as u64;
-        let new_d: u64 = intersect_idom(idom, old_d, u);
-        let diff: bool = new_d != old_d && new_d < 512;
-        idom[v] = match diff {
-            true -> (new_d as u16),
-            _ -> idom[v]
-        };
-        diff
-    }
+
     // One natural loop per header. Seed the predecessor walk with every
     // dominated latch so edges leaving sibling loops are counted separately.
     machine mark_natural_headers(
@@ -799,22 +498,17 @@ public machine compute_loop_depths_and_weights(
                     true -> {
                         headers[first] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match second > 0 && second < 512 && idom_dominates(idom, second, block_id) {
                     true -> {
                         headers[second] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
-                transition {
-                    _ -> mark_natural_headers(ir, count, block_id + 1, idom, headers)
-                }
+                mark_natural_headers(ir, count, block_id + 1, idom, headers)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -839,15 +533,11 @@ public machine compute_loop_depths_and_weights(
             true -> {
                 match headers[header] != 0 {
                     true -> add_nat_loop(prog, ir, arch, self_sret, has_self_tail, bc, header, idom, is_latch, block_loop_depth, exits),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
-                transition {
-                    _ -> walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, header + 1, idom, headers, is_latch, block_loop_depth, exits)
-                }
+                walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, header + 1, idom, headers, is_latch, block_loop_depth, exits)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -892,8 +582,7 @@ public machine compute_loop_depths_and_weights(
                 expand_nat_loop(ir, bc, 512, @mutable in_loop, @mutable work, @mutable wlen);
                 record_loop(ir, bc, 1, @in_loop, block_loop_depth, exits);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -919,56 +608,76 @@ public machine compute_loop_depths_and_weights(
         transition block_id <= bc && block_id < 512 {
             true -> {
                 let edge: bool = blk_succ0(ir, bc, block_id) == header || blk_succ1(ir, bc, block_id) == header || (header == 1 && has_self_tail != 0
-                    && block_has_self_tail(prog, ir, arch, self_sret, block_id));
+                    && block_scan_calls(prog, ir, arch, self_sret, block_id, true));
                 let latch: bool = edge && idom_dominates(idom, header, block_id);
                 match latch {
                     true -> {
                         is_latch[block_id] = 1;
-                        match in_loop[block_id] == 0 && $wlen < 512 {
+                        let wl: u64 = $wlen;
+                        match in_loop[block_id] == 0 && wl < 512 {
                             true -> {
-                                _ = do_push_nl(block_id, in_loop, work, wlen);
+                                in_loop[block_id] = 1;
+                                work[wl] = block_id as u16;
+                                $wlen = wl + 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
-                transition {
-                    _ -> seed_latches(prog, ir, arch, self_sret, has_self_tail, bc, header, block_id + 1, found || latch, idom, is_latch, in_loop, work, wlen)
-                }
+                seed_latches(prog, ir, arch, self_sret, has_self_tail, bc, header, block_id + 1, found || latch, idom, is_latch, in_loop, work, wlen)
             },
             _ -> found
         }
     }
+
     machine clr_u8_512(
         arr: @mutable [u8; 512],
-        i: u64,
+        idx: u64,
         bc: u64
     )
-        requires i <= 512
-        terminates by 2 * (512 - i) + 1
+        requires idx <= 512
+        terminates by 512 - idx
     {
-        transition i <= bc && i < 512 {
-            true -> do_cu8(arr, i, bc),
-            _ -> {
-            }
+        transition idx <= bc && idx < 512 {
+            true -> {
+                arr[idx] = 0;
+                clr_u8_512(arr, idx + 1, bc)
+            },
+            _ -> {}
         }
     }
-    machine do_cu8(
-        arr: @mutable [u8; 512],
-        i: u64,
-        bc: u64
+
+    machine push_preds(
+        ir: @|psi|::TerminalMachine,
+        bc: u64,
+        pred_id: u64,
+        cur: u64,
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
     )
-        requires i < 512
-        terminates by 2 * (512 - i)
+        requires bc < 512, pred_id <= 512
+        terminates by 512 - pred_id
     {
-        arr[i] = 0;
-        transition {
-            _ -> clr_u8_512(arr, i + 1, bc)
+        transition pred_id <= bc && pred_id < 512 {
+            true -> {
+                let is_pred: bool = blk_succ0(ir, bc, pred_id) == cur || blk_succ1(ir, bc, pred_id) == cur;
+                let wl: u64 = $wlen;
+                match is_pred && in_loop[pred_id] == 0 && wl < 512 {
+                    true -> {
+                        in_loop[pred_id] = 1;
+                        work[wl] = pred_id as u16;
+                        $wlen = wl + 1;
+                    },
+                    _ -> {}
+                };
+                push_preds(ir, bc, pred_id + 1, cur, in_loop, work, wlen)
+            },
+            _ -> {}
         }
     }
+
     machine expand_nat_loop(
         ir: @|psi|::TerminalMachine,
         bc: u64,
@@ -978,86 +687,21 @@ public machine compute_loop_depths_and_weights(
         wlen: @mutable u64
     )
         requires bc < 512, remaining <= 512
-        terminates by 2 * remaining + 1
+        terminates by remaining
     {
-        transition remaining > 0 && $wlen > 0 && $wlen <= 512 {
-            true -> pop_nl(ir, bc, remaining, in_loop, work, wlen),
-            _ -> {
-            }
+        let wl: u64 = $wlen;
+        transition remaining > 0 && wl > 0 && wl <= 512 {
+            true -> {
+                let top: u64 = wl - 1;
+                $wlen = top;
+                let cur: u64 = work[top] as u64;
+                push_preds(ir, bc, 1, cur, in_loop, work, wlen);
+                expand_nat_loop(ir, bc, remaining - 1, in_loop, work, wlen)
+            },
+            _ -> {}
         }
     }
-    machine pop_nl(
-        ir: @|psi|::TerminalMachine,
-        bc: u64,
-        remaining: u64,
-        in_loop: @mutable [u8; 512],
-        work: @mutable [u16; 512],
-        wlen: @mutable u64
-    )
-        requires bc < 512, remaining > 0, remaining <= 512, $wlen > 0, $wlen <= 512
-        terminates by 2 * remaining
-    {
-        let top: u64 = $wlen - 1;
-        $wlen = top;
-        let cur: u64 = work[top] as u64;
-        push_preds(ir, bc, 1, cur, in_loop, work, wlen);
-        transition {
-            _ -> expand_nat_loop(ir, bc, remaining - 1, in_loop, work, wlen)
-        }
-    }
-    machine push_preds(
-        ir: @|psi|::TerminalMachine,
-        bc: u64,
-        p: u64,
-        cur: u64,
-        in_loop: @mutable [u8; 512],
-        work: @mutable [u16; 512],
-        wlen: @mutable u64
-    )
-        requires bc < 512, p <= 512
-        terminates by 2 * (512 - p) + 1
-    {
-        transition p <= bc && p < 512 {
-            true -> step_pp(ir, bc, p, cur, in_loop, work, wlen),
-            _ -> {
-            }
-        }
-    }
-    machine step_pp(
-        ir: @|psi|::TerminalMachine,
-        bc: u64,
-        p: u64,
-        cur: u64,
-        in_loop: @mutable [u8; 512],
-        work: @mutable [u16; 512],
-        wlen: @mutable u64
-    )
-        requires bc < 512, p < 512
-        terminates by 2 * (512 - p)
-    {
-        let is_pred: bool = blk_succ0(ir, bc, p) == cur || blk_succ1(ir, bc, p) == cur;
-        let can_push: bool = is_pred && in_loop[p] == 0 && $wlen < 512;
-        let _ok: bool = match can_push {
-            true -> do_push_nl(p, in_loop, work, wlen),
-            _ -> true
-        };
-        transition {
-            _ -> push_preds(ir, bc, p + 1, cur, in_loop, work, wlen)
-        }
-    }
-    machine do_push_nl(
-        p: u64,
-        in_loop: @mutable [u8; 512],
-        work: @mutable [u16; 512],
-        wlen: @mutable u64
-    ) -> bool
-        requires p < 512, $wlen < 512
-    {
-        in_loop[p] = 1;
-        work[$wlen] = p as u16;
-        $wlen = $wlen + 1;
-        true
-    }
+
     machine record_loop(
         ir: @|psi|::TerminalMachine,
         bc: u64,
@@ -1080,8 +724,7 @@ public machine compute_loop_depths_and_weights(
                             true -> {
                                 depth[block_id] = d + 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let exit0: u16 = exits.first[block_id];
                         let exit1: u16 = exits.second[block_id];
@@ -1089,26 +732,20 @@ public machine compute_loop_depths_and_weights(
                             true -> {
                                 exits.first[block_id] = exit0 + 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match second > 0 && second < 512 && in_loop[second] == 0 && exit1 < 511 {
                             true -> {
                                 exits.second[block_id] = exit1 + 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
-                transition {
-                    _ -> record_loop(ir, bc, block_id + 1, in_loop, depth, exits)
-                }
+                record_loop(ir, bc, block_id + 1, in_loop, depth, exits)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1124,14 +761,12 @@ public machine compute_loop_depths_and_weights(
             true -> {
                 exits.first[block_id] = 0;
                 exits.second[block_id] = 0;
-                transition {
-                    _ -> clear_exits(exits, block_id + 1, count)
-                }
+                clear_exits(exits, block_id + 1, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
+
     machine walk_dcc(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -1146,48 +781,30 @@ public machine compute_loop_depths_and_weights(
         cold_call_blocks_discounted: @mutable u8
     )
         requires bc < 512, bi <= 512
-        terminates by 2 * (512 - bi) + 1
+        terminates by 512 - bi
     {
         transition bi <= bc && bi < 512 {
-            true -> step_dcc(prog, ir, arch, self_sret, bc, bi, idom, is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted),
-            _ -> {
-            }
+            true -> {
+                let d: u8 = block_loop_depth[bi];
+                let disc: bool = d > 0 && block_scan_calls(prog, ir, arch, self_sret, bi, false) && !dominates_any_latch(idom, is_latch, bc, bi);
+                block_loop_depth[bi] = match disc {
+                    true -> (d - 1),
+                    _ -> d
+                };
+                block_is_cold_call[bi] = match disc {
+                    true -> 1,
+                    _ -> 0
+                };
+                $cold_call_blocks_discounted = match disc && $cold_call_blocks_discounted < 255 {
+                    true -> ($cold_call_blocks_discounted + 1),
+                    _ -> $cold_call_blocks_discounted
+                };
+                walk_dcc(prog, ir, arch, self_sret, bc, bi + 1, idom, is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted)
+            },
+            _ -> {}
         }
     }
-    machine step_dcc(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        arch: u8,
-        self_sret: bool,
-        bc: u64,
-        bi: u64,
-        idom: @[u16; 512],
-        is_latch: @[u8; 512],
-        block_loop_depth: @mutable [u8; 512],
-        block_is_cold_call: @mutable [u8; 512],
-        cold_call_blocks_discounted: @mutable u8
-    )
-        requires bc < 512, bi < 512
-        terminates by 2 * (512 - bi)
-    {
-        let d: u8 = block_loop_depth[bi];
-        let disc: bool = d > 0 && block_has_real_call(prog, ir, arch, self_sret, bi) && !dominates_any_latch(idom, is_latch, bc, bi);
-        block_loop_depth[bi] = match disc {
-            true -> (d - 1),
-            _ -> d
-        };
-        block_is_cold_call[bi] = match disc {
-            true -> 1,
-            _ -> 0
-        };
-        $cold_call_blocks_discounted = match disc && $cold_call_blocks_discounted < 255 {
-            true -> ($cold_call_blocks_discounted + 1),
-            _ -> $cold_call_blocks_discounted
-        };
-        transition {
-            _ -> walk_dcc(prog, ir, arch, self_sret, bc, bi + 1, idom, is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted)
-        }
-    }
+
     machine walk_vlw_b(
         ir: @|psi|::TerminalMachine,
         bi: u64,
@@ -1195,42 +812,30 @@ public machine compute_loop_depths_and_weights(
         val_loop_weight: @mutable [u32; 1024]
     )
         requires bi <= 512
-        terminates by 2 * (512 - bi) + 1
+        terminates by 512 - bi
     {
         transition bi <= ir.block_count && bi < 512 {
-            true -> step_vlw_b(ir, bi, block_loop_depth, val_loop_weight),
-            _ -> {
-            }
+            true -> {
+                let b: |psi|::Block = ir.blocks[bi];
+                let s: u64 = match b.first_inst < 1024 {
+                    true -> b.first_inst,
+                    _ -> 0
+                };
+                let c: u64 = match b.inst_count <= 1024 {
+                    true -> b.inst_count,
+                    _ -> 0
+                };
+                let end_i: u64 = match s + c <= 1024 {
+                    true -> (s + c),
+                    _ -> 1024
+                };
+                walk_vlw_i(ir, s, end_i, loop_depth_weight(block_loop_depth[bi]), val_loop_weight);
+                walk_vlw_b(ir, bi + 1, block_loop_depth, val_loop_weight)
+            },
+            _ -> {}
         }
     }
-    machine step_vlw_b(
-        ir: @|psi|::TerminalMachine,
-        bi: u64,
-        block_loop_depth: @[u8; 512],
-        val_loop_weight: @mutable [u32; 1024]
-    )
-        requires bi < 512
-        terminates by 2 * (512 - bi)
-    {
-        let b: |psi|::Block = ir.blocks[bi];
-        let s: u64 = match b.first_inst < 1024 {
-            true -> b.first_inst,
-            _ -> 0
-        };
-        let c: u64 = match b.inst_count <= 1024 {
-            true -> b.inst_count,
-            _ -> 0
-        };
-        let end_i: u64 = match s + c <= 1024 {
-            true -> (s + c),
-            _ -> 1024
-        };
-        let w: u32 = loop_depth_weight(block_loop_depth[bi]);
-        walk_vlw_i(ir, s, end_i, w, val_loop_weight);
-        transition {
-            _ -> walk_vlw_b(ir, bi + 1, block_loop_depth, val_loop_weight)
-        }
-    }
+
     machine walk_vlw_i(
         ir: @|psi|::TerminalMachine,
         idx: u64,
@@ -1239,135 +844,91 @@ public machine compute_loop_depths_and_weights(
         val_loop_weight: @mutable [u32; 1024]
     )
         requires idx <= 1024
-        terminates by 2 * (1024 - idx) + 1
+        terminates by 1024 - idx
     {
         transition idx < end_i && idx < 1024 {
-            true -> step_vlw_i(ir, idx, end_i, w, val_loop_weight),
-            _ -> {
-            }
+            true -> {
+                match (ir.inst_flags[idx] & |psi|::INST_ERASED) == 0 {
+                    true -> add_inst_weight(ir, ir.insts[idx], w, val_loop_weight),
+                    _ -> {}
+                };
+                walk_vlw_i(ir, idx + 1, end_i, w, val_loop_weight)
+            },
+            _ -> {}
         }
     }
-    machine step_vlw_i(
-        ir: @|psi|::TerminalMachine,
-        idx: u64,
-        end_i: u64,
-        w: u32,
-        val_loop_weight: @mutable [u32; 1024]
-    )
-        requires idx < 1024
-        terminates by 2 * (1024 - idx)
-    {
-        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        let _ok: bool = match !er {
-            true -> add_inst_weight(ir, ir.insts[idx], w, val_loop_weight),
-            _ -> true
-        };
-        transition {
-            _ -> walk_vlw_i(ir, idx + 1, end_i, w, val_loop_weight)
-        }
-    }
+
     machine add_val_w(
         vid: u64,
         w: u32,
         val_loop_weight: @mutable [u32; 1024]
-    ) -> bool {
-        transition vid > 0 && vid < 1024 {
-            true -> do_avw(vid, w, val_loop_weight),
-            _ -> true
-        }
-    }
-    machine do_avw(
-        vid: u64,
-        w: u32,
-        val_loop_weight: @mutable [u32; 1024]
-    ) -> bool
-        requires vid < 1024
-    {
-        let cur: u32 = val_loop_weight[vid];
-        let lim: u32 = 4000000000u32;
-        val_loop_weight[vid] = match w <= lim && cur <= lim - w {
-            true -> (cur + w),
-            _ -> lim
+    ) {
+        match vid > 0 && vid < 1024 {
+            true -> {
+                let cur: u32 = val_loop_weight[vid];
+                let lim: u32 = 4000000000u32;
+                val_loop_weight[vid] = match w <= lim && cur <= lim - w {
+                    true -> (cur + w),
+                    _ -> lim
+                };
+            },
+            _ -> {}
         };
-        true
     }
+
     machine add_inst_weight(
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         w: u32,
         val_loop_weight: @mutable [u32; 1024]
-    ) -> bool {
-        let _d: bool = match |intr|::op_defines_val(ins.op) {
+    ) {
+        match |intr|::op_defines_val(ins.op) {
             true -> add_val_w(ins.dst, w, val_loop_weight),
-            _ -> true
+            _ -> {}
         };
         let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
-        let _v: bool = add_ops_w(ops, 0, w, val_loop_weight);
-        let _c: bool = match ops.call_args_count > 0 {
+        add_ops_w(ops, 0, w, val_loop_weight);
+        match ops.call_args_count > 0 {
             true -> add_ca_w(ir, ops.call_args_first as u64, ops.call_args_count as u64, 0, w, val_loop_weight),
-            _ -> true
+            _ -> {}
         };
-        true
     }
+
     machine add_ops_w(
         ops: |intr|::InstOperands,
-        k: u64,
+        op_idx: u64,
         w: u32,
         val_loop_weight: @mutable [u32; 1024]
-    ) -> bool
-        requires k <= 4
-        terminates by 2 * (4 - k) + 1
+    )
+        requires op_idx <= 4
+        terminates by 4 - op_idx
     {
-        transition k < (ops.val_count as u64) && k < 4 {
-            true -> step_aow(ops, k, w, val_loop_weight),
-            _ -> true
+        transition op_idx < (ops.val_count as u64) && op_idx < 4 {
+            true -> {
+                add_val_w(ops.vals[op_idx] as u64, w, val_loop_weight);
+                add_ops_w(ops, op_idx + 1, w, val_loop_weight)
+            },
+            _ -> {}
         }
     }
-    machine step_aow(
-        ops: |intr|::InstOperands,
-        k: u64,
-        w: u32,
-        val_loop_weight: @mutable [u32; 1024]
-    ) -> bool
-        requires k < 4
-        terminates by 2 * (4 - k)
-    {
-        let _ok: bool = add_val_w(ops.vals[k] as u64, w, val_loop_weight);
-        transition {
-            _ -> add_ops_w(ops, k + 1, w, val_loop_weight)
-        }
-    }
+
     machine add_ca_w(
         ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64,
-        k: u64,
+        arg_idx: u64,
         w: u32,
         val_loop_weight: @mutable [u32; 1024]
-    ) -> bool
-        requires k <= 512
-        terminates by 2 * (512 - k) + 1
+    )
+        requires arg_idx <= 512
+        terminates by 512 - arg_idx
     {
-        transition first_a < 512 && k < argc && k < 512 && first_a + k < 512 {
-            true -> step_acw(ir, first_a, argc, k, first_a + k, w, val_loop_weight),
-            _ -> true
-        }
-    }
-    machine step_acw(
-        ir: @|psi|::TerminalMachine,
-        first_a: u64,
-        argc: u64,
-        k: u64,
-        slot: u64,
-        w: u32,
-        val_loop_weight: @mutable [u32; 1024]
-    ) -> bool
-        requires first_a < 512, k < 512, slot < 512
-        terminates by 2 * (512 - k)
-    {
-        let _ok: bool = add_val_w(ir.call_args[slot], w, val_loop_weight);
-        transition {
-            _ -> add_ca_w(ir, first_a, argc, k + 1, w, val_loop_weight)
+        transition first_a < 512 && arg_idx < argc && arg_idx < 512 && first_a + arg_idx < 512 {
+            true -> {
+                add_val_w(ir.call_args[first_a + arg_idx], w, val_loop_weight);
+                add_ca_w(ir, first_a, argc, arg_idx + 1, w, val_loop_weight)
+            },
+            _ -> {}
         }
     }
 }
@@ -1387,48 +948,6 @@ public machine classify_cold_calls(
     let sat: bool = call_count >= 16;
     walk_cc(block_count, block_start, block_end, block_is_cold_call, call_count as u64, sat, 0, call_pos, call_is_cold);
 
-    machine walk_cc(
-        bc: u64,
-        bs: @[u16; 512],
-        be: @[u16; 512],
-        bic: @[u8; 512],
-        cc: u64,
-        sat: bool,
-        i: u64,
-        cpos: @[u16; 16],
-        cis: @mutable [u8; 16]
-    )
-        requires i <= 16
-        terminates by 2 * (16 - i) + 1
-    {
-        transition i < 16 {
-            true -> step_cc(bc, bs, be, bic, cc, sat, i, cpos, cis),
-            _ -> {
-            }
-        }
-    }
-    machine step_cc(
-        bc: u64,
-        bs: @[u16; 512],
-        be: @[u16; 512],
-        bic: @[u8; 512],
-        cc: u64,
-        sat: bool,
-        i: u64,
-        cpos: @[u16; 16],
-        cis: @mutable [u8; 16]
-    )
-        requires i < 16
-        terminates by 2 * (16 - i)
-    {
-        cis[i] = match !sat && i < cc {
-            true -> find_blk_cold(bc, bs, be, bic, cpos[i], 1),
-            _ -> 0
-        };
-        transition {
-            _ -> walk_cc(bc, bs, be, bic, cc, sat, i + 1, cpos, cis)
-        }
-    }
     machine find_blk_cold(
         bc: u64,
         bs: @[u16; 512],
@@ -1438,27 +957,41 @@ public machine classify_cold_calls(
         bi: u64
     ) -> u8
         requires bi <= 512
-        terminates by 2 * (512 - bi) + 1
+        terminates by 512 - bi
     {
         transition bi <= bc && bi < 512 {
-            true -> step_fbc(bc, bs, be, bic, pos, bi),
+            true ->
+                match pos >= bs[bi] && pos <= be[bi] {
+                    true -> bic[bi],
+                    _ -> find_blk_cold(bc, bs, be, bic, pos, bi + 1)
+                },
             _ -> 0
         }
     }
-    machine step_fbc(
+
+    machine walk_cc(
         bc: u64,
         bs: @[u16; 512],
         be: @[u16; 512],
         bic: @[u8; 512],
-        pos: u16,
-        bi: u64
-    ) -> u8
-        requires bi < 512
-        terminates by 2 * (512 - bi)
+        cc: u64,
+        sat: bool,
+        call_idx: u64,
+        cpos: @[u16; 16],
+        cis: @mutable [u8; 16]
+    )
+        requires call_idx <= 16
+        terminates by 16 - call_idx
     {
-        transition pos >= bs[bi] && pos <= be[bi] {
-            true -> bic[bi],
-            _ -> find_blk_cold(bc, bs, be, bic, pos, bi + 1)
+        transition call_idx < 16 {
+            true -> {
+                cis[call_idx] = match !sat && call_idx < cc {
+                    true -> find_blk_cold(bc, bs, be, bic, cpos[call_idx], 1),
+                    _ -> 0
+                };
+                walk_cc(bc, bs, be, bic, cc, sat, call_idx + 1, cpos, cis)
+            },
+            _ -> {}
         }
     }
 }
@@ -1479,41 +1012,30 @@ public machine cold_call_mask_if_only_cold(
         true -> 0u16,
         _ -> walk_cm(call_count as u64, call_pos, call_is_cold, start, end_i, 0, 0u16)
     }
+
     machine walk_cm(
         cc: u64,
         cpos: @[u16; 16],
         cis: @[u8; 16],
         s: u16,
         e: u16,
-        i: u64,
+        call_idx: u64,
         acc: u16
     ) -> u16
-        requires i <= 16
-        terminates by 2 * (16 - i) + 1
+        requires call_idx <= 16
+        terminates by 16 - call_idx
     {
-        transition i < cc && i < 16 {
-            true -> step_cm(cc, cpos, cis, s, e, i, acc),
+        transition call_idx < cc && call_idx < 16 {
+            true -> {
+                let cp: u16 = cpos[call_idx];
+                let crosses: bool = cp > s && cp < e;
+                transition {
+                    crosses && cis[call_idx] == 0 -> 0u16,
+                    crosses -> walk_cm(cc, cpos, cis, s, e, call_idx + 1, acc | ((1u32 << (call_idx as u32)) as u16)),
+                    _ -> walk_cm(cc, cpos, cis, s, e, call_idx + 1, acc)
+                }
+            },
             _ -> acc
-        }
-    }
-    machine step_cm(
-        cc: u64,
-        cpos: @[u16; 16],
-        cis: @[u8; 16],
-        s: u16,
-        e: u16,
-        i: u64,
-        acc: u16
-    ) -> u16
-        requires i < 16
-        terminates by 2 * (16 - i)
-    {
-        let cp: u16 = cpos[i];
-        let crosses: bool = cp > s && cp < e;
-        transition {
-            crosses && cis[i] == 0 -> 0u16,
-            crosses -> walk_cm(cc, cpos, cis, s, e, i + 1, acc | ((1u32 << (i as u32)) as u16)),
-            _ -> walk_cm(cc, cpos, cis, s, e, i + 1, acc)
         }
     }
 }
@@ -1531,26 +1053,14 @@ public machine record_cold_split(
 ) -> bool {
     let c: u64 = $cold_split_count as u64;
     transition c < 32 && v > 0 && v < 1024 && call_mask != 0 {
-        true -> wr_cs(c, v as u16, r, call_mask, cold_split_count, cold_split_val, cold_split_reg, cold_split_call_mask),
+        true -> {
+            cold_split_val[c] = v as u16;
+            cold_split_reg[c] = r;
+            cold_split_call_mask[c] = call_mask;
+            $cold_split_count = (c + 1) as u8;
+            true
+        },
         _ -> false
-    }
-    machine wr_cs(
-        c: u64,
-        v16: u16,
-        r: u8,
-        call_mask: u16,
-        cold_split_count: @mutable u8,
-        cold_split_val: @mutable [u16; 32],
-        cold_split_reg: @mutable [u8; 32],
-        cold_split_call_mask: @mutable [u16; 32]
-    ) -> bool
-        requires c < 32
-    {
-        cold_split_val[c] = v16;
-        cold_split_reg[c] = r;
-        cold_split_call_mask[c] = call_mask;
-        $cold_split_count = (c + 1) as u8;
-        true
     }
 }
 
