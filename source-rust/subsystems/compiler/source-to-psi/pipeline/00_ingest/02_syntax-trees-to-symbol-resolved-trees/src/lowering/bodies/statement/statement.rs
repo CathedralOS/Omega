@@ -288,11 +288,12 @@ mod statement_nodes {
                     })
                     .transpose()?
                     .unwrap_or_else(ExpressionHandle::invalid);
-                let receiver = lower_statement_path_members(
-                    lowerer,
-                    syntax_trees,
-                    receiver_path.into_iter().flatten(),
-                );
+                let receiver = match receiver_path {
+                    Some(path) if !path.is_empty() => {
+                        lower_reversed_statement_path(lowerer, syntax_trees, path.reversed())
+                    }
+                    _ => HandleSpan::empty(),
+                };
                 let arguments = lower_statement_expressions(
                     lowerer,
                     syntax_trees,
@@ -735,7 +736,7 @@ mod statement_nodes {
                         callee,
                         unresolved_name: Default::default(),
                         operational_acknowledgement: call.operational_acknowledgement,
-                        path: lower_statement_path_members(lowerer, syntax_trees, [&call.target]),
+                        path: lower_reversed_statement_path(lowerer, syntax_trees, [&call.target]),
                         arguments,
                         evidence_arguments: lower_names(syntax_trees, &call.evidence_arguments)
                             .into_boxed_slice(),
@@ -762,22 +763,24 @@ mod statement_nodes {
         }
     }
 
-    fn lower_statement_path_members<'syntax>(
+    fn lower_reversed_statement_path<'syntax>(
         lowerer: &mut Lowerer,
         syntax_trees: &SyntaxTrees,
-        members: impl IntoIterator<Item = &'syntax Identifier>,
+        reversed: impl IntoIterator<Item = &'syntax Identifier>,
     ) -> HandleSpan<DiagnosticName> {
-        let mut span = HandleSpan::empty();
-
-        for member in members {
-            lowerer
-                .symbol_resolved_trees
-                .tables
-                .declarations
-                .statement_path_members
-                .append_to_span(&mut span, lower_name(syntax_trees, member));
+        let members = &mut lowerer
+            .symbol_resolved_trees
+            .tables
+            .declarations
+            .statement_path_members;
+        let span = members.insert_many(
+            reversed
+                .into_iter()
+                .map(|name| lower_name(syntax_trees, name)),
+        );
+        if span.len() > 1 {
+            members.span_mut_or_empty(span).reverse();
         }
-
         span
     }
 }

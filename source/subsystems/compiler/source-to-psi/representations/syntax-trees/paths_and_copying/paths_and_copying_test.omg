@@ -15,8 +15,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,69 +26,80 @@ public machine test_statement_paths()
     satisfies PathsAndCopyingTests::run
     crashes? Trap
 {
-    // base_members: [10, 20]
-    // 1: Name [10, 20] (no app)
-    // 2: Member (receiver 1, member 30)
-    // 3: Member (receiver 2, member 40)
-    // 4: Name with application (rejected)
-    let base_members: [u32; 2] = [10u32, 20u32];
-    let nodes: [|sp|::PathExprNode; 5] = [
-        |sp|::PathExprNode {
-            kind: |sp|::PathExprKind::Other,
-            valid: false,
-            has_application: false,
-            base_start: 0u64,
-            base_len: 0u64,
-            receiver: 0u32,
-            member_id: 0u32
-        },
+    let base: [u32; 3] = [99u32, 10u32, 20u32];
+    let nodes: [|sp|::PathExprNode; 8] = [
+        |sp|::PathExprNode { .. },
         |sp|::PathExprNode {
             kind: |sp|::PathExprKind::Name,
             valid: true,
-            has_application: false,
-            base_start: 0u64,
+            base_start: 1u64,
             base_len: 2u64,
-            receiver: 0u32,
-            member_id: 0u32
+            ..
         },
         |sp|::PathExprNode {
             kind: |sp|::PathExprKind::Member,
             valid: true,
-            has_application: false,
-            base_start: 0u64,
-            base_len: 0u64,
             receiver: 1u32,
-            member_id: 30u32
+            member_id: 30u32,
+            ..
         },
         |sp|::PathExprNode {
             kind: |sp|::PathExprKind::Member,
             valid: true,
-            has_application: false,
-            base_start: 0u64,
-            base_len: 0u64,
             receiver: 2u32,
-            member_id: 40u32
+            member_id: 40u32,
+            ..
         },
         |sp|::PathExprNode {
             kind: |sp|::PathExprKind::Name,
             valid: true,
             has_application: true,
-            base_start: 0u64,
-            base_len: 2u64,
+            ..
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Member,
+            valid: true,
+            receiver: 5u32,
+            member_id: 50u32,
+            ..
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Member,
+            valid: true,
             receiver: 0u32,
-            member_id: 0u32
+            member_id: 60u32,
+            ..
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Name,
+            valid: true,
+            base_start: 18446744073709551615u64,
+            base_len: 2u64,
+            ..
         }
     ];
-    mutable scratch: [u32; 8] = zero_value::<[u32; 8]>();
-    mutable out: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable output: [u32; 5] = [91u32, 92u32, 93u32, 94u32, 95u32];
 
-    let res: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base_members[..], 3u32, @mutable scratch[..], @mutable out[..]);
-    require_true(res.valid && res.len == 4u64 && out[0] == 10u32 && out[1] == 20u32 && out[2] == 30u32 && out[3] == 40u32);
+    let short: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 3u32, @mutable output[..3u64]);
+    require_true(!short.valid && short.len == 0u64);
+    let truncated: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..2u64], 3u32, @mutable output[..]);
+    require_true(!truncated.valid && truncated.len == 0u64);
+    let applied: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 4u32, @mutable output[..]);
+    require_true(!applied.valid);
+    let cycle: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 5u32, @mutable output[..]);
+    require_true(!cycle.valid);
+    let overflow: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 7u32, @mutable output[..]);
+    require_true(!overflow.valid);
+    let missing: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 8u32, @mutable output[..]);
+    require_true(!missing.valid);
+    require_true(output[0] == 91u32 && output[1] == 92u32 && output[2] == 93u32 && output[3] == 94u32 && output[4] == 95u32);
 
-    let bad: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base_members[..], 4u32, @mutable scratch[..], @mutable out[..]);
-    require_true(!bad.valid);
-
-    let empty: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base_members[..], 0u32, @mutable scratch[..], @mutable out[..]);
+    let path: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 3u32, @mutable output[..4u64]);
+    require_true(path.valid && path.len == 4u64 && output[0] == 10u32 && output[1] == 20u32 && output[2] == 30u32 && output[3] == 40u32);
+    require_true(output[4] == 95u32);
+    let suffix: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 6u32, @mutable output[..]);
+    require_true(suffix.valid && suffix.len == 1u64 && output[0] == 60u32 && output[1] == 20u32);
+    let empty: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base[..], 0u32, @mutable output[..0u64]);
     require_true(empty.valid && empty.len == 0u64);
 }
 
