@@ -78,6 +78,7 @@ public const PACKED_CLOB_XMM0123456: u8 = 8u8;
 public const PACKED_CLOB_DEINTERLEAVE3_MEM: u8 = 9u8;
 public const PACKED_CLOB_DEINTERLEAVE3_REG: u8 = 10u8;
 public const PACKED_CLOB_INTERLEAVE3_REG: u8 = 11u8;
+public const PACKED_CLOB_YMM0123: u8 = 12u8;
 
 // --- Compact PackedRegShape tags (`packed_constraints.rs`) ---
 
@@ -201,7 +202,7 @@ public const MSEM_BITWISE_AND_I64_IMMEDIATE: u16 = 55u16;
 public const MSEM_BITWISE_OR_I64_IMMEDIATE: u16 = 56u16;
 public const MSEM_BITWISE_XOR_I64_IMMEDIATE: u16 = 57u16;
 
-// Core x86-64 RegisterConstraintKey instruction indices (`constraint_catalog.rs`).
+// Core x86-64 RegisterConstraintKey instruction indices (`operation_keys.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
 public const KEY_MICROSOFT_RETURN_IDX: u32 = 1u32;
 public const KEY_SYSTEM_V_RETURN_UNIT_IDX: u32 = 2u32;
@@ -209,28 +210,28 @@ public const KEY_MICROSOFT_RETURN_UNIT_IDX: u32 = 3u32;
 
 public const KEY_MATERIALIZE_I64_IDX: u32 = 0u32;
 public const KEY_COPY_I64_IDX: u32 = 1u32;
-public const KEY_ADD_I64_IDX: u32 = 2u32;
-public const KEY_SUBTRACT_I64_IDX: u32 = 3u32;
-public const KEY_MULTIPLY_I64_IDX: u32 = 4u32;
-public const KEY_DIVIDE_I64_IDX: u32 = 5u32;
-public const KEY_SHIFT_I64_IDX: u32 = 6u32;
-public const KEY_COMPARE_I64_IDX: u32 = 7u32;
-public const KEY_CONDITIONAL_BRANCH_IDX: u32 = 8u32;
+public const KEY_CONDITIONAL_BRANCH_IDX: u32 = 3u32;
+public const KEY_ADD_I64_IDX: u32 = 4u32;
+public const KEY_SUBTRACT_I64_IDX: u32 = 6u32;
+public const KEY_COMPARE_I64_IDX: u32 = 8u32;
 public const KEY_JUMP_IDX: u32 = 9u32;
-public const KEY_VZEROUPPER_IDX: u32 = 720u32;
-public const KEY_ATOMIC_LOAD_IDX: u32 = 740u32;
-public const KEY_ATOMIC_STORE_IDX: u32 = 741u32;
-public const KEY_ATOMIC_UPDATE_IDX: u32 = 742u32;
-public const KEY_ATOMIC_BITWISE_IDX: u32 = 743u32;
-public const KEY_MEMORY_FENCE_IDX: u32 = 750u32;
-public const KEY_ATOMIC_FENCE_IDX: u32 = 751u32;
-public const KEY_CRASH_IDX: u32 = 752u32;
-public const KEY_PRIVILEGED_CRASH_IDX: u32 = 753u32;
-public const KEY_SCALAR_FLOAT_BIN_IDX: u32 = 760u32;
-public const KEY_SCALAR_FLOAT_UN_IDX: u32 = 761u32;
-public const KEY_SCALAR_FLOAT_CMP_IDX: u32 = 762u32;
-public const KEY_SAVE_FLOAT_CTRL_IDX: u32 = 770u32;
-public const KEY_RESTORE_FLOAT_CTRL_IDX: u32 = 771u32;
+public const KEY_MULTIPLY_I64_IDX: u32 = 61u32;
+public const KEY_DIVIDE_I64_IDX: u32 = 62u32;
+public const KEY_SHIFT_I64_IDX: u32 = 64u32;
+public const KEY_ATOMIC_LOAD_IDX: u32 = 71u32;
+public const KEY_ATOMIC_STORE_IDX: u32 = 72u32;
+public const KEY_ATOMIC_UPDATE_IDX: u32 = 73u32;
+public const KEY_ATOMIC_BITWISE_IDX: u32 = 747u32;
+public const KEY_SAVE_FLOAT_CTRL_IDX: u32 = 753u32;
+public const KEY_RESTORE_FLOAT_CTRL_IDX: u32 = 754u32;
+public const KEY_CRASH_IDX: u32 = 780u32;
+public const KEY_ATOMIC_FENCE_IDX: u32 = 801u32;
+public const KEY_MEMORY_FENCE_IDX: u32 = 809u32;
+public const KEY_PRIVILEGED_CRASH_IDX: u32 = 915u32;
+public const KEY_SCALAR_FLOAT_BIN_IDX: u32 = 1040u32;
+public const KEY_SCALAR_FLOAT_UN_IDX: u32 = 1041u32;
+public const KEY_SCALAR_FLOAT_CMP_IDX: u32 = 1042u32;
+public const KEY_VZEROUPPER_IDX: u32 = 1043u32;
 
 // --- Summary records ---
 
@@ -362,43 +363,65 @@ machine fixed_op(
 public machine packed_clobber_unit_count(
     clob_set: u8
 ) -> u64
-    ensures result <= 24u64
+    ensures result <= 16u64
 {
     match clob_set {
         0u8 -> 0u64,
         1u8 -> 4u64,
-        2u8 -> 2u64,
-        3u8 -> 4u64,
-        4u8 -> 6u64,
-        5u8 -> 8u64,
-        6u8 -> 10u64,
-        7u8 -> 12u64,
-        8u8 -> 14u64,
-        9u8 -> 24u64,
-        10u8 -> 20u64,
-        11u8 -> 20u64,
+        2u8 -> 1u64,
+        3u8 -> 2u64,
+        4u8 -> 3u64,
+        5u8 -> 4u64,
+        6u8 -> 5u64,
+        7u8 -> 6u64,
+        8u8 -> 7u64,
+        9u8 -> 16u64,
+        10u8 -> 12u64,
+        11u8 -> 14u64,
+        12u8 -> 8u64,
         _ -> 0u64
     }
 }
 
+// Each `xmm{i}` view covers only the lower 128-bit unit (`64 + 2*i`), leaving
+// `ymm{i}.bits128_255` (`65 + 2*i`) untouched (`packed_constraints.rs`).
 machine write_xmm_range_units(
     unit_pool: @mutable [u16],
     base: u64,
     xmm_index: u64,
     xmm_count: u64
 )
-    requires xmm_index <= xmm_count && xmm_count <= 8u64 && base <= 1000000008u64 && base + xmm_count * 2u64 <= unit_pool.length
+    requires xmm_index <= xmm_count && xmm_count <= 8u64 && base <= 1000000008u64 && base + xmm_count <= unit_pool.length
     terminates by xmm_count - xmm_index
 {
     transition xmm_index < xmm_count {
         true -> {
-            let dst: u64 = base + xmm_index * 2u64;
+            unit_pool[base + xmm_index] = (64u64 + xmm_index * 2u64) as u16;
+            write_xmm_range_units(unit_pool, base, xmm_index + 1u64, xmm_count)
+        },
+        _ -> {}
+    }
+}
+
+// Each `ymm{i}` view covers both its lower and upper 128-bit units (`64 + 2*i` and `65 + 2*i`).
+machine write_ymm_range_units(
+    unit_pool: @mutable [u16],
+    base: u64,
+    ymm_index: u64,
+    ymm_count: u64
+)
+    requires ymm_index <= ymm_count && ymm_count <= 8u64 && base <= 1000000008u64 && base + ymm_count * 2u64 <= unit_pool.length
+    terminates by ymm_count - ymm_index
+{
+    transition ymm_index < ymm_count {
+        true -> {
+            let dst: u64 = base + ymm_index * 2u64;
             transition dst < unit_pool.length && dst + 1u64 < unit_pool.length {
                 true -> {
-                    let u_lo: u16 = (64u64 + xmm_index * 2u64) as u16;
+                    let u_lo: u16 = (64u64 + ymm_index * 2u64) as u16;
                     unit_pool[dst] = u_lo;
                     unit_pool[dst + 1u64] = u_lo + 1u16;
-                    write_xmm_range_units(unit_pool, base, xmm_index + 1u64, xmm_count)
+                    write_ymm_range_units(unit_pool, base, ymm_index + 1u64, ymm_count)
                 },
                 _ -> {}
             }
@@ -412,8 +435,8 @@ machine write_packed_clobbers(
     base: u64,
     clob_set: u8
 ) -> u64
-    requires base <= 1000000000u64 && base + 24u64 <= unit_pool.length
-    ensures result >= base && result <= base + 24u64
+    requires clob_set <= PACKED_CLOB_YMM0123 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
+    ensures result >= base && result <= base + 16u64
 {
     match clob_set {
         0u8 -> base,
@@ -426,34 +449,34 @@ machine write_packed_clobbers(
         },
         2u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 1u64);
-            base + 2u64
+            base + 1u64
         },
         3u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 2u64);
-            base + 4u64
+            base + 2u64
         },
         4u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 3u64);
-            base + 6u64
+            base + 3u64
         },
         5u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 4u64);
-            base + 8u64
+            base + 4u64
         },
         6u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 5u64);
-            base + 10u64
+            base + 5u64
         },
         7u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 6u64);
-            base + 12u64
+            base + 6u64
         },
         8u8 -> {
             write_xmm_range_units(unit_pool, base, 0u64, 7u64);
-            base + 14u64
+            base + 7u64
         },
         9u8 -> {
-            // rax (0..3), r10 (40..43), xmm0..xmm7 (64..79) in ascending unit order.
+            // rax (0..3), r10 (40..43), xmm0..xmm7 (64, 66, ..., 78) in ascending unit order.
             unit_pool[base] = 0u16;
             unit_pool[base + 1u64] = 1u16;
             unit_pool[base + 2u64] = 2u16;
@@ -463,19 +486,19 @@ machine write_packed_clobbers(
             unit_pool[base + 6u64] = 42u16;
             unit_pool[base + 7u64] = 43u16;
             write_xmm_range_units(unit_pool, base + 8u64, 0u64, 8u64);
-            base + 24u64
+            base + 16u64
         },
         10u8 -> {
-            // rax (0..3), xmm0..xmm7 (64..79).
+            // rax (0..3), xmm0..xmm7 (64, 66, ..., 78).
             unit_pool[base] = 0u16;
             unit_pool[base + 1u64] = 1u16;
             unit_pool[base + 2u64] = 2u16;
             unit_pool[base + 3u64] = 3u16;
             write_xmm_range_units(unit_pool, base + 4u64, 0u64, 8u64);
-            base + 20u64
+            base + 12u64
         },
         11u8 -> {
-            // rax (0..3), r10 (40..43), xmm0..xmm5 (64..75).
+            // rax (0..3), r10 (40..43), xmm0..xmm5 (64, 66, ..., 74).
             unit_pool[base] = 0u16;
             unit_pool[base + 1u64] = 1u16;
             unit_pool[base + 2u64] = 2u16;
@@ -485,9 +508,13 @@ machine write_packed_clobbers(
             unit_pool[base + 6u64] = 42u16;
             unit_pool[base + 7u64] = 43u16;
             write_xmm_range_units(unit_pool, base + 8u64, 0u64, 6u64);
-            base + 20u64
+            base + 14u64
         },
-        _ -> base
+        _ -> {
+            // PACKED_CLOB_YMM0123 (12u8): ymm0..ymm3 (64..71).
+            write_ymm_range_units(unit_pool, base, 0u64, 4u64);
+            base + 8u64
+        }
     }
 }
 
@@ -538,7 +565,8 @@ public machine append_packed_lane_row(
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 && operands <= 16u64 && inputs <= operands {
+    transition cur.ok && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
+            && operands <= 16u64 && inputs <= operands {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, operands, inputs, clob_set),
         _ -> fail
     }
@@ -555,10 +583,16 @@ public machine append_packed_lane_row(
         inputs: u64,
         clob_set: u8
     ) -> |ck|::CallRowPoolCursor
-        requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 && operands <= 16u64 && inputs <= operands
+        requires clob_set <= PACKED_CLOB_YMM0123
+            && row_i < rows.length
+            && row_i <= 65535u64
+            && op_s <= 1000000000u64
+            && u_s <= 1000000000u64
+            && operands <= 16u64
+            && inputs <= operands
     {
         let op_e: u64 = op_s + operands;
-        transition op_e <= op_pool.length && u_s + 24u64 <= unit_pool.length {
+        transition op_e <= op_pool.length && u_s + 16u64 <= unit_pool.length {
             true -> {
                 write_lane_ops(op_pool, op_s, 0u64, operands, inputs);
                 let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
@@ -619,7 +653,8 @@ public machine append_packed_reg_row(
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
+    transition cur.ok && shape <= PACKED_SHAPE_INTERLEAVE4_REGS_TO_MEM && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
+            && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
         _ -> fail
     }
@@ -635,11 +670,16 @@ public machine append_packed_reg_row(
         shape: u8,
         clob_set: u8
     ) -> |ck|::CallRowPoolCursor
-        requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
+        requires shape <= PACKED_SHAPE_INTERLEAVE4_REGS_TO_MEM
+            && clob_set <= PACKED_CLOB_YMM0123
+            && row_i < rows.length
+            && row_i <= 65535u64
+            && op_s <= 1000000000u64
+            && u_s <= 1000000000u64
     {
         let n_ops: u64 = packed_reg_shape_operand_count(shape);
         let op_e: u64 = op_s + n_ops;
-        transition op_s + 5u64 <= op_pool.length && u_s + 24u64 <= unit_pool.length {
+        transition op_s + 5u64 <= op_pool.length && u_s + 16u64 <= unit_pool.length {
             true -> {
                 write_shape_ops(op_pool, op_s, shape);
                 let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
@@ -893,7 +933,8 @@ public machine append_core_instruction_row(
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
+    transition cur.ok && op_shape <= OP_SHAPE_ATOMIC_BITWISE && imp_tag <= IMP_CTRL_USE_DEF && clob_tag <= CLOB_RAX_RDX_R10_R11 && row_i < rows.length
+            && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, op_shape, imp_tag, clob_tag),
         _ -> fail
     }
@@ -910,7 +951,13 @@ public machine append_core_instruction_row(
         imp_tag: u8,
         clob_tag: u8
     ) -> |ck|::CallRowPoolCursor
-        requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
+        requires op_shape <= OP_SHAPE_ATOMIC_BITWISE
+            && imp_tag <= IMP_CTRL_USE_DEF
+            && clob_tag <= CLOB_RAX_RDX_R10_R11
+            && row_i < rows.length
+            && row_i <= 65535u64
+            && op_s <= 1000000000u64
+            && u_s <= 1000000000u64
     {
         let n_ops: u64 = core_op_shape_count(op_shape);
         let op_e: u64 = op_s + n_ops;
@@ -990,7 +1037,7 @@ public machine append_core_instruction_row(
             },
             10u8 -> {
                 op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
-                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
                 op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_RAX);
                 op_pool[b + 3u64] = fixed_op(3u16, d, g, |pm|::VIEW_RDX);
             },
@@ -1218,22 +1265,22 @@ public machine build_x86_64_core_catalog_sample(
             required[1u64] = k_ret_u;
             required[2u64] = k_mat;
             required[3u64] = k_copy;
-            required[4u64] = k_add;
-            required[5u64] = k_sub;
-            required[6u64] = k_div;
-            required[7u64] = k_sh;
-            required[8u64] = k_cmp;
-            required[9u64] = k_br;
-            required[10u64] = k_jmp;
-            required[11u64] = k_vzu;
-            required[12u64] = k_aload;
-            required[13u64] = k_abit;
-            required[14u64] = k_crash;
-            required[15u64] = k_pcrash;
-            required[16u64] = k_fbin;
-            required[17u64] = k_fcmp;
-            required[18u64] = k_savefc;
-            required[19u64] = k_restfc;
+            required[4u64] = k_br;
+            required[5u64] = k_add;
+            required[6u64] = k_sub;
+            required[7u64] = k_cmp;
+            required[8u64] = k_jmp;
+            required[9u64] = k_div;
+            required[10u64] = k_sh;
+            required[11u64] = k_aload;
+            required[12u64] = k_abit;
+            required[13u64] = k_savefc;
+            required[14u64] = k_restfc;
+            required[15u64] = k_crash;
+            required[16u64] = k_pcrash;
+            required[17u64] = k_fbin;
+            required[18u64] = k_fcmp;
+            required[19u64] = k_vzu;
             let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
             let c1: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
@@ -1255,87 +1302,96 @@ public machine build_x86_64_core_catalog_sample(
                 IMP_RSP_USE_RSP_RIP_DEF,
                 CLOB_NONE
             );
-            let c3: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c2, k_mat, OP_SHAPE_DEF_GPR, IMP_NONE, CLOB_COND_FLAGS);
+            let c3: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c2, k_mat, OP_SHAPE_DEF_GPR, IMP_NONE, CLOB_NONE);
             let c4: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c3, k_copy, OP_SHAPE_USE_DEF_GPR, IMP_NONE, CLOB_NONE);
-            let c5: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c4, k_add, OP_SHAPE_USE_USE_DEF_GPR, IMP_NONE, CLOB_NONE);
-            let c6: |ck|::CallRowPoolCursor = append_core_instruction_row(
+            let c5: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
                 op_pool,
                 unit_pool,
-                c5,
-                k_sub,
-                OP_SHAPE_USE_USE_DEF_GPR,
-                IMP_NONE,
-                CLOB_COND_FLAGS
-            );
-            let c7: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c6, k_div, OP_SHAPE_DIV_RAX_RDX, IMP_NONE, CLOB_COND_FLAGS);
-            let c8: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c7, k_sh, OP_SHAPE_SHIFT_RCX, IMP_NONE, CLOB_COND_FLAGS);
-            let c9: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c8, k_cmp, OP_SHAPE_USE_USE_GPR, IMP_COND_DEF, CLOB_NONE);
-            let c10: |ck|::CallRowPoolCursor = append_core_instruction_row(
-                rows,
-                op_pool,
-                unit_pool,
-                c9,
+                c4,
                 k_br,
                 OP_SHAPE_NONE,
                 IMP_COND_RIP_USE_RIP_DEF,
                 CLOB_NONE
             );
-            let c11: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c10, k_jmp, OP_SHAPE_NONE, IMP_RIP_USE_DEF, CLOB_NONE);
-            let c12: |ck|::CallRowPoolCursor = append_vzeroupper_row(rows, unit_pool, c11);
-            let c13: |ck|::CallRowPoolCursor = append_core_instruction_row(
+            let c6: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c5, k_add, OP_SHAPE_USE_USE_DEF_GPR, IMP_NONE, CLOB_NONE);
+            let c7: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
                 op_pool,
                 unit_pool,
-                c12,
+                c6,
+                k_sub,
+                OP_SHAPE_USE_USE_DEF_GPR,
+                IMP_NONE,
+                CLOB_COND_FLAGS
+            );
+            let c8: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c7, k_cmp, OP_SHAPE_USE_USE_GPR, IMP_COND_DEF, CLOB_NONE);
+            let c9: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c8, k_jmp, OP_SHAPE_NONE, IMP_RIP_USE_DEF, CLOB_NONE);
+            let c10: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c9, k_div, OP_SHAPE_DIV_RAX_RDX, IMP_NONE, CLOB_COND_FLAGS);
+            let c11: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c10, k_sh, OP_SHAPE_USE_USE_DEF_GPR, IMP_NONE, CLOB_NONE);
+            let c12: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c11,
                 k_aload,
                 OP_SHAPE_USE_EARLY_DEF_GPR,
                 IMP_NONE,
                 CLOB_NONE
             );
-            let c14: |ck|::CallRowPoolCursor = append_core_instruction_row(
+            let c13: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
                 op_pool,
                 unit_pool,
-                c13,
+                c12,
                 k_abit,
                 OP_SHAPE_ATOMIC_BITWISE,
                 IMP_NONE,
                 CLOB_RAX_COND
             );
-            let c15: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c14, k_crash, OP_SHAPE_NONE, IMP_RIP_USE_DEF, CLOB_NONE);
-            let c16: |ck|::CallRowPoolCursor = append_core_instruction_row(
+            let c14: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c13, k_savefc, OP_SHAPE_NONE, IMP_RSP_MXCSR_USE, CLOB_NONE);
+            let c15: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
                 op_pool,
                 unit_pool,
-                c15,
-                k_pcrash,
+                c14,
+                k_restfc,
                 OP_SHAPE_NONE,
-                IMP_RIP_USE_DEF,
-                CLOB_CTRL_FLAGS
+                IMP_RSP_USE_MXCSR_DEF,
+                CLOB_NONE
             );
+            let c16: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c15, k_crash, OP_SHAPE_NONE, IMP_RIP_USE_DEF, CLOB_NONE);
             let c17: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
                 op_pool,
                 unit_pool,
                 c16,
-                k_fbin,
-                OP_SHAPE_FLOAT_BIN_REG,
-                IMP_MXCSR_USE,
-                CLOB_NONE
+                k_pcrash,
+                OP_SHAPE_NONE,
+                IMP_RIP_USE_DEF,
+                CLOB_CTRL_FLAGS
             );
             let c18: |ck|::CallRowPoolCursor = append_core_instruction_row(
                 rows,
                 op_pool,
                 unit_pool,
                 c17,
+                k_fbin,
+                OP_SHAPE_FLOAT_BIN_REG,
+                IMP_MXCSR_USE,
+                CLOB_NONE
+            );
+            let c19: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c18,
                 k_fcmp,
                 OP_SHAPE_FLOAT_CMP_REG,
                 IMP_MXCSR_USE,
                 CLOB_COND_FLAGS
             );
-            let c19: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c18, k_savefc, OP_SHAPE_NONE, IMP_RSP_MXCSR_USE, CLOB_NONE);
-            append_core_instruction_row(rows, op_pool, unit_pool, c19, k_restfc, OP_SHAPE_NONE, IMP_RSP_USE_MXCSR_DEF, CLOB_NONE)
+            append_vzeroupper_row(rows, unit_pool, c19)
         }
     }
 }

@@ -755,12 +755,13 @@ machine test_calling_and_keys(
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
     let a64: |tp|::NativeTarget = |tp|::target_linux_arm64();
 
-    // ABI selection & required key inventory total (1009 keys).
+    // ABI selection & required key inventory total (1040 keys).
     assert_true(|ck|::x86_64_selected_abi(lin) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(mac) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(win) == |ck|::ABI_MICROSOFT);
     assert_true(|ck|::x86_64_selected_abi(a64) == |ck|::ABI_NONE);
-    assert_true(|ck|::x86_64_required_constraint_total() == 1009u64);
+    assert_true(|ck|::x86_64_required_constraint_total() == 1040u64);
+    assert_true(|ck|::INSN_ATOMIC_FENCE == 801u32 && |ck|::INSN_MEMORY_FENCE == 809u32);
 
     // Per-target selected key counts.
     let kl: |ck|::TargetX86KeyCounts = |ck|::x86_64_selected_key_counts(lin);
@@ -817,6 +818,23 @@ machine test_calling_and_keys(
 
     // Derive rax+rdx aggregate row from SysV row 8 (g=1, f=1 => rdi, xmm0): strips 8 units (10 -> 2).
     let src8: |cc|::RegisterInstructionConstraint = bufs.call_rows[8u64];
+    let c_bad_extra: |ck|::CallRowPoolCursor = |ck|::derive_call_row_with_result_defs(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c2,
+        src8,
+        |ck|::mixed_aggregate_call_key_at(false, 64u64).key,
+        3u8,
+        |ck|::op_def_rax(),
+        |ck|::op_def_rdx(),
+        0u16,
+        3u16,
+        12u16,
+        15u16
+    );
+    assert_true(!c_bad_extra.ok && c_bad_extra.row_len == c2.row_len && c_bad_extra.op_len == c2.op_len && c_bad_extra.unit_len == c2.unit_len);
+
     let c3: |ck|::CallRowPoolCursor = |ck|::derive_call_row_with_result_defs(
         @mutable bufs.call_rows[..],
         @mutable bufs.call_ops[..],
@@ -954,8 +972,14 @@ machine test_catalog_and_machine_effects(
         @mutable req_keys[..]
     );
     assert_true(cat_cur.ok && cat_cur.row_len == 20u64);
-    assert_true(bufs.call_rows[11u64].key.variant == |ce|::KEY_VZEROUPPER_IDX);
-    assert_true(range_len_eq(bufs.call_rows[11u64].clobbers, 16u64));
+    assert_true(|ce|::KEY_VZEROUPPER_IDX == 1043u32);
+    assert_true(bufs.call_rows[19u64].key.variant == |ce|::KEY_VZEROUPPER_IDX);
+    assert_true(range_len_eq(bufs.call_rows[19u64].clobbers, 16u64));
+    // Verify k_mat (row 2) has no clobbers, k_div (row 9) fixes op 1 to RCX, and k_sh (row 10) has no clobbers.
+    assert_true(range_len_eq(bufs.call_rows[2u64].clobbers, 0u64));
+    assert_true(bufs.call_rows[9u64].key.variant == |ce|::KEY_DIVIDE_I64_IDX);
+    assert_true(div_op1_fixed_rcx(@bufs.call_ops[..], bufs.call_rows[9u64].operands.start));
+    assert_true(bufs.call_rows[10u64].key.variant == |ce|::KEY_SHIFT_I64_IDX && range_len_eq(bufs.call_rows[10u64].clobbers, 0u64));
 
     mutable d0: [u8; 32];
     let cat_res: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
@@ -988,7 +1012,8 @@ machine test_catalog_and_machine_effects(
     );
     assert_true(pk1.ok && pk1.row_len == 21u64);
     assert_true(range_len_eq(bufs.call_rows[20u64].operands, 4u64));
-    assert_true(range_len_eq(bufs.call_rows[20u64].clobbers, 6u64));
+    assert_true(range_len_eq(bufs.call_rows[20u64].clobbers, 3u64));
+    assert_true(|ce|::packed_clobber_unit_count(|ce|::PACKED_CLOB_XMM012) == 3u64);
 
     let pk2: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
         @mutable bufs.call_rows[..],
@@ -1001,7 +1026,7 @@ machine test_catalog_and_machine_effects(
     );
     assert_true(pk2.ok && pk2.row_len == 22u64);
     assert_true(range_len_eq(bufs.call_rows[21u64].operands, 4u64));
-    assert_true(range_len_eq(bufs.call_rows[21u64].clobbers, 24u64));
+    assert_true(range_len_eq(bufs.call_rows[21u64].clobbers, 16u64));
     assert_true(check_deinterleave3_early(@bufs.call_ops[..], bufs.call_rows[21u64].operands.start));
 
     let pk3: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
@@ -1011,11 +1036,72 @@ machine test_catalog_and_machine_effects(
         pk2,
         |ck|::key_insn(902u32),
         |ce|::PACKED_SHAPE_VEC256_BINARY,
-        |ce|::PACKED_CLOB_NONE
+        |ce|::PACKED_CLOB_YMM0123
     );
     assert_true(pk3.ok && pk3.row_len == 23u64);
     assert_true(range_len_eq(bufs.call_rows[22u64].operands, 3u64));
-    assert_true(range_len_eq(bufs.call_rows[22u64].clobbers, 0u64));
+    assert_true(range_len_eq(bufs.call_rows[22u64].clobbers, 8u64));
+    assert_true(|ce|::packed_clobber_unit_count(|ce|::PACKED_CLOB_YMM0123) == 8u64);
+
+    // Negative twins: unknown packed clobber/shape tags and unknown core instruction tags fail closed.
+    assert_true(!|ce|::append_packed_lane_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        2u64,
+        1u64,
+        99u8
+    ).ok);
+    assert_true(!|ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        99u8,
+        |ce|::PACKED_CLOB_NONE
+    ).ok);
+    assert_true(!|ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        |ce|::PACKED_SHAPE_VEC128_ZERO,
+        99u8
+    ).ok);
+    assert_true(!|ce|::append_core_instruction_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        99u8,
+        |ce|::IMP_NONE,
+        |ce|::CLOB_NONE
+    ).ok);
+    assert_true(!|ce|::append_core_instruction_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        |ce|::OP_SHAPE_NONE,
+        99u8,
+        |ce|::CLOB_NONE
+    ).ok);
+    assert_true(!|ce|::append_core_instruction_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk3,
+        |ck|::key_insn(903u32),
+        |ce|::OP_SHAPE_NONE,
+        |ce|::IMP_NONE,
+        99u8
+    ).ok);
 
     // Machine-effect classification (`machine_effects.rs` & `memory.rs`).
     let mat0: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_MATERIALIZE_I64, 0u32);
@@ -1159,6 +1245,18 @@ machine test_catalog_and_machine_effects(
         transition base <= 1000000000u64 && base + 3u64 < ops.length {
             true -> {
                 !ops[base].early_clobber && ops[base + 1u64].early_clobber && ops[base + 3u64].early_clobber
+            },
+            _ -> false
+        }
+    }
+
+    machine div_op1_fixed_rcx(
+        ops: @[|cc|::RegisterOperandConstraint],
+        base: u64
+    ) -> bool {
+        transition base <= 1000000000u64 && base + 1u64 < ops.length {
+            true -> {
+                ops[base + 1u64].has_fixed_view && ops[base + 1u64].fixed_view == |pm|::VIEW_RCX
             },
             _ -> false
         }
