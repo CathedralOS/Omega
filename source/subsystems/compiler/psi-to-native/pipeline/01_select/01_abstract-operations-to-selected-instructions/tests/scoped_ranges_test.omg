@@ -586,3 +586,45 @@ machine t5_cfg_join_union_and_mutable_place_soundness(
         && ir.insts[div_m_i].op == |psi|::OP_DIV_TRAP;
     require_true(inferred_ok && sr_ok);
 }
+
+// Test 6: Sign-magnitude negative `OP_CONST_INT` (`arg0 != 0`, `imm = magnitude`)
+// must decode to `-imm`, not `+imm`, in `scoped_ranges.omg`.
+machine t6_negative_const_sign_flag(
+    ir: @mutable |psi|::TerminalMachine,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |vr|::machine_ranges_init(ranges);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_I64;
+
+    let b1_first: u64 = next_inst_id(ir);
+    let c_neg10: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 1u64, 0u64, 10u64);
+    let c_pos10: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0u64, 0u64, 10u64);
+    let c8a: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0u64, 0u64, 8u64);
+    let q_neg: u64 = emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, c_neg10, c8a, 0u64);
+    let div_neg_i: u64 = ir.inst_count;
+    let c8b: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0u64, 0u64, 8u64);
+    let q_pos: u64 = emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, c_pos10, c8b, 0u64);
+    let div_pos_i: u64 = ir.inst_count;
+    let sum: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_I64, q_neg, q_pos, 0u64);
+    let b1_last: u64 = emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0u64, arg0: sum, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 1u64, b1_first, b1_last);
+
+    |sel01|::analyze_scoped_ranges(ir, ranges, scoped);
+    let r_neg: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 1u64, c_neg10);
+    let r_pos: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 1u64, c_pos10);
+    let range_ok: bool = r_neg.some && |vr|::value_range_eq(r_neg.value, vr_of(-10i64, -10i64)) && r_pos.some && |vr|::value_range_eq(
+        r_pos.value,
+        vr_of(10i64, 10i64)
+    );
+
+    let counts: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(ok_header(), ir, ranges, false);
+    let sr_ok: bool = counts.div_rem_reduced == 1u32 && div_neg_i < |psi|::MAX_INSTS && ir.insts[div_neg_i].op == |psi|::OP_DIV_TRAP && div_pos_i < |psi|::MAX_INSTS
+        && ir.insts[div_pos_i].op == |psi|::OP_SHR;
+    require_true(range_ok && sr_ok);
+}

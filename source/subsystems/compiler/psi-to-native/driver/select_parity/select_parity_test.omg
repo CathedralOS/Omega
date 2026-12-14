@@ -14,6 +14,9 @@ use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-select
 use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/range_ext_elision.omg as ree;
 use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
 use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/opt.omg as sel02;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
+use {compiler_psi_to_native}/representations/verify_plan.omg as vplan;
+use {compiler_psi_to_native}/representations/verify_install.omg as vinst;
 
 public trait SelectParityTests {
     machine run(
@@ -764,4 +767,197 @@ machine t7_rsr_and_aegraph_soundness(
     let ok_c3: bool = mul_u8_i < |psi|::MAX_INSTS && ir.insts[mul_u8_i].op == |psi|::OP_CONST_INT && ir.insts[mul_u8_i].imm == 144u64;
 
     require_true(ok_a1 && ok_a2 && ok_b1 && ok_b2 && ok_b3 && ok_c1 && ok_c2 && ok_c3);
+}
+
+// Test 8a: Soundness gates for `value_ranges_extract` and `admit`:
+// negative sign-magnitude `OP_CONST_INT`, post-call / field `OP_ASSUME` barriers,
+// and `admit` capacity & WASM foreign-call bounds.
+machine t8a_admit_and_ranges_soundness(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    ae: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
+    let _unused_ae: u64 = ae.node_count;
+
+    // --- Part A1: `requires x >= -10` (sign-magnitude `arg0 = 1, imm = 10`) decodes to `min == -10` (NOT +10) ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_I64;
+    let px_a1: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let vx_a1: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, px_a1, 0, 0, 0u8);
+    let cneg10: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 1, 0, 10, |psi|::INST_ERASED);
+    let ge_neg10: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, cneg10, vx_a1, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSUME,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: ge_neg10,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        |psi|::INST_ERASED
+    );
+    let c8_a1: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let q_a1: u64 = emit_val_inst(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, vx_a1, c8_a1, 0, 0u8);
+    let div_a1_i: u64 = ir.inst_count;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: q_a1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    let hdr_a1: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    mutable ranges_a1: |vr|::MachineValueRanges;
+    let vr_a1_ok: bool = |adm|::admit_value_ranges(hdr_a1, ir, cs, @mutable ranges_a1);
+    let pr_a1: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@ranges_a1, px_a1);
+    let sr_a1: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdr_a1, ir, @ranges_a1, false);
+    let ok_a1: bool = hdr_a1.ok && vr_a1_ok && pr_a1.some && |vr|::i128_eq(pr_a1.value.min, |vr|::i128_from_i64(-10i64)) && sr_a1.div_rem_reduced == 0u32
+        && div_a1_i < |psi|::MAX_INSTS && ir.insts[div_a1_i].op == |psi|::OP_DIV_TRAP;
+
+    // --- Part A2: post-call `OP_ASSUME` and `INST_FIELD_ASSUMPTION` MUST NOT promote to entry-wide param bounds ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_I64;
+    let px_a2: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let vx_a2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, px_a2, 0, 0, 0u8);
+    let c0_a2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 0, |psi|::INST_ERASED);
+    let ge0_a2: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0_a2, vx_a2, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSUME,
+            type_id: |psi|::TY_NONE,
+            dst: 0,
+            arg0: ge0_a2,
+            arg1: 1,
+            imm: 0,
+            src_tok: 0
+        },
+        |psi|::INST_ERASED | |psi|::INST_FIELD_ASSUMPTION
+    );
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_NONE, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: ge0_a2, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: vx_a2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    mutable ranges_a2: |vr|::MachineValueRanges;
+    let vr_a2_ok: bool = |adm|::admit_value_ranges(hdr_a1, ir, cs, @mutable ranges_a2);
+    let pr_a2: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@ranges_a2, px_a2);
+    let ok_a2: bool = vr_a2_ok && pr_a2.some && |vr|::i128_lt(pr_a2.value.min, |vr|::i128_from_u64(0u64));
+
+    // --- Part B: `admit_target_program` off-by-one capacity (`>= MAX_*`) and WASM foreign-call OOB fail closed ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+    let hdr_clean_b: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    ir.place_count = |psi|::MAX_PLACES;
+    let hdr_oob_pc: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    ir.place_count = 0;
+    ir.val_count = |psi|::MAX_VALS;
+    let hdr_oob_vc: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    ir.val_count = 0;
+    ir.inst_count = |psi|::MAX_INSTS;
+    let hdr_oob_ic: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    let ok_b1: bool = hdr_clean_b.ok && !hdr_oob_pc.ok && hdr_oob_pc.err_code == |tp|::NATIVE_ERR_EMPTY_BODY && !hdr_oob_vc.ok && hdr_oob_vc.err_code == |tp|::NATIVE_ERR_EMPTY_BODY
+        && !hdr_oob_ic.ok;
+
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 64, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+    let hdr_wasm_oob: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_WASM32_WASI, prog, ir, cs);
+    let ok_b2: bool = !hdr_wasm_oob.ok;
+
+    require_true(ok_a1 && ok_a2 && ok_b1 && ok_b2);
+}
+
+// Test 8b: Soundness gates for `verify_plan` (block bounds, erased-def refusal,
+// last-use coverage, def-inst match) and `verify_install` (out-of-range `sim_mask` bits).
+machine t8b_verify_plan_and_install_soundness(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    ae: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
+    let _unused_ae: u64 = ae.node_count;
+
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let v1: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 5000, 0u8);
+    let v2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 6000, 0u8);
+    let v3: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, v1, v2, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v3, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    mutable plan: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    let c_pos_ok: bool = |vplan|::verify_regalloc_plan(prog, ir, @plan).ok;
+
+    // C1: out-of-bounds block `inst_count = 2000` must fail with `PV_ERR_LIMITS`
+    let saved_blk1: |psi|::Block = ir.blocks[1];
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2000, term_inst: 4 };
+    let r_blk_oob: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, @plan);
+    ir.blocks[1] = saved_blk1;
+    let ok_c1: bool = !r_blk_oob.ok && r_blk_oob.err_code == |vplan|::PV_ERR_LIMITS;
+
+    // C2: under-computed `val_last_use[v1] = 1` (used at inst 3) must fail with `PV_ERR_BAD_VAL_INTERVAL`
+    let saved_lu1: u16 = plan.val_last_use[1];
+    plan.val_last_use[1] = 1u16;
+    let r_short_lu: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, @plan);
+    plan.val_last_use[1] = saved_lu1;
+    let ok_c2: bool = !r_short_lu.ok && r_short_lu.err_code == |vplan|::PV_ERR_BAD_VAL_INTERVAL;
+
+    // C3: mismatched `val_def[1] = 2` (inst 2 defines v2, not v1) must fail with `PV_ERR_BAD_VAL_INTERVAL`
+    let saved_d1: u16 = plan.val_def[1];
+    plan.val_def[1] = 2u16;
+    let r_bad_def: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, @plan);
+    plan.val_def[1] = saved_d1;
+    let ok_c3: bool = !r_bad_def.ok && r_bad_def.err_code == |vplan|::PV_ERR_BAD_VAL_INTERVAL;
+
+    // C4: runtime instruction using a value whose `def_inst` is erased (`plan.val_def[1] == 0`) fails with `PV_ERR_UNDEF_VAL`
+    let saved_r1: u8 = plan.val_reg[1];
+    ir.inst_flags[1] = |psi|::INST_ERASED;
+    plan.val_def[1] = 0u16;
+    plan.val_reg[1] = |ra|::REG_NONE;
+    let r_erased_use: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, @plan);
+    ir.inst_flags[1] = 0u8;
+    plan.val_def[1] = saved_d1;
+    plan.val_reg[1] = saved_r1;
+    let ok_c4: bool = !r_erased_use.ok && r_erased_use.err_code == |vplan|::PV_ERR_UNDEF_VAL;
+
+    // --- Part D: `verify_installation_admission` rejects bits >= handler_count in `sim_mask` ---
+    mutable tbl: |vinst|::InstallHandlerTable;
+    tbl.handler_count = 2u8;
+    tbl.measured_stack[0] = 64u32;
+    tbl.admitted_stack[0] = 128u32;
+    tbl.measured_stack[1] = 64u32;
+    tbl.admitted_stack[1] = 128u32;
+    tbl.sim_mask[0] = 0u16;
+    tbl.sim_mask[1] = 0u16;
+    tbl.reentrant[0] = 0u8;
+    tbl.reentrant[1] = 0u8;
+    tbl.required_assumptions = 0u32;
+    tbl.admitted_assumptions = 0u32;
+    let r_inst_ok: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
+    tbl.sim_mask[0] = 1u16 << 5u8; // bit 5 >= handler_count (2)
+    let r_inst_oob: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
+    let ok_d: bool = r_inst_ok.ok && !r_inst_oob.ok && r_inst_oob.reason == |vinst|::INST_REASON_SIM_ASYMMETRIC;
+
+    require_true(c_pos_ok && ok_c1 && ok_c2 && ok_c3 && ok_c4 && ok_d);
 }

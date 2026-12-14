@@ -56,7 +56,8 @@ public machine admit_target_program(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine
     ) -> |tp|::TargetProgramHeader {
-        let empty: bool = ir.block_count == 0 || ir.inst_count == 0 || ir.place_count > |psi|::MAX_PLACES || ir.val_count > |psi|::MAX_VALS || ir.block_count >= |psi|::MAX_BLOCKS;
+        let empty: bool = ir.block_count == 0 || ir.inst_count == 0 || ir.place_count >= |psi|::MAX_PLACES || ir.val_count >= |psi|::MAX_VALS
+            || ir.inst_count >= |psi|::MAX_INSTS || ir.block_count >= |psi|::MAX_BLOCKS;
         let bad_decl: bool = prog.decl_count > 0 && ir.decl_id > prog.decl_count;
         transition {
             empty || bad_decl -> fail_hdr(|tp|::NATIVE_ERR_EMPTY_BODY, target),
@@ -118,7 +119,7 @@ public machine admit_target_program(
         let is_hw_or_asm: bool = (op >= |psi|::OP_ASM_BEGIN && op <= |psi|::OP_UEFI_IMAGE) || op == |psi|::OP_EXT_ROOT_INSTALL || op == |psi|::OP_AP_TRANSITION
             || op == |psi|::OP_ASM_HALT || op == |psi|::OP_DMA_LOAN || op == |psi|::OP_DMA_BARRIER || op == |psi|::OP_IRQ_LOCK_USE;
         let freest_io: bool = |tp|::target_is_wasm_freestanding(target) && op == |psi|::OP_IO_CALL;
-        let bad_syscall: bool = op == |psi|::OP_FOREIGN_CALL && inst.arg0 < 64 && prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL;
+        let bad_syscall: bool = op == |psi|::OP_FOREIGN_CALL && (inst.arg0 >= 64 || prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL);
         is_hw_or_asm || freest_io || bad_syscall
     }
 

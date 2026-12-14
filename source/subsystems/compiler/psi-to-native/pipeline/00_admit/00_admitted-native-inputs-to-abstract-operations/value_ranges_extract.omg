@@ -19,6 +19,7 @@ Soundness invariants (mirroring `source-rust/` Wave 1 `#10731`):
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
 
 public data ScalarRangeSpec [copy] {
@@ -168,7 +169,8 @@ public machine admit_value_ranges(
     out: @mutable |vr|::MachineValueRanges
 ) -> bool {
     |vr|::machine_ranges_init(out);
-    transition !hdr.ok || !ir.ok || !|chk|::closed_verdict(cs) || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
+    transition !hdr.ok || !ir.ok || !|chk|::closed_verdict(cs) || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS || ir.place_count >= |psi|::MAX_PLACES
+            || ir.val_count >= |psi|::MAX_VALS || ir.inst_count >= |psi|::MAX_INSTS {
         true -> false,
         _ -> extract_all(ir, out)
     }
@@ -231,8 +233,11 @@ public machine admit_value_ranges(
         };
     }
 
-    // Scan entry block `blocks[1]` for erased `OP_ASSUME` contract observations
-    // comparing an immutable entry parameter against a constant integer.
+    // Scan the entry-prologue prefix of `blocks[1]` for erased `OP_ASSUME`
+    // contract observations comparing an immutable entry parameter against a
+    // constant integer. Stops at the first non-erased side-effecting, trapping,
+    // or barrier instruction so post-call `ensures` assumptions are never
+    // promoted to entry-wide facts.
     machine apply_entry_assumes(
         ir: @|psi|::TerminalMachine,
         out: @mutable |vr|::MachineValueRanges
@@ -254,6 +259,22 @@ public machine admit_value_ranges(
         }
     }
 
+    machine is_prologue_barrier(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        requires i < |psi|::MAX_INSTS
+    {
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        transition erased {
+            true -> false,
+            _ -> {
+                let eff: u8 = |intr|::op_effect(ir.insts[i]);
+                eff != |intr|::EFF_PURE && eff != |intr|::EFF_READS_MEM
+            }
+        }
+    }
+
     machine collect_assumes(
         ir: @|psi|::TerminalMachine,
         i: u64,
@@ -266,10 +287,15 @@ public machine admit_value_ranges(
     {
         transition i < end_excl && i <= ir.inst_count && i < |psi|::MAX_INSTS && cnt < 32 {
             true -> {
-                let safe_cnt: u64 = step_assume(ir, i, cbuf, cnt);
-                transition safe_cnt <= 32 {
-                    true -> collect_assumes(ir, i + 1, end_excl, cbuf, safe_cnt),
-                    _ -> 32
+                transition is_prologue_barrier(ir, i) {
+                    true -> cnt,
+                    _ -> {
+                        let safe_cnt: u64 = step_assume(ir, i, cbuf, cnt);
+                        transition safe_cnt <= 32 {
+                            true -> collect_assumes(ir, i + 1, end_excl, cbuf, safe_cnt),
+                            _ -> 32
+                        }
+                    }
                 }
             },
             _ -> cnt
@@ -284,9 +310,11 @@ public machine admit_value_ranges(
     ) -> u64
         requires i < |psi|::MAX_INSTS, cnt < 32
     {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let flags: u8 = ir.inst_flags[i];
+        let erased: bool = (flags & |psi|::INST_ERASED) != 0;
+        let is_field_assump: bool = (flags & |psi|::INST_FIELD_ASSUMPTION) != 0;
         let ins: |psi|::Inst = ir.insts[i];
-        let next_cnt: u64 = match erased && ins.op == |psi|::OP_ASSUME {
+        let next_cnt: u64 = match erased && !is_field_assump && ins.op == |psi|::OP_ASSUME {
             true -> decode_assume_val(ir, ins.arg0, cbuf, cnt),
             _ -> cnt
         };
@@ -462,7 +490,12 @@ public machine admit_value_ranges(
         requires pid < |psi|::MAX_PLACES, c_di < |psi|::MAX_INSTS, cnt < 32
     {
         let is_sig: bool = |psi|::is_signed_type(ir.places[pid].type_id);
-        let c128: |vr|::I128 = i128_from_const_bits(ir.insts[c_di].imm, is_sig);
+        let c_ins: |psi|::Inst = ir.insts[c_di];
+        let bits: u64 = match c_ins.arg0 != 0 {
+            true -> 0u64 -% c_ins.imm,
+            _ -> c_ins.imm
+        };
+        let c128: |vr|::I128 = i128_from_const_bits(bits, is_sig);
         cbuf[cnt] = |vr|::RangeConstraint {
             op: op,
             negated: neg,
