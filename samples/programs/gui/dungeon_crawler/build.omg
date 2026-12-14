@@ -43,6 +43,7 @@ machine build(
     _ = |dependency|::add(builder, system, @allowed[..]);
     let engine_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "engine" }));
     Build::bind(builder, windows_x86_64::ProgramEntry, |windows|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |windows|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |macos|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |macos|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |linux|::entry_start);
@@ -54,6 +55,13 @@ machine build(
             import: |native|::DllImport::PeByName { library: "dwmapi.dll", export: "DwmFlush" }
         }
     );
+    Build::bind_native::<|windows|::WindowsDisplaySync::flush>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "dwmapi.dll", export: "DwmFlush" }
+        }
+    );
     Build::bind_native::<|windows|::WindowsDisplaySync::query_counter>(
         builder,
         windows_x86_64,
@@ -61,9 +69,23 @@ machine build(
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceCounter" }
         }
     );
+    Build::bind_native::<|windows|::WindowsDisplaySync::query_counter>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceCounter" }
+        }
+    );
     Build::bind_native::<|windows|::WindowsDisplaySync::query_frequency>(
         builder,
         windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
+        }
+    );
+    Build::bind_native::<|windows|::WindowsDisplaySync::query_frequency>(
+        builder,
+        windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
         }

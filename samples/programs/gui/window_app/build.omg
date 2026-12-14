@@ -39,17 +39,23 @@ machine build(builder: @mutable BuildPlan) {
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::Gui, |providers|::MacosGuiProvider>(builder, macos_arm64);
     Build::select_provider::<|app|::Gui, |providers|::MacosGuiProvider>(builder, macos_x86_64);
     Build::select_provider::<|app|::Gui, |providers|::WindowsGuiProvider>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Gui, |providers|::WindowsGuiProvider>(builder, windows_arm64);
     Build::select_provider::<|app|::Input, |providers|::MacosInputProvider>(builder, macos_arm64);
     Build::select_provider::<|app|::Input, |providers|::MacosInputProvider>(builder, macos_x86_64);
     Build::select_provider::<|app|::Input, |providers|::WindowsInputProvider>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Input, |providers|::WindowsInputProvider>(builder, windows_arm64);
     Build::select_provider::<|app|::Clock, |providers|::MacosClockProvider>(builder, macos_arm64);
     Build::select_provider::<|app|::Clock, |providers|::MacosClockProvider>(builder, macos_x86_64);
     Build::bind_native::<|app|::Clock::sleep>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+    });
+    Build::bind_native::<|app|::Clock::sleep>(builder, windows_arm64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
     });
     builder.subsystem = Subsystem::Gui;
