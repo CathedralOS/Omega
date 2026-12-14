@@ -1,7 +1,9 @@
 // image_viewer is a REAL windowed application: the GUI subsystem keeps Windows
 // from attaching a console box (PE Subsystem 2).
 use main.omg as app;
+use providers.omg;
 use {omega}/build/dependency.omg;
+use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
@@ -10,7 +12,9 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "image_viewer" };
     builder.identifier = "com.omega.image-viewer";
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
@@ -38,32 +42,21 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, linux_arm64);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, linux_x86_64);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, macos_arm64);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, macos_x86_64);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, windows_x86_64);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, uefi_x86_64);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, cross_platform_cli);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, local_unchecked);
-    Build::select_provider::<|app|::Gui, |app|::ViewerGuiProvider>(builder, alpha_bootstrap);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, linux_arm64);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, linux_x86_64);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, macos_arm64);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, macos_x86_64);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, windows_x86_64);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, uefi_x86_64);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, cross_platform_cli);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, local_unchecked);
-    Build::select_provider::<|app|::Input, |app|::ViewerInputProvider>(builder, alpha_bootstrap);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, linux_arm64);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, linux_x86_64);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, macos_arm64);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, macos_x86_64);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, windows_x86_64);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, uefi_x86_64);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, cross_platform_cli);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, local_unchecked);
-    Build::select_provider::<|app|::Clock, |app|::ViewerClockProvider>(builder, alpha_bootstrap);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+    Build::select_provider::<|app|::Gui, |providers|::MacosGuiProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::Gui, |providers|::MacosGuiProvider>(builder, macos_x86_64);
+    Build::select_provider::<|app|::Gui, |providers|::WindowsGuiProvider>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Input, |providers|::MacosInputProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::Input, |providers|::MacosInputProvider>(builder, macos_x86_64);
+    Build::select_provider::<|app|::Input, |providers|::WindowsInputProvider>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Clock, |providers|::MacosClockProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::Clock, |providers|::MacosClockProvider>(builder, macos_x86_64);
+    Build::bind_native::<|app|::Clock::sleep>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
     builder.subsystem = Subsystem::Gui;
 }
