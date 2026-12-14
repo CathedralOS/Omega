@@ -7,6 +7,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use cli/standalone.omg as cli;
+use cli/standalone_build.omg as sa_bld;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/build_test_groups_parse.omg as tg_parse;
 
@@ -361,6 +362,17 @@ public machine inspect_build_tokens(
 )
     terminates?
 {
+    reset_build_info(uses, info);
+    inspect_build_window(buf, ts, uses, info, true);
+    |tg_parse|::scan_build_test_groups(buf, ts, info);
+}
+
+machine reset_build_info(
+    uses: @mutable |pl_pool|::BuildUseMap,
+    info: @mutable |pl_pool|::BuildParseInfo
+)
+    terminates?
+{
     uses.imports.count = 0;
     info.has_interp_entry = false;
     info.interp_s = 0;
@@ -385,9 +397,6 @@ public machine inspect_build_tokens(
     info.import_error = |pl_pool|::ImportFailure { code: 0, .. };
     info.bound_targets = 0;
     clear_tgt_binds(info, 0);
-    walk(buf, ts, 1, uses, info);
-    retain_dependencies(buf, @mutable uses.imports, 0, 0);
-    |tg_parse|::scan_build_test_groups(buf, ts, info);
 
     machine clear_tgt_binds(
         info: @mutable |pl_pool|::BuildParseInfo,
@@ -407,6 +416,22 @@ public machine inspect_build_tokens(
             _ -> {}
         }
     }
+}
+
+machine inspect_build_window(
+    buf: @[u8],
+    ts: @|lex|::TokenStream,
+    uses: @mutable |pl_pool|::BuildUseMap,
+    info: @mutable |pl_pool|::BuildParseInfo,
+    filter_imports: bool
+)
+    terminates?
+{
+    walk(buf, ts, 1, uses, info);
+    match filter_imports {
+        true -> retain_dependencies(buf, @mutable uses.imports, 0, 0),
+        _ -> {}
+    };
 
     machine walk(
         buf: @[u8],
@@ -864,12 +889,71 @@ public machine read_build_dependencies(
     inspect_build_tokens(@pool.buf[..], ts, uses, info);
     transition info.import_error.code == 0 {
         true -> parse_build_dependencies(@pool.buf[..], ts, deps),
-        _ -> {
-            reset_build_dep_list(deps);
-            pool.err_build_path = path;
-            pool.err_build_source_start = start;
-            pool.err_import = info.import_error;
-            |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_IMPORT)
+        _ -> fail_build_import(pool, path, start, info, deps)
+    }
+}
+
+machine fail_build_import(
+    pool: @mutable |pl_pool|::ProjectPool,
+    path: |pl_pool|::BuildPath,
+    start: u64,
+    info: @|pl_pool|::BuildParseInfo,
+    deps: @mutable |pl_pool|::BuildDepList
+) -> bool {
+    reset_build_dep_list(deps);
+    pool.err_build_path = path;
+    pool.err_build_source_start = start;
+    pool.err_import = info.import_error;
+    |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_IMPORT)
+}
+
+// Dependency Builds can have more tokens than one lexer arena. The same
+// declaration boundaries as the policy pass keep each machine's locals
+// together. Import aliases and dependency rows belong to the whole file.
+public machine read_package_build(
+    pool: @mutable |pl_pool|::ProjectPool,
+    path: |pl_pool|::BuildPath,
+    start: u64,
+    size: u64,
+    ts: @mutable |lex|::TokenStream,
+    info: @mutable |pl_pool|::BuildParseInfo,
+    deps: @mutable |pl_pool|::BuildDepList
+) -> bool
+    requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start
+    terminates?
+{
+    mutable uses: |pl_pool|::BuildUseMap;
+    reset_build_info(@mutable uses, info);
+    reset_build_dep_list(deps);
+    windows(pool, path, start, size, ts, @mutable uses, info, deps, 0)
+
+    machine windows(
+        pool: @mutable |pl_pool|::ProjectPool,
+        path: |pl_pool|::BuildPath,
+        start: u64,
+        size: u64,
+        ts: @mutable |lex|::TokenStream,
+        uses: @mutable |pl_pool|::BuildUseMap,
+        info: @mutable |pl_pool|::BuildParseInfo,
+        deps: @mutable |pl_pool|::BuildDepList,
+        offset: u64
+    ) -> bool
+        requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start, offset <= size
+        terminates?
+    {
+        let end: u64 = |sa_bld|::policy_window(@pool.buf[start..start + size], offset, ts);
+        transition ts.ok && offset < end && end <= size {
+            true -> {
+                |pl_pool|::shift_toks(ts, start);
+                inspect_build_window(@pool.buf[..], ts, uses, info, false);
+                transition {
+                    info.import_error.code != 0 -> fail_build_import(pool, path, start, info, deps),
+                    !append_build_dependencies(@pool.buf[..], ts, deps) -> false,
+                    end == size -> true,
+                    _ -> windows(pool, path, start, size, ts, uses, info, deps, end)
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -893,6 +977,16 @@ public machine parse_build_dependencies(
     terminates?
 {
     reset_build_dep_list(out);
+    append_build_dependencies(buf, ts, out)
+}
+
+machine append_build_dependencies(
+    buf: @[u8],
+    ts: @|lex|::TokenStream,
+    out: @mutable |pl_pool|::BuildDepList
+) -> bool
+    terminates?
+{
     mutable dvs: |pl_pool|::DepVarBindState;
     dvs.cur_var_s = 0;
     dvs.cur_var_l = 0;

@@ -1184,15 +1184,7 @@ machine read_package_dependencies(
     transition {
         size == 0 -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
         len <= |pl_pool|::PATH_BUF_CAP && start <= |pl_pool|::POOL_CAP && size <= |pl_pool|::POOL_CAP - start -> {
-            let scanned: bool = |lex|::lex_slice(@pool.buf[start..start + size], ts);
-            mutable uses: |pl_pool|::BuildUseMap;
-            let parsed: bool = match scanned {
-                true -> {
-                    |pl_pool|::shift_toks(ts, start);
-                    |pl_deps|::read_build_dependencies(pool, |pl_pool|::BuildPath { bytes: path, len: len }, start, ts, @mutable uses, info, deps)
-                },
-                _ -> false
-            };
+            let parsed: bool = |pl_deps|::read_package_build(pool, |pl_pool|::BuildPath { bytes: path, len: len }, start, size, ts, info, deps);
             |lex|::reset_tokens(ts);
             transition {
                 parsed && owner != |arena|::PKG_INVALID && info.has_prod_only_op -> enqueue_policy_sources(pool, owner, start, size, ts),

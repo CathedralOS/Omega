@@ -2680,6 +2680,72 @@ machine project_package_root_limit()
     }
 }
 
+machine dependency_build_windows(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable info: |pl_pool|::BuildParseInfo;
+    mutable deps: |pl_pool|::BuildDepList;
+    let first: @[u8] = "use a.omg as pick; machine build(b:@mutable BuildPlan) { b.product = BuildProduct::Package { name: \"demo\" }; let a = Source::Path { location: \"one\" }; } machine ping() {} machine left() {";
+    let middle: @[u8] = "} machine right() {";
+    let last: @[u8] = "} machine add(b:@mutable BuildPlan) { let c = Source::Path { location: \"second\" }; Build::select_provider::<|pick|::Slot, |pick|::Impl>(b, linux_x86_64); }";
+    let base: u64 = 17;
+    |fix|::require_true(write_pool_at(@mutable pool, first, base));
+    let mid: u64 = calls(@mutable pool, base + first.length, 530);
+    |fix|::require_true(mid > base && mid < 20000 && write_pool_at(@mutable pool, middle, mid));
+    let tail: u64 = match mid < 20000 {
+        true -> calls(@mutable pool, mid + middle.length, 530),
+        _ -> 0
+    };
+    let path: |pl_pool|::BuildPath = |pl_pool|::BuildPath { .. };
+    |fix|::require_true(tail > mid && write_pool_at(@mutable pool, last, tail));
+    let end: u64 = match tail < 40000 {
+        true -> tail + last.length,
+        _ -> 0
+    };
+    |fix|::require_true(end > base && end <= |pl_pool|::POOL_CAP && |pl_deps|::read_package_build(
+        @mutable pool,
+        path,
+        base,
+        end - base,
+        ts,
+        @mutable info,
+        @mutable deps
+    ));
+    |fix|::require_true(info.has_pkg_name && info.has_prod_only_op && deps.ok && deps.count == 2);
+    |fix|::require_true(|sa_cor|::span_eq(@pool.buf[..], info.pkg_name_s, info.pkg_name_l, "demo"));
+    |fix|::require_true(|sa_cor|::span_eq(@pool.buf[..], deps.entries[0].loc_start, deps.entries[0].loc_len, "one"));
+    |fix|::require_true(|sa_cor|::span_eq(@pool.buf[..], deps.entries[1].loc_start, deps.entries[1].loc_len, "second"));
+    let duplicate: @[u8] = " use other.omg as pick;";
+    |fix|::require_true(end > base && end < 50000 && write_pool_at(@mutable pool, duplicate, end) && !|pl_deps|::read_package_build(
+        @mutable pool,
+        path,
+        base,
+        end + duplicate.length - base,
+        ts,
+        @mutable info,
+        @mutable deps
+    ) && pool.err_stage == |pl_pool|::LOAD_ERR_BUILD_IMPORT && pool.err_import.position >= end && deps.count == 0);
+
+    machine calls(
+        pool: @mutable |pl_pool|::ProjectPool,
+        start: u64,
+        left: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            left == 0 -> start,
+            start < 40000 && write_pool_at(pool, "ping();", start) -> calls(pool, start + 7, left - 1),
+            _ -> 0
+        }
+    }
+}
+
 machine build_dependency_registration_limit(
     ts: @mutable |lex|::TokenStream
 )
