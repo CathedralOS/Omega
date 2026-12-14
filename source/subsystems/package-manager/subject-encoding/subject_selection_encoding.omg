@@ -75,8 +75,7 @@ public machine encode_optional_alias(
             |fs|::encoder_bytes_bounded(enc, alias_len, alias_fill, max_id)
         },
         false -> {
-            _ = |fs|::encoder_byte(enc, 0u8);
-            |fs|::ENC_OK
+            |fs|::encoder_byte(enc, 0u8)
         }
     }
 }
@@ -92,8 +91,7 @@ public machine encode_package_selection(
             |fs|::encoder_bytes_bounded(enc, sel.name_len, sel.name_fill, max_id)
         },
         false -> {
-            _ = |fs|::encoder_byte(enc, 0u8);
-            |fs|::ENC_OK
+            |fs|::encoder_byte(enc, 0u8)
         }
     }
 }
@@ -109,8 +107,7 @@ public machine encode_package_navigation(
             |fs|::encoder_bytes_bounded(enc, nav.path_len, nav.path_fill, max_req)
         },
         false -> {
-            _ = |fs|::encoder_byte(enc, 0u8);
-            |fs|::ENC_OK
+            |fs|::encoder_byte(enc, 0u8)
         }
     }
 }
@@ -321,8 +318,7 @@ machine encode_root_request_body(
                                             r0
                                         },
                                         false -> {
-                                            _ = |fs|::encoder_fixed_fill(enc, 4u64, root.digest_byte);
-                                            |fs|::ENC_OK
+                                            |fs|::encoder_fixed_fill(enc, 4u64, root.digest_byte)
                                         }
                                     }
                                 },

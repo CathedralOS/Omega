@@ -518,7 +518,7 @@ public machine encoder_fixed_fill(
 ) -> u64 {
     transition (enc.failed || count == 0u64) {
         true -> {
-            0u64
+            encoder_check(enc)
         },
         false -> {
             let cur_len: u64 = enc.len;
@@ -530,11 +530,11 @@ public machine encoder_fixed_fill(
                             transition (req <= enc.maximum) {
                                 true -> {
                                     enc.len = req;
-                                    0u64
+                                    ENC_OK
                                 },
                                 false -> {
                                     enc.failed = true;
-                                    0u64
+                                    ENC_ERR_RECORD_OR_BUDGET
                                 }
                             }
                         },
@@ -544,10 +544,10 @@ public machine encoder_fixed_fill(
                                 true -> {
                                     _ = write_fill_loop(enc, cur_len, 0u64, count, fill);
                                     enc.len = req;
-                                    0u64
+                                    ENC_OK
                                 },
                                 false -> {
-                                    0u64
+                                    ENC_ERR_RECORD_OR_BUDGET
                                 }
                             }
                         }
@@ -555,7 +555,7 @@ public machine encoder_fixed_fill(
                 },
                 false -> {
                     enc.failed = true;
-                    0u64
+                    ENC_ERR_RECORD_OR_BUDGET
                 }
             }
         }
@@ -627,11 +627,10 @@ public machine encoder_bytes_bounded(
                 false -> {
                     transition (byte_len > 0u64) {
                         true -> {
-                            _ = encoder_fixed_fill(enc, byte_len, fill);
-                            ENC_OK
+                            encoder_fixed_fill(enc, byte_len, fill)
                         },
                         false -> {
-                            ENC_OK
+                            encoder_check(enc)
                         }
                     }
                 }
@@ -839,8 +838,7 @@ machine encode_git_user(
             encoder_bytes_bounded(enc, len, fill, max_id)
         },
         false -> {
-            _ = encoder_byte(enc, 0u8);
-            ENC_OK
+            encoder_byte(enc, 0u8)
         }
     }
 }
@@ -948,8 +946,7 @@ public machine encode_resolution(
                                                     b1
                                                 },
                                                 false -> {
-                                                    _ = encoder_fixed_fill(enc, 4u64, res.content_byte);
-                                                    ENC_OK
+                                                    encoder_fixed_fill(enc, 4u64, res.content_byte)
                                                 }
                                             }
                                         }
@@ -965,8 +962,7 @@ public machine encode_resolution(
             transition (t == TAG_RES_WORKSPACE || t == TAG_RES_EXTERNAL_LOCAL || t == TAG_RES_BUNDLED) {
                 true -> {
                     _ = encoder_byte(enc, t);
-                    _ = encoder_fixed_fill(enc, 4u64, res.content_byte);
-                    ENC_OK
+                    encoder_fixed_fill(enc, 4u64, res.content_byte)
                 },
                 false -> {
                     ENC_ERR_INVALID_TAG
