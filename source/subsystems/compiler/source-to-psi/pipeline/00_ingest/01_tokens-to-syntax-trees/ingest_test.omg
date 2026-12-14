@@ -1,0 +1,169 @@
+// Exercise Stage 01 with the same Stage 00 stream as source_syntax::parse_text.
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use source-syntax/source_syntax.omg as syntax;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {source_lexer_literals}/quoted_bytes.omg as quoted;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {stage01_declarations}/item_dispatch.omg as items;
+use {stage01_contracts}/effects_and_clauses.omg as clauses;
+use {stage01_parameters_and_properties}/type_and_binding_properties.omg as props;
+use {syntax_trees_text}/identifiers.omg as ids;
+
+public trait IngestTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine lex(
+    source: @[u8],
+    stream: @mutable |tokens|::CompactTokenStream
+) -> |input|::ParserCursor
+    crashes? Trap
+{
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
+    check(result.status == |lexer|::OK && stream.finished);
+    |input|::cursor_new(stream, 1u32)
+}
+
+machine advance(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    count: u64
+) -> |input|::ParserCursor
+    terminates by count
+{
+    transition count == 0u64 {
+        true -> cursor,
+        false -> advance(stream, |input|::cursor_advance(stream, cursor), count - 1u64)
+    }
+}
+
+machine word<'text>(
+    source: @'text[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> @'text[u8]
+    crashes? Trap
+{
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    transition span.start < span.end && (span.end as u64) <= source.length {
+        true -> @source[(span.start as u64)..(span.end as u64)],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_with_nested_comment_and_literals()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine foo(x: u64) -> u64 /* nested /* c */ */ { \"hi\\n\"; 0x10u64 }";
+    mutable stream: |tokens|::CompactTokenStream;
+    let first: |input|::ParserCursor = lex(source, @mutable stream);
+    check(|input|::cursor_code(@stream, first) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+    check(|input|::cursor_code(@stream, advance(@stream, first, 1)) == |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE));
+    check(|input|::cursor_code(@stream, advance(@stream, first, 2)) == |tokens|::KIND_IDENTIFIER);
+    check(stream.decoded_len == 1 && stream.decoded_byte_len == 3);
+    check(stream.decoded_bytes[0] == 104 && stream.decoded_bytes[1] == 105 && stream.decoded_bytes[2] == 10);
+    check(|input|::cursor_code(@stream, advance(@stream, first, 13)) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true));
+}
+
+public machine test_comment_and_escape_refusals()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    let comment: |lexer|::LexResult = |lexer|::lex_unit_reusing("/* outer /* in */", @mutable stream);
+    check(comment.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && comment.span_start == 0 && comment.span_end == 17);
+    let escape: |lexer|::LexResult = |lexer|::lex_unit_reusing("\"bad\\qstr\"", @mutable stream);
+    check(escape.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE && escape.span_start == 4 && escape.span_end == 6);
+    check(!stream.finished && stream.token_len == 0 && stream.decoded_len == 0);
+}
+
+machine parse_import(
+    source: @[u8],
+    stream: @mutable |tokens|::CompactTokenStream
+) -> |imports|::ImportResult
+    crashes? Trap
+{
+    let first: |input|::ParserCursor = lex(source, stream);
+    mutable members: [|ids|::Identifier; 1];
+    |imports|::parse_use_item(source, stream, |input|::cursor_advance(stream, first), @mutable members[..], 0u32, 1u32)
+}
+
+public machine test_missing_import_component()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("use foo.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 1 && text.roots.import_count == 1);
+    let missing: |syntax|::ParseResult = |syntax|::parse_text("use ;", @mutable text);
+    check(
+        match missing {
+            |syntax|::ParseResult::Parse { error } -> error.start == 4 && error.end == 5,
+            _ -> false
+        }
+    );
+    check(text.roots.count == 0 && text.roots.import_count == 0);
+}
+
+public machine test_declaration_heads_after_import()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use foo.omg; public data Pair [copy] { a: u64; } public machine add(x: u64) -> u64 requires x > 0 crashes? Trap { x }";
+    mutable stream: |tokens|::CompactTokenStream;
+    let result: |imports|::ImportResult = parse_import(source, @mutable stream);
+    check(result.status in |imports|::ImportStatus::Parsed);
+    check(result.item.alias.source_span.span.start == 4 && result.item.alias.source_span.span.end == 7);
+    let start: |input|::ParserCursor = result.rest;
+    check(|input|::cursor_code(@stream, start) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+    let record: |input|::ParserCursor = advance(@stream, start, 1);
+    check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, record), word(source, @stream, record)) == |items|::ITEM_WORD_DATA);
+    let property: u32 = |props|::classify_type_property_word(word(source, @stream, advance(@stream, start, 4)));
+    check(|props|::apply_multiplicity_property(|props|::MULTIPLICITY_UNSET, property) == |props|::MULTIPLICITY_COPY);
+    let next: |input|::ParserCursor = advance(@stream, start, 12);
+    check(|input|::cursor_code(@stream, next) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+    let head: |input|::ParserCursor = advance(@stream, next, 1);
+    check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, head), word(source, @stream, head)) == |items|::ITEM_WORD_MACHINE);
+    check(|clauses|::classify_machine_clause_word(word(source, @stream, advance(@stream, next, 10))) == |clauses|::CLAUSE_WORD_REQUIRES);
+    check(|clauses|::classify_machine_clause_word(word(source, @stream, advance(@stream, next, 14))) == |clauses|::CLAUSE_WORD_CRASHES);
+    check(|clauses|::classify_crash_cause(word(source, @stream, advance(@stream, next, 16))) == |clauses|::CRASH_CAUSE_TRAP);
+}
+
+public machine test_retired_words_and_conflicting_properties()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    let retired: @[u8] = "module legacy";
+    let first: |input|::ParserCursor = lex(retired, @mutable stream);
+    check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, first), word(retired, @stream, first)) == |items|::ITEM_WORD_RETIRED_MODULE);
+    let conflict: @[u8] = "data Bad [copy, linear] { x: u8; }";
+    let data_head: |input|::ParserCursor = lex(conflict, @mutable stream);
+    let left: u32 = |props|::classify_type_property_word(word(conflict, @stream, advance(@stream, data_head, 3)));
+    let right: u32 = |props|::classify_type_property_word(word(conflict, @stream, advance(@stream, data_head, 5)));
+    check(left == |props|::TYPE_PROPERTY_COPY && right == |props|::TYPE_PROPERTY_LINEAR);
+    let state: u32 = |props|::apply_multiplicity_property(|props|::MULTIPLICITY_UNSET, left);
+    check(|props|::apply_multiplicity_property(state, right) == |props|::MULTIPLICITY_CONFLICT);
+    let clause: @[u8] = "machine f(n: u64) decreases n { n }";
+    let func: |input|::ParserCursor = lex(clause, @mutable stream);
+    check(|clauses|::classify_machine_clause_word(word(clause, @stream, advance(@stream, func, 7))) == |clauses|::CLAUSE_WORD_RETIRED_DECREASES);
+}
