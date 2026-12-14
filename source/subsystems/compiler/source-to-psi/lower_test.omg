@@ -3807,6 +3807,27 @@ machine lower_console_nested_numeric_arguments(
     require_true(!lower_plain(missing, prog, mono, missing_id, ts, ir) && !ir.ok);
 }
 
+machine lower_declaration_modifiers_as_names(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "boundary trait Clock { machine now() -> u64 reaches none; } data Row { kind:u64; } machine read(data:Row, active:bool) -> u64 { mutable key:Row; key.kind = 0; match active { true -> { let boundary:Row = data; match boundary.kind == 1 { true -> { key.kind = boundary.kind; }, _ -> {} }; }, _ -> {} }; key.kind }";
+    require_true(|index|::scan_file(src, ts, prog));
+    require_true(prog.decls[1].kind == |arena|::DECL_BOUNDARY && prog.decls[2].parent_decl == 1);
+    require_true(lower_plain(src, prog, mono, 4, ts, ir) && ir.ok);
+
+    let scalar: @[u8] = "machine echo(boundary:u64) -> u64 { mutable data:u64 = boundary; data = boundary; data }";
+    require_true(|index|::scan_file(scalar, ts, prog) && lower_plain(scalar, prog, mono, 1, ts, ir) && ir.ok);
+    let missing: @[u8] = "machine missing() -> u64 { boundary }";
+    require_true(|index|::scan_file(missing, ts, prog) && !lower_plain(missing, prog, mono, 1, ts, ir));
+}
+
 machine lower_numeric_policy_patterns_and_boundary_call(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
