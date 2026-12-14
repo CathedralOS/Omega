@@ -18,29 +18,33 @@ public machine plan_has_profile(
     header.profile != |tp|::PROFILE_NONE
 }
 
-// Mirrors `TargetOperationPlan::function`.
-public machine find_function(
+// TargetOperationPlan::function returns the first matching function.
+// Its one-based handle is zero when no function resolves.
+public machine function(
     functions: @[|cf|::TargetFunctionDesc],
     machine_id: u64
-) -> |cf|::LookupIndex {
-    scan(functions, 0u64, machine_id)
+) -> u64
+    ensures result <= functions.length
+{
+    match machine_id == 0u64 {
+        true -> 0u64,
+        _ -> scan(functions, 0u64, machine_id)
+    }
 
     machine scan(
         functions: @[|cf|::TargetFunctionDesc],
-        i: u64,
+        index: u64,
         machine_id: u64
-    ) -> |cf|::LookupIndex
-        requires i <= functions.length
-        terminates by functions.length - i
+    ) -> u64
+        requires index <= functions.length
+        ensures result <= functions.length
+        terminates by functions.length - index
     {
-        transition i < functions.length {
-            true -> {
-                transition functions[i].machine_id == machine_id {
-                    true -> |cf|::LookupIndex { found: true, index: i },
-                    _ -> scan(functions, i + 1u64, machine_id)
-                }
-            },
-            _ -> |cf|::LookupIndex { found: false, index: 0u64 }
+        transition {
+            index == functions.length -> 0u64,
+            functions[index].machine_id != machine_id -> scan(functions, index + 1u64, machine_id),
+            functions[index].entry_block == 0u64 -> 0u64,
+            _ -> index + 1u64
         }
     }
 }

@@ -34,40 +34,37 @@ public machine test_plan_and_control_flow()
     crashes? Trap
 {
     // TargetOperationPlan::function lookup.
-    let funcs: [|cf|::TargetFunctionDesc; 3] = [
+    let functions: [|cf|::TargetFunctionDesc; 3] = [
         |cf|::TargetFunctionDesc {
             machine_id: 10u64,
-            has_attachment: false,
             attachment: 0u64,
-            entry_block: 0u64,
+            entry_block: 1u64,
             block_start: 0u64,
             block_len: 2u64
         },
         |cf|::TargetFunctionDesc {
             machine_id: 25u64,
-            has_attachment: true,
             attachment: 9u64,
-            entry_block: 2u64,
+            entry_block: 3u64,
             block_start: 2u64,
             block_len: 1u64
         },
         |cf|::TargetFunctionDesc {
             machine_id: 42u64,
-            has_attachment: false,
             attachment: 0u64,
             entry_block: 3u64,
             block_start: 3u64,
             block_len: 0u64
         }
     ];
-    let f_hit: |cf|::LookupIndex = |to|::find_function(@funcs[..], 25u64);
-    require_true(f_hit.found && f_hit.index == 1u64);
-    require_true(!|to|::find_function(@funcs[..], 99u64).found);
+    require_true(|to|::function(@functions[..], 10u64) == 1u64);
+    require_true(|to|::function(@functions[..], 25u64) == 2u64);
+    require_true(|to|::function(@functions[..], 99u64) == 0u64);
 
     // TargetControlBlock::structural_parameter & graph_operation_count.
     let blocks: [|cf|::TargetControlBlock; 3] = [
         |cf|::TargetControlBlock {
-            block: 0u64,
+            block: 1u64,
             struct_param_start: 0u64,
             struct_param_len: 2u64,
             op_start: 0u64,
@@ -75,7 +72,7 @@ public machine test_plan_and_control_flow()
             terminator_kind: |cf|::TERM_JUMP
         },
         |cf|::TargetControlBlock {
-            block: 1u64,
+            block: 2u64,
             struct_param_start: 2u64,
             struct_param_len: 1u64,
             op_start: 4u64,
@@ -83,7 +80,7 @@ public machine test_plan_and_control_flow()
             terminator_kind: |cf|::TERM_RETURN
         },
         |cf|::TargetControlBlock {
-            block: 2u64,
+            block: 3u64,
             struct_param_start: 0u64,
             struct_param_len: 0u64,
             op_start: 7u64,
@@ -91,7 +88,7 @@ public machine test_plan_and_control_flow()
             terminator_kind: |cf|::TERM_RETURN_SCALAR
         }
     ];
-    let params: [|cf|::StructuralParameterDesc; 3] = [
+    let parameters: [|cf|::StructuralParameterDesc; 3] = [
         |cf|::StructuralParameterDesc {
             place: 100u64,
             position: 0u32,
@@ -114,9 +111,10 @@ public machine test_plan_and_control_flow()
             access: |tvops|::ACCESS_EXCLUSIVE
         }
     ];
-    let p_hit: |cf|::LookupIndex = |cf|::find_structural_parameter(blocks[0u64], @params[..], 101u64);
-    require_true(p_hit.found && p_hit.index == 1u64);
-    require_true(!|cf|::find_structural_parameter(blocks[0u64], @params[..], 200u64).found);
+    require_true(|cf|::structural_parameter(blocks[0], @parameters[..], 100u64) == 1u64);
+    require_true(|cf|::structural_parameter(blocks[0], @parameters[..], 101u64) == 2u64);
+    require_true(|cf|::structural_parameter(blocks[0], @parameters[..], 200u64) == 0u64);
+    require_true(|cf|::structural_parameter(blocks[1], @parameters[..], 200u64) == 3u64);
     require_true(|cf|::graph_operation_count(@blocks[..], 0u64, 2u64) == 7u64);
     require_true(|cf|::graph_operation_count(@blocks[..], 2u64, 1u64) == 5u64);
 
@@ -133,15 +131,15 @@ public machine test_plan_and_control_flow()
             access: |tvops|::ACCESS_OWNED
         }
     ];
-    let succ: |cf|::TargetControlSuccessor = |cf|::TargetControlSuccessor {
+    let successor: |cf|::TargetControlSuccessor = |cf|::TargetControlSuccessor {
         psi_edge: 5u64,
         target: 1u64,
         binding_start: 0u64,
         binding_len: 2u64
     };
-    let b_hit: |cf|::LookupIndex = |cf|::find_structural_binding(succ, @bindings[..], 301u64);
-    require_true(b_hit.found && b_hit.index == 1u64);
-    require_true(!|cf|::find_structural_binding(succ, @bindings[..], 999u64).found);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 300u64) == 1u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 301u64) == 2u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 999u64) == 0u64);
 
     // TargetStructuralCaseSource accessors (Home vs Parameter).
     let home_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
@@ -194,6 +192,80 @@ public machine test_plan_and_control_flow()
         callback_argument_count: 0u64
     };
     require_true(|to|::plan_has_profile(hdr) && hdr.entry_machine == 10u64);
+}
+
+public machine test_control_lookup_handles_respect_owner_spans()
+    satisfies TargetOperationsTests::run
+    crashes? Trap
+{
+    let functions: [|cf|::TargetFunctionDesc; 4] = [
+        |cf|::TargetFunctionDesc { entry_block: 1u64, .. },
+        |cf|::TargetFunctionDesc { machine_id: 7u64, entry_block: 1u64, .. },
+        |cf|::TargetFunctionDesc { machine_id: 7u64, entry_block: 2u64, .. },
+        |cf|::TargetFunctionDesc { machine_id: 8u64, .. }
+    ];
+    require_true(|to|::function(@functions[..], 0u64) == 0u64);
+    require_true(|to|::function(@functions[..], 7u64) == 2u64);
+    require_true(|to|::function(@functions[1..], 7u64) == 1u64);
+    require_true(|to|::function(@functions[..], 8u64) == 0u64);
+
+    let parameter: |cf|::StructuralParameterDesc = |cf|::StructuralParameterDesc { place: 10u64, structural_type: 1u64, .. };
+    let parameters: [|cf|::StructuralParameterDesc; 6] = [
+        parameter,
+        parameter,
+        |cf|::StructuralParameterDesc { place: 20u64, structural_type: 1u64, .. },
+        parameter,
+        |cf|::StructuralParameterDesc { structural_type: 1u64, .. },
+        |cf|::StructuralParameterDesc { place: 30u64, .. }
+    ];
+    let binding: |cf|::StructuralBindingDesc = |cf|::StructuralBindingDesc { parameter: 10u64, source_place: 100u64, .. };
+    let bindings: [|cf|::StructuralBindingDesc; 6] = [
+        binding,
+        binding,
+        |cf|::StructuralBindingDesc { parameter: 20u64, source_place: 200u64, .. },
+        |cf|::StructuralBindingDesc { parameter: 10u64, source_place: 300u64, .. },
+        |cf|::StructuralBindingDesc { source_place: 100u64, .. },
+        |cf|::StructuralBindingDesc { parameter: 30u64, .. }
+    ];
+    mutable block: |cf|::TargetControlBlock = |cf|::TargetControlBlock {
+        block: 1u64,
+        struct_param_start: 1u64,
+        struct_param_len: 5u64,
+        ..
+    };
+    mutable successor: |cf|::TargetControlSuccessor = |cf|::TargetControlSuccessor {
+        psi_edge: 1u64,
+        target: 1u64,
+        binding_start: 1u64,
+        binding_len: 5u64
+    };
+
+    // Skip a matching row before the span and keep its first match within it.
+    require_true(|cf|::structural_parameter(block, @parameters[..], 10u64) == 2u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 10u64) == 2u64);
+    require_true(|cf|::structural_parameter(block, @parameters[..], 20u64) == 3u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 20u64) == 3u64);
+    require_true(|cf|::structural_parameter(block, @parameters[..], 0u64) == 0u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 0u64) == 0u64);
+    require_true(|cf|::structural_parameter(block, @parameters[..], 30u64) == 0u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 30u64) == 0u64);
+
+    // A truncated span cannot supply even its first row.
+    require_true(|cf|::structural_parameter(block, @parameters[..5], 10u64) == 0u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..5], 10u64) == 0u64);
+    block.block = 0u64;
+    successor.target = 0u64;
+    require_true(|cf|::structural_parameter(block, @parameters[..], 10u64) == 0u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 10u64) == 0u64);
+    block.block = 1u64;
+    successor.target = 1u64;
+    successor.psi_edge = 0u64;
+    require_true(|cf|::structural_binding(successor, @bindings[..], 10u64) == 0u64);
+    successor.psi_edge = 1u64;
+    block.struct_param_start = 18446744073709551615u64;
+    successor.binding_start = 18446744073709551615u64;
+    require_true(|cf|::structural_parameter(block, @parameters[..], 10u64) == 0u64);
+    require_true(|cf|::structural_binding(successor, @bindings[..], 10u64) == 0u64);
 }
 
 public machine test_operation_result_and_home_queries()
