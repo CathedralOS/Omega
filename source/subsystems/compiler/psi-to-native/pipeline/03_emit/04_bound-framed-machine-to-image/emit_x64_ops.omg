@@ -8,7 +8,11 @@ use {compiler_psi}/semantics/constant_bytes.omg;
 use {backend_isa_x86_64}/selected_form_encoding.omg as sfe;
 use {backend_isa_x86_64}/scalar_and_float_forms.omg as sff;
 use {backend_isa_x86_64}/memory_and_byte_loops.omg as mbl;
+use {backend_calling_conventions}/vocabulary.omg as ccv;
+use {backend_calling_conventions}/call_plan_evaluation.omg as cce;
+use {backend_target_x86_64}/frame_protocol.omg as x64_fp;
 use representations/output_buffer.omg as obuf;
+use representations/regalloc_peephole.omg as peep;
 use representations/regalloc_plan.omg as ra;
 
 public machine is_sysv_abi(
@@ -486,16 +490,37 @@ public machine emit_mem_copy(
     }
 }
 
-// --- Parameterized Win64 / SysV64 ABI tables (D11) ---
+// --- Parameterized Win64 / SysV64 ABI tables backed by `{backend_calling_conventions}` ---
+
+public machine x64_abi_to_policy(
+    abi: u8
+) -> u8 {
+    match abi {
+        |obuf|::ABI_WIN64 -> |ccv|::POLICY_MICROSOFT_X64,
+        |obuf|::ABI_SYSV64 -> |ccv|::POLICY_SYSTEM_V_AMD64,
+        |obuf|::ABI_MACOS_X64 -> |ccv|::POLICY_SYSTEM_V_AMD64,
+        _ -> |ccv|::POLICY_NONE
+    }
+}
+
+machine x64_policy_or_sysv(
+    abi: u8
+) -> u8 {
+    match abi == |obuf|::ABI_WIN64 {
+        true -> |ccv|::POLICY_MICROSOFT_X64,
+        _ -> |ccv|::POLICY_SYSTEM_V_AMD64
+    }
+}
 
 public machine abi_reg_count(
     abi: u8
 ) -> u64
     ensures result <= 6
 {
-    match abi == |obuf|::ABI_WIN64 {
-        true -> 4,
-        _ -> 6
+    let count: u64 = |cce|::bank_int_count(x64_policy_or_sysv(abi));
+    match count <= 6u64 {
+        true -> count,
+        _ -> 6u64
     }
 }
 
@@ -504,35 +529,17 @@ public machine abi_shadow_bytes(
 ) -> u64
     ensures result <= 32
 {
-    match abi == |obuf|::ABI_WIN64 {
-        true -> 32,
-        _ -> 0
-    }
+    |cce|::policy_shadow_bytes(x64_policy_or_sysv(abi)) as u64
 }
 
 public machine arg_reg_code(
     abi: u8,
     k: u64
 ) -> u8 {
-    transition abi == |obuf|::ABI_WIN64 {
-        true ->
-            match k {
-                0 -> 1u8, // rcx
-                1 -> 2u8, // rdx
-                2 -> 8u8, // r8
-                3 -> 9u8, // r9
-                _ -> 255u8
-            },
-        _ ->
-            match k {
-                0 -> 7u8, // rdi
-                1 -> 6u8, // rsi
-                2 -> 2u8, // rdx
-                3 -> 1u8, // rcx
-                4 -> 8u8, // r8
-                5 -> 9u8, // r9
-                _ -> 255u8
-            }
+    let policy: u8 = x64_policy_or_sysv(abi);
+    transition k < |cce|::bank_int_count(policy) {
+        true -> |cce|::bank_int_reg(policy, k).index,
+        _ -> 255u8
     }
 }
 
@@ -612,51 +619,7 @@ public machine type_byte_size(
     prog: @|pops|::ProgramArena,
     ty: u16
 ) -> u64 {
-    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
-        true -> |psi|::strip_domains(prog, ty),
-        _ -> ty
-    };
-    transition {
-        |psi|::is_data_type(bty) -> lookup_d(prog, |psi|::data_decl_id(bty)),
-        |psi|::is_layout_storage_type(bty) -> lookup_ls(prog, |psi|::layout_storage_tid(bty)),
-        bty == |psi|::TY_SLICE -> 16,
-        bty == |psi|::TY_UNIT || bty == |psi|::TY_NEVER -> 0,
-        _ -> |psi|::scalar_byte_size(bty)
-    }
-    machine lookup_d(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64 {
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> read_sz(prog, did),
-            _ -> 0
-        }
-    }
-    machine read_sz(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-    {
-        prog.decls[did].byte_size
-    }
-    machine lookup_ls(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> u64 {
-        transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> read_ls(prog, tid),
-            _ -> 0
-        }
-    }
-    machine read_ls(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> u64
-        requires tid < |arena|::MAX_TYPES
-    {
-        prog.types[tid].byte_size
-    }
+    |peep|::type_byte_size(prog, ty)
 }
 
 public machine aggregate_carrier(
@@ -670,30 +633,14 @@ public machine aggregate_result_size(
     decl_id: u64,
     ty: u16
 ) -> u64 {
-    let carrier: u16 = |psi|::strip_domains(prog, ty);
-    transition {
-        carrier == |psi|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_d(prog, decl_id),
-        carrier != |psi|::TY_ARRAY && aggregate_carrier(carrier) -> type_byte_size(prog, carrier),
-        _ -> 0
-    }
-    machine read_d(
-        prog: @|pops|::ProgramArena,
-        decl_id: u64
-    ) -> u64
-        requires decl_id < |arena|::MAX_DECLS
-    {
-        prog.decls[decl_id].align
-    }
+    |peep|::aggregate_result_size(prog, decl_id, ty)
 }
 
 public machine needs_sret(
     abi: u8,
     aggregate_bytes: u64
 ) -> bool {
-    match abi == |obuf|::ABI_WIN64 {
-        true -> aggregate_bytes > 8,
-        _ -> aggregate_bytes > 16
-    }
+    |cce|::policy_indirect_result_consumes_arg0(x64_policy_or_sysv(abi), aggregate_bytes)
 }
 
 // Emit `48 <op> <45|85> <disp8|disp32>` targeting rax at `[rbp - byte_off]`.
@@ -923,28 +870,6 @@ public machine emit_sib_store_typed(
                 },
             _ -> true
         }
-    }
-}
-
-// Compact ModRM + positive displacement for direct base registers (e.g. [rax+off] with rm=0 or [rcx+off] with rm=1).
-public machine emit_modrm_pos_off(
-    out: @mutable |obuf|::OutputBuffer,
-    base_modrm0: u8,
-    off: u32
-) -> bool {
-    let reg: u8 = (base_modrm0 >> 3) & 7;
-    let base: u8 = base_modrm0 & 7;
-    transition off <= 2147483647u32 && base != 4u8 && base != 5u8 {
-        true -> x64_emit_base_disp(out, reg, base, off as i32),
-        _ ->
-            match off == 0 {
-                true -> push_u8(out, base_modrm0 & 63),
-                _ ->
-                    match off <= 127 {
-                        true -> (push_u8(out, (base_modrm0 & 63) | 64) && push_u8(out, off as u8)),
-                        _ -> (push_u8(out, (base_modrm0 & 63) | 128) && push_u32_le(out, off))
-                    }
-            }
     }
 }
 
@@ -3801,7 +3726,7 @@ public machine emit_win64_prologue_checked(
     out: @mutable |obuf|::OutputBuffer,
     frame_bytes: u32
 ) -> bool {
-    transition frame_bytes >= 4096 {
+    transition (frame_bytes as u64) >= |x64_fp|::X86_64_STACK_PROBE_INTERVAL_BYTES {
         true -> emit_probe_loop(out, frame_bytes),
         _ -> emit_prologue(out, frame_bytes)
     }

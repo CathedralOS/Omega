@@ -10,6 +10,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/semantics/constant_bytes.omg;
 use representations/output_buffer.omg as obuf;
+use representations/regalloc_peephole.omg as peep;
 use representations/regalloc_plan.omg as ra;
 use pipeline/03_emit/04_bound-framed-machine-to-image/a64_enc.omg as enc;
 
@@ -611,11 +612,8 @@ public machine emit_make_case_a64(
         let bty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
         let is_agg: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty) || bty == |psi|::TY_ARRAY || bty == |psi|::TY_SLICE;
         let sz: u64 = |psi|::scalar_byte_size(bty);
-        let did: u64 = |psi|::data_decl_id(bty);
-        let agg_sz: u64 = match {
-            bty == |psi|::TY_SLICE -> 16,
-            |psi|::is_data_type(bty) && did > 0 && did < |arena|::MAX_DECLS -> prog.decls[did].byte_size,
-            |psi|::is_layout_storage_type(bty) -> a64_layout_byte_size(prog, |psi|::layout_storage_tid(bty)),
+        let agg_sz: u64 = match is_agg && bty != |psi|::TY_ARRAY {
+            true -> |peep|::type_byte_size(prog, bty),
             _ -> 0
         };
         transition {
@@ -1307,42 +1305,6 @@ public machine emit_shifted_alu_pair_a64(
 
 // --- AArch64 Slice Creation, Subslice, and Byte-View Establishment (`OP_MAKE_SLICE`, `OP_MAKE_SUBSLICE`, `OP_BYTE_VIEW_EST`) ---
 
-machine a64_data_byte_size(
-    prog: @|pops|::ProgramArena,
-    did: u64
-) -> u64 {
-    transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> rd_sz(prog, did),
-        _ -> 0
-    }
-    machine rd_sz(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-    {
-        prog.decls[did].byte_size
-    }
-}
-
-machine a64_layout_byte_size(
-    prog: @|pops|::ProgramArena,
-    tid: u64
-) -> u64 {
-    transition tid > 0 && tid < |arena|::MAX_TYPES {
-        true -> rd_ls(prog, tid),
-        _ -> 0
-    }
-    machine rd_ls(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> u64
-        requires tid < |arena|::MAX_TYPES
-    {
-        prog.types[tid].byte_size
-    }
-}
-
 machine a64_place_byte_size(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -1358,35 +1320,16 @@ machine a64_place_byte_size(
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
         bty == |psi|::TY_ARRAY -> arr_sz(prog, |psi|::strip_domains(prog, p.elem_type), p.field_count),
-        |psi|::is_layout_storage_type(bty) -> ls_sz(prog, |psi|::layout_storage_tid(bty)),
-        |psi|::is_data_type(bty) -> a64_data_byte_size(prog, |psi|::data_decl_id(bty)),
+        |psi|::is_layout_storage_type(bty) || |psi|::is_data_type(bty) -> |peep|::type_byte_size(prog, bty),
         _ -> |psi|::scalar_byte_size(bty)
-    }
-    machine ls_sz(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> u64 {
-        transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> r_ls(prog, tid),
-            _ -> 0
-        }
-        machine r_ls(
-            prog: @|pops|::ProgramArena,
-            tid: u64
-        ) -> u64
-            requires tid < |arena|::MAX_TYPES
-        {
-            prog.types[tid].byte_size
-        }
     }
     machine arr_sz(
         prog: @|pops|::ProgramArena,
         ety: u16,
         cnt: u64
     ) -> u64 {
-        let esz: u64 = match {
-            |psi|::is_data_type(ety) -> a64_data_byte_size(prog, |psi|::data_decl_id(ety)),
-            |psi|::is_layout_storage_type(ety) -> a64_layout_byte_size(prog, |psi|::layout_storage_tid(ety)),
+        let esz: u64 = match |psi|::is_data_type(ety) || |psi|::is_layout_storage_type(ety) {
+            true -> |peep|::type_byte_size(prog, ety),
             _ -> |psi|::scalar_byte_size(ety)
         };
         transition esz <= 65536 && cnt <= 1024 {
@@ -1580,9 +1523,8 @@ public machine emit_make_subslice_a64(
         let h_off: u64 = |enc|::a64_place_off(ir, hdr_p) as u64;
         let h_span: u64 = |enc|::a64_place_span(ir, hdr_p);
         let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[arr_p].elem_type);
-        let stride: u64 = match {
-            |psi|::is_data_type(elem_ty) -> a64_data_byte_size(prog, |psi|::data_decl_id(elem_ty)),
-            |psi|::is_layout_storage_type(elem_ty) -> a64_layout_byte_size(prog, |psi|::layout_storage_tid(elem_ty)),
+        let stride: u64 = match |psi|::is_data_type(elem_ty) || |psi|::is_layout_storage_type(elem_ty) {
+            true -> |peep|::type_byte_size(prog, elem_ty),
             _ -> |psi|::scalar_byte_size(elem_ty)
         };
         let arr_bt: u16 = |psi|::strip_domains(prog, ir.places[arr_p].type_id);

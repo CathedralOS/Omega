@@ -1,0 +1,278 @@
+// Focused positive and negative twin tests for Stage 1 ABI, calling-convention,
+// target-profile, and frame-protocol consolidation onto canonical
+// `{backend_target}`, `{backend_calling_conventions}`, `{backend_target_x86_64}`,
+// and `{backend_target_aarch64}`.
+
+use {compiler_foundation}/check_state.omg as chk;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/target_profile.omg as btp;
+use {backend_calling_conventions}/vocabulary.omg as ccv;
+use {backend_calling_conventions}/call_plan_evaluation.omg as cce;
+use {backend_calling_conventions}/plan_identity.omg as cpi;
+use {backend_target_x86_64}/frame_protocol.omg as x64_fp;
+use {backend_target_aarch64}/frame_protocol.omg as a64_fp;
+use {backend_isa_aarch64}/frame_protocol.omg as a64_isa_fp;
+use representations/output_buffer.omg as obuf;
+use representations/regalloc_peephole.omg as peep;
+use representations/regalloc_plan.omg as ra;
+use representations/target_program.omg as tp;
+use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64.omg as arm64;
+use pipeline/03_emit/04_bound-framed-machine-to-image/emit_x64_ops.omg as xops;
+use pipeline/03_emit/04_bound-framed-machine-to-image/obj_verify.omg as ov;
+
+public data AbiRegModelBufs {
+    out: |obuf|::OutputBuffer;
+    plan: |ra|::RegAllocPlan;
+    params: [|cpi|::PlacementRef; 8];
+    locs: [|ccv|::ValueLocation; 16];
+    clobbers: [|na|::MachineRegister; 42];
+    scratch_ranges: [|cce|::ByteInterval; 16];
+    scratch_stack: [|cce|::ByteInterval; 16];
+    empty_img: [u8; 64];
+}
+
+public data AbiRegModelTestFn = machine(bufs: @mutable AbiRegModelBufs) crashes? Trap;
+
+public machine with_abi_regmodel_bufs<const Test: AbiRegModelTestFn>()
+    crashes? Trap
+{
+    mutable bufs: AbiRegModelBufs;
+    Test(@mutable bufs);
+}
+
+public trait AbiRegModelConsolidationTests {
+    machine run(
+        bufs: @mutable AbiRegModelBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_target_profile_mapping_positive_and_negative(
+    bufs: @mutable AbiRegModelBufs
+)
+    satisfies AbiRegModelConsolidationTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.out.len;
+
+    // Positive: all 11 Stage 1 target IDs map to their canonical TargetProfile and NativeTarget.
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_LINUX_X86_64) == |btp|::PROFILE_LINUX_X64);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_LINUX_ARM64) == |btp|::PROFILE_LINUX_ARM64);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_MACOS_ARM64) == |btp|::PROFILE_MACOS_ARM64);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WINDOWS_X86_64) == |btp|::PROFILE_WINDOWS_X64);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WINDOWS_ARM64) == |btp|::PROFILE_WINDOWS_ARM64);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_MACOS_X86_64) == |btp|::PROFILE_MACOS_X64);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WASM32_WASI) == |btp|::PROFILE_WASM32_WASI);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WASM32_FREESTANDING) == |btp|::PROFILE_WASM32_FREESTANDING);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WASM32_WASI_P2) == |btp|::PROFILE_WASM32_WASI_P2);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WASM64_WASI) == |btp|::PROFILE_WASM64_WASI);
+    require_ok(|tp|::target_id_to_profile(|tp|::TARGET_WASM64_FREESTANDING) == |btp|::PROFILE_WASM64_FREESTANDING);
+
+    require_ok(|tp|::target_is_x64(|tp|::TARGET_LINUX_X86_64) && |tp|::target_is_x64(|tp|::TARGET_WINDOWS_X86_64) && |tp|::target_is_x64(|tp|::TARGET_MACOS_X86_64));
+    require_ok(|tp|::target_is_arm64(|tp|::TARGET_LINUX_ARM64) && |tp|::target_is_arm64(|tp|::TARGET_MACOS_ARM64) && |tp|::target_is_arm64(|tp|::TARGET_WINDOWS_ARM64));
+    require_ok(|tp|::target_is_wasm32(|tp|::TARGET_WASM32_WASI) && |tp|::target_is_wasm32(|tp|::TARGET_WASM32_WASI_P2));
+    require_ok(|tp|::target_is_wasm64(|tp|::TARGET_WASM64_WASI) && |tp|::target_is_wasm_freestanding(|tp|::TARGET_WASM64_FREESTANDING));
+    require_ok(|tp|::target_is_wasm_p2(|tp|::TARGET_WASM32_WASI_P2));
+    require_ok(|tp|::target_addr_bytes(|tp|::TARGET_WASM32_WASI) == 4u8);
+    require_ok(|tp|::target_addr_bytes(|tp|::TARGET_WASM64_WASI) == 8u8);
+    require_ok(|tp|::target_addr_bytes(|tp|::TARGET_LINUX_X86_64) == 8u8);
+
+    // Negative twin: unknown target IDs fail closed to PROFILE_NONE and false predicates.
+    require_ok(|tp|::target_id_to_profile(0u8) == |btp|::PROFILE_NONE);
+    require_ok(|tp|::target_id_to_profile(12u8) == |btp|::PROFILE_NONE);
+    require_ok(|tp|::target_id_to_profile(255u8) == |btp|::PROFILE_NONE);
+    require_ok(!|tp|::target_is_x64(0u8) && !|tp|::target_is_arm64(0u8) && !|tp|::target_is_wasm(0u8));
+    require_ok(!|tp|::target_is_x64(255u8) && !|tp|::target_is_arm64(255u8) && !|tp|::target_is_wasm(255u8));
+}
+
+machine test_regalloc_abi_masks_and_arg_regs_parity(
+    bufs: @mutable AbiRegModelBufs
+)
+    satisfies AbiRegModelConsolidationTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.out.len;
+
+    // Positive: canonical calling-policy mapping and exact ABI bitmasks across Win64, SysV, AArch64.
+    require_ok(|peep|::arch_to_calling_policy(|ra|::ARCH_X64_WIN) == |ccv|::POLICY_MICROSOFT_X64);
+    require_ok(|peep|::arch_to_calling_policy(|ra|::ARCH_X64_SYSV) == |ccv|::POLICY_SYSTEM_V_AMD64);
+    require_ok(|peep|::arch_to_calling_policy(|ra|::ARCH_A64) == |ccv|::POLICY_AAPCS64);
+
+    // Win64 bitmasks & argument registers (rcx, rdx, r8, r9).
+    require_ok(|ra|::abi_callee_saved_gpr_mask(|ra|::ARCH_X64_WIN) == 61640u32);
+    require_ok(|ra|::abi_caller_saved_gpr_mask(|ra|::ARCH_X64_WIN) == 3847u32);
+    require_ok(|ra|::abi_frame_scratch_gpr_mask(|ra|::ARCH_X64_WIN) == 0u32);
+    require_ok(|ra|::abi_callee_saved_fp_lo_mask(|ra|::ARCH_X64_WIN) == 65472u32);
+    require_ok(|ra|::abi_callee_saved_fp_hi_mask(|ra|::ARCH_X64_WIN) == 65472u32);
+    require_ok(|ra|::abi_caller_saved_fp_lo_mask(|ra|::ARCH_X64_WIN) == 63u32);
+    require_ok(|ra|::abi_caller_saved_fp_hi_mask(|ra|::ARCH_X64_WIN) == 63u32);
+    require_ok(|ra|::abi_max_reg_args(|ra|::ARCH_X64_WIN) == 4u64);
+    require_ok(|ra|::abi_arg_gpr_mask(|ra|::ARCH_X64_WIN) == 774u32);
+    require_ok(|ra|::abi_arg_fp_mask(|ra|::ARCH_X64_WIN) == 15u32);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_X64_WIN, 0u64) == 1u8);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_X64_WIN, 3u64) == 9u8);
+    require_ok(|ra|::is_callee_saved(|ra|::ARCH_X64_WIN, 6u8) && |ra|::is_callee_saved(|ra|::ARCH_X64_WIN, 7u8));
+
+    // SysV64 bitmasks & argument registers (rdi, rsi, rdx, rcx, r8, r9).
+    require_ok(|ra|::abi_callee_saved_gpr_mask(|ra|::ARCH_X64_SYSV) == 61448u32);
+    require_ok(|ra|::abi_caller_saved_gpr_mask(|ra|::ARCH_X64_SYSV) == 4039u32);
+    require_ok(|ra|::abi_callee_saved_fp_lo_mask(|ra|::ARCH_X64_SYSV) == 0u32);
+    require_ok(|ra|::abi_callee_saved_fp_hi_mask(|ra|::ARCH_X64_SYSV) == 0u32);
+    require_ok(|ra|::abi_caller_saved_fp_lo_mask(|ra|::ARCH_X64_SYSV) == 65535u32);
+    require_ok(|ra|::abi_caller_saved_fp_hi_mask(|ra|::ARCH_X64_SYSV) == 65535u32);
+    require_ok(|ra|::abi_max_reg_args(|ra|::ARCH_X64_SYSV) == 6u64);
+    require_ok(|ra|::abi_arg_gpr_mask(|ra|::ARCH_X64_SYSV) == 966u32);
+    require_ok(|ra|::abi_arg_fp_mask(|ra|::ARCH_X64_SYSV) == 255u32);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_X64_SYSV, 0u64) == 7u8);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_X64_SYSV, 5u64) == 9u8);
+    require_ok(!|ra|::is_callee_saved(|ra|::ARCH_X64_SYSV, 6u8) && !|ra|::is_callee_saved(|ra|::ARCH_X64_SYSV, 7u8));
+
+    // AArch64 bitmasks & argument registers (x0..x7, x16/x17 frame scratch, d8..d15 low-64 only).
+    require_ok(|ra|::abi_callee_saved_gpr_mask(|ra|::ARCH_A64) == 536346624u32);
+    require_ok(|ra|::abi_caller_saved_gpr_mask(|ra|::ARCH_A64) == 1074003967u32);
+    require_ok(|ra|::abi_frame_scratch_gpr_mask(|ra|::ARCH_A64) == 196608u32);
+    require_ok(|ra|::abi_callee_saved_fp_lo_mask(|ra|::ARCH_A64) == 65280u32);
+    require_ok(|ra|::abi_callee_saved_fp_hi_mask(|ra|::ARCH_A64) == 0u32);
+    require_ok(|ra|::abi_caller_saved_fp_lo_mask(|ra|::ARCH_A64) == 4294902015u32);
+    require_ok(|ra|::abi_caller_saved_fp_hi_mask(|ra|::ARCH_A64) == 4294967295u32);
+    require_ok(|ra|::abi_max_reg_args(|ra|::ARCH_A64) == 8u64);
+    require_ok(|ra|::abi_arg_gpr_mask(|ra|::ARCH_A64) == 255u32);
+    require_ok(|ra|::abi_arg_fp_mask(|ra|::ARCH_A64) == 255u32);
+    require_ok(|ra|::is_fp_callee_saved(|ra|::ARCH_A64, 8u8) && |ra|::is_fp_callee_saved(|ra|::ARCH_A64, 15u8));
+
+    // Negative twins: unknown arch fails closed to POLICY_NONE; out-of-range arg index returns REG_NONE;
+    // x18 (platform) and x29 (FP) are never reported as callee-saved allocatable GPRs; v7/v16 are not FP callee-saved.
+    require_ok(|peep|::arch_to_calling_policy(0u8) == |ccv|::POLICY_NONE);
+    require_ok(|peep|::arch_to_calling_policy(4u8) == |ccv|::POLICY_NONE);
+    require_ok(|peep|::arch_to_calling_policy(255u8) == |ccv|::POLICY_NONE);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_X64_WIN, 4u64) == |ra|::REG_NONE);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_X64_SYSV, 6u64) == |ra|::REG_NONE);
+    require_ok(|ra|::abi_arg_reg(|ra|::ARCH_A64, 8u64) == |ra|::REG_NONE);
+    require_ok(!|ra|::is_callee_saved(|ra|::ARCH_A64, 18u8) && !|ra|::is_callee_saved(|ra|::ARCH_A64, 29u8));
+    require_ok(!|ra|::is_fp_callee_saved(|ra|::ARCH_A64, 7u8) && !|ra|::is_fp_callee_saved(|ra|::ARCH_A64, 16u8));
+}
+
+machine test_x64_abi_and_frame_protocol_parity(
+    bufs: @mutable AbiRegModelBufs
+)
+    satisfies AbiRegModelConsolidationTests::run
+    crashes? Trap
+{
+    // Verify Win64 & SysV64 shadow space, arg count, arg register codes, and sret thresholds
+    // match canonical `{backend_calling_conventions}` `evaluate_call_plan`.
+    let sig_params: [|ccv|::ValueShape; 4] = [
+        |ccv|::shape_integer(8u32, 8u16),
+        |ccv|::shape_integer(8u32, 8u16),
+        |ccv|::shape_integer(8u32, 8u16),
+        |ccv|::shape_integer(8u32, 8u16)
+    ];
+    let win_plan: |cce|::CallPlanSummary = |cce|::evaluate_call_plan(
+        |ccv|::POLICY_MICROSOFT_X64,
+        @sig_params[..],
+        false,
+        |ccv|::shape_integer(0u32, 1u16),
+        @mutable bufs.params[..],
+        @mutable bufs.locs[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    require_ok(win_plan.error == |cce|::PLAN_OK);
+    require_ok(|xops|::abi_shadow_bytes(|obuf|::ABI_WIN64) == (win_plan.shadow_bytes as u64));
+    require_ok(|xops|::abi_reg_count(|obuf|::ABI_WIN64) == 4u64);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_WIN64, 0u64) == bufs.locs[0u64].register.index);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_WIN64, 1u64) == bufs.locs[1u64].register.index);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_WIN64, 2u64) == bufs.locs[2u64].register.index);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_WIN64, 3u64) == bufs.locs[3u64].register.index);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_WIN64, 4u64) == 255u8);
+
+    let sysv_plan: |cce|::CallPlanSummary = |cce|::evaluate_call_plan(
+        |ccv|::POLICY_SYSTEM_V_AMD64,
+        @sig_params[..],
+        false,
+        |ccv|::shape_integer(0u32, 1u16),
+        @mutable bufs.params[..],
+        @mutable bufs.locs[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    require_ok(sysv_plan.error == |cce|::PLAN_OK);
+    require_ok(|xops|::abi_shadow_bytes(|obuf|::ABI_SYSV64) == (sysv_plan.shadow_bytes as u64));
+    require_ok(|xops|::abi_reg_count(|obuf|::ABI_SYSV64) == 6u64);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_SYSV64, 0u64) == bufs.locs[0u64].register.index);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_SYSV64, 3u64) == bufs.locs[3u64].register.index);
+    require_ok(|xops|::arg_reg_code(|obuf|::ABI_SYSV64, 6u64) == 255u8);
+
+    // sret thresholds (positive + negative boundary twins).
+    require_ok(!|xops|::needs_sret(|obuf|::ABI_WIN64, 8u64) && |xops|::needs_sret(|obuf|::ABI_WIN64, 9u64));
+    require_ok(!|xops|::needs_sret(|obuf|::ABI_SYSV64, 16u64) && |xops|::needs_sret(|obuf|::ABI_SYSV64, 17u64));
+    require_ok(|xops|::x64_abi_to_policy(|obuf|::ABI_WIN64) == |ccv|::POLICY_MICROSOFT_X64);
+    require_ok(|xops|::x64_abi_to_policy(|obuf|::ABI_SYSV64) == |ccv|::POLICY_SYSTEM_V_AMD64);
+    require_ok(|xops|::x64_abi_to_policy(|obuf|::ABI_MACOS_X64) == |ccv|::POLICY_SYSTEM_V_AMD64);
+    require_ok(|xops|::x64_abi_to_policy(0u8) == |ccv|::POLICY_NONE);
+
+    // Win64 stack probe triggers at canonical `X86_64_STACK_PROBE_INTERVAL_BYTES` (4096 -> 42B probe loop)
+    // and emits the compact prologue below it (4080 -> 11B).
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(|xops|::emit_win64_prologue_checked(@mutable bufs.out, |x64_fp|::X86_64_STACK_PROBE_INTERVAL_BYTES as u32));
+    require_ok(bufs.out.len == 42u64);
+
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(|xops|::emit_win64_prologue_checked(@mutable bufs.out, (|x64_fp|::X86_64_STACK_PROBE_INTERVAL_BYTES - 16u64) as u32));
+    require_ok(bufs.out.len == 11u64);
+}
+
+machine test_a64_callee_save_pairing_and_obj_verify_target_dispatch(
+    bufs: @mutable AbiRegModelBufs
+)
+    satisfies AbiRegModelConsolidationTests::run
+    crashes? Trap
+{
+    // Positive: consecutive AArch64 callee-saved registers within `MAX_DIRECT_SAVE_OFFSET_BYTES` (504)
+    // pair into one 4-byte `stp` instruction each for (x19, x20) and (d8, d9) => 8 bytes total.
+    require_ok(|a64_isa_fp|::pairable_registers(|a64_fp|::REG_KIND_X, 19u8, |a64_fp|::REG_KIND_X, 20u8));
+    require_ok(|a64_isa_fp|::pairable_registers(|a64_fp|::REG_KIND_D, 8u8, |a64_fp|::REG_KIND_D, 9u8));
+    require_ok(!|a64_isa_fp|::pairable_registers(|a64_fp|::REG_KIND_X, 19u8, |a64_fp|::REG_KIND_X, 21u8));
+
+    bufs.plan.arch = |ra|::ARCH_A64;
+    bufs.plan.callee_saved_mask = |ra|::bit_u32(19u8) | |ra|::bit_u32(20u8);
+    bufs.plan.callee_saved_count = 2u8;
+    bufs.plan.callee_saved_fp_mask = |ra|::bit_u32(8u8) | |ra|::bit_u32(9u8);
+    bufs.plan.callee_saved_fp_count = 2u8;
+
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(|arm64|::emit_callee_saved_a64(@bufs.plan, 0u64, false, @mutable bufs.out));
+    require_ok(bufs.out.len == 8u64);
+
+    // Negative twin: base offset past `MAX_DIRECT_SAVE_OFFSET_BYTES` (512 > 504) emits 4 individual 4-byte `str` instructions (16 bytes).
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(|arm64|::emit_callee_saved_a64(@bufs.plan, |a64_fp|::MAX_DIRECT_SAVE_OFFSET_BYTES + 8u64, false, @mutable bufs.out));
+    require_ok(bufs.out.len == 16u64);
+
+    // Negative twin: `verify_object_for_target` fails closed on unknown target 0 and non-native Wasm targets.
+    let bad_zero: |ov|::ObjVerifyResult = |ov|::verify_object_for_target(0u8, @bufs.empty_img[..], 64u64);
+    let bad_wasm: |ov|::ObjVerifyResult = |ov|::verify_object_for_target(|tp|::TARGET_WASM32_WASI, @bufs.empty_img[..], 64u64);
+    let bad_elf: |ov|::ObjVerifyResult = |ov|::verify_object_for_target(|tp|::TARGET_LINUX_X86_64, @bufs.empty_img[..], 64u64);
+    require_ok(!bad_zero.ok && bad_zero.err_code == |chk|::CHK_OBJ_HEADER);
+    require_ok(!bad_wasm.ok && bad_wasm.err_code == |chk|::CHK_OBJ_HEADER);
+    require_ok(!bad_elf.ok && bad_elf.err_code == |chk|::CHK_OBJ_HEADER);
+}

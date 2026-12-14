@@ -66,27 +66,37 @@ public machine allocate_machine_body(
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
     {
-        let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
-        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
-        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
-        let aligned: u64 = |psi|::align_up(raw_frame, 16);
-        let frame32: u32 = match aligned <= 4294967295u64 {
-            true -> aligned as u32,
-            _ -> 4294967295u32
-        };
-        |tp|::MachineBodySummary {
-            ok: true,
-            err_code: |tp|::NATIVE_OK,
-            target_id: hdr.target_id,
-            arch: hdr.arch,
-            decl_id: hdr.decl_id,
-            frame_bytes: frame32,
-            callee_saved_count: plan.callee_saved_count,
-            is_leaf_frameless: plan.is_leaf_frameless != 0,
-            has_call: plan.has_call != 0,
-            fixed_frame_ok: (aligned & 15) == 0,
-            opt_applied: false
-        }
+        summarize_frame_body(hdr, ir, plan)
+    }
+}
+
+machine summarize_frame_body(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan
+) -> |tp|::MachineBodySummary
+    requires ir.place_count < 128, ir.val_count < 1024
+{
+    let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
+    let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
+    let raw_frame: u64 = cs_base + total_cs * 8 + 16;
+    let aligned: u64 = |psi|::align_up(raw_frame, 16);
+    let frame32: u32 = match aligned <= 4294967295u64 {
+        true -> aligned as u32,
+        _ -> 4294967295u32
+    };
+    |tp|::MachineBodySummary {
+        ok: true,
+        err_code: |tp|::NATIVE_OK,
+        target_id: hdr.target_id,
+        arch: hdr.arch,
+        decl_id: hdr.decl_id,
+        frame_bytes: frame32,
+        callee_saved_count: plan.callee_saved_count,
+        is_leaf_frameless: plan.is_leaf_frameless != 0,
+        has_call: plan.has_call != 0,
+        fixed_frame_ok: (aligned & 15) == 0,
+        opt_applied: false
     }
 }
 
@@ -149,26 +159,6 @@ public machine allocate_machine_body_with_ipra_opts(
         requires ir.place_count < 128, ir.val_count < 1024
     {
         let _rec: bool = |ipra|::record_finalized_callee(prog, ir, plan, record_callee, ipra_tbl);
-        let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
-        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
-        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
-        let aligned: u64 = |psi|::align_up(raw_frame, 16);
-        let frame32: u32 = match aligned <= 4294967295u64 {
-            true -> aligned as u32,
-            _ -> 4294967295u32
-        };
-        |tp|::MachineBodySummary {
-            ok: true,
-            err_code: |tp|::NATIVE_OK,
-            target_id: hdr.target_id,
-            arch: hdr.arch,
-            decl_id: hdr.decl_id,
-            frame_bytes: frame32,
-            callee_saved_count: plan.callee_saved_count,
-            is_leaf_frameless: plan.is_leaf_frameless != 0,
-            has_call: plan.has_call != 0,
-            fixed_frame_ok: (aligned & 15) == 0,
-            opt_applied: false
-        }
+        summarize_frame_body(hdr, ir, plan)
     }
 }

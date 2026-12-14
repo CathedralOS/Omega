@@ -6,9 +6,13 @@ module cohesive and within the 3,000-line cap.
 */
 
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {compiler_foundation}/language-core/native_arch.omg as na;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {backend_target}/target_profile.omg as btp;
+use {backend_calling_conventions}/vocabulary.omg as ccv;
+use {backend_calling_conventions}/call_plan_evaluation.omg as cce;
 
 public const REG_NONE: u8 = 255;
 public const ARCH_X64_WIN: u8 = 1;
@@ -24,6 +28,11 @@ public const VF_SIMD_2SLOT: u8 = 32;
 public const VF_COLD_SPLIT: u8 = 64;
 public const VF_REMAT_PACKED_ZERO: u8 = 128;
 
+data AbiClobberMasks [copy] {
+    gpr: u32;
+    fp: u32;
+}
+
 public machine bit_u32(
     r: u8
 ) -> u32 {
@@ -33,32 +42,94 @@ public machine bit_u32(
     }
 }
 
+public machine arch_to_calling_policy(
+    arch: u8
+) -> u8 {
+    match arch {
+        1 -> |ccv|::POLICY_MICROSOFT_X64,
+        2 -> |ccv|::POLICY_SYSTEM_V_AMD64,
+        3 -> |ccv|::POLICY_AAPCS64,
+        _ -> |ccv|::POLICY_NONE
+    }
+}
+
+machine arch_policy_or_aapcs64(
+    arch: u8
+) -> u8 {
+    let policy: u8 = arch_to_calling_policy(arch);
+    match policy == |ccv|::POLICY_NONE {
+        true -> |ccv|::POLICY_AAPCS64,
+        _ -> policy
+    }
+}
+
+machine collect_clobber_masks(
+    policy: u8
+) -> AbiClobberMasks {
+    mutable clobbers: [|na|::MachineRegister; 42];
+    let count: u64 = |ccv|::policy_ordinary_clobbers(policy, @mutable clobbers[..]);
+    let base: AbiClobberMasks = walk(@clobbers[..], 0u64, count, 0u32, 0u32);
+    let lr: |ccv|::OptMachineRegister = |ccv|::link_register(|ccv|::policy_architecture(policy));
+    let gpr_mask: u32 = match lr.some {
+        true -> base.gpr | bit_u32(lr.reg.index),
+        _ -> base.gpr
+    };
+    AbiClobberMasks { gpr: gpr_mask, fp: base.fp }
+
+    machine walk(
+        regs: @[|na|::MachineRegister],
+        index: u64,
+        count: u64,
+        gpr: u32,
+        fp: u32
+    ) -> AbiClobberMasks
+        requires count <= regs.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            true -> {
+                let reg: |na|::MachineRegister = regs[index];
+                let mask: u32 = bit_u32(reg.index);
+                match |ccv|::is_vector_register(reg) {
+                    true -> walk(regs, index + 1u64, count, gpr, fp | mask),
+                    _ -> walk(regs, index + 1u64, count, gpr | mask, fp)
+                }
+            },
+            _ -> AbiClobberMasks { gpr: gpr, fp: fp }
+        }
+    }
+}
+
 public machine abi_callee_saved_gpr_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 61640u32,
-        2 -> 61448u32,
-        _ -> 536346624u32
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    let caller: u32 = collect_clobber_masks(policy).gpr;
+    transition |ccv|::policy_architecture(policy) == |btp|::ARCH_X86_64 {
+        true -> 65535u32 & ((caller | bit_u32(4u8) | bit_u32(5u8)) ^ 4294967295u32),
+        _ -> 2147483647u32 & ((caller | bit_u32(18u8) | bit_u32(29u8)) ^ 4294967295u32)
     }
 }
 
 public machine abi_caller_saved_gpr_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 3847u32,
-        2 -> 4039u32,
-        _ -> 1074003967u32
-    }
+    collect_clobber_masks(arch_policy_or_aapcs64(arch)).gpr
 }
 
 // AArch64 `plan_aapcs64_frame_protocol` and linker veneers may clobber x16/x17 (IP0/IP1).
 public machine abi_frame_scratch_gpr_mask(
     arch: u8
 ) -> u32 {
-    transition arch == ARCH_A64 {
-        true -> 196608u32,
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    transition |ccv|::policy_is_aapcs64(policy) {
+        true -> {
+            let scratch: |ccv|::OptMachineRegister = |ccv|::policy_callback_field_scratch(policy);
+            match scratch.some && scratch.reg.index < 31u8 {
+                true -> bit_u32(scratch.reg.index) | bit_u32(scratch.reg.index + 1u8),
+                _ -> 0u32
+            }
+        },
         _ -> 0u32
     }
 }
@@ -66,18 +137,21 @@ public machine abi_frame_scratch_gpr_mask(
 public machine abi_callee_saved_fp_lo_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 65472u32,
-        2 -> 0u32,
-        _ -> 65280u32
-    }
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    let caller: u32 = collect_clobber_masks(policy).fp;
+    let all_fp: u32 = match |ccv|::policy_architecture(policy) == |btp|::ARCH_X86_64 {
+        true -> 65535u32,
+        _ -> 4294967295u32
+    };
+    all_fp & (caller ^ 4294967295u32)
 }
 
 public machine abi_callee_saved_fp_hi_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 65472u32,
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    match policy == |ccv|::POLICY_MICROSOFT_X64 {
+        true -> abi_callee_saved_fp_lo_mask(arch),
         _ -> 0u32
     }
 }
@@ -85,20 +159,16 @@ public machine abi_callee_saved_fp_hi_mask(
 public machine abi_caller_saved_fp_lo_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 63u32,
-        2 -> 65535u32,
-        _ -> 4294902015u32
-    }
+    collect_clobber_masks(arch_policy_or_aapcs64(arch)).fp
 }
 
 public machine abi_caller_saved_fp_hi_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 63u32,
-        2 -> 65535u32,
-        _ -> 4294967295u32
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    match |ccv|::policy_is_aapcs64(policy) {
+        true -> 4294967295u32,
+        _ -> collect_clobber_masks(policy).fp
     }
 }
 
@@ -143,30 +213,10 @@ public machine abi_arg_reg(
     arch: u8,
     k: u64
 ) -> u8 {
-    transition arch {
-        1 ->
-            match k {
-                0 -> 1,
-                1 -> 2,
-                2 -> 8,
-                3 -> 9,
-                _ -> REG_NONE
-            },
-        2 ->
-            match k {
-                0 -> 7,
-                1 -> 6,
-                2 -> 2,
-                3 -> 1,
-                4 -> 8,
-                5 -> 9,
-                _ -> REG_NONE
-            },
-        _ ->
-            match k < 8 {
-                true -> (k as u8),
-                _ -> REG_NONE
-            }
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    transition k < |cce|::bank_int_count(policy) {
+        true -> |cce|::bank_int_reg(policy, k).index,
+        _ -> REG_NONE
     }
 }
 
@@ -175,21 +225,30 @@ public machine abi_max_reg_args(
 ) -> u64
     ensures result <= 8
 {
-    transition arch {
-        1 -> 4,
-        2 -> 6,
-        _ -> 8
-    }
+    |cce|::bank_int_count(arch_policy_or_aapcs64(arch))
 }
 
 // Target ABI argument GPR bitmask (`x0..x7` on AArch64; `rdi,rsi,rdx,rcx,r8,r9` on SysV; `rcx,rdx,r8,r9` on Win64).
 public machine abi_arg_gpr_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 774u32,
-        2 -> 966u32,
-        _ -> 255u32
+    let policy: u8 = arch_policy_or_aapcs64(arch);
+    let count: u64 = |cce|::bank_int_count(policy);
+    walk(policy, 0u64, count, 0u32)
+
+    machine walk(
+        policy: u8,
+        index: u64,
+        count: u64,
+        acc: u32
+    ) -> u32
+        requires count <= 8u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            true -> walk(policy, index + 1u64, count, acc | bit_u32(|cce|::bank_int_reg(policy, index).index)),
+            _ -> acc
+        }
     }
 }
 
@@ -197,10 +256,10 @@ public machine abi_arg_gpr_mask(
 public machine abi_arg_fp_mask(
     arch: u8
 ) -> u32 {
-    transition arch {
-        1 -> 15u32,
-        2 -> 255u32,
-        _ -> 255u32
+    let count: u64 = |cce|::policy_float_arg_count(arch_policy_or_aapcs64(arch));
+    transition count > 0u64 && count <= 8u64 {
+        true -> (1u32 << (count as u32)) - 1u32,
+        _ -> 0u32
     }
 }
 
@@ -208,11 +267,7 @@ public machine is_callee_saved(
     arch: u8,
     r: u8
 ) -> bool {
-    transition arch {
-        1 -> (r == 3 || r == 6 || r == 7 || r == 12 || r == 13 || r == 14 || r == 15),
-        2 -> (r == 3 || r == 12 || r == 13 || r == 14 || r == 15),
-        _ -> (r >= 19 && r <= 28)
-    }
+    (abi_callee_saved_gpr_mask(arch) & bit_u32(r)) != 0u32
 }
 
 public machine caller_pool_len(
@@ -353,7 +408,7 @@ public machine is_fp_callee_saved(
     arch: u8,
     r: u8
 ) -> bool {
-    arch == ARCH_A64 && r >= 8 && r <= 15
+    arch == ARCH_A64 && (abi_callee_saved_fp_lo_mask(arch) & bit_u32(r)) != 0u32
 }
 
 public machine fp_callee_pool_len(
@@ -871,8 +926,7 @@ public machine detect_fused_cmps(
 ) {
     transition ir.block_count > 1 {
         true -> walk_fc(ir, arch, 1, val_use_count, val_flags),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk_fc(
         ir: @|psi|::TerminalMachine,
@@ -886,8 +940,7 @@ public machine detect_fused_cmps(
     {
         transition bi <= ir.block_count && bi < 512 {
             true -> step_fc(ir, arch, bi, val_use_count, val_flags),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_fc(
@@ -1022,8 +1075,7 @@ public machine detect_foldable_consts(
 ) {
     transition ir.val_count > 0 && mark_const_imms(ir, arch, 1, false, val_def, val_flags) {
         true -> do_fold_pass(ir, arch, val_def, val_use_count, fold_uses, val_flags),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_fold_pass(
         ir: @|psi|::TerminalMachine,
@@ -1047,8 +1099,7 @@ public machine detect_foldable_consts(
     {
         transition i <= lim && i < 1024 {
             true -> step_cfu_clr(fold_uses, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cfu_clr(
@@ -1166,8 +1217,7 @@ public machine detect_foldable_consts(
     {
         transition idx <= ir.inst_count && idx < 1024 {
             true -> step_cfu(ir, arch, idx, val_def, val_flags, fold_uses),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cfu(
@@ -1254,8 +1304,7 @@ public machine detect_foldable_consts(
     {
         transition v <= ir.val_count && v < 1024 {
             true -> step_ff(ir, v, val_use_count, fold_uses, val_flags),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_ff(
@@ -1309,8 +1358,7 @@ public machine extend_backedges(
     {
         transition k < (backedge_count as u64) && k < 8 {
             true -> step_be(ir, k, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_be(
@@ -1348,8 +1396,7 @@ public machine extend_backedges(
     {
         transition v <= ir.val_count && v < 1024 {
             true -> do_ev(ir, v, src_i, dst_i, val_def, val_last_use),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_ev(
@@ -1386,8 +1433,7 @@ public machine extend_backedges(
     {
         transition p <= ir.place_count && p < 128 {
             true -> do_ep(ir, p, src_i, dst_i, place_first_use, place_last_use),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_ep(
@@ -1676,47 +1722,67 @@ public machine assign_val_spill_slots(
     }
 }
 
-public machine plan_needs_sret(
+public machine type_byte_size(
     prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    arch: u8
-) -> bool {
-    let ret_sz: u64 = agg_ret_bytes(prog, ir.decl_id, ir.ret_type);
+    ty: u16
+) -> u64 {
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        true -> |psi|::strip_domains(prog, ty),
+        _ -> ty
+    };
     transition {
-        arch == ARCH_X64_WIN -> (ret_sz > 8),
-        arch == ARCH_X64_SYSV -> (ret_sz > 16),
-        _ -> false
+        |psi|::is_data_type(bty) -> lookup_decl_size(prog, |psi|::data_decl_id(bty)),
+        |psi|::is_layout_storage_type(bty) -> lookup_layout_size(prog, |psi|::layout_storage_tid(bty)),
+        bty == |psi|::TY_SLICE -> 16u64,
+        bty == |psi|::TY_UNIT || bty == |psi|::TY_NEVER -> 0u64,
+        _ -> |psi|::scalar_byte_size(bty)
     }
-    machine agg_ret_bytes(
+    machine lookup_decl_size(
         prog: @|pops|::ProgramArena,
-        decl_id: u64,
-        ty: u16
+        did: u64
     ) -> u64 {
-        let carrier: u16 = |psi|::strip_domains(prog, ty);
-        transition {
-            carrier == |psi|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
-            |psi|::is_data_type(carrier) -> read_data_sz(prog, |psi|::data_decl_id(carrier)),
-            |psi|::is_layout_storage_type(carrier) -> read_ls_sz(prog, |psi|::layout_storage_tid(carrier)),
-            carrier == |psi|::TY_SLICE -> 16,
-            _ -> 0
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> read_decl_size(prog, did),
+            _ -> 0u64
         }
     }
-    machine read_ls_sz(
+    machine read_decl_size(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u64
+        requires did < |arena|::MAX_DECLS
+    {
+        prog.decls[did].byte_size
+    }
+    machine lookup_layout_size(
         prog: @|pops|::ProgramArena,
         tid: u64
     ) -> u64 {
         transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> read_ls(prog, tid),
-            _ -> 0
+            true -> read_layout_size(prog, tid),
+            _ -> 0u64
         }
     }
-    machine read_ls(
+    machine read_layout_size(
         prog: @|pops|::ProgramArena,
         tid: u64
     ) -> u64
         requires tid < |arena|::MAX_TYPES
     {
         prog.types[tid].byte_size
+    }
+}
+
+public machine aggregate_result_size(
+    prog: @|pops|::ProgramArena,
+    decl_id: u64,
+    ty: u16
+) -> u64 {
+    let carrier: u16 = |psi|::strip_domains(prog, ty);
+    transition {
+        carrier == |psi|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
+        |psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier) || carrier == |psi|::TY_SLICE -> type_byte_size(prog, carrier),
+        _ -> 0u64
     }
     machine read_arr_sz(
         prog: @|pops|::ProgramArena,
@@ -1726,23 +1792,15 @@ public machine plan_needs_sret(
     {
         prog.decls[did].align
     }
-    machine read_data_sz(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64 {
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> read_dsz(prog, did),
-            _ -> 0
-        }
-    }
-    machine read_dsz(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-    {
-        prog.decls[did].byte_size
-    }
+}
+
+public machine plan_needs_sret(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    arch: u8
+) -> bool {
+    let ret_sz: u64 = aggregate_result_size(prog, ir.decl_id, ir.ret_type);
+    |cce|::policy_indirect_result_consumes_arg0(arch_policy_or_aapcs64(arch), ret_sz)
 }
 
 public machine call_arg_clobber_gpr(

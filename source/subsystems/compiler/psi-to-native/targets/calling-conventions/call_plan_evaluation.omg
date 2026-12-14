@@ -1080,7 +1080,7 @@ public machine validate_call_plan_structure(
 
 // --- Register banks and fragment emission helpers --------------------------
 
-machine bank_int_reg(
+public machine bank_int_reg(
     policy: u8,
     idx: u64
 ) -> |na|::MachineRegister {
@@ -1122,7 +1122,7 @@ machine bank_int_reg(
     }
 }
 
-machine bank_int_count(
+public machine bank_int_count(
     policy: u8
 ) -> u64
     ensures result <= 8u64
@@ -1135,6 +1135,42 @@ machine bank_int_count(
         3u8 -> 6u64,
         4u8 -> 6u64,
         _ -> 0u64
+    }
+}
+
+public machine policy_shadow_bytes(
+    policy: u8
+) -> u16
+    ensures result <= 32u16
+{
+    match policy == |voc|::POLICY_MICROSOFT_X64 {
+        true -> 32u16,
+        _ -> 0u16
+    }
+}
+
+public machine policy_float_arg_count(
+    policy: u8
+) -> u64
+    ensures result <= 8u64
+{
+    transition policy {
+        0u8 -> 4u64,
+        1u8 -> 8u64,
+        2u8 -> 8u64,
+        5u8 -> 8u64,
+        _ -> 0u64
+    }
+}
+
+public machine policy_indirect_result_consumes_arg0(
+    policy: u8,
+    aggregate_bytes: u64
+) -> bool {
+    transition policy {
+        0u8 -> aggregate_bytes > 8u64,
+        1u8 -> aggregate_bytes > 16u64,
+        _ -> false
     }
 }
 
@@ -1895,7 +1931,7 @@ machine eval_microsoft_x64(
                             },
                             clobber_count: clob_n,
                             stack_alignment: 16u16,
-                            shadow_bytes: 32u16,
+                            shadow_bytes: policy_shadow_bytes(|voc|::POLICY_MICROSOFT_X64),
                             entry_control: ctrl
                         }
                 }
@@ -1910,7 +1946,7 @@ machine eval_microsoft_x64(
                     result: empty_placement(|voc|::shape_integer(0u32, 1u16), loc_len),
                     clobber_count: clob_n,
                     stack_alignment: 16u16,
-                    shadow_bytes: 32u16,
+                    shadow_bytes: policy_shadow_bytes(|voc|::POLICY_MICROSOFT_X64),
                     entry_control: ctrl
                 }
         }

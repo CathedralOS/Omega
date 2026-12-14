@@ -1123,11 +1123,6 @@ public machine enc_dmb_ishld(
     3573758399u32 // 0xD50339BF
 }
 
-public machine enc_dmb_ishst(
-) -> u32 {
-    3573758655u32 // 0xD5033ABF
-}
-
 public machine enc_dmb_sy(
 ) -> u32 {
     |a64_sfe|::DMB_ISH // 0xD5033FBF
@@ -1358,22 +1353,6 @@ public machine enc_fmov_d_to_x(
     rn: u32
 ) -> u32 {
     |a64_sfs|::word_fmov_to_g(true, reg5(rd), reg5(rn))
-}
-
-// UMOV Xd, Vn.D[1] (0x4E183C00 | (vn << 5) | rd): copy high 64-bit lane to GPR.
-public machine enc_umov_d1_to_x(
-    rd: u32,
-    vn: u32
-) -> u32 {
-    |a64_neon|::word_neon_rr(1310211072u32, reg5(rd), reg5(vn))
-}
-
-// INS Vd.D[1], Xn (0x4E181C00 | (rn << 5) | vd): insert GPR into high 64-bit lane.
-public machine enc_ins_x_to_d1(
-    vd: u32,
-    rn: u32
-) -> u32 {
-    |a64_neon|::word_neon_rr(1310202880u32, reg5(vd), reg5(rn))
 }
 
 public machine enc_fcvt_s_to_d(

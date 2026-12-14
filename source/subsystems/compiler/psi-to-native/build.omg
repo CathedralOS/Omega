@@ -19,6 +19,7 @@ use wasm_validator_consolidation_test.omg as wasm_val_consol_test;
 use wasm_emit_consolidation_test.omg as wasm_emit_consol_test;
 use pipeline/03_emit/04_bound-framed-machine-to-image/x64_isa_consolidation_test.omg as x64_isa_test;
 use pipeline/03_emit/04_bound-framed-machine-to-image/a64_isa_consolidation_test.omg as a64_isa_test;
+use abi_regmodel_consolidation_test.omg as abi_regmodel_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -45,6 +46,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-elf" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "wasm" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target-aarch64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-x86_64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-aarch64" }));
     _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
@@ -68,4 +73,5 @@ machine build(
     _ = builder.tests.group::<|post_allocation_tests|::PostAllocOptTests::run>();
     _ = builder.tests.group::<|x64_isa_test|::X64IsaConsolidationTests::run, |x64_isa_test|::with_x64_isa_consolidation_bufs>();
     _ = builder.tests.group::<|a64_isa_test|::A64IsaConsolidationTests::run, |a64_isa_test|::with_a64_isa_consolidation_bufs>();
+    _ = builder.tests.group::<|abi_regmodel_test|::AbiRegModelConsolidationTests::run, |abi_regmodel_test|::with_abi_regmodel_bufs>();
 }
