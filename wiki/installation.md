@@ -30,24 +30,26 @@ brew upgrade cathedralos/omega/omega
 brew uninstall cathedralos/omega/omega
 ```
 
-## Windows installer
+## WinGet (Windows x64)
 
-When a release includes `omega-VERSION-x86_64-pc-windows-msvc.msi`, download it
-and its `.sha256` companion from that release. Verify its hash with the
-PowerShell checksum steps below (substitute the MSI filename), then open the
-MSI. It installs the complete bundle for your user under
-`%LOCALAPPDATA%\Programs\Omega`, without administrator rights, and registers
-`bin` on your user PATH. Open a new terminal and run `omega --version`.
+On Windows x64 with WinGet installed:
 
-Run a newer MSI to upgrade; use Windows' Installed apps to uninstall. Uninstall
-removes the bundle and its PATH entry, not projects, dependency locks, or caches.
-Do not mix MSI, WinGet, and manually extracted copies on PATH. Install Git
-separately if your projects acquire Git dependencies. These initial MSIs are
-unsigned and may produce Windows publisher warnings.
+```powershell
+winget install CathedralOS.Omega
+omega --version
+```
 
-WinGet catalog publication is pending; generating and testing a manifest does
-not make it available through `winget install` yet. Archives remain available
-independently of either installer channel.
+This installs the portable Windows x64 archive (keeping `bin/omega.exe` and `lib/omega/library` together), adds `omega` to PATH, and ensures Git is available for projects that use Git dependencies.
+
+Upgrade or uninstall through WinGet:
+
+```powershell
+winget upgrade CathedralOS.Omega
+# To remove it:
+winget uninstall CathedralOS.Omega
+```
+
+WinGet catalog updates follow each GitHub Release once its `microsoft/winget-pkgs` submission merges. If you want a brand-new prerelease immediately before WinGet indexes it, download the `.zip` archive directly from the [GitHub releases page](https://github.com/CathedralOS/Omega/releases) using the steps below. Do not mix WinGet and manually extracted copies on PATH. These initial releases are unsigned and may produce Windows publisher warnings.
 
 ## Install an archive
 
@@ -103,7 +105,7 @@ to use the bundle. Install Git if your projects acquire Git dependencies.
 Save this as `main.omg` in an empty directory:
 
 ```omega
-machine identity(value: u32) -> u32 { value }
+public machine identity(value: u32) -> u32 { value }
 ```
 
 ```sh
@@ -112,62 +114,88 @@ omega --check main.omg
 
 Success means source checking completed; it does not create an executable.
 
-## Build a native program
+## Build and run your first native program
 
-This program exits with status 42. Its Build selects the entry and grants the
-`system` package access to process exit. Replace `RELEASE_COMMIT` with the full
-source commit printed by `omega --version`.
+Create a new directory with two files, `build.omg` and `main.omg`. This program uses the bundled `system` library shipped inside your Omega installation — no network access, Rust toolchain, or external C linker required.
 
 `build.omg`
 
 ```omega
-use main.omg as application;
+use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/process_authority.omg;
 
 machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "first_program" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Git {
-        repository: "https://github.com/CathedralOS/Omega.git",
-        revision: "RELEASE_COMMIT",
-        selection: PackageSelection::Named { package: "system" }
-    });
+    plan.product = BuildProduct::Application { name: "hello" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let allowed: [BoundaryServiceReference; 1] = [
-        Build::service::<|process|::ProcessExit>(plan)
+        Build::service::<|process_authority|::StandardOutput>(plan)
     ];
     _ = |dependency|::add(plan, system, @allowed[..]);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |application|::start);
-    Build::bind(plan, windows_arm64::ProgramEntry, |application|::start);
-    Build::bind(plan, linux_x86_64::ProgramEntry, |application|::start);
-    Build::bind(plan, linux_arm64::ProgramEntry, |application|::start);
-    Build::bind(plan, macos_arm64::ProgramEntry, |application|::start);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::start);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::start);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::start);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::start);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::start);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::start);
 }
 ```
 
 `main.omg`
 
 ```omega
-use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
 
 public machine start()
-reaches |process|::ProcessExit
-crashes none
+terminates?
+reaches |process_authority|::StandardOutput
 {
-    |process|::ProcessExit::exit_process(42);
+    |console|::Console::write_line("Hello, Omega!");
 }
 ```
 
-Build for your host. The first build resolves the named `system` package at the
-commit recorded in `build.omg`. Use your host target from the table above.
+1. **Review and lock dependencies once.** Omega requires explicit capability approval before a project can use a package (here, granting `system` access to `StandardOutput`):
 
-```sh
-omega build --target windows_x86_64 --build-dir build/program build.omg
+   ```sh
+   omega packages update --offline
+   ```
+
+   This writes `build/package-manager/review-<your-target>.txt` and exits with status **3** (review pending). Open that file, change each `pending` decision line to `accept`, and resume:
+
+   ```sh
+   omega packages update --resume --offline
+   ```
+
+2. **Run with the Psi interpreter:**
+
+   ```sh
+   omega run build.omg
+   ```
+
+   Prints `Hello, Omega!`.
+
+3. **Compile and run a standalone native executable:**
+
+   ```sh
+   omega build --offline build.omg
+   ```
+
+   Run `./build/omega-program` on macOS/Linux or `.\build\omega-program.exe` on Windows — it prints `Hello, Omega!`. Pass `--target <name>` (from the host table above) and `--build-dir <dir>` to override the default host target or output directory.
+
+### Using a Git dependency
+
+To pull a package from Git instead of `Source::Bundled`, replace the source in `build.omg` with `Source::Git`:
+
+```omega
+let system: DependencyDescription = |dependency|::from_source(Source::Git {
+    repository: "https://github.com/CathedralOS/Omega.git",
+    revision: "RELEASE_COMMIT",
+    selection: PackageSelection::Named { package: "system" }
+});
 ```
 
-After the source is available locally, add `--offline` to rebuild from that pin.
-Run `./build/program/omega-program`
-on Linux or macOS, or `./build/program/omega-program.exe` on Windows. The process
-exits with **42**. Read `$?` in a POSIX shell or `$LASTEXITCODE` in PowerShell.
+Replace `RELEASE_COMMIT` with the 40-character commit printed by `omega --version`, then run `omega packages update` (without `--offline`), approve the review file, run `omega packages update --resume --offline`, and build with `omega build --offline build.omg`.
 
 ## Upgrade the compiler, not the project's dependencies
 
