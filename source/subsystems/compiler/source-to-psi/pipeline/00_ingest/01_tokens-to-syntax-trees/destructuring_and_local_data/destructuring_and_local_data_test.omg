@@ -1,3 +1,4 @@
+use {psi_tokens}/compact.omg as cm;
 use destructuring_and_local_data.omg as dld;
 
 public data Trap {}
@@ -80,9 +81,15 @@ public machine test_let_head_classification_and_duplicate_bindings()
     let generic_typed_destructure: [u8; 3] = [|dld|::TOKEN_LET, |dld|::TOKEN_IDENT, |dld|::TOKEN_LESS];
     assert_true(|dld|::classify_let_statement_head(@generic_typed_destructure[..]) == |dld|::LET_FORM_TYPED_DESTRUCTURE);
 
-    let hashes: [u64; 3] = [11u64, 22u64, 33u64];
-    assert_true(|dld|::has_duplicate_pattern_binding(@hashes[..], 3u64, 22u64));
-    assert_true(!|dld|::has_duplicate_pattern_binding(@hashes[..], 3u64, 44u64));
+    let source: @[u8] = "item items item";
+    let earlier: [|cm|::TokenSpan; 2] = [
+        |cm|::TokenSpan { start: 0u32, end: 4u32 },
+        |cm|::TokenSpan { start: 5u32, end: 10u32 }
+    ];
+    let repeated: |cm|::TokenSpan = |cm|::TokenSpan { start: 11u32, end: 15u32 };
+    assert_true(|dld|::has_duplicate_pattern_binding(source, @earlier[..], repeated));
+    assert_true(!|dld|::has_duplicate_pattern_binding(source, @earlier[1u64..], repeated));
+    assert_true(!|dld|::has_duplicate_pattern_binding(source, @earlier[0u64..0u64], repeated));
 }
 
 public machine test_compound_assignment_targets_and_retired_root_receiver()

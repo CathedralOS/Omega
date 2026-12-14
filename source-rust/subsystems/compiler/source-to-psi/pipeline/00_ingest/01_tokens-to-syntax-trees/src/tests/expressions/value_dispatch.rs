@@ -143,6 +143,35 @@ fn value_match_rejects_empty_dispatch_and_duplicate_bindings() {
 }
 
 #[test]
+fn pattern_duplicates_use_bound_names_across_fields_and_proof_aliases() {
+    for pattern in ["{ left as item, right as item }", "(item, _, item)"] {
+        let source = format!("machine inspect() {{ let {pattern} = data_value; }}");
+        let error = crate::tests::parse_error(&source);
+        crate::tests::expect_error(
+            &error,
+            "pattern binding `item` is introduced more than once in this pattern",
+        );
+    }
+    let error = crate::tests::parse_error(
+        "machine inspect() { transition result { Outcome::Success { value as item; selected: item } -> {} } }",
+    );
+    crate::tests::expect_error(
+        &error,
+        "pattern binding `item` is introduced more than once in this arm",
+    );
+    let wide = crate::tests::parse_error(
+        "machine inspect() { transition result { Outcome::Success { a, b, c, d, e, f, g, h, i, j, k, l, m; n, o, p, q, r, s, selected: m } -> {} } }",
+    );
+    crate::tests::expect_error(
+        &wide,
+        "pattern binding `m` is introduced more than once in this arm",
+    );
+    crate::tests::parse_source(
+        "machine inspect() { let { left as _, right as _, item, items } = data_value; let (first, _, _, firsts) = pair; }",
+    );
+}
+
+#[test]
 fn dispatch_accepts_single_and_guarded_arms_with_optional_trailing_commas() {
     for keyword in ["match", "transition"] {
         for arms in [

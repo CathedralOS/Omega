@@ -169,15 +169,7 @@ fn component<'tokens, 'source>(
     {
         return Err(refused());
     }
-    let repeated = earlier.iter().any(|row| {
-        matches!(&row.action, MatchFieldAction::Bind(other)
-            if other.as_str(syntax_trees) == binding_name)
-    });
-    if repeated {
-        return Err(input.error_here(format!(
-            "pattern binding `{binding_name}` is introduced more than once in this pattern",
-        )));
-    }
+    crate::patterns::fields::check_pattern_binding(syntax_trees, input, earlier, binding_name)?;
     Ok((MatchFieldAction::Bind(binding), rest))
 }
 

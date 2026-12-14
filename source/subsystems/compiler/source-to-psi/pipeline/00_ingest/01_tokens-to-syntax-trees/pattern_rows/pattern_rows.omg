@@ -65,24 +65,100 @@ public machine record_binding_subject(
             RecordSubjectResult::Inserted { entry_count: entry_count + 1u64 }
         }
     }
+}
 
-    machine find_subject_entry(
+machine find_subject_entry(
+    source: @[u8],
+    entries: @[BindingSubjectEntry],
+    entry_count: u64,
+    scan_index: u64,
+    name: |cm|::TokenSpan
+) -> u64
+    requires scan_index <= entry_count, entry_count <= entries.length
+    ensures result <= entry_count
+    terminates by entry_count - scan_index
+{
+    transition scan_index < entry_count {
+        false -> entry_count,
+        true -> {
+            transition |cm|::same_spelling(source, entries[scan_index].name, name) {
+                true -> scan_index,
+                false -> find_subject_entry(source, entries, entry_count, scan_index + 1u64, name)
+            }
+        }
+    }
+}
+
+public data BindingCheck [copy] {
+    case Valid;
+    case DuplicateInArm(name: |cm|::TokenSpan);
+    case DuplicateProofSelector(name: |cm|::TokenSpan);
+    case DuplicateAcrossTupleSubjects(name: |cm|::TokenSpan);
+}
+
+// As in Decomposition::into_parts, selectors are already unique. Check their
+// local bindings against the fields in declaration order.
+public machine validate_arm_bindings(
+    source: @[u8],
+    fields: @[|cm|::TokenSpan],
+    selectors: @[|cm|::TokenSpan]
+) -> BindingCheck {
+    match needs_arm_duplicate_check(fields.length, selectors.length) {
+        false -> BindingCheck::Valid,
+        true -> scan(source, fields, selectors, 0u64)
+    }
+
+    machine scan(
+        source: @[u8],
+        fields: @[|cm|::TokenSpan],
+        selectors: @[|cm|::TokenSpan],
+        index: u64
+    ) -> BindingCheck
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition index < fields.length {
+            false -> BindingCheck::Valid,
+            true -> {
+                let name: |cm|::TokenSpan = fields[index];
+                transition {
+                    |cm|::contains_spelling(source, @fields[0u64..index], name) -> BindingCheck::DuplicateInArm { name: name },
+                    |cm|::contains_spelling(source, selectors, name) -> BindingCheck::DuplicateProofSelector { name: name },
+                    _ -> scan(source, fields, selectors, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Each arm has already checked its own fields. Reuse the earlier entries
+// as the subject table and report the first name bound by another subject.
+public machine validate_tuple_destructure_bindings(
+    source: @[u8],
+    entries: @[BindingSubjectEntry],
+    bound_subject_count: u64
+) -> BindingCheck {
+    match bound_subject_count > 1u64 && entries.length > 1u64 {
+        true -> scan(source, entries, 1u64),
+        false -> BindingCheck::Valid
+    }
+
+    machine scan(
         source: @[u8],
         entries: @[BindingSubjectEntry],
-        entry_count: u64,
-        scan_index: u64,
-        name: |cm|::TokenSpan
-    ) -> u64
-        requires scan_index <= entry_count, entry_count <= entries.length
-        ensures result <= entry_count
-        terminates by entry_count - scan_index
+        index: u64
+    ) -> BindingCheck
+        requires index <= entries.length
+        terminates by entries.length - index
     {
-        transition scan_index < entry_count {
-            false -> entry_count,
+        transition index < entries.length {
+            false -> BindingCheck::Valid,
             true -> {
-                transition |cm|::same_spelling(source, entries[scan_index].name, name) {
-                    true -> scan_index,
-                    false -> find_subject_entry(source, entries, entry_count, scan_index + 1u64, name)
+                let entry: BindingSubjectEntry = entries[index];
+                let earlier: u64 = find_subject_entry(source, entries, index, 0u64, entry.name);
+                transition earlier < index && entries[earlier].subject_index != entry.subject_index {
+                    true -> BindingCheck::DuplicateAcrossTupleSubjects { name: entry.name },
+                    false -> scan(source, entries, index + 1u64)
                 }
             }
         }

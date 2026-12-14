@@ -2,6 +2,8 @@
 // and block-local shadowing rules from Rust:
 //   - patterns/bindings.rs (rewrite_row_bindings, rewrite_expression, rewrite_block_statements)
 
+use {psi_tokens}/compact.omg as cm;
+
 public const REWRITE_NODE_LEAF_LITERAL: u8 = 0u8;
 public const REWRITE_NODE_SAVED_SUBJECT: u8 = 1u8;
 public const REWRITE_NODE_NAME: u8 = 2u8;
@@ -64,41 +66,50 @@ public data BlockLocalShadowStep [copy] {
     can_stop_rewriting: bool;
 }
 
-machine filter_shadowed_step(
-    visible_hashes: @[u64],
-    local_hash: u64,
-    cursor: u64,
-    remaining: u64,
-    kept: u64
+public machine count_unshadowed_bindings(
+    source: @[u8],
+    outer: @[|cm|::TokenSpan],
+    shadows: @[|cm|::TokenSpan]
 ) -> u64
-    terminates by remaining
+    ensures result <= outer.length
 {
-    match remaining == 0u64 {
-        true -> kept,
-        false ->
-            match cursor < visible_hashes.length {
-                false -> kept,
-                true -> {
-                    let next_kept: u64 = match visible_hashes[cursor] == local_hash {
-                        true -> kept,
-                        false ->
-                            match kept < visible_hashes.length {
-                                true -> kept + 1u64,
-                                false -> kept
-                            }
-                    };
-                    filter_shadowed_step(visible_hashes, local_hash, cursor + 1u64, remaining - 1u64, next_kept)
-                }
+    match shadows.length == 0u64 {
+        true -> outer.length,
+        false -> count(source, outer, shadows, 0u64, 0u64)
+    }
+
+    machine count(
+        source: @[u8],
+        outer: @[|cm|::TokenSpan],
+        shadows: @[|cm|::TokenSpan],
+        index: u64,
+        kept: u64
+    ) -> u64
+        requires kept <= index && index <= outer.length
+        ensures result <= outer.length
+        terminates by outer.length - index
+    {
+        transition index < outer.length {
+            false -> kept,
+            true -> {
+                let next: u64 = match |cm|::contains_spelling(source, shadows, outer[index]) {
+                    true -> kept,
+                    false -> kept + 1u64
+                };
+                count(source, outer, shadows, index + 1u64, next)
             }
+        }
     }
 }
 
 public machine apply_block_local_shadow(
-    visible_hashes: @[u64],
-    local_hash: u64,
+    source: @[u8],
+    visible: @[|cm|::TokenSpan],
+    local: |cm|::TokenSpan,
     active_capture_count: u64
 ) -> BlockLocalShadowStep {
-    let kept: u64 = filter_shadowed_step(visible_hashes, local_hash, 0u64, visible_hashes.length, 0u64);
+    let shadows: [|cm|::TokenSpan; 1] = [local];
+    let kept: u64 = count_unshadowed_bindings(source, visible, @shadows[..]);
     BlockLocalShadowStep {
         remaining_visible: kept,
         can_stop_rewriting: kept == 0u64 && active_capture_count == 0u64
