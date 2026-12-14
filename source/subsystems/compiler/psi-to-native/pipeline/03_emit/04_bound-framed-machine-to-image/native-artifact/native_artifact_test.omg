@@ -4,6 +4,12 @@ use evidence.omg as ev;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
 use package_wasm_and_dynamic_elf.omg as pwd;
+use native_artifact.omg as na;
+use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
+use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
+use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
+use {native_artifact_operator_applications}/operator_applications.omg as op_app;
+use {native_artifact_provider_replay_and_scope}/provider_replay_and_scope.omg as prov_replay;
 
 public data NaTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -445,4 +451,149 @@ public machine test_package_wasm_dynamic_elf_and_stack_obligation(
     // "stack-provision:7:4096:16:hosted-2" -> length 34
     require_ok(res_hosted.ok && res_hosted.len == 34u64);
     require_ok(bufs.id_buf[25u64] == 58u8 && bufs.id_buf[32u64] == 45u8 && bufs.id_buf[33u64] == 50u8);
+}
+
+public machine test_native_artifact_stage04_pipeline(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let scalars: [|abi_val|::ScalarParamRow; 1] = [|abi_val|::ScalarParamRow { value_id: 1u64, scalar_type_tag: 2u64 }];
+    let result_row: |abi_val|::ScalarParamRow = |abi_val|::ScalarParamRow { value_id: 9u64, scalar_type_tag: 2u64 };
+    let structurals: [|abi_val|::StructuralParamRow; 0] = [];
+    let spans: [|fcalls|::ByteSpan; 1] = [|fcalls|::ByteSpan { offset: 0u64, byte_count: 64u64 }];
+    let unit_calls: [|frag_cust|::CallStackOwnerRow; 1] = [|frag_cust|::CallStackOwnerRow { owner_kind: 0u64, owner_id: 42u64 }];
+    let scalar_calls: [|frag_cust|::CallStackOwnerRow; 0] = [];
+    let reloc: |op_app|::RelocationRecord = |op_app|::RelocationRecord {
+        origin_kind: |op_app|::ORIGIN_SEMANTIC_OPERATION,
+        origin_function_symbol: 10u64,
+        origin_operation_id: 20u64,
+        section: |op_app|::SECTION_TEXT,
+        offset: 4u64,
+        byte_width: 4u64,
+        symbol_handle: 11u64,
+        addend: 0i64,
+        kind: |op_app|::RELOC_X86_64_REL32
+    };
+    let originals: [u64; 16] = [
+        100u64,
+        200u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let port_bytes: [u8; 4] = [0xb0u8, 0x41u8, 0xe6u8, 0x80u8];
+    let plans: [|prov_replay|::SelectedPlanSummary; 1] = [|prov_replay|::SelectedPlanSummary { report_identity: 5u64, plan_digest: 777u64, req_start: 0u64, req_len: 1u64 }];
+
+    // Positive path through all 9 wired native-artifact sub-packages.
+    let ok_res: |na|::NativeArtifactAdmissionResult = |na|::admit_and_validate_native_artifact(
+        1u64,
+        1u64,
+        @scalars[..],
+        @scalars[..],
+        true,
+        result_row,
+        result_row,
+        @structurals[..],
+        @structurals[..],
+        1u8,
+        @spans[..],
+        8u64,
+        16u64,
+        0u64,
+        42u64,
+        @unit_calls[..],
+        @scalar_calls[..],
+        99u64,
+        99u64,
+        5u64,
+        |op_app|::ARCH_X86_64,
+        10u64,
+        11u64,
+        20u64,
+        0u64,
+        16u64,
+        reloc,
+        @originals,
+        2u64,
+        @port_bytes[..],
+        128u16,
+        0x41u8,
+        3u64,
+        5u64,
+        3u64,
+        5u64,
+        777u64,
+        @plans[..],
+        50u64,
+        50u64,
+        60u64,
+        60u64,
+        7u32,
+        7u32
+    );
+    require_ok(ok_res.status == |na|::ARTIFACT_OK);
+    require_ok(ok_res.scope_requires_coverage && ok_res.foreign_span_covered && ok_res.internal_call_present);
+
+    // Negative twin: component body target mismatch must be refused.
+    let bad_body: |na|::NativeArtifactAdmissionResult = |na|::admit_and_validate_native_artifact(
+        1u64,
+        1u64,
+        @scalars[..],
+        @scalars[..],
+        true,
+        result_row,
+        result_row,
+        @structurals[..],
+        @structurals[..],
+        1u8,
+        @spans[..],
+        8u64,
+        16u64,
+        0u64,
+        42u64,
+        @unit_calls[..],
+        @scalar_calls[..],
+        99u64,
+        99u64,
+        5u64,
+        |op_app|::ARCH_X86_64,
+        10u64,
+        11u64,
+        20u64,
+        0u64,
+        16u64,
+        reloc,
+        @originals,
+        2u64,
+        @port_bytes[..],
+        128u16,
+        0x41u8,
+        3u64,
+        5u64,
+        3u64,
+        5u64,
+        777u64,
+        @plans[..],
+        50u64,
+        50u64,
+        60u64,
+        60u64,
+        7u32,
+        8u32
+    );
+    require_ok(bad_body.status == |na|::ARTIFACT_ERR_COMPONENT_BODY);
+    require_ok(bufs.id_buf.length == 64u64);
 }
