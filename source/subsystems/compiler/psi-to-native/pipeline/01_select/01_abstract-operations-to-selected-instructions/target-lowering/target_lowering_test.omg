@@ -5,6 +5,7 @@ use reference_storage_table.omg as rst;
 use coordination_and_signatures.omg as cs;
 use scalar_operations.omg as so;
 use atomic_access.omg as aa;
+use target_lowering.omg as tl;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
@@ -1161,5 +1162,18 @@ public machine test_atomic_access_lowering_and_validation(
     once_dup.outcome_already_live = true;
     require_ok(rcas.error_code == |aa|::ERR_OK && rcas.operand_count == 2u8 && rcas.has_result_home && !rcas.has_outcome_home && |aa|::lower_atomic_event(cas_bad_fail).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
         && ronce.error_code == |aa|::ERR_OK && ronce.operand_count == 2u8 && !ronce.has_result_home && ronce.has_outcome_home && |aa|::lower_atomic_event(once_dup).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_ok(bufs.doms.length == 8u64);
+}
+
+public machine test_stage01_target_lowering_envelope(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let ok_res: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::validate_stage01_target_lowering_envelope(0u64);
+    require_ok(ok_res.status == |tl|::TL_OK);
+    require_ok(ok_res.dense_header_valid && ok_res.empty_shape_bytes == 0u32 && ok_res.invalid_shape_flag);
+    require_ok(|tl|::stage01_target_lowering_ready());
     require_ok(bufs.doms.length == 8u64);
 }
