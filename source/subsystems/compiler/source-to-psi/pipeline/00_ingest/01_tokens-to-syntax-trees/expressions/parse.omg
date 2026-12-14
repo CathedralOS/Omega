@@ -12,6 +12,9 @@ use {syntax_trees_text}/relocation.omg as rel;
 
 public data ExpressionError [copy] {
     case ExpectedExpression;
+    case InvalidFloat;
+    case RetiredReal;
+    case UnknownFloatSuffix;
     case InvalidInteger;
     case UnknownIntegerSuffix;
 }
@@ -21,6 +24,9 @@ public machine error_message(
 ) -> @[u8] {
     match issue {
         ExpressionError::ExpectedExpression -> "expected expression",
+        ExpressionError::InvalidFloat -> "invalid float literal",
+        ExpressionError::RetiredReal -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
+        ExpressionError::UnknownFloatSuffix -> "unknown float literal suffix",
         ExpressionError::InvalidInteger -> "invalid integer literal",
         ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix"
     }
@@ -89,6 +95,15 @@ machine primary(
                 |literals|::IntegerResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownIntegerSuffix, site: cursor },
                 |literals|::IntegerResult::Taken { value, digits, rest } ->
                     insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits }, rest)
+            }
+        },
+        code >= |tokens|::FLOAT_BASE && code < |tokens|::COMPACT_KIND_COUNT -> {
+            transition |literals|::take_float_text(source, stream, cursor) {
+                |literals|::FloatResult::Taken { spelling, rest } ->
+                    insert(table, generation, location, |values|::ExpressionNode::Float { spelling: spelling }, rest),
+                |literals|::FloatResult::Invalid -> ExpressionResult::Refused { error: ExpressionError::InvalidFloat, site: cursor },
+                |literals|::FloatResult::RetiredReal -> ExpressionResult::Refused { error: ExpressionError::RetiredReal, site: cursor },
+                |literals|::FloatResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownFloatSuffix, site: cursor }
             }
         },
         code == |tokens|::KIND_STRING_LITERAL -> {

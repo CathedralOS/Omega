@@ -7,6 +7,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/imports_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/ingest_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/arrays_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/float_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/namespaces_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/machines_test.omg;
@@ -78,6 +79,7 @@ machine build(
     ];
     _ = |dependency|::add(builder, system_dep, @system_reach[..]);
     _ = builder.tests.group::<|arrays_test|::ArrayTests::run>();
+    _ = builder.tests.group::<|float_test|::FloatTests::run>();
     _ = builder.tests.group::<|data_test|::DataTests::run>();
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();

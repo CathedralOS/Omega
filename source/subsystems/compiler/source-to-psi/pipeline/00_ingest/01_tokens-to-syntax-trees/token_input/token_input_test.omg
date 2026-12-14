@@ -2,6 +2,7 @@
 
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/punctuation.omg;
+use {syntax_trees_text}/owner.omg;
 use token_input.omg as ti;
 
 public data TokenInputTestBufs {
@@ -56,6 +57,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     |cm|::stream_finish(@mutable bufs.stream);
 
     mutable input: |ti|::ParserCursor = |ti|::ParserCursor {
+        source_owner: |owner|::RetainedSourceHandle { arena_index: 1u32, generation: 13u32 },
         source_id: 7u32,
         pos: 1u64,
         end: bufs.stream.token_len,
@@ -65,6 +67,10 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     transition |ti|::cursor_deepen(@bufs.stream, input) {
         |ti|::DeepenResult::Deepened { cursor } -> {
             require_true(cursor.depth == 1024u16 && cursor.constant_position);
+            require_true(cursor.source_owner.generation == 13u32);
+            let next: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cursor);
+            let before: |ti|::ParserCursor = |ti|::cursor_slice_before(cursor, next);
+            require_true(next.source_owner.generation == 13u32 && before.source_owner.generation == 13u32);
             require_true(cursor.source_id == input.source_id && cursor.pos == input.pos);
             check_limit(@bufs.stream, cursor, false);
             check_limit(@bufs.stream, |ti|::cursor_advance(@bufs.stream, cursor), true);

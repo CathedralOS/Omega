@@ -1,10 +1,12 @@
-// token_input/cursor.rs::take_integer_literal and literals/numbers.rs.
+// token_input/cursor.rs and literals/numbers.rs.
 // The compact token already identifies the base and whether a suffix exists.
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/relocation.omg as rel;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/float_spelling.omg as floats;
 use token_input.omg as input;
 
 public data IntegerResult [copy] {
@@ -88,6 +90,70 @@ public machine take_integer_literal(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public data FloatResult [copy] {
+    case Taken(spelling: |floats|::FloatSpelling, rest: |input|::ParserCursor);
+    case Invalid;
+    case RetiredReal;
+    case UnknownSuffix;
+}
+
+// An exponent marker is the only letter before the suffix. Separators
+// immediately before the suffix are part of the numeric spelling.
+machine float_suffix_start(
+    text: @[u8],
+    index: u64,
+    skip_exponent: bool
+) -> u64
+    requires index <= text.length
+    ensures result <= text.length
+    terminates by text.length - index
+{
+    transition index < text.length {
+        false -> index,
+        true -> {
+            let b: u8 = text[index];
+            transition (b >= 65 && b <= 90) || (b >= 97 && b <= 122) {
+                false -> float_suffix_start(text, index + 1, skip_exponent),
+                true -> {
+                    transition skip_exponent {
+                        true -> float_suffix_start(text, index + 1, false),
+                        false -> index
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine take_float_text(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> FloatResult {
+    let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(|input|::cursor_code(stream, cursor));
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let text: @[u8] = |text|::spelling(source, span);
+    transition kind.tag == |tokens|::TAG_FLOAT_LITERAL && !kind.flag_b && text.length > 0 {
+        false -> FloatResult::Invalid,
+        true -> {
+            let offset: u64 = match kind.flag_c {
+                true -> float_suffix_start(text, 0, kind.flag_a),
+                false -> text.length
+            };
+            let suffix: @[u8] = @text[offset..];
+            transition {
+                !kind.flag_c || |keywords|::lexeme_equals(suffix, "f32") || |keywords|::lexeme_equals(suffix, "f64") ->
+                    FloatResult::Taken {
+                        spelling: |floats|::float_spelling_source_backed(cursor.source_owner, cursor.source_id, span.start, span.end),
+                        rest: |input|::cursor_advance(stream, cursor)
+                    },
+                |keywords|::lexeme_equals(suffix, "real") || |keywords|::lexeme_equals(suffix, "Real") -> FloatResult::RetiredReal,
+                _ -> FloatResult::UnknownSuffix
             }
         }
     }

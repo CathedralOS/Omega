@@ -1,11 +1,13 @@
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
+use owner.omg;
 use declarations.omg;
 use expressions/values.omg;
 use types.omg;
 use statements/control_flow.omg as flow;
 
 public data SyntaxTreeTables {
+    text: |owner|::SyntaxTextOwner;
     data_members: [|declarations|::DataMember; 128];
     data_member_count: u64;
     expressions: |values|::ExpressionTable;
@@ -16,6 +18,7 @@ public data SyntaxTreeTables {
 public machine clear(
     tables: @mutable SyntaxTreeTables
 ) {
+    |owner|::owner_init(@mutable tables.text);
     tables.data_member_count = 0;
     tables.expressions.count = 0;
     tables.statements.count = 0;
