@@ -1,0 +1,42 @@
+use {entry_planning_body_cpu}/body_cpu.omg as entry_plan_00;
+use {entry_planning_bridges}/bridge_values.omg as entry_plan_01;
+use {entry_planning_entry_dispatch}/hosted_program.omg as entry_plan_02;
+use {entry_planning_fixed_activation}/fixed_activation.omg as entry_plan_03;
+use {entry_planning_hosted}/hosted_entry.omg as entry_plan_04;
+use {stage03_installation_binding}/installation_binding.omg as entry_plan_05;
+use {entry_planning_native_entry_bridge}/protocol.omg as entry_plan_06;
+use {stage03_physical_entry}/physical_entry_plan.omg as entry_plan_07;
+
+public const ENTRY_PLAN_ENVELOPE_OK: u64 = 0u64;
+
+public data EntryPlanningEnvelopeResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+
+public machine validate_entry_planning_envelope(
+    enabled: bool
+) -> EntryPlanningEnvelopeResult {
+    transition !enabled {
+        true -> {
+            EntryPlanningEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u64(|entry_plan_00|::ARCH_X86_64);
+            _ = touch_u64(|entry_plan_01|::BR_ARCH_X86_64);
+            _ = touch_u64(|entry_plan_02|::MODE_OWNED_STACK);
+            _ = touch_u64(|entry_plan_03|::WORD_BYTES);
+            _ = touch_u64(|entry_plan_04|::STATUS_OK);
+            _ = touch_u64(|entry_plan_05|::BIND_OK);
+            _ = touch_u64(|entry_plan_06|::NEB_OK);
+            _ = touch_u64(|entry_plan_07|::PLAN_OK);
+            EntryPlanningEnvelopeResult { status: ENTRY_PLAN_ENVELOPE_OK, checked_subpackages: 8u64 }
+        }
+    }
+}

@@ -1,0 +1,30 @@
+use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_sub_00;
+use {backend_wasm_lower_ops}/lower_ops.omg as wasm_sub_01;
+
+public const WASM_SUB_ENVELOPE_OK: u64 = 0u64;
+
+public data WasmEnvelopeResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+
+public machine validate_wasm_envelope(
+    enabled: bool
+) -> WasmEnvelopeResult {
+    transition !enabled {
+        true -> {
+            WasmEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u64(|wasm_sub_00|::MAX_FLAT_ENTRIES);
+            _ = touch_u64(|wasm_sub_01|::WASM_VALUE_I32);
+            WasmEnvelopeResult { status: WASM_SUB_ENVELOPE_OK, checked_subpackages: 2u64 }
+        }
+    }
+}

@@ -1,0 +1,69 @@
+use {compiler_build}/compiler_build_envelope.omg as app_sub_00;
+use {compiler_facade}/compiler.omg as app_sub_01;
+use {omega_arena}/handle_set.omg as app_sub_02;
+use {bounded_process}/bounded_process.omg as app_sub_03;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as app_sub_04;
+use {platform_custody}/bound_directory.omg as app_sub_05;
+use {omega_worker_host}/worker_host.omg as app_sub_06;
+use {cli_command_policies}/cli_command_policies.omg as app_sub_07;
+use {compile_reporting_and_metrics}/compile_reporting_and_metrics.omg as app_sub_08;
+use {inspection_and_diagnostics}/inspection_and_diagnostics.omg as app_sub_09;
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as app_sub_10;
+use {run_and_saved_program}/run_and_saved_program.omg as app_sub_11;
+use {execution_policy}/execution_policy.omg as app_sub_12;
+use {compiler_psi_to_native}/psi_to_native_envelope.omg as app_ptn;
+
+public const APP_SUB_ENVELOPE_OK: u64 = 0u64;
+
+public data ApplicationEnvelopeResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_i32(
+    value: i32
+) -> i32 {
+    value
+}
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+public machine validate_application_envelope(
+    enabled: bool
+) -> ApplicationEnvelopeResult {
+    transition !enabled {
+        true -> {
+            ApplicationEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u64(|app_sub_00|::CB_OK);
+            _ = touch_u32(|app_sub_01|::COMPONENT_DESCRIPTION_SCHEMA_V3);
+            _ = touch_u64(|app_sub_02|::HSET_INLINE_LIMIT);
+            _ = touch_u64(|app_sub_03|::PRIVATE_ROOT_MAX_BYTES);
+            _ = touch_u64(|app_sub_04|::MAX_FDS);
+            _ = touch_u8(|app_sub_05|::BOUND_OK);
+            _ = touch_u64(|app_sub_06|::WORKER_STACK_BYTES);
+            _ = touch_u64(|app_sub_07|::ACCEPT_ALL_MAX_ROUNDS);
+            _ = |app_sub_08|::classify_rate_tier(0u64);
+            _ = |app_sub_09|::should_bypass_diagnostic_grouping(0u64, false);
+            _ = touch_u64(|app_sub_10|::MAX_INSTALLATION_ASSUMPTION_BYTES);
+            _ = touch_i32(|app_sub_11|::RUN_OK_EXIT);
+            _ = touch_u64(|app_sub_12|::DEFAULT_PSI_WORK_ALLOWANCE);
+            _ = touch_u64(|app_ptn|::PTN_SUB_ENVELOPE_OK);
+            ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 14u64 }
+        }
+    }
+}

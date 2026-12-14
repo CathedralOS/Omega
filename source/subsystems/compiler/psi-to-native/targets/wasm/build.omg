@@ -1,3 +1,4 @@
+use wasm_envelope_test.omg as wasm_env_test;
 use {omega}/build/dependency.omg;
 use component_validator_test.omg as cv_test;
 use simd_emit_test.omg as simd_test;
@@ -14,4 +15,5 @@ machine build(
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
     _ = builder.tests.group::<|cv_test|::WasmComponentValidatorTests::run, |cv_test|::with_component_validator_bufs>();
+    _ = builder.tests.group::<|wasm_env_test|::WasmEnvelopeTests::run>();
 }
