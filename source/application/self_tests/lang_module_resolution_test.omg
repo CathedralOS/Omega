@@ -779,8 +779,28 @@ machine g5_build_parsing(
     let w1: bool = write_pool_src(@mutable pool, b1) && |lex|::lex_slice(@pool.buf[0..b1.length], ts);
     |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable info);
     let want_tgts: u8 = |cli|::target_bit(|cli|::TGT_WINDOWS_ARM64) | |cli|::target_bit(|cli|::TGT_MACOS_X86_64);
-    let ok_b1: bool = w1 && ts.ok && buses.imports.count == 1 && buses.imports.entries[0].root_len == 3 && info.import_error.code == 0 && info.is_package
-        && info.has_pkg_name && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
+    let discovered: bool = w1 && ts.ok && buses.imports.count == 1 && buses.imports.entries[0].root_len == 3 && info.import_error.code == 0 && info.is_package
+        && info.has_pkg_name && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.has_prod_only_op;
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    let parsed: bool = |cli|::parse_build_file_policies(b1, ts, @mutable cfg, @mutable providers);
+    let selected: bool = parsed && cfg.ok && providers.ok && cfg.sel_prov_count == 1 && cfg.sel_target[0] == |cli|::TGT_LINUX_X86_64 && |sa_cor|::is_m_reachable(
+        @cfg,
+        cfg.sel_owner_m[0]
+    );
+    let slot: bool = |sa_cor|::span_eq(b1, cfg.sel_slot_alias_start[0], cfg.sel_slot_alias_len[0], "api") && |sa_cor|::span_eq(
+        b1,
+        cfg.sel_slot_name_start[0],
+        cfg.sel_slot_name_len[0],
+        "Slot"
+    );
+    let implementation: bool = |sa_cor|::span_eq(b1, cfg.sel_impl_alias_start[0], cfg.sel_impl_alias_len[0], "api") && |sa_cor|::span_eq(
+        b1,
+        cfg.sel_impl_name_start[0],
+        cfg.sel_impl_name_len[0],
+        "Prov"
+    );
+    let ok_b1: bool = discovered && selected && slot && implementation;
 
     // 2. SharedLibrary + Workspace non-app products
     let b2: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::SharedLibrary { name: \"lib\" }; }";
