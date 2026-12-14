@@ -41,16 +41,28 @@ public machine try_parse_static_machine_arguments(
     table: @mutable |values|::ExpressionTable
 ) -> Result {
     let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-    let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
-    let base: u32 = table.static_count;
-    let lifetime_base: u32 = table.lifetime_count;
-    argument_list(source, stream, first, generation, table, base, lifetime_base, |tokens|::COMPACT_MAX_TOKENS)
+    transition |input|::after_static_argument_list(stream, less) {
+        |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
+        |input|::StaticArgumentEnd::Closed { rest } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
+                // A name with an application may be a value on its own.
+                false -> Result::Uninvoked,
+                true -> {
+                    let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
+                    let base: u32 = table.static_count;
+                    let lifetime_base: u32 = table.lifetime_count;
+                    argument_list(source, stream, first, rest, generation, table, base, lifetime_base, |tokens|::COMPACT_MAX_TOKENS)
+                }
+            }
+        }
+    }
 }
 
 machine argument_list(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
+    opening: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     base: u32,
@@ -69,22 +81,15 @@ machine argument_list(
                 false -> rest
             };
             transition {
-                |input|::cursor_code(stream, next) == GREATER -> {
-                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, next);
-                    transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
-                        true ->
-                            Result::Call {
-                                items: StaticCallArguments {
-                                    arguments: span(base, table.static_count, generation),
-                                    lifetimes: span(lifetime_base, table.lifetime_count, generation)
-                                },
-                                opening: after
-                            },
-                        // A name with an application may be a value on its own.
-                        false -> Result::Uninvoked
-                    }
-                },
-                comma && remaining > 0 -> argument_list(source, stream, next, generation, table, base, lifetime_base, remaining - 1),
+                |input|::cursor_code(stream, next) == GREATER ->
+                    Result::Call {
+                        items: StaticCallArguments {
+                            arguments: span(base, table.static_count, generation),
+                            lifetimes: span(lifetime_base, table.lifetime_count, generation)
+                        },
+                        opening: opening
+                    },
+                comma && remaining > 0 -> argument_list(source, stream, next, opening, generation, table, base, lifetime_base, remaining - 1),
                 |input|::cursor_code(stream, next) == LESS || at_expression_arguments(stream, next) -> Result::Incomplete,
                 _ -> Result::Invalid
             }

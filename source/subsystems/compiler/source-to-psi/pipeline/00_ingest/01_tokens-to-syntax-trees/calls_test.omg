@@ -236,6 +236,20 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
     check(file.roots.tables.expressions.static_count == 1 && file.roots.tables.statements.count == 1);
 }
 
+public machine test_static_call_requires_a_closed_list_before_the_call()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { g::<Outer<T>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { g::<Outer<T>; next>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { g::<Outer<T>)>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { v.g::<Outer<T>> }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
+    check(|syntax|::parse_text("machine f() { g::<'scope, Tool, 2,> /* gap */ () }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 2 && file.roots.tables.expressions.lifetime_count == 1);
+}
+
 public machine test_invalid_static_call_blames_separator_and_rewinds()
     satisfies CallTests::run
     crashes? Trap

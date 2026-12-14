@@ -163,6 +163,48 @@ public machine test_unmatched_closers_leave_other_delimiter_depths_unchanged(
     require_true(semicolon.found && semicolon.offset == 5u64);
 }
 
+public machine test_static_argument_end_respects_groups_and_cursor_bounds(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // Delimiter-only fixture: <<[;](>){<}>> (
+    let less: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_LESS);
+    let greater: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER);
+    |cm|::stream_init(@mutable bufs.stream, 15u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 0u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 1u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 2u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 3u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 4u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 5u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 6u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 7u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 8u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 9u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 10u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 11u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 12u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 13u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 14u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+    mutable input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    input.depth = 3u16;
+    input.constant_position = true;
+    match |ti|::after_static_argument_list(@bufs.stream, input) {
+        |ti|::StaticArgumentEnd::Closed { rest } -> {
+            require_true(rest.pos == 14 && rest.end == input.end && rest.source_id == 7u32);
+            require_true(rest.depth == input.depth && rest.constant_position);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    input.end = 12;
+    require_true(|ti|::after_static_argument_list(@bufs.stream, input) in |ti|::StaticArgumentEnd::Unclosed);
+}
+
 public machine test_leading_group_ignores_nested_and_following_commas(
     bufs: @mutable TokenInputTestBufs
 )
