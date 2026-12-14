@@ -35,6 +35,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_schema" }));
     // Live Stage 00/01 ported packages executed by cursor, index_core, and index_types
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/const_eval_and_canonical" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly_and_signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }));

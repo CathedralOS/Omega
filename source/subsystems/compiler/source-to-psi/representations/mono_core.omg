@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {typed_trees_const_eval_and_canonical}/const_integer_eval.omg as integers;
 use {stage04_const_value_substitution}/const_value_substitution.omg as substitution;
 use representations/layout.omg as lay;
 
@@ -1120,8 +1121,17 @@ public machine eval_scalar_const(
                 }
             },
             !fits(left.val, carrier) || !fits(right.val, carrier) -> ScalarOperand { .. },
-            operator == 47 && right.val > 0 -> ScalarOperand { ok: true, val: left.val / right.val, carrier: carrier },
-            operator == 37 && right.val > 0 -> ScalarOperand { ok: true, val: left.val % right.val, carrier: carrier },
+            operator == 47 || operator == 37 -> {
+                let operation: |integers|::BinaryOp = match operator == 47 {
+                    true -> |integers|::BinaryOp::Div,
+                    _ -> |integers|::BinaryOp::Mod
+                };
+                let result: |integers|::UnsignedDivision = |integers|::unsigned_division(operation, left.val, right.val, carrier != 0);
+                match result.status {
+                    |integers|::ExactIntStatus::Value -> ScalarOperand { ok: true, val: result.value, carrier: carrier },
+                    _ -> ScalarOperand { .. }
+                }
+            },
             _ -> ScalarOperand { .. }
         }
     }
@@ -1499,12 +1509,16 @@ public machine eval_scalar_const(
         requires cid < |arena|::MAX_DECLS
     {
         let d: |ptab|::Decl = prog.decls[cid];
-        let declared: u16 = match d.ret_type_len == 0 && d.byte_size == (|psi|::TY_BOOL as u64) {
-            true -> |psi|::TY_BOOL,
+        // An initializer still awaiting evaluation has no scalar value.
+        // In particular, its zero-filled slot cannot supply an array element.
+        let evaluated: bool = (prog.const_eval.eval_flags[cid] & |arena|::CONSTF_EVALUATED) != 0;
+        let ready: bool = evaluated || (d.alias_type_len == 0 && (d.flags & |ptab|::FLAG_CONST_DEFERRED) == 0);
+        let declared: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+            true -> d.byte_size as u16,
             _ -> |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
         };
         ScalarOperand {
-            ok: (carrier == 0 || declared == carrier) && (declared != |psi|::TY_BOOL || d.const_val <= 1),
+            ok: ready && (carrier == 0 || declared == carrier) && (declared != |psi|::TY_BOOL || d.const_val <= 1),
             val: d.const_val,
             carrier: declared
         }

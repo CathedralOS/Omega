@@ -33,6 +33,59 @@ public data ExactIntOutcome [copy] {
     carrier: IntCarrier;
 }
 
+public data UnsignedDivision [copy] {
+    status: ExactIntStatus;
+    value: u64;
+}
+
+// The operands select the meaning of division. An integer destination
+// cannot supply an operand type or discard a fractional intermediate.
+machine division_status(
+    op: BinaryOp,
+    has_carrier: bool,
+    divisor_zero: bool,
+    divides_evenly: bool
+) -> ExactIntStatus {
+    transition op {
+        BinaryOp::Div ->
+            match {
+                divisor_zero -> ExactIntStatus::RefusedDivZero,
+                has_carrier || divides_evenly -> ExactIntStatus::Value,
+                _ -> ExactIntStatus::Undecided
+            },
+        BinaryOp::Mod ->
+            match {
+                !has_carrier -> ExactIntStatus::Undecided,
+                divisor_zero -> ExactIntStatus::RefusedDivZero,
+                _ -> ExactIntStatus::Value
+            },
+        _ -> ExactIntStatus::Undecided
+    }
+}
+
+public machine unsigned_division(
+    op: BinaryOp,
+    dividend: u64,
+    divisor: u64,
+    has_carrier: bool
+) -> UnsignedDivision {
+    let exact: bool = !has_carrier && divisor > 0 && dividend % divisor == 0;
+    let status: ExactIntStatus = division_status(op, has_carrier, divisor == 0, exact);
+    let admitted: bool = match status {
+        ExactIntStatus::Value -> true,
+        _ -> false
+    };
+    transition admitted && divisor > 0 {
+        true ->
+            match op {
+                BinaryOp::Div -> UnsignedDivision { status: status, value: dividend / divisor },
+                BinaryOp::Mod -> UnsignedDivision { status: status, value: dividend % divisor },
+                _ -> UnsignedDivision { status: ExactIntStatus::Undecided, value: 0 }
+            },
+        _ -> UnsignedDivision { status: status, value: 0 }
+    }
+}
+
 public machine carriers_equal(
     a: IntCarrier,
     b: IntCarrier
@@ -120,6 +173,37 @@ machine result_outside(
     }
 }
 
+machine signed_division(
+    op: BinaryOp,
+    dividend: i64,
+    divisor: i64,
+    landing: IntCarrier
+) -> ExactIntOutcome
+    requires dividend >= -1000000000i64, dividend <= 1000000000i64, divisor >= -1000000000i64, divisor <= 1000000000i64
+{
+    let exact: bool = !landing.has_carrier && divisor != 0i64 && dividend % divisor == 0i64;
+    let status: ExactIntStatus = division_status(op, landing.has_carrier, divisor == 0i64, exact);
+    let admitted: bool = match status {
+        ExactIntStatus::Value -> true,
+        _ -> false
+    };
+    transition admitted && divisor != 0i64 {
+        true -> {
+            let quotient: i64 = dividend / divisor;
+            let value: i64 = match op {
+                BinaryOp::Mod -> dividend % divisor,
+                _ -> quotient
+            };
+            transition {
+                !carrier_admits(landing, quotient) -> result_outside(quotient, landing),
+                !carrier_admits(landing, value) -> result_outside(value, landing),
+                _ -> ExactIntOutcome { status: status, value: value, carrier: landing }
+            }
+        },
+        _ -> ExactIntOutcome { status: status, value: 0i64, carrier: landing }
+    }
+}
+
 public machine apply_exact_integer(
     op: BinaryOp,
     left_val: i64,
@@ -196,58 +280,8 @@ public machine apply_exact_integer(
                                                     }
                                                 }
                                             },
-                                        BinaryOp::Div ->
-                                            match right_val == 0i64 {
-                                                true -> ExactIntOutcome {
-                                                        status: ExactIntStatus::RefusedDivZero,
-                                                        value: 0i64,
-                                                        carrier: landing
-                                                    },
-                                                false -> {
-                                                    let q: i64 = left_val / right_val;
-                                                    let r: i64 = left_val % right_val;
-                                                    match !landing.has_carrier && r != 0i64 {
-                                                        true -> ExactIntOutcome {
-                                                                status: ExactIntStatus::Undecided,
-                                                                value: 0i64,
-                                                                carrier: landing
-                                                            },
-                                                        false ->
-                                                            match landing.has_carrier && !carrier_admits(landing, q) {
-                                                                true -> result_outside(q, landing),
-                                                                false -> ExactIntOutcome { status: ExactIntStatus::Value, value: q, carrier: landing }
-                                                            }
-                                                    }
-                                                }
-                                            },
-                                        BinaryOp::Mod ->
-                                            match !landing.has_carrier {
-                                                true -> ExactIntOutcome {
-                                                        status: ExactIntStatus::Undecided,
-                                                        value: 0i64,
-                                                        carrier: landing
-                                                    },
-                                                false ->
-                                                    match right_val == 0i64 {
-                                                        true -> ExactIntOutcome {
-                                                                status: ExactIntStatus::RefusedDivZero,
-                                                                value: 0i64,
-                                                                carrier: landing
-                                                            },
-                                                        false -> {
-                                                            let q: i64 = left_val / right_val;
-                                                            let r: i64 = left_val % right_val;
-                                                            match !carrier_admits(landing, q) {
-                                                                true -> result_outside(q, landing),
-                                                                false ->
-                                                                    match !carrier_admits(landing, r) {
-                                                                        true -> result_outside(r, landing),
-                                                                        false -> ExactIntOutcome { status: ExactIntStatus::Value, value: r, carrier: landing }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
+                                        BinaryOp::Div -> signed_division(op, left_val, right_val, landing),
+                                        BinaryOp::Mod -> signed_division(op, left_val, right_val, landing)
                                     }
                             }
                     }
