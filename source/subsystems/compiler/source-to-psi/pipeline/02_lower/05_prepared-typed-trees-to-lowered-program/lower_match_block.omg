@@ -1995,6 +1995,13 @@ machine lower_nested_value(
                 resume_tested_arm(src, prog, mono, prov, ts, result, pending, stack, level, base, ir),
             pending.kind == NESTED_ARM_BOOL && pending.close_depth < |psi|::MAX_BLOCKS ->
                 resume_bool_arm(src, prog, mono, prov, ts, result, pending, stack, level, base, ir),
+            // A lone default has no earlier arm to allocate a merge place.
+            // Forward its value through the enclosing frame without storing
+            // to place zero or adding a continuation to a terminal call.
+            pending.kind == NESTED_ARM_FINAL && pending.result_place == 0 && stack.jump_count == stack.frames[level].first_jump -> {
+                let closed: |lcor|::ExprResult = consume_rbraces(ts, result.next_tok, pending.close_depth, result.val_id, result.type_id, pending.position, ir);
+                complete_chain(src, prog, mono, prov, ts, closed, stack, level, base, ir)
+            },
             pending.kind == NESTED_ARM_FINAL -> resume_final_arm(src, prog, mono, prov, ts, result, pending, stack, level, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pending.position)
         }
