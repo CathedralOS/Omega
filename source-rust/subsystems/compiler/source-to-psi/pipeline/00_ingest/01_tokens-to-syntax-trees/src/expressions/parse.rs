@@ -151,6 +151,7 @@ pub(crate) fn run<'tokens, 'source>(
     };
     if let Some(file) = input.file {
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
+        debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
         file.expression.set(machine);
     }
     result
@@ -316,9 +317,9 @@ struct StructLiteralFrame<'tokens, 'source> {
 
 struct MatchFrame<'tokens, 'source> {
     start: Input<'tokens, 'source>,
-    subjects: Vec<Handle<MatchSubjectCapture>>,
+    subject_base: usize,
     tuple: bool,
-    arms: Vec<TableMatchArm>,
+    arm_base: usize,
     arm_start: Input<'tokens, 'source>,
     phase: MatchPhase,
 }
@@ -346,6 +347,10 @@ pub(crate) struct Machine<'tokens, 'source> {
     frames: Vec<Frame<'tokens, 'source>>,
     operators: Vec<PendingOperator>,
     prefixes: Vec<UnaryPrefix<'tokens, 'source>>,
+    // A nested match drains only its own suffix into the syntax arenas.
+    // The enclosing match keeps its partial rows and subjects in place.
+    pending_subjects: Vec<Handle<MatchSubjectCapture>>,
+    pending_arms: Vec<TableMatchArm>,
 }
 
 impl<'tokens, 'source> Machine<'tokens, 'source> {
@@ -1175,9 +1180,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     let tuple = input.leading_paren_group_has_top_level_comma();
                     let state = Box::new(MatchFrame {
                         start,
-                        subjects: Vec::new(),
+                        subject_base: self.pending_subjects.len(),
                         tuple,
-                        arms: Vec::new(),
+                        arm_base: self.pending_arms.len(),
                         arm_start: start,
                         phase: MatchPhase::Subject,
                     });
@@ -1543,8 +1548,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         match std::mem::replace(&mut state.phase, MatchPhase::Subject) {
             MatchPhase::Subject => {
-                state
-                    .subjects
+                self.pending_subjects
                     .push(syntax_trees.expressions.insert_match_subject(value));
                 let mut input = input;
                 if state.tuple {
@@ -1578,7 +1582,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         if !input.at_punctuation(PunctuationKind::RightBrace) {
             state.arm_start = input;
-            if state.subjects.is_empty() {
+            let subjects = &self.pending_subjects[state.subject_base..];
+            if subjects.is_empty() {
                 if input.at_contextual("_") {
                     return self.match_after_pattern(
                         syntax_trees,
@@ -1594,21 +1599,23 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     input,
                 ));
             }
-            let (row, rest) = parse_dispatch_row(syntax_trees, input, &state.subjects)?;
+            let (row, rest) = parse_dispatch_row(syntax_trees, input, subjects)?;
             return self.match_after_pattern(syntax_trees, state, row, rest);
         }
         let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-        if state.arms.is_empty() {
+        if self.pending_arms.len() == state.arm_base {
             return Err(input.error_here("match expression must have at least one arm"));
         }
-        let subjects = if state.subjects.is_empty() {
+        let subjects = if self.pending_subjects.len() == state.subject_base {
             HandleSpan::empty()
         } else {
             syntax_trees
                 .expressions
-                .insert_match_captures(state.subjects)
+                .insert_match_captures(self.pending_subjects.drain(state.subject_base..))
         };
-        let arms = syntax_trees.expressions.insert_match_arms(state.arms);
+        let arms = syntax_trees
+            .expressions
+            .insert_match_arms(self.pending_arms.drain(state.arm_base..));
         let expression =
             syntax_trees
                 .expressions
@@ -1645,7 +1652,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     fn match_arm(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mut state: Box<MatchFrame<'tokens, 'source>>,
+        state: Box<MatchFrame<'tokens, 'source>>,
         row: ParsedRow,
         value: ExpressionHandle,
         rest: Input<'tokens, 'source>,
@@ -1655,7 +1662,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         let patterns = syntax_trees
             .expressions
             .insert_match_patterns(row.patterns.into_vec().into_iter().map(|slot| slot.pattern));
-        state.arms.push(TableMatchArm {
+        self.pending_arms.push(TableMatchArm {
             patterns,
             guard,
             value,

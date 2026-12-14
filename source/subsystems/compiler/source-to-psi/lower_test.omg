@@ -2446,6 +2446,26 @@ machine lower_statement_match_frames(
     require_true(!accepts_last_machine(scope_write, ts, prog, mono, ir));
 }
 
+machine lower_match_subject_boundaries(
+    stream: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    monomorphizations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+{
+    let tuple: @[u8] = "match (a, match b { _ -> b }) { (0, _) -> 1, _ -> match { true -> 2, _ -> 3 } };";
+    require_true(|lex|::lex_slice(tuple, stream));
+    require_true(|llfp|::is_stmt_match_tok(stream, 1));
+    require_true(|lex|::lex_slice("match match a { _ -> a } { _ -> 1 },", stream));
+    require_true(|llfp|::token_after_match(stream, 1) == |lex|::TOK_COMMA);
+    require_true(|lex|::lex_slice("match items[match a { _ -> 0 }] { _ -> 1 } }", stream));
+    require_true(|llfp|::token_after_match(stream, 1) == |lex|::TOK_RBRACE);
+    require_true(|lex|::lex_slice("match a { _ -> 1 }", stream));
+    require_true(|llfp|::token_after_match(stream, 1) == |lex|::TOK_EOF);
+}
+
 machine lower_nested_match_statements(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

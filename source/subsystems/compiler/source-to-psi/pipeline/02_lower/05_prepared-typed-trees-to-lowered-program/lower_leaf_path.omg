@@ -6,7 +6,6 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_alias.omg as lali;
 
@@ -7450,40 +7449,49 @@ public machine is_index_assign_tok(
 }
 
 public machine is_stmt_match_tok(
-    ts: @|lex|::TokenStream,
-    i: u64
+    stream: @|lex|::TokenStream,
+    start: u64
 ) -> bool
-    requires i < 4094
-    terminates?
+    requires start < |lex|::TOK_LAST
 {
-    token_after_match(ts, i) == |lex|::TOK_SEMI
+    token_after_match(stream, start) == |lex|::TOK_SEMI
 }
 
 public machine token_after_match(
-    ts: @|lex|::TokenStream,
-    i: u64
+    stream: @|lex|::TokenStream,
+    start: u64
 ) -> u16
-    requires i < |lex|::TOK_LAST
+    requires start < |lex|::TOK_LAST
 {
-    // Indexing already checked delimiter nesting. Each open brace consumes
-    // one token, so lookahead needs no separate limit on match depth.
-    scan(ts, i + 1, 0)
+    // Indexing has checked delimiter nesting. A subject can contain another
+    // match inside a group or directly before the outer arm list.
+    scan(@stream.tokens[..], stream.count, start + 1, 0, 0)
+
     machine scan(
-        ts: @|lex|::TokenStream,
-        token: u64,
-        depth: u64
+        tokens: @[|lex|::Token],
+        count: u64,
+        index: u64,
+        depth: u64,
+        subject_matches: u64
     ) -> u16
-        requires depth <= token, token <= |lex|::TOK_LAST
-        terminates by |lex|::TOK_LAST - token
+        requires depth <= index, subject_matches <= index, index <= |lex|::TOK_LAST
+        terminates by |lex|::TOK_LAST - index
     {
-        let kind: u16 = |icor|::tok_kind(ts, token);
+        let kind: u16 = |lcor|::stok_kind(tokens, count, index);
         transition {
-            token >= |lex|::TOK_LAST || kind == |lex|::TOK_EOF -> |lex|::TOK_EOF,
-            depth == 0 && (kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RBRACE) -> |lex|::TOK_EOF,
-            kind == |lex|::TOK_LBRACE -> scan(ts, token + 1, depth + 1),
-            kind == |lex|::TOK_RBRACE && depth > 1 -> scan(ts, token + 1, depth - 1),
-            kind == |lex|::TOK_RBRACE -> |icor|::tok_kind(ts, token + 1),
-            _ -> scan(ts, token + 1, depth)
+            index == |lex|::TOK_LAST || kind == |lex|::TOK_EOF -> |lex|::TOK_EOF,
+            depth == 0 && kind == |lex|::TOK_SEMI -> |lex|::TOK_EOF,
+            depth == 0 && kind == |lex|::TOK_MATCH -> scan(tokens, count, index + 1, depth, subject_matches + 1),
+            kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_LPAREN || kind == |lex|::TOK_LBRACKET -> scan(tokens, count, index + 1, depth + 1, subject_matches),
+            kind == |lex|::TOK_RBRACE && depth == 1 && subject_matches > 0 -> scan(tokens, count, index + 1, 0, subject_matches - 1),
+            kind == |lex|::TOK_RBRACE && depth == 1 -> |lcor|::stok_kind(tokens, count, index + 1),
+            kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET -> {
+                transition depth > 0 {
+                    true -> scan(tokens, count, index + 1, depth - 1, subject_matches),
+                    false -> |lex|::TOK_EOF
+                }
+            },
+            _ -> scan(tokens, count, index + 1, depth, subject_matches)
         }
     }
 }
