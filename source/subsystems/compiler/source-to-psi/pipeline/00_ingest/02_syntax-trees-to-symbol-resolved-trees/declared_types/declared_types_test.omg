@@ -332,31 +332,29 @@ public machine test_trait_const_param_promotion_plan()
     assert_true(actions1[2u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
 }
 
-public machine test_static_operands_call_prechecks()
+public machine test_only_named_call_operands_need_alias_rewrites()
     satisfies DeclaredTypesTests::run
     crashes? Trap
 {
-    let empty: [bool; 0] = [];
-    assert_true(
-        match |static_operands|::plan_call_static_arguments(@empty[..]) {
-            |static_operands|::CallStaticArgPlan::SkipEmpty -> true,
-            _ -> false
+    let members: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+        count: 1u32
+    };
+    let arguments: [|values|::StaticMachineArgument; 5] = [
+        |values|::StaticMachineArgument::ConstLiteral { .. },
+        |values|::StaticMachineArgument::EvidenceProjection { .. },
+        |values|::StaticMachineArgument::Name { .. },
+        |values|::StaticMachineArgument::Name { path: members, .. },
+        |values|::StaticMachineArgument::Name {
+            application: |values|::StaticSymbolApplication { arguments: members, .. },
+            ..
         }
-    );
-    let all_types: [bool; 2] = [true, true];
-    assert_true(
-        match |static_operands|::plan_call_static_arguments(@all_types[..]) {
-            |static_operands|::CallStaticArgPlan::ExpandTypeRefsOnly -> true,
-            _ -> false
-        }
-    );
-    let mixed: [bool; 2] = [true, false];
-    assert_true(
-        match |static_operands|::plan_call_static_arguments(@mixed[..]) {
-            |static_operands|::CallStaticArgPlan::CloneAndRewriteIfChanged -> true,
-            _ -> false
-        }
-    );
+    ];
+    assert_true(!|static_operands|::call_needs_static_rewrite(@arguments[0..0]));
+    assert_true(!|static_operands|::call_needs_static_rewrite(@arguments[0..3]));
+    assert_true(|static_operands|::call_needs_static_rewrite(@arguments[..]));
+    assert_true(|static_operands|::call_needs_static_rewrite(@arguments[3..4]));
+    assert_true(|static_operands|::call_needs_static_rewrite(@arguments[4..5]));
 }
 
 machine applied_pattern(

@@ -151,6 +151,71 @@ fn a_domain_declared_on_an_alias_retains_its_qualified_carrier_and_index_binders
 }
 
 #[test]
+fn static_call_rewrites_preserve_type_inputs_and_literal_operands() {
+    use syntax_trees::expression::ExpressionNode;
+
+    for (arguments, needs_rewrite) in [
+        ("@Word", false),
+        ("@Word, 7, witness.limit", false),
+        ("@Word, 7, witness.limit, Word", true),
+        ("@Word, 7, witness.limit, Container<Word>", true),
+    ] {
+        let source = format!(
+            "data Word = u64;
+             machine read() -> u64 {{ inspect::<{arguments}>() }}"
+        );
+        let (mut syntax, sources) = parsed(&source);
+        let call_handle = syntax
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, node)| matches!(node, ExpressionNode::Call(_)).then_some(handle))
+            .expect("inspect call");
+        let ExpressionNode::Call(call) = syntax.expressions.expression(call_handle) else {
+            unreachable!()
+        };
+        assert_eq!(
+            static_operands::call_needs_static_rewrite(&call.machine_arguments),
+            needs_rewrite
+        );
+        let reference = call.machine_arguments[0].type_reference;
+        let selection =
+            ConstantSelection::new(&syntax, Some(std::sync::Arc::new(sources)), Vec::new())
+                .unwrap();
+        normalize(&mut syntax, &selection).unwrap();
+
+        let ExpressionNode::Call(call) = syntax.expressions.expression(call_handle) else {
+            panic!("expected the original call");
+        };
+        let arguments = &call.machine_arguments;
+        assert_eq!(arguments[0].type_reference, reference);
+        let types = &syntax.type_references;
+        let TypeReferenceNode::Reference { referee, .. } = types.type_reference(reference) else {
+            panic!("expected a reference to Word");
+        };
+        let TypeReferenceNode::Named(name) = types.type_reference(*referee) else {
+            panic!("expected the expanded Word alias");
+        };
+        assert_eq!(name.as_str(&syntax), "u64");
+        assert_eq!(types.type_alias_applications(*referee).count(), 1);
+        if arguments.len() > 1 {
+            assert!(arguments[1].const_literal.is_some());
+            assert!(arguments[2].evidence_projection.is_some());
+        }
+        if needs_rewrite {
+            let alias = match &arguments[3].application {
+                Some(application) => &application.arguments[0],
+                None => &arguments[3],
+            };
+            assert!(alias.type_reference.is_valid());
+            assert_eq!(
+                types.type_alias_applications(alias.type_reference).count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
 fn a_generic_alias_supplies_an_open_static_machine_contract() {
     let syntax = normalized(
         "machine admissible<T>(value: T) -> bool { true }

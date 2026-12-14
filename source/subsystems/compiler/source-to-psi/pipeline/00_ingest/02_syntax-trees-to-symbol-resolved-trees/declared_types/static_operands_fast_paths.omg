@@ -3,39 +3,35 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {syntax_trees_text}/relocation.omg;
 
-public data CallStaticArgPlan [copy] {
-    case SkipEmpty;
-    case ExpandTypeRefsOnly;
-    case CloneAndRewriteIfChanged;
+// Only a name or its nested application can need an alias rewrite.
+// The ordinary expression visitor handles existing type references in place.
+public machine call_needs_static_rewrite(
+    arguments: @[|values|::StaticMachineArgument]
+) -> bool {
+    remaining_arguments_need_rewrite(arguments, 0)
 }
 
-machine all_type_references(
-    flags: @[bool],
+machine remaining_arguments_need_rewrite(
+    arguments: @[|values|::StaticMachineArgument],
     index: u64
 ) -> bool
-    requires index <= flags.length
-    terminates by flags.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
     transition {
-        index == flags.length -> true,
-        !flags[index] -> false,
-        _ -> all_type_references(flags, index + 1)
+        index == arguments.length -> false,
+        needs_alias_rewrite(arguments[index]) -> true,
+        _ -> remaining_arguments_need_rewrite(arguments, index + 1)
     }
 }
 
-/*
-    Plans how `static_expression_inputs` processes a `Call` expression's
-    `machine_arguments`: when every argument already holds a valid
-    `TypeReferenceHandle`, expanding those `Copy` handles skips cloning the
-    `TableCallExpression` and skips `replace_expression`.
-*/
-public machine plan_call_static_arguments(
-    has_type_reference: @[bool]
-) -> CallStaticArgPlan {
-    transition {
-        has_type_reference.length == 0 -> CallStaticArgPlan::SkipEmpty,
-        all_type_references(has_type_reference, 0) -> CallStaticArgPlan::ExpandTypeRefsOnly,
-        _ -> CallStaticArgPlan::CloneAndRewriteIfChanged
+machine needs_alias_rewrite(
+    argument: |values|::StaticMachineArgument
+) -> bool {
+    match argument {
+        |values|::StaticMachineArgument::Name { path, application } ->
+            path.count != 0 || |values|::has_application(application) || application.member.arena_index != 0,
+        _ -> false
     }
 }
 
