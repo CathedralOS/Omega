@@ -14,6 +14,8 @@ use {psi_declaration_encoding}/error.omg as err;
 public const OBS_DOMAIN_LEN: u64 = 37u64;
 public const OBS_HEADER_LEN: u64 = 73u64;
 public const OBS_SCHEMA_VERSION: u16 = 2u16;
+public const OBS_VOCABULARY_MARKER_CURRENT: u16 = |wire|::CURRENT_VOCABULARY_MARKER;
+public const OBS_MAX_FIXED_INTEGER_BITS: u16 = 4096u16;
 
 public const OBS_GROUP_ENTRY: u8 = 1u8;
 public const OBS_GROUP_CRASH_EDGE: u8 = 2u8;
@@ -230,7 +232,7 @@ public machine obs_encode_header(
 ) -> u8
     requires dst.length >= OBS_HEADER_LEN
 {
-    match identity.vocabulary_marker == 0u16 {
+    match identity.vocabulary_marker != OBS_VOCABULARY_MARKER_CURRENT {
         true -> OBS_ERR_INVALID_VOCABULARY,
         _ ->
             match bytes32_is_zero(@identity.program_fingerprint) {
@@ -415,7 +417,7 @@ public machine obs_decode_header(
                                             },
                                         _ -> {
                                             let vocab: u16 = (bytes[39] as u16) | ((bytes[40] as u16) << 8u16);
-                                            match vocab == 0u16 {
+                                            match vocab != OBS_VOCABULARY_MARKER_CURRENT {
                                                 true -> ObservationHeaderDecode {
                                                         status: OBS_ERR_INVALID_VOCABULARY,
                                                         schema_version: ver,
@@ -485,7 +487,7 @@ public machine obs_validate_scalar_schema(
     match scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FLOAT {
         true -> OBS_OK,
         _ ->
-            match (scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16 {
+            match (scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16 && bits <= OBS_MAX_FIXED_INTEGER_BITS {
                 true -> OBS_OK,
                 _ -> OBS_ERR_INVALID_SCALAR_SCHEMA
             }

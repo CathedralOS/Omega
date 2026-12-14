@@ -97,12 +97,26 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     crashes? Trap
 {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(10u8) };
-    let sem_b: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(20u8) };
+    let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: make_fp(10u8)
+    };
+    let sem_b: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: make_fp(20u8)
+    };
 
     // Empty selections must preserve semantic identity.
     let bad_empty: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), sem_a, sem_b);
     require_true(bad_empty.status == |wire|::OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED);
+
+    // Non-current vocabulary markers must be refused on construction with the rejected marker preserved.
+    let stale_sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: 142u16,
+        program_fingerprint: make_fp(10u8)
+    };
+    let bad_vocab_new: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), stale_sem, stale_sem);
+    require_true(bad_vocab_new.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && bad_vocab_new.detail_u16 == 142u16);
 
     // Non-empty selections permit input != output and round-trip identically.
     let tags: [u8; 2] = [|optsel|::PSI_OPT_SCCP, |optsel|::PSI_OPT_LICM];
@@ -132,7 +146,7 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     let trunc_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..103u64]);
     require_true(trunc_res.status == |wire|::OPT_EXEC_ERR_UNEXPECTED_END);
 
-    // Corrupt magic and zero vocabulary marker must be refused.
+    // Corrupt magic and non-current vocabulary markers must be refused with exact marker detail.
     mutable bad_magic: [u8; 111] = encoded.bytes;
     bad_magic[0] = 0u8;
     let bad_magic_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @bad_magic[0u64..104u64]);
@@ -142,7 +156,19 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     zero_vocab[36] = 0u8;
     zero_vocab[37] = 0u8;
     let zero_vocab_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @zero_vocab[0u64..104u64]);
-    require_true(zero_vocab_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY);
+    require_true(zero_vocab_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && zero_vocab_res.detail_u16 == 0u16);
+
+    mutable stale_in_vocab: [u8; 111] = encoded.bytes;
+    stale_in_vocab[36] = 142u8;
+    stale_in_vocab[37] = 0u8;
+    let stale_in_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @stale_in_vocab[0u64..104u64]);
+    require_true(stale_in_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_in_res.detail_u16 == 142u16);
+
+    mutable stale_out_vocab: [u8; 111] = encoded.bytes;
+    stale_out_vocab[70] = 144u8;
+    stale_out_vocab[71] = 0u8;
+    let stale_out_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @stale_out_vocab[0u64..104u64]);
+    require_true(stale_out_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_out_res.detail_u16 == 144u16);
 }
 
 public machine test_artifact_manifest_and_publication_sensitivity()
@@ -150,7 +176,10 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     crashes? Trap
 {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: make_fp(30u8) };
+    let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: make_fp(30u8)
+    };
     let opt_id: [u8; 32] = make_fp(40u8);
     let empty_slice: [u8; 0] = [];
     let inst_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -226,7 +255,10 @@ public machine test_observation_profile_header_ordering_and_validation()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(30u8) };
+    let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: |obs|::OBS_VOCABULARY_MARKER_CURRENT,
+        program_fingerprint: make_fp(30u8)
+    };
     mutable buf: [u8; 73];
     require_true(|obs|::obs_encode_header(id, @mutable buf[..]) == |obs|::OBS_OK);
 
@@ -236,11 +268,24 @@ public machine test_observation_profile_header_ordering_and_validation()
     require_true(|obs|::obs_check_expected_commitment(dec.identity, true, id.program_fingerprint) == |obs|::OBS_OK);
     require_true(|obs|::obs_check_expected_commitment(dec.identity, true, make_fp(40u8)) == |obs|::OBS_ERR_COMMITMENT_MISMATCH);
 
+    // Non-current vocabulary markers (142, 144) are refused on both encode and decode.
+    let stale_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: 142u16,
+        program_fingerprint: make_fp(30u8)
+    };
+    require_true(|obs|::obs_encode_header(stale_id, @mutable buf[..]) == |obs|::OBS_ERR_INVALID_VOCABULARY);
+    mutable bad_vocab_buf: [u8; 73] = buf;
+    bad_vocab_buf[39] = 142u8;
+    bad_vocab_buf[40] = 0u8;
+    require_true(|obs|::obs_decode_header(@bad_vocab_buf[..]).status == |obs|::OBS_ERR_INVALID_VOCABULARY);
+    bad_vocab_buf[39] = 144u8;
+    require_true(|obs|::obs_decode_header(@bad_vocab_buf[..]).status == |obs|::OBS_ERR_INVALID_VOCABULARY);
+
     // Empty input, zero commitment, and wrong schema version are refused.
     let empty: [u8; 0] = [];
     require_true(|obs|::obs_decode_header(@empty[..]).status == |obs|::OBS_ERR_EMPTY);
     let zero_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: 2u16,
+        vocabulary_marker: |obs|::OBS_VOCABULARY_MARKER_CURRENT,
         program_fingerprint: |wire|::bytes32_zero()
     };
     require_true(|obs|::obs_encode_header(zero_id, @mutable buf[..]) == |obs|::OBS_ERR_ZERO_COMMITMENT);
@@ -250,6 +295,9 @@ public machine test_observation_profile_header_ordering_and_validation()
     // Scalar schema and zero-alloc port-write argument check.
     require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 0u16) == |obs|::OBS_OK);
     require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 16u16) == |obs|::OBS_OK);
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_SIGNED, 4096u16) == |obs|::OBS_OK);
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_SIGNED, 4097u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
     require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_ADDRESS, 64u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
     require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_CALLABLE, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
 

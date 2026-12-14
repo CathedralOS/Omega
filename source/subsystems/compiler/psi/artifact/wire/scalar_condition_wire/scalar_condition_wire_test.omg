@@ -46,16 +46,22 @@ public machine test_bigint_round_trip_and_noncanonical_rejection()
     assert_eq_u64(r_ok.word_count, 2u64);
     assert_eq_u64(r_ok.offset, w_ok.offset);
 
-    // Negative zero (-0 with empty words) rejects.
+    // Negative zero (-0 with empty words) rejects on both encode and decode.
     let empty_words: [u64; 0] = [];
     let w_neg0: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, true, @empty_words[..]);
-    assert_eq_u32(w_neg0.code, |scw|::OK);
+    assert_eq_u32(w_neg0.code, |scw|::ERR_NONCANONICAL_BIGINT);
+    let _r0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, 1u8);
+    let _r1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], 1u64, 0u32);
     assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
 
-    // Trailing zero word [9, 0] rejects.
+    // Trailing zero word [9, 0] rejects on both encode and decode.
     let trailing_zero: [u64; 2] = [9u64, 0u64];
     let w_tz: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, false, @trailing_zero[..]);
-    assert_eq_u32(w_tz.code, |scw|::OK);
+    assert_eq_u32(w_tz.code, |scw|::ERR_NONCANONICAL_BIGINT);
+    let _t0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, 0u8);
+    let _t1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], 1u64, 2u32);
+    let _t2: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], 5u64, 9u64);
+    let _t3: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], 13u64, 0u64);
     assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
 
     // Huge count exceeding remaining bytes rejects with ERR_UNEXPECTED_END.
@@ -122,6 +128,22 @@ public machine test_range_condition_frame_and_tag_validation()
     let dec_er: |scw|::DecodeCursor = |scw|::decode_observation(@buf[0u64..29u64], 0u64);
     assert_eq_u32(dec_er.code, |scw|::OK);
     assert_eq_u64(dec_er.offset, 29u64);
+
+    // Fixed integer width accepts 4096 (0x1000) and refuses 4097 (0x1001).
+    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 0u8);
+    _ = |scw|::write_u8(@mutable buf[..], e6.offset, 16u8);
+    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::OK);
+    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 1u8);
+    _ = |scw|::write_u8(@mutable buf[..], e6.offset, 16u8);
+    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
+
+    // Address integer width accepts 128 and refuses 129.
+    _ = |scw|::write_u8(@mutable buf[..], e4.offset, 3u8);
+    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 128u8);
+    _ = |scw|::write_u8(@mutable buf[..], e6.offset, 0u8);
+    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::OK);
+    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 129u8);
+    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
 
     // Invalid ScalarType tag (255) on OBS_ENTRY_RESULT must fail closed.
     let _ebad: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], e3.offset, 255u8);

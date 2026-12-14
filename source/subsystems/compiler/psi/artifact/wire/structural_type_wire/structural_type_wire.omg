@@ -195,55 +195,46 @@ public machine validate_encodable_shape(
     array_extent_kind: u8,
     target_sum_has_target_storage: bool
 ) -> u32 {
-    match shape_tag == TAG_TYPE_PARAMETER {
-        true -> ERR_TYPE_PARAMETER_UNSERIALIZABLE,
-        false ->
-            match shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE {
-                true ->
-                    match has_quotient_carrier || has_scalar_restriction || has_requires {
-                        true -> ERR_OPAQUE_PREDICATE_OR_CARRIER,
-                        false -> OK
-                    },
+    let known_shape: bool = is_ordinary_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
+        || shape_tag == TAG_MIXED || shape_tag == TAG_PRIMITIVE_SCALAR || shape_tag == TAG_REFERENCE || shape_tag == TAG_ELEMENT_VIEW || shape_tag == TAG_PRIMITIVE_RESTRICTED
+        || shape_tag == TAG_ATOMIC_CELL || shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE || shape_tag == TAG_TARGET_SUM;
+    transition {
+        shape_tag == TAG_TYPE_PARAMETER -> ERR_TYPE_PARAMETER_UNSERIALIZABLE,
+        !known_shape -> ERR_INVALID_SHAPE_TAG,
+        shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE ->
+            match has_quotient_carrier || has_scalar_restriction || has_requires {
+                true -> ERR_OPAQUE_PREDICATE_OR_CARRIER,
+                false -> OK
+            },
+        shape_tag == TAG_ATOMIC_CELL ->
+            match !atomic_cell_supported || has_scalar_restriction {
+                true -> ERR_ATOMIC_INVALID_RESIDENT,
                 false ->
-                    match shape_tag == TAG_ATOMIC_CELL {
-                        true ->
-                            match !atomic_cell_supported || has_scalar_restriction {
-                                true -> ERR_ATOMIC_INVALID_RESIDENT,
-                                false ->
-                                    match has_requires {
-                                        true -> ERR_REQUIRES_NON_RECORD_SUM,
-                                        false -> OK
-                                    }
-                            },
-                        false ->
-                            match shape_tag == TAG_FIXED_ARRAY {
-                                true ->
-                                    match array_extent_kind == EXTENT_PARAMETER {
-                                        true -> ERR_ARRAY_EXTENT_RIGID_PARAM,
-                                        false ->
-                                            match has_requires {
-                                                true -> ERR_REQUIRES_NON_RECORD_SUM,
-                                                false -> OK
-                                            }
-                                    },
-                                false ->
-                                    match shape_tag == TAG_TARGET_SUM {
-                                        true ->
-                                            match target_sum_has_target_storage {
-                                                false -> ERR_TARGET_SUM_STORAGE,
-                                                true -> OK
-                                            },
-                                        false -> {
-                                            let allows_requires: bool = is_ordinary_record_storage_tag(shape_tag) || shape_tag == TAG_SUM;
-                                            match has_requires && !allows_requires {
-                                                true -> ERR_REQUIRES_NON_RECORD_SUM,
-                                                false -> OK
-                                            }
-                                        }
-                                    }
-                            }
+                    match has_requires {
+                        true -> ERR_REQUIRES_NON_RECORD_SUM,
+                        false -> OK
                     }
+            },
+        shape_tag == TAG_FIXED_ARRAY -> {
+            transition {
+                array_extent_kind == EXTENT_PARAMETER -> ERR_ARRAY_EXTENT_RIGID_PARAM,
+                validate_array_extent_tag(array_extent_kind) != OK -> ERR_INVALID_EXTENT_TAG,
+                has_requires -> ERR_REQUIRES_NON_RECORD_SUM,
+                _ -> OK
             }
+        },
+        shape_tag == TAG_TARGET_SUM ->
+            match target_sum_has_target_storage {
+                false -> ERR_TARGET_SUM_STORAGE,
+                true -> OK
+            },
+        _ -> {
+            let allows_requires: bool = is_ordinary_record_storage_tag(shape_tag) || shape_tag == TAG_SUM;
+            match has_requires && !allows_requires {
+                true -> ERR_REQUIRES_NON_RECORD_SUM,
+                false -> OK
+            }
+        }
     }
 }
 
@@ -472,6 +463,7 @@ public machine encode_authored_field_storage(
 ) -> u8 {
     transition {
         tag != FIELD_STORAGE_FRAGMENTED && tag > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
+        tag == FIELD_STORAGE_FRAGMENTED && frags.length == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         |wire|::write_u8(writer, buf, tag) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
         tag == FIELD_STORAGE_FRAGMENTED -> {

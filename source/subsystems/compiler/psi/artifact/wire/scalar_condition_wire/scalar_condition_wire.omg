@@ -206,9 +206,10 @@ public machine encode_bigint(
     negative: bool,
     words: @[u64]
 ) -> DecodeCursor {
-    match words.length > 4294967295u64 {
-        true -> DecodeCursor { code: ERR_BUFFER_FULL, offset: offset },
-        false -> {
+    transition {
+        !bigint_words_canonical(negative, words) -> DecodeCursor { code: ERR_NONCANONICAL_BIGINT, offset: offset },
+        words.length > 4294967295u64 -> DecodeCursor { code: ERR_BUFFER_FULL, offset: offset },
+        _ -> {
             let neg_byte: u8 = match negative {
                 true -> 1u8,
                 false -> 0u8
@@ -504,7 +505,11 @@ machine decode_scalar_type_wire(
                                                         true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
                                                         false -> {
                                                             let width: u16 = (buf[after_itag] as u16) | ((buf[after_itag + 1u64] as u16) << 8u16);
-                                                            match width == 0u16 {
+                                                            let max_width: u16 = match itag == 3u8 {
+                                                                true -> 128u16,
+                                                                false -> 4096u16
+                                                            };
+                                                            match width == 0u16 || width > max_width {
                                                                 true -> DecodeCursor { code: ERR_INVALID_SCALAR_TYPE, offset: offset },
                                                                 false -> DecodeCursor { code: OK, offset: after_itag + 2u64 }
                                                             }

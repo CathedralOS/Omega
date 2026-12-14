@@ -190,6 +190,8 @@ public machine test_shape_headers_requires_wrappers_and_prechecks()
         |stw|::ERR_REQUIRES_NON_RECORD_SUM
     );
     assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_RECORD_PACKED, false, false, true, true, 0u8, true), |stw|::OK);
+    assert_eq_u32(|stw|::validate_encodable_shape(99u8, false, false, false, true, 0u8, true), |stw|::ERR_INVALID_SHAPE_TAG);
+    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, false, true, 99u8, true), |stw|::ERR_INVALID_EXTENT_TAG);
 
     // RECORD_WITH_REQUIRES wrapper admits ordinary record shapes and refuses non-records.
     let valid_wrapped: [u8; 2] = [|stw|::TAG_RECORD_WITH_REQUIRES, |stw|::TAG_RECORD_AUTHORED];
@@ -254,7 +256,7 @@ public machine test_authored_field_storage_wire_round_trip()
     assert_eq_u32(short.status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
     assert_eq_u64(short.offset, 0);
 
-    // Empty fragmented recipe rejects.
+    // Empty fragmented recipe rejects on both encode and decode.
     writer.offset = 0;
     let w_empty_frag: u8 = |stw|::encode_authored_field_storage(
         @mutable writer,
@@ -265,8 +267,10 @@ public machine test_authored_field_storage_wire_round_trip()
         unused,
         @empty_frags[..]
     );
-    assert_eq_u32(w_empty_frag as u32, |codec|::CODEC_OK as u32);
-    assert_eq_u32(|stw|::decode_authored_field_storage(@buf[..], 0u64).status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    assert_eq_u32(w_empty_frag as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    assert_eq_u64(writer.offset, 0u64);
+    let raw_empty_frag: [u8; 5] = [|stw|::FIELD_STORAGE_FRAGMENTED, 0u8, 0u8, 0u8, 0u8];
+    assert_eq_u32(|stw|::decode_authored_field_storage(@raw_empty_frag[..], 0u64).status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
 }
 
 public machine test_stored_integer_consumes_its_whole_descriptor()
