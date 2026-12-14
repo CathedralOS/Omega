@@ -525,8 +525,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((value, rest))
     }
 
-    pub(crate) fn take_string(self) -> Result<(String, Self), ParseError> {
-        if self.start >= self.end {
+    /// Text consumers finish before the token stream is recycled. Borrow its
+    /// decoded bytes and reserve shared ownership for escaping byte literals.
+    pub(crate) fn take_string(self) -> Result<(&'tokens str, Self), ParseError> {
+        if self.is_empty() {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
         if let Some(bytes) = self.stream.literal_slice(self.start as usize) {
@@ -534,13 +536,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 ParseError::with_kind(
                     crate::ParseRefusalKind::RawByteStringNotAllowed,
                     "raw byte string literal requires the terminal byte-sequence lowering path",
-                    SourceSpan::new(self.source_id, self.stream.span(self.start as usize)),
+                    self.current_source_span(),
                 )
             })?;
-            Ok((
-                value.to_owned(),
-                self.advanced_range(self.start + 1, self.end),
-            ))
+            Ok((value, self.advanced_range(self.start + 1, self.end)))
         } else {
             let token = self.token_at(self.start);
             Err(diagnostics::expected(self, token, "string literal"))
@@ -548,7 +547,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn take_string_bytes(self) -> Result<(source_text::SourceBytes, Self), ParseError> {
-        if self.start >= self.end {
+        if self.is_empty() {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
         if let Some(bytes) = self.stream.literal_bytes(self.start as usize) {

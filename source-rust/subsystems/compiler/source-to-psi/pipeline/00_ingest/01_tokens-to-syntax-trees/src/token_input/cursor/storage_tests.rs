@@ -59,3 +59,43 @@ fn escaping_text_and_literal_bytes_outlive_token_storage() {
     assert_eq!(float_literal.as_str(&syntax), "1.5");
     assert_eq!(string_bytes.as_ref(), &[255]);
 }
+
+#[test]
+fn string_text_borrows_decoded_bytes_and_only_text_requires_utf8() {
+    let source = Arc::from(r#""\xC3\xA9" "" "\xff" name"#);
+    let tokens = crate::frontend_fixture::lex_retained(source).unwrap();
+    let source_id = SourceId(7);
+    let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let (text, rest) = input.take_string().unwrap();
+    assert_eq!(text, "é");
+    assert_eq!(text.as_ptr(), tokens.literal_slice(0).unwrap().as_ptr());
+    let (empty, raw) = rest.take_string().unwrap();
+    assert!(empty.is_empty());
+
+    let refusal = raw.take_string().err().unwrap();
+    assert_eq!(
+        refusal.kind,
+        crate::ParseRefusalKind::RawByteStringNotAllowed
+    );
+    assert_eq!(
+        refusal.source_span,
+        SourceSpan::new(source_id, Span::new(14, 20))
+    );
+    let (bytes, name) = raw.take_string_bytes().unwrap();
+    assert_eq!(bytes.as_ref(), &[255]);
+    let wrong_kind = name.take_string().err().unwrap();
+    assert_eq!(wrong_kind.kind, crate::ParseRefusalKind::UnexpectedToken);
+    assert_eq!(
+        wrong_kind.source_span,
+        SourceSpan::new(source_id, Span::new(21, 25))
+    );
+
+    let bounded = raw.slice_before(raw);
+    let eof = bounded.take_string_bytes().err().unwrap();
+    assert_eq!(eof.kind, crate::ParseRefusalKind::UnexpectedEnd);
+    assert_eq!(
+        eof.source_span,
+        SourceSpan::new(source_id, Span::new(25, 25))
+    );
+}

@@ -278,3 +278,39 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     require_true(end_error.expected_count == 1u8);
     require_true(end_error.kind == |ti|::REFUSAL_UNEXPECTED_END && end_error.found_eof && end_error.source_span.start == 14u32);
 }
+
+public machine test_string_cursor_respects_slice_end_and_token_kind(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    |cm|::stream_init(@mutable bufs.stream, 7u32);
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 0u32, 0u64));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 2u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+
+    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    let bounded: |ti|::ParserCursor = |ti|::cursor_slice_before(input, input);
+    match |ti|::take_string_bytes(@bufs.stream, bounded) {
+        |ti|::StringResult::Refused { refusal } -> {
+            require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_END && refusal.found_eof);
+            require_true(refusal.source_span.start == 7u32 && refusal.source_span.end == 7u32);
+        },
+        _ -> require_true(false)
+    };
+    transition |ti|::take_string(@bufs.stream, input) {
+        |ti|::StringResult::Taken { byte_start, byte_end, rest } -> {
+            require_true(byte_start == 0u32 && byte_end == 0u32 && rest.pos == 2u64);
+            transition |ti|::take_string(@bufs.stream, rest) {
+                |ti|::StringResult::Refused { refusal } -> {
+                    require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && refusal.found_kind == |cm|::KIND_IDENTIFIER);
+                    require_true(refusal.source_span.start == 3u32 && refusal.source_span.end == 7u32);
+                },
+                _ -> require_true(false)
+            }
+        },
+        _ -> require_true(false)
+    }
+}

@@ -2,6 +2,7 @@
 // parse refusal construction, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/{token_input/delimiters.rs,token_input/cursor.rs,errors/expected.rs}`.
 
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
@@ -22,6 +23,7 @@ public const PUNCT_SEMICOLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMIC
 public const REFUSAL_UNEXPECTED_TOKEN: u8 = 0u8;
 public const REFUSAL_UNEXPECTED_END: u8 = 1u8;
 public const REFUSAL_INVALID_SYNTAX: u8 = 2u8;
+public const REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED: u8 = 3u8;
 
 public data ParserCursor [copy] {
     source_id: u32;
@@ -331,6 +333,56 @@ public machine take_identifier(
             IdentifierResult::Taken {
                 member: |identifiers|::ident_source_backed(source_generation, location),
                 rest: cursor_advance(stream, cursor)
+            }
+        }
+    }
+}
+
+// The bounds refer to decoded_bytes in this token stream, not source offsets.
+// An empty string is a successful result with equal bounds.
+public data StringResult [copy] {
+    case Taken(byte_start: u32, byte_end: u32, rest: ParserCursor);
+    case Refused(refusal: ParseRefusal);
+}
+
+public machine take_string_bytes(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> StringResult {
+    take_literal(stream, cursor, false)
+}
+
+// Only text consumers such as utf16 require well-formed UTF-8.
+public machine take_string(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> StringResult {
+    take_literal(stream, cursor, true)
+}
+
+machine take_literal(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    require_utf8: bool
+) -> StringResult {
+    transition cursor.pos < cursor.end {
+        false -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
+        true -> {
+            let literal: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(stream, cursor.pos);
+            let start: u64 = literal.byte_start as u64;
+            let end: u64 = literal.byte_end as u64;
+            transition {
+                !literal.found || start > end || end > |cm|::COMPACT_MAX_LITERAL_BYTES ->
+                    StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
+                require_utf8 && !|bytes|::valid_utf8(@stream.decoded_bytes[start..end]) ->
+                    StringResult::Refused {
+                        refusal: refusal_here(stream, cursor, REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED, 0u8)
+                    },
+                _ -> StringResult::Taken {
+                        byte_start: literal.byte_start,
+                        byte_end: literal.byte_end,
+                        rest: cursor_advance(stream, cursor)
+                    }
             }
         }
     }
