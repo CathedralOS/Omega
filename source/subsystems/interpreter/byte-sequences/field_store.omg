@@ -49,7 +49,9 @@ public machine readable_byte_field_capacity(
                     }
                 },
                 false -> {
-                    transition (carrier_kind == CARRIER_BOUNDED_VIEW && carrier_access != ACCESS_WRITE_ONLY) {
+                    let bounded_readable: bool = carrier_access == ACCESS_NONE || carrier_access == ACCESS_OWNED || carrier_access == ACCESS_SHARED
+                        || carrier_access == ACCESS_MUTABLE;
+                    transition (carrier_kind == CARRIER_BOUNDED_VIEW && bounded_readable) {
                         true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
                         false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
                     }
@@ -71,13 +73,20 @@ machine access_covers(
     source_access: u64,
     requested: u64
 ) -> bool {
-    transition (source_access == requested) {
-        true -> true,
+    let valid_source: bool = source_access >= ACCESS_OWNED && source_access <= ACCESS_WRITE_ONLY;
+    let valid_req: bool = requested >= ACCESS_OWNED && requested <= ACCESS_WRITE_ONLY;
+    transition (!valid_source || !valid_req) {
+        true -> false,
         false -> {
-            transition (source_access == ACCESS_OWNED) {
+            transition (source_access == requested) {
                 true -> true,
                 false -> {
-                    source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
+                    transition (source_access == ACCESS_OWNED) {
+                        true -> true,
+                        false -> {
+                            source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
+                        }
+                    }
                 }
             }
         }
@@ -93,18 +102,23 @@ public machine byte_field_access_policy(
     length_metadata: bool,
     path_has_referent: bool
 ) -> bool {
-    transition (length_metadata && root_access == ACCESS_WRITE_ONLY && path_has_referent) {
+    transition (root_access < ACCESS_OWNED || root_access > ACCESS_WRITE_ONLY) {
         true -> false,
         false -> {
-            transition (is_element_view_root) {
-                true -> {
-                    !(parameter_root && requires_mutation && root_access != ACCESS_MUTABLE)
-                },
+            transition (length_metadata && root_access == ACCESS_WRITE_ONLY && path_has_referent) {
+                true -> false,
                 false -> {
-                    let want_write_only: bool = requires_mutation || (length_metadata && root_access == ACCESS_WRITE_ONLY);
-                    transition (want_write_only) {
-                        true -> access_covers(root_access, ACCESS_WRITE_ONLY),
-                        false -> access_covers(root_access, ACCESS_SHARED)
+                    transition (is_element_view_root) {
+                        true -> {
+                            !(parameter_root && requires_mutation && root_access != ACCESS_MUTABLE)
+                        },
+                        false -> {
+                            let want_write_only: bool = requires_mutation || (length_metadata && root_access == ACCESS_WRITE_ONLY);
+                            transition (want_write_only) {
+                                true -> access_covers(root_access, ACCESS_WRITE_ONLY),
+                                false -> access_covers(root_access, ACCESS_SHARED)
+                            }
+                        }
                     }
                 }
             }

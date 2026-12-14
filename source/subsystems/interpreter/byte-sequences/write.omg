@@ -144,7 +144,7 @@ public machine mutable_storage_eligible(
                         true -> {
                             has_affine_discard && binding_is_mutable
                         },
-                        false -> binding_is_mutable
+                        false -> mode == STORAGE_MUT_PARAM && binding_is_mutable
                     }
                 }
             }

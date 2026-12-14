@@ -52,14 +52,21 @@ public machine access_admits_referent(
     requested: u8,
     source: u8
 ) -> bool {
-    transition (requested == source) {
-        true -> true,
+    let valid_requested: bool = requested >= ACCESS_SHARED_BORROW && requested <= ACCESS_WRITE_ONLY_BORROW;
+    let valid_source: bool = source >= ACCESS_SHARED_BORROW && source <= ACCESS_WRITE_ONLY_BORROW;
+    transition (!valid_requested || !valid_source) {
+        true -> false,
         false -> {
-            transition (source == ACCESS_MUTABLE_BORROW) {
-                true -> {
-                    requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
-                },
-                false -> false
+            transition (requested == source) {
+                true -> true,
+                false -> {
+                    transition (source == ACCESS_MUTABLE_BORROW) {
+                        true -> {
+                            requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
+                        },
+                        false -> false
+                    }
+                }
             }
         }
     }
@@ -255,9 +262,9 @@ public machine owned_multiplicity(
 ) -> u8 {
     transition (view.access == ACCESS_SHARED_BORROW && view.backing_kind == BACKING_IMMUTABLE_SEQUENCE && is_owned_element_view_decl) {
         true -> {
-            transition (declared_owned_mult == MULT_LINEAR) {
-                true -> MULT_NONE,
-                false -> declared_owned_mult
+            transition (declared_owned_mult == MULT_UNRESTRICTED || declared_owned_mult == MULT_AFFINE) {
+                true -> declared_owned_mult,
+                false -> MULT_NONE
             }
         },
         false -> {

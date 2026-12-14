@@ -19,8 +19,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -271,6 +270,18 @@ machine test_region_selected_suffix_and_elements_window()
     let m_out: |rr|::SuffixMatch = |rr|::region_selected_suffix(region, p_out_window);
 
     assert_true(m_in.matched && m_in.remaining_len == 0u64 && !m_out.matched);
+
+    // Unknown region.kind and proj.kind tags must fail closed.
+    mutable bad_region: |rr|::RetainedRegion = region;
+    bad_region.kind = 99u64;
+    assert_true(!|rr|::region_selected_suffix(bad_region, p_in).matched);
+    mutable bad_proj_region: |rr|::RetainedRegion = region;
+    bad_proj_region.proj[0u64] = mk_rr_proj(99u64, |rr|::SEG_FIELD, 9u64);
+    assert_true(!|rr|::region_selected_suffix(bad_proj_region, p_in).matched);
+
+    // Paths deeper than 2 segments fail closed in path_is_prefix / paths_equal.
+    assert_true(!|ss|::path_is_prefix(3u64, 1u64, 2u64, 3u64, 1u64, 2u64));
+    assert_true(!|ss|::paths_equal(3u64, 1u64, 2u64, 3u64, 1u64, 2u64));
 }
 
 machine test_reference_vs_view_retention_rules()
