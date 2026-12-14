@@ -326,6 +326,7 @@ machine enter_argument(
                             Step::Stop {
                                 result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
                             },
+                        |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
                         |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete }
                     }
                 }
