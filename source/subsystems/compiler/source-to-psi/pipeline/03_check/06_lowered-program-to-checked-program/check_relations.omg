@@ -297,6 +297,80 @@ public machine exclude_endpoint(
     };
 }
 
+// A false conjunction excludes its two operands together. Keep the
+// original comparison, not a bound on either storage location. The
+// exclusion mask is restored on branch exit and intersected at joins.
+// Bit 33 separates this pair from the signed division and nonzero keys.
+const GUARDED_ORDER: u64 = 8589934592u64;
+
+machine exclude_order(
+    body: @|psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    guard: u64,
+    order: u64
+) {
+    let definition: u64 = |psi|::defining_inst(body, order, |psi|::MAX_INSTS);
+    match guard > 0 && guard < |psi|::MAX_VALS && body.vals[guard].type_id == |psi|::TY_BOOL && state.val_key[guard] != 0
+            && definition > 0 && definition < |psi|::MAX_INSTS {
+        true -> {
+            let comparison: |psi|::Inst = body.insts[definition];
+            let left: u64 = comparison.arg0;
+            let right: u64 = comparison.arg1;
+            match (comparison.op == |psi|::OP_CMP_LT || comparison.op == |psi|::OP_CMP_LE) && left > 0 && left < |psi|::MAX_VALS
+                    && right > 0 && right < |psi|::MAX_VALS && body.vals[left].type_id == body.vals[right].type_id
+                    && has_int_carrier(body.vals[left].type_id) {
+                true -> record_exclusion(state, GUARDED_ORDER | (guard << 16) | definition),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
+public machine apply_guarded_orders(
+    body: @|psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    condition: u64
+) {
+    match state.nonzero_active != 0 && condition > 0 && condition < |psi|::MAX_VALS && state.val_key[condition] != 0 {
+        true -> visit(body, state, condition, 0),
+        _ -> {}
+    };
+
+    machine visit(
+        body: @|psi|::TerminalMachine,
+        state: @mutable |cst|::CheckState,
+        condition: u64,
+        row: u64
+    )
+        requires row <= 32
+        terminates by 32 - row
+    {
+        transition row < 32 && row < (state.nonzero_count as u64) {
+            true -> {
+                let pair: u64 = state.nonzero_keys[row];
+                let guard: u64 = (pair >> 16) & 65535;
+                let definition: u64 = pair & 65535;
+                match (pair & GUARDED_ORDER) != 0 && ((state.nonzero_active >> (row as u32)) & 1) != 0 && definition > 0
+                        && definition < |psi|::MAX_INSTS && same_leaf_source(body, state, guard, condition) {
+                    true -> {
+                        let comparison: |psi|::Inst = body.insts[definition];
+                        // !(a < b) gives b <= a. Only !(a <= b) is strict.
+                        match comparison.op {
+                            |psi|::OP_CMP_LT -> record_rel_le(comparison.arg1, comparison.arg0, state),
+                            |psi|::OP_CMP_LE -> record_rel_lt(comparison.arg1, comparison.arg0, state),
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                visit(body, state, condition, row + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine exclude_pair(
     body: @|psi|::TerminalMachine,
     state: @mutable |cst|::CheckState,
@@ -308,7 +382,10 @@ public machine exclude_pair(
     match {
         x.minimum != 0 && y.minus_one != 0 -> record_exclusion(state, division_key(x.minimum, y.minus_one)),
         y.minimum != 0 && x.minus_one != 0 -> record_exclusion(state, division_key(y.minimum, x.minus_one)),
-        _ -> {}
+        _ -> {
+            exclude_order(body, state, a, b);
+            exclude_order(body, state, b, a);
+        }
     };
     machine equality(
         body: @|psi|::TerminalMachine,
