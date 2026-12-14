@@ -1,0 +1,17 @@
+use {omega}/build/dependency.omg;
+use parser_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_parser" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../00_source-files-to-tokens/compact_lexer" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../parameters_and_properties" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../data_and_domain_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../assembly_and_signatures" }));
+    _ = builder.tests.group::<|test|::Stage01ParserTests::run, |test|::with_stage01_parser_bufs>();
+}

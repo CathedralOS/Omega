@@ -1,0 +1,494 @@
+// Stage 00 compact lexer emitting `{psi_tokens}/compact.omg::CompactTokenStream`.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/{lexer.rs,literals/numbers.rs}`.
+// Zero `terminates?`: every scanning loop carries a proved `terminates by` bound.
+
+use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/keywords.omg as kw;
+use {psi_tokens}/punctuation.omg as punct;
+use {source_lexer_literals}/quoted_bytes.omg as qb;
+
+public const LEX_OK: u8 = 0u8;
+public const LEX_ERR_CAPACITY: u8 = 1u8;
+public const LEX_ERR_UNTERMINATED_COMMENT: u8 = 2u8;
+public const LEX_ERR_QUOTED_LITERAL: u8 = 3u8;
+public const LEX_ERR_UNEXPECTED_BYTE: u8 = 4u8;
+public const LEX_ERR_SOURCE_TOO_LARGE: u8 = 5u8;
+
+public data CompactLexOutcome [copy] {
+    status: u8;
+    error_offset: u64;
+    token_count: u64;
+}
+
+data BlockCommentScan [copy] {
+    ok: bool;
+    next_offset: u64;
+}
+
+data NumericScan [copy] {
+    kind_code: u8;
+    next_offset: u64;
+}
+
+machine is_ascii_whitespace(
+    byte: u8
+) -> bool {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+machine is_ascii_digit(
+    byte: u8
+) -> bool {
+    byte >= 48u8 && byte <= 57u8
+}
+
+machine is_hex_digit(
+    byte: u8
+) -> bool {
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 70u8) || (byte >= 97u8 && byte <= 102u8)
+}
+
+machine is_ident_start(
+    byte: u8
+) -> bool {
+    (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 95u8
+}
+
+machine is_ident_continue(
+    byte: u8
+) -> bool {
+    is_ident_start(byte) || is_ascii_digit(byte)
+}
+
+machine is_digit_for_base(
+    byte: u8,
+    base: u8
+) -> bool {
+    match base {
+        0u8 -> byte == 48u8 || byte == 49u8,
+        1u8 -> byte >= 48u8 && byte <= 55u8,
+        2u8 -> is_ascii_digit(byte),
+        _ -> is_hex_digit(byte)
+    }
+}
+
+machine scan_whitespace(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    ensures result >= offset && result <= source.length
+    terminates by source.length - offset
+{
+    transition offset < source.length && is_ascii_whitespace(source[offset]) {
+        true -> scan_whitespace(source, offset + 1u64),
+        false -> offset
+    }
+}
+
+machine scan_line_comment(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    ensures result >= offset && result <= source.length
+    terminates by source.length - offset
+{
+    transition offset < source.length && source[offset] != 10u8 {
+        true -> scan_line_comment(source, offset + 1u64),
+        false -> offset
+    }
+}
+
+machine scan_block_comment(
+    source: @[u8],
+    offset: u64,
+    depth: u64
+) -> BlockCommentScan
+    requires offset <= source.length && source.length <= 4294967295u64
+    ensures result.next_offset >= offset && result.next_offset <= source.length
+    terminates by source.length - offset
+{
+    transition depth == 0u64 {
+        true -> BlockCommentScan { ok: true, next_offset: offset },
+        false -> {
+            transition source.length >= 2u64 && offset <= source.length - 2u64 {
+                false -> BlockCommentScan { ok: false, next_offset: source.length },
+                true -> {
+                    let first: u8 = source[offset];
+                    let second: u8 = source[offset + 1u64];
+                    transition {
+                        first == 47u8 && second == 42u8 && depth < 1024u64 -> scan_block_comment(source, offset + 2u64, depth + 1u64),
+                        first == 42u8 && second == 47u8 -> scan_block_comment(source, offset + 2u64, depth - 1u64),
+                        _ -> scan_block_comment(source, offset + 1u64, depth)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_ident(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    ensures result >= offset && result <= source.length
+    terminates by source.length - offset
+{
+    transition offset < source.length && is_ident_continue(source[offset]) {
+        true -> scan_ident(source, offset + 1u64),
+        false -> offset
+    }
+}
+
+machine scan_digits_with_underscores(
+    source: @[u8],
+    offset: u64,
+    base: u8
+) -> u64
+    requires offset <= source.length
+    ensures result >= offset && result <= source.length
+    terminates by source.length - offset
+{
+    transition offset < source.length && (is_digit_for_base(source[offset], base) || source[offset] == 95u8) {
+        true -> scan_digits_with_underscores(source, offset + 1u64, base),
+        false -> offset
+    }
+}
+
+machine has_any_digit(
+    source: @[u8],
+    start: u64,
+    end_offset: u64,
+    base: u8
+) -> bool
+    requires start <= end_offset && end_offset <= source.length
+    terminates by end_offset - start
+{
+    transition start < end_offset {
+        false -> false,
+        true -> {
+            transition is_digit_for_base(source[start], base) {
+                true -> true,
+                false -> has_any_digit(source, start + 1u64, end_offset, base)
+            }
+        }
+    }
+}
+
+machine scan_number(
+    source: @[u8],
+    start: u64
+) -> NumericScan
+    requires start < source.length && source.length <= 4294967295u64
+    ensures result.next_offset > start && result.next_offset <= source.length
+{
+    let first: u8 = source[start];
+    let has_prefix: bool = first == 48u8 && source.length >= 2u64 && start <= source.length - 2u64;
+    transition has_prefix {
+        true -> {
+            let prefix_byte: u8 = source[start + 1u64];
+            let is_bin: bool = prefix_byte == 98u8 || prefix_byte == 66u8;
+            let is_oct: bool = prefix_byte == 111u8 || prefix_byte == 79u8;
+            let is_hex: bool = prefix_byte == 120u8 || prefix_byte == 88u8;
+            transition is_bin || is_oct || is_hex {
+                true -> {
+                    let base: u8 = match is_bin {
+                        true -> |cm|::NUM_BASE_BINARY,
+                        false ->
+                            match is_oct {
+                                true -> |cm|::NUM_BASE_OCTAL,
+                                false -> |cm|::NUM_BASE_HEXADECIMAL
+                            }
+                    };
+                    let digits_start: u64 = start + 2u64;
+                    let digits_end: u64 = scan_digits_with_underscores(source, digits_start, base);
+                    let empty_digits: bool = !has_any_digit(source, digits_start, digits_end, base);
+                    let suffix_end: u64 = match digits_end < source.length && is_ident_start(source[digits_end]) {
+                        true -> scan_ident(source, digits_end + 1u64),
+                        false -> digits_end
+                    };
+                    let has_suffix: bool = suffix_end > digits_end;
+                    NumericScan {
+                        kind_code: |cm|::compact_encode_int(base, empty_digits, has_suffix),
+                        next_offset: suffix_end
+                    }
+                },
+                false -> scan_decimal_or_float(source, start)
+            }
+        },
+        false -> scan_decimal_or_float(source, start)
+    }
+
+    machine scan_decimal_or_float(
+        source: @[u8],
+        start: u64
+    ) -> NumericScan
+        requires start < source.length && source.length <= 4294967295u64
+        ensures result.next_offset > start && result.next_offset <= source.length
+    {
+        let int_end: u64 = scan_digits_with_underscores(source, start + 1u64, |cm|::NUM_BASE_DECIMAL);
+        let has_dot: bool = source.length >= 2u64 && int_end <= source.length - 2u64 && source[int_end] == 46u8 && is_ascii_digit(source[int_end + 1u64]);
+        let after_frac: u64 = match has_dot {
+            true -> scan_digits_with_underscores(source, int_end + 2u64, |cm|::NUM_BASE_DECIMAL),
+            false -> int_end
+        };
+        let has_exp_marker: bool = after_frac < source.length && (source[after_frac] == 101u8 || source[after_frac] == 69u8);
+        transition has_exp_marker {
+            true -> {
+                let after_e: u64 = after_frac + 1u64;
+                let exp_body_start: u64 = match after_e < source.length && (source[after_e] == 43u8 || source[after_e] == 45u8) {
+                    true -> after_e + 1u64,
+                    false -> after_e
+                };
+                transition exp_body_start > start && exp_body_start <= source.length {
+                    true -> {
+                        let exp_end: u64 = scan_digits_with_underscores(source, exp_body_start, |cm|::NUM_BASE_DECIMAL);
+                        let empty_exp: bool = !has_any_digit(source, exp_body_start, exp_end, |cm|::NUM_BASE_DECIMAL);
+                        let suffix_end: u64 = match exp_end < source.length && is_ident_start(source[exp_end]) {
+                            true -> scan_ident(source, exp_end + 1u64),
+                            false -> exp_end
+                        };
+                        let has_suffix: bool = suffix_end > exp_end;
+                        transition suffix_end > start && suffix_end <= source.length {
+                            true -> NumericScan {
+                                    kind_code: |cm|::compact_encode_float(true, empty_exp, has_suffix),
+                                    next_offset: suffix_end
+                                },
+                            false -> NumericScan {
+                                    kind_code: |cm|::compact_encode_float(true, true, false),
+                                    next_offset: source.length
+                                }
+                        }
+                    },
+                    false -> NumericScan {
+                            kind_code: |cm|::compact_encode_float(true, true, false),
+                            next_offset: source.length
+                        }
+                }
+            },
+            false -> {
+                transition has_dot {
+                    true -> {
+                        let suffix_end: u64 = match after_frac < source.length && is_ident_start(source[after_frac]) {
+                            true -> scan_ident(source, after_frac + 1u64),
+                            false -> after_frac
+                        };
+                        let has_suffix: bool = suffix_end > after_frac;
+                        transition suffix_end > start && suffix_end <= source.length {
+                            true -> NumericScan {
+                                    kind_code: |cm|::compact_encode_float(false, false, has_suffix),
+                                    next_offset: suffix_end
+                                },
+                            false -> NumericScan {
+                                    kind_code: |cm|::compact_encode_float(false, false, false),
+                                    next_offset: source.length
+                                }
+                        }
+                    },
+                    false -> {
+                        let suffix_end: u64 = match int_end < source.length && is_ident_start(source[int_end]) {
+                            true -> scan_ident(source, int_end + 1u64),
+                            false -> int_end
+                        };
+                        let has_suffix: bool = suffix_end > int_end;
+                        transition suffix_end > start && suffix_end <= source.length {
+                            true -> NumericScan {
+                                    kind_code: |cm|::compact_encode_int(|cm|::NUM_BASE_DECIMAL, false, has_suffix),
+                                    next_offset: suffix_end
+                                },
+                            false -> NumericScan {
+                                    kind_code: |cm|::compact_encode_int(|cm|::NUM_BASE_DECIMAL, false, false),
+                                    next_offset: source.length
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_decoded_32(
+    src: @[u8; 128],
+    dst: @mutable [u8; 32],
+    count: u64,
+    index: u64
+)
+    requires count <= 32u64 && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        true -> {
+            dst[index] = src[index];
+            copy_decoded_32(src, dst, count, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine lex_loop(
+    source: @[u8],
+    offset: u64,
+    remaining: u64,
+    stream: @mutable |cm|::CompactTokenStream
+) -> CompactLexOutcome
+    requires offset <= source.length && remaining == source.length - offset && source.length <= 4294967295u64
+    terminates by remaining
+{
+    transition offset == source.length {
+        true -> {
+            |cm|::stream_finish(stream);
+            CompactLexOutcome {
+                status: LEX_OK,
+                error_offset: 0u64,
+                token_count: stream.token_len
+            }
+        },
+        false -> {
+            let first: u8 = source[offset];
+            transition {
+                is_ascii_whitespace(first) -> {
+                    let next: u64 = scan_whitespace(source, offset + 1u64);
+                    let next_rem: u64 = source.length - next;
+                    transition next_rem < remaining && |cm|::stream_push_raw(stream, |cm|::KIND_WHITESPACE, offset as u32) {
+                        true -> lex_loop(source, next, next_rem, stream),
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_CAPACITY,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            }
+                    }
+                },
+                first == 47u8 && offset + 1u64 < source.length && source[offset + 1u64] == 47u8 -> {
+                    let next: u64 = scan_line_comment(source, offset + 2u64);
+                    let next_rem: u64 = source.length - next;
+                    transition next_rem < remaining && |cm|::stream_push_raw(stream, |cm|::KIND_COMMENT_LINE, offset as u32) {
+                        true -> lex_loop(source, next, next_rem, stream),
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_CAPACITY,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            }
+                    }
+                },
+                first == 47u8 && offset + 1u64 < source.length && source[offset + 1u64] == 42u8 -> {
+                    let comment: BlockCommentScan = scan_block_comment(source, offset + 2u64, 1u64);
+                    transition comment.ok && comment.next_offset <= source.length {
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_UNTERMINATED_COMMENT,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            },
+                        true -> {
+                            let next_rem: u64 = source.length - comment.next_offset;
+                            transition next_rem < remaining && |cm|::stream_push_raw(stream, |cm|::KIND_COMMENT_BLOCK, offset as u32) {
+                                true -> lex_loop(source, comment.next_offset, next_rem, stream),
+                                false -> CompactLexOutcome {
+                                        status: LEX_ERR_CAPACITY,
+                                        error_offset: offset,
+                                        token_count: stream.token_len
+                                    }
+                            }
+                        }
+                    }
+                },
+                first == 34u8 -> {
+                    mutable decoded: |qb|::DecodedQuotedBytes;
+                    let scanned: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes(source, offset, @mutable decoded);
+                    transition scanned.status == |qb|::QUOTED_OK && scanned.span_end <= source.length && decoded.len <= 32u64 {
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_QUOTED_LITERAL,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            },
+                        true -> {
+                            let next_rem: u64 = source.length - scanned.span_end;
+                            mutable short_bytes: [u8; 32];
+                            copy_decoded_32(@decoded.bytes, @mutable short_bytes, decoded.len, 0u64);
+                            transition next_rem < remaining && |cm|::stream_push_string_literal(stream, offset as u32, @short_bytes, decoded.len) {
+                                true -> lex_loop(source, scanned.span_end, next_rem, stream),
+                                false -> CompactLexOutcome {
+                                        status: LEX_ERR_CAPACITY,
+                                        error_offset: offset,
+                                        token_count: stream.token_len
+                                    }
+                            }
+                        }
+                    }
+                },
+                is_ident_start(first) -> {
+                    let next: u64 = scan_ident(source, offset + 1u64);
+                    let next_rem: u64 = source.length - next;
+                    let matched_kw: |kw|::KeywordMatch = |kw|::keyword_from_lexeme(@source[offset..next]);
+                    let kind_code: u8 = match matched_kw.found {
+                        true -> |cm|::compact_encode_keyword(matched_kw.kind),
+                        false -> |cm|::KIND_IDENTIFIER
+                    };
+                    transition next_rem < remaining && |cm|::stream_push_raw(stream, kind_code, offset as u32) {
+                        true -> lex_loop(source, next, next_rem, stream),
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_CAPACITY,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            }
+                    }
+                },
+                is_ascii_digit(first) -> {
+                    let num: NumericScan = scan_number(source, offset);
+                    let next_rem: u64 = source.length - num.next_offset;
+                    transition next_rem < remaining && |cm|::stream_push_raw(stream, num.kind_code, offset as u32) {
+                        true -> lex_loop(source, num.next_offset, next_rem, stream),
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_CAPACITY,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            }
+                    }
+                },
+                _ -> {
+                    let matched_punct: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix(@source[offset..source.length]);
+                    transition matched_punct.found && matched_punct.len > 0u64 && matched_punct.len <= source.length - offset {
+                        false -> CompactLexOutcome {
+                                status: LEX_ERR_UNEXPECTED_BYTE,
+                                error_offset: offset,
+                                token_count: stream.token_len
+                            },
+                        true -> {
+                            let next: u64 = offset + matched_punct.len;
+                            let next_rem: u64 = source.length - next;
+                            let kind_code: u8 = |cm|::compact_encode_punctuation(matched_punct.kind);
+                            transition next_rem < remaining && |cm|::stream_push_raw(stream, kind_code, offset as u32) {
+                                true -> lex_loop(source, next, next_rem, stream),
+                                false -> CompactLexOutcome {
+                                        status: LEX_ERR_CAPACITY,
+                                        error_offset: offset,
+                                        token_count: stream.token_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tokenizes `source` into a finalized `{psi_tokens}/compact.omg::CompactTokenStream`.
+public machine lex_compact(
+    source: @[u8],
+    stream: @mutable |cm|::CompactTokenStream
+) -> CompactLexOutcome {
+    match source.length <= 4294967295u64 {
+        false -> CompactLexOutcome {
+                status: LEX_ERR_SOURCE_TOO_LARGE,
+                error_offset: 0u64,
+                token_count: 0u64
+            },
+        true -> {
+            |cm|::stream_init(stream, source.length as u32);
+            lex_loop(source, 0u64, source.length, stream)
+        }
+    }
+}

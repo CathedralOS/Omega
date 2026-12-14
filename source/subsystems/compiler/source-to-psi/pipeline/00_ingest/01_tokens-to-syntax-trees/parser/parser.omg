@@ -1,0 +1,702 @@
+// Stage 01 modular parser driver consuming Stage 00 `{psi_tokens}/compact.omg::CompactTokenStream`
+// through `{source_parser_token_input}`, `{stage01_declarations}`, `{stage01_contracts}`,
+// `{stage01_parameters_and_properties}`, `{stage01_data_and_domain_declarations}`, and
+// `{stage01_assembly_and_signatures}`.
+// Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+
+use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/punctuation.omg as punct;
+use {stage00_compact_lexer}/compact_lexer.omg as lex00;
+use {source_parser_token_input}/token_input.omg as ti;
+use {stage01_declarations}/item_dispatch.omg as dispatch;
+use {stage01_contracts}/effects_and_clauses.omg as clauses;
+use {stage01_parameters_and_properties}/type_and_binding_properties.omg as tprops;
+
+public const MAX_PARSED_ITEMS: u64 = 32u64;
+
+public const PARSE_OK: u8 = 0u8;
+public const PARSE_ERR_LEX: u8 = 1u8;
+public const PARSE_ERR_UNEXPECTED_TOKEN: u8 = 2u8;
+public const PARSE_ERR_RETIRED_ITEM: u8 = 3u8;
+public const PARSE_ERR_INVALID_PROPERTY: u8 = 4u8;
+public const PARSE_ERR_UNBALANCED_DELIM: u8 = 5u8;
+public const PARSE_ERR_CAPACITY: u8 = 6u8;
+public const PARSE_ERR_RETIRED_CLAUSE: u8 = 7u8;
+
+public const ITEM_KIND_USE: u8 = 1u8;
+public const ITEM_KIND_DATA: u8 = 2u8;
+public const ITEM_KIND_MACHINE: u8 = 3u8;
+public const ITEM_KIND_DOMAIN: u8 = 4u8;
+public const ITEM_KIND_TRAIT: u8 = 5u8;
+public const ITEM_KIND_CONST: u8 = 6u8;
+public const ITEM_KIND_LET: u8 = 7u8;
+public const ITEM_KIND_CAPABILITY: u8 = 8u8;
+public const ITEM_KIND_MEASURE: u8 = 9u8;
+public const ITEM_KIND_PROPOSITION: u8 = 10u8;
+
+public const ITEM_FLAG_PUBLIC: u8 = 1u8;
+public const ITEM_FLAG_BOUNDARY: u8 = 2u8;
+
+public const CLAUSE_MASK_REQUIRES: u32 = 1u32;
+public const CLAUSE_MASK_ENSURES: u32 = 2u32;
+public const CLAUSE_MASK_TERMINATES: u32 = 4u32;
+public const CLAUSE_MASK_REACHES: u32 = 8u32;
+public const CLAUSE_MASK_CRASHES: u32 = 16u32;
+
+public const CRASH_MASK_TRAP: u8 = 1u8;
+public const CRASH_MASK_ABORT: u8 = 2u8;
+
+const CODE_LBRACE: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE;
+const CODE_RBRACE: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE;
+const CODE_LPAREN: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_LEFT_PAREN;
+const CODE_RPAREN: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_RIGHT_PAREN;
+const CODE_LBRACKET: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACKET;
+const CODE_RBRACKET: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACKET;
+const CODE_SEMI: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON;
+const CODE_COMMA: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_COMMA;
+const CODE_QUESTION: u8 = |cm|::PUNCT_BASE + |punct|::PUNCT_QUESTION;
+
+public data ParsedItemRow [copy] {
+    kind: u8;
+    flags: u8;
+    multiplicity: u32;
+    clause_mask: u32;
+    crash_mask: u8;
+    name_start: u32;
+    name_end: u32;
+    span_start: u32;
+    span_end: u32;
+}
+
+public data ParsedModuleTable {
+    item_count: u64;
+    items: [ParsedItemRow; 32];
+}
+
+public data ParseModuleOutcome [copy] {
+    status: u8;
+    error_offset: u64;
+    item_count: u64;
+}
+
+data SkipResult [copy] {
+    ok: bool;
+    next_pos: u64;
+}
+
+data PropertyParseResult [copy] {
+    ok: bool;
+    multiplicity: u32;
+    next_pos: u64;
+}
+
+data ClauseScanResult [copy] {
+    status: u8;
+    clause_mask: u32;
+    crash_mask: u8;
+    next_pos: u64;
+}
+
+machine token_word(
+    source: @[u8],
+    span: |cm|::TokenSpan
+) -> @[u8] {
+    let start: u64 = span.start as u64;
+    let end_pos: u64 = span.end as u64;
+    match start <= end_pos && end_pos <= source.length {
+        true -> @source[start..end_pos],
+        false -> @source[0u64..0u64]
+    }
+}
+
+machine skip_balanced_group(
+    stream: @|cm|::CompactTokenStream,
+    start_pos: u64,
+    limit: u64,
+    open_code: u8,
+    close_code: u8
+) -> SkipResult
+    requires start_pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos >= start_pos && result.next_pos <= limit
+{
+    transition start_pos < limit && stream.kinds[start_pos] == open_code {
+        false -> SkipResult { ok: false, next_pos: start_pos },
+        true -> walk(stream, start_pos + 1u64, limit, open_code, close_code, 1u64)
+    }
+
+    machine walk(
+        stream: @|cm|::CompactTokenStream,
+        pos: u64,
+        limit: u64,
+        open_code: u8,
+        close_code: u8,
+        depth: u64
+    ) -> SkipResult
+        requires pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+        ensures result.next_pos >= pos && result.next_pos <= limit
+        terminates by limit - pos
+    {
+        transition depth == 0u64 {
+            true -> SkipResult { ok: true, next_pos: pos },
+            false -> {
+                transition pos < limit {
+                    false -> SkipResult { ok: false, next_pos: limit },
+                    true -> {
+                        let code: u8 = stream.kinds[pos];
+                        transition {
+                            code == open_code && depth < 1024u64 -> walk(stream, pos + 1u64, limit, open_code, close_code, depth + 1u64),
+                            code == close_code -> walk(stream, pos + 1u64, limit, open_code, close_code, depth - 1u64),
+                            _ -> walk(stream, pos + 1u64, limit, open_code, close_code, depth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_to_semicolon(
+    stream: @|cm|::CompactTokenStream,
+    pos: u64,
+    limit: u64
+) -> SkipResult
+    requires pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos >= pos && result.next_pos <= limit
+    terminates by limit - pos
+{
+    transition pos < limit {
+        false -> SkipResult { ok: false, next_pos: limit },
+        true -> {
+            let code: u8 = stream.kinds[pos];
+            transition code == CODE_SEMI {
+                true -> SkipResult { ok: true, next_pos: pos + 1u64 },
+                false -> skip_to_semicolon(stream, pos + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine parse_data_properties(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    start_pos: u64,
+    limit: u64
+) -> PropertyParseResult
+    requires start_pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+{
+    transition start_pos < limit && stream.kinds[start_pos] == CODE_LBRACKET {
+        false -> PropertyParseResult {
+                ok: true,
+                multiplicity: |tprops|::MULTIPLICITY_UNSET,
+                next_pos: start_pos
+            },
+        true -> {
+            let first_pos: u64 = |ti|::skip_trivia_within(stream, start_pos + 1u64, limit);
+            transition first_pos <= limit {
+                true -> walk(source, stream, first_pos, limit - first_pos, limit, |tprops|::MULTIPLICITY_UNSET, false),
+                false -> PropertyParseResult {
+                        ok: false,
+                        multiplicity: |tprops|::MULTIPLICITY_UNSET,
+                        next_pos: limit
+                    }
+            }
+        }
+    }
+
+    machine walk(
+        source: @[u8],
+        stream: @|cm|::CompactTokenStream,
+        pos: u64,
+        remaining: u64,
+        limit: u64,
+        mult: u32,
+        has_any: bool
+    ) -> PropertyParseResult
+        requires pos <= limit && remaining == limit - pos && limit <= |cm|::COMPACT_MAX_TOKENS
+        ensures result.next_pos <= limit
+        terminates by remaining
+    {
+        transition pos < limit {
+            false -> PropertyParseResult { ok: false, multiplicity: mult, next_pos: limit },
+            true -> {
+                let code: u8 = stream.kinds[pos];
+                transition {
+                    code == CODE_RBRACKET && has_any -> PropertyParseResult { ok: true, multiplicity: mult, next_pos: pos + 1u64 },
+                    code == CODE_COMMA && has_any -> {
+                        let next_pos: u64 = |ti|::skip_trivia_within(stream, pos + 1u64, limit);
+                        let next_rem: u64 = limit - next_pos;
+                        transition next_rem < remaining {
+                            true -> walk(source, stream, next_pos, next_rem, limit, mult, has_any),
+                            false -> PropertyParseResult { ok: false, multiplicity: mult, next_pos: limit }
+                        }
+                    },
+                    code == |cm|::KIND_IDENTIFIER -> {
+                        let prop_kind: u32 = |tprops|::classify_type_property_word(token_word(source, |cm|::stream_span(stream, pos)));
+                        transition prop_kind == |tprops|::TYPE_PROPERTY_COPY || prop_kind == |tprops|::TYPE_PROPERTY_LINEAR {
+                            false -> PropertyParseResult { ok: false, multiplicity: mult, next_pos: pos },
+                            true -> {
+                                let next_mult: u32 = |tprops|::apply_multiplicity_property(mult, prop_kind);
+                                let next_pos: u64 = |ti|::skip_trivia_within(stream, pos + 1u64, limit);
+                                transition (next_mult == |tprops|::MULTIPLICITY_COPY || next_mult == |tprops|::MULTIPLICITY_LINEAR) && next_pos <= limit {
+                                    false -> PropertyParseResult { ok: false, multiplicity: next_mult, next_pos: pos },
+                                    true -> {
+                                        let next_rem: u64 = limit - next_pos;
+                                        transition next_rem < remaining {
+                                            true -> walk(source, stream, next_pos, next_rem, limit, next_mult, true),
+                                            false -> PropertyParseResult { ok: false, multiplicity: next_mult, next_pos: limit }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> PropertyParseResult { ok: false, multiplicity: mult, next_pos: pos }
+                }
+            }
+        }
+    }
+}
+
+machine scan_machine_clauses(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    pos: u64,
+    remaining: u64,
+    limit: u64,
+    clause_mask: u32,
+    crash_mask: u8,
+    in_crashes: bool
+) -> ClauseScanResult
+    requires pos <= limit && remaining == limit - pos && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+    terminates by remaining
+{
+    let cur: u64 = |ti|::skip_trivia_within(stream, pos, limit);
+    transition cur < limit {
+        false -> ClauseScanResult {
+                status: PARSE_ERR_UNBALANCED_DELIM,
+                clause_mask: clause_mask,
+                crash_mask: crash_mask,
+                next_pos: limit
+            },
+        true -> {
+            let next_pos: u64 = cur + 1u64;
+            let next_rem: u64 = limit - next_pos;
+            transition next_rem < remaining {
+                false -> ClauseScanResult {
+                        status: PARSE_ERR_UNBALANCED_DELIM,
+                        clause_mask: clause_mask,
+                        crash_mask: crash_mask,
+                        next_pos: limit
+                    },
+                true -> {
+                    let code: u8 = stream.kinds[cur];
+                    transition {
+                        code == CODE_LBRACE || code == CODE_SEMI ->
+                            ClauseScanResult {
+                                status: PARSE_OK,
+                                clause_mask: clause_mask,
+                                crash_mask: crash_mask,
+                                next_pos: cur
+                            },
+                        code == |cm|::KIND_IDENTIFIER -> {
+                            let word: @[u8] = token_word(source, |cm|::stream_span(stream, cur));
+                            let cw: u32 = |clauses|::classify_machine_clause_word(word);
+                            transition {
+                                cw == |clauses|::CLAUSE_WORD_RETIRED_DECREASES || cw == |clauses|::CLAUSE_WORD_RETIRED_INCREASES || cw == |clauses|::CLAUSE_WORD_RETIRED_EFFECTS || cw == |clauses|::CLAUSE_WORD_RETIRED_BOUNDARY ->
+                                    ClauseScanResult {
+                                        status: PARSE_ERR_RETIRED_CLAUSE,
+                                        clause_mask: clause_mask,
+                                        crash_mask: crash_mask,
+                                        next_pos: cur
+                                    },
+                                cw == |clauses|::CLAUSE_WORD_REQUIRES ->
+                                    scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask | CLAUSE_MASK_REQUIRES, crash_mask, false),
+                                cw == |clauses|::CLAUSE_WORD_ENSURES ->
+                                    scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask | CLAUSE_MASK_ENSURES, crash_mask, false),
+                                cw == |clauses|::CLAUSE_WORD_TERMINATES ->
+                                    scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask | CLAUSE_MASK_TERMINATES, crash_mask, false),
+                                cw == |clauses|::CLAUSE_WORD_REACHES ->
+                                    scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask | CLAUSE_MASK_REACHES, crash_mask, false),
+                                cw == |clauses|::CLAUSE_WORD_CRASHES ->
+                                    scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask | CLAUSE_MASK_CRASHES, crash_mask, true),
+                                in_crashes -> {
+                                    let cc: u32 = |clauses|::classify_crash_cause(word);
+                                    let next_cm: u8 = match cc == |clauses|::CRASH_CAUSE_TRAP {
+                                        true -> crash_mask | CRASH_MASK_TRAP,
+                                        false ->
+                                            match cc == |clauses|::CRASH_CAUSE_ABORT {
+                                                true -> crash_mask | CRASH_MASK_ABORT,
+                                                false -> crash_mask
+                                            }
+                                    };
+                                    scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask, next_cm, true)
+                                },
+                                _ -> scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask, crash_mask, false)
+                            }
+                        },
+                        code == CODE_QUESTION && in_crashes -> scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask, crash_mask, true),
+                        _ -> scan_machine_clauses(source, stream, next_pos, next_rem, limit, clause_mask, crash_mask, in_crashes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_to_body_or_semi(
+    stream: @|cm|::CompactTokenStream,
+    pos: u64,
+    limit: u64
+) -> SkipResult
+    requires pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos >= pos && result.next_pos <= limit
+    terminates by limit - pos
+{
+    transition pos < limit {
+        false -> SkipResult { ok: false, next_pos: limit },
+        true -> {
+            let code: u8 = stream.kinds[pos];
+            transition {
+                code == CODE_SEMI -> SkipResult { ok: true, next_pos: pos + 1u64 },
+                code == CODE_LBRACE -> skip_balanced_group(stream, pos, limit, CODE_LBRACE, CODE_RBRACE),
+                _ -> skip_to_body_or_semi(stream, pos + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine push_item(
+    table: @mutable ParsedModuleTable,
+    row: ParsedItemRow
+) -> bool {
+    let idx: u64 = table.item_count;
+    match idx < MAX_PARSED_ITEMS {
+        true -> {
+            table.items[idx] = row;
+            table.item_count = idx + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+data OneItemResult [copy] {
+    status: u8;
+    error_offset: u64;
+    next_pos: u64;
+    row: ParsedItemRow;
+}
+
+machine err_item(
+    status: u8,
+    error_offset: u64,
+    next_pos: u64
+) -> OneItemResult
+    ensures result.next_pos == next_pos
+{
+    OneItemResult {
+        status: status,
+        error_offset: error_offset,
+        next_pos: next_pos,
+        row: ParsedItemRow {
+            kind: 0u8,
+            flags: 0u8,
+            multiplicity: 0u32,
+            clause_mask: 0u32,
+            crash_mask: 0u8,
+            name_start: 0u32,
+            name_end: 0u32,
+            span_start: 0u32,
+            span_end: 0u32
+        }
+    }
+}
+
+machine parse_use_item(
+    stream: @|cm|::CompactTokenStream,
+    head_pos: u64,
+    limit: u64,
+    item_start: u32,
+    flags: u8
+) -> OneItemResult
+    requires head_pos < limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+{
+    let sk: SkipResult = skip_to_semicolon(stream, head_pos + 1u64, limit);
+    transition sk.ok && sk.next_pos > head_pos && sk.next_pos <= limit {
+        false -> err_item(PARSE_ERR_UNEXPECTED_TOKEN, item_start as u64, limit),
+        true ->
+            OneItemResult {
+                status: PARSE_OK,
+                error_offset: 0u64,
+                next_pos: sk.next_pos,
+                row: ParsedItemRow {
+                    kind: ITEM_KIND_USE,
+                    flags: flags,
+                    multiplicity: 0u32,
+                    clause_mask: 0u32,
+                    crash_mask: 0u8,
+                    name_start: 0u32,
+                    name_end: 0u32,
+                    span_start: item_start,
+                    span_end: |cm|::stream_span(stream, sk.next_pos - 1u64).end
+                }
+            }
+    }
+}
+
+machine parse_data_item(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    head_pos: u64,
+    limit: u64,
+    item_start: u32,
+    flags: u8
+) -> OneItemResult
+    requires head_pos < limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+{
+    let name_pos: u64 = |ti|::skip_trivia_within(stream, head_pos + 1u64, limit);
+    transition name_pos < limit && stream.kinds[name_pos] == |cm|::KIND_IDENTIFIER {
+        false -> err_item(PARSE_ERR_UNEXPECTED_TOKEN, item_start as u64, limit),
+        true -> {
+            let name_span: |cm|::TokenSpan = |cm|::stream_span(stream, name_pos);
+            let after_name: u64 = |ti|::skip_trivia_within(stream, name_pos + 1u64, limit);
+            let prop_res: PropertyParseResult = parse_data_properties(source, stream, after_name, limit);
+            transition prop_res.ok {
+                false -> err_item(PARSE_ERR_INVALID_PROPERTY, item_start as u64, limit),
+                true -> {
+                    let sk: SkipResult = skip_to_body_or_semi(stream, prop_res.next_pos, limit);
+                    transition sk.ok && sk.next_pos > head_pos && sk.next_pos <= limit {
+                        false -> err_item(PARSE_ERR_UNBALANCED_DELIM, item_start as u64, limit),
+                        true ->
+                            OneItemResult {
+                                status: PARSE_OK,
+                                error_offset: 0u64,
+                                next_pos: sk.next_pos,
+                                row: ParsedItemRow {
+                                    kind: ITEM_KIND_DATA,
+                                    flags: flags,
+                                    multiplicity: prop_res.multiplicity,
+                                    clause_mask: 0u32,
+                                    crash_mask: 0u8,
+                                    name_start: name_span.start,
+                                    name_end: name_span.end,
+                                    span_start: item_start,
+                                    span_end: |cm|::stream_span(stream, sk.next_pos - 1u64).end
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_machine_item(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    head_pos: u64,
+    limit: u64,
+    item_start: u32,
+    flags: u8
+) -> OneItemResult
+    requires head_pos < limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+{
+    let name_pos: u64 = |ti|::skip_trivia_within(stream, head_pos + 1u64, limit);
+    transition name_pos < limit && stream.kinds[name_pos] == |cm|::KIND_IDENTIFIER {
+        false -> err_item(PARSE_ERR_UNEXPECTED_TOKEN, item_start as u64, limit),
+        true -> {
+            let name_span: |cm|::TokenSpan = |cm|::stream_span(stream, name_pos);
+            let paren_pos: u64 = |ti|::skip_trivia_within(stream, name_pos + 1u64, limit);
+            let params_sk: SkipResult = skip_balanced_group(stream, paren_pos, limit, CODE_LPAREN, CODE_RPAREN);
+            transition params_sk.ok {
+                false -> err_item(PARSE_ERR_UNBALANCED_DELIM, item_start as u64, limit),
+                true -> {
+                    let cl_res: ClauseScanResult = scan_machine_clauses(source, stream, params_sk.next_pos, limit - params_sk.next_pos, limit, 0u32, 0u8, false);
+                    transition cl_res.status == PARSE_OK {
+                        false -> err_item(cl_res.status, item_start as u64, limit),
+                        true -> {
+                            let body_sk: SkipResult = skip_to_body_or_semi(stream, cl_res.next_pos, limit);
+                            transition body_sk.ok && body_sk.next_pos > head_pos && body_sk.next_pos <= limit {
+                                false -> err_item(PARSE_ERR_UNBALANCED_DELIM, item_start as u64, limit),
+                                true ->
+                                    OneItemResult {
+                                        status: PARSE_OK,
+                                        error_offset: 0u64,
+                                        next_pos: body_sk.next_pos,
+                                        row: ParsedItemRow {
+                                            kind: ITEM_KIND_MACHINE,
+                                            flags: flags,
+                                            multiplicity: 0u32,
+                                            clause_mask: cl_res.clause_mask,
+                                            crash_mask: cl_res.crash_mask,
+                                            name_start: name_span.start,
+                                            name_end: name_span.end,
+                                            span_start: item_start,
+                                            span_end: |cm|::stream_span(stream, body_sk.next_pos - 1u64).end
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_other_item(
+    stream: @|cm|::CompactTokenStream,
+    head_pos: u64,
+    limit: u64,
+    item_start: u32,
+    flags: u8,
+    item_kind: u8
+) -> OneItemResult
+    requires head_pos < limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+{
+    let sk: SkipResult = skip_to_body_or_semi(stream, head_pos + 1u64, limit);
+    transition sk.ok && sk.next_pos > head_pos && sk.next_pos <= limit {
+        false -> err_item(PARSE_ERR_UNBALANCED_DELIM, item_start as u64, limit),
+        true ->
+            OneItemResult {
+                status: PARSE_OK,
+                error_offset: 0u64,
+                next_pos: sk.next_pos,
+                row: ParsedItemRow {
+                    kind: item_kind,
+                    flags: flags,
+                    multiplicity: 0u32,
+                    clause_mask: 0u32,
+                    crash_mask: 0u8,
+                    name_start: 0u32,
+                    name_end: 0u32,
+                    span_start: item_start,
+                    span_end: |cm|::stream_span(stream, sk.next_pos - 1u64).end
+                }
+            }
+    }
+}
+
+machine parse_one_item(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    cur: u64,
+    limit: u64
+) -> OneItemResult
+    requires cur < limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result.next_pos <= limit
+{
+    let item_start: u32 = |cm|::stream_span(stream, cur).start;
+    let code0: u8 = stream.kinds[cur];
+    let word0: @[u8] = token_word(source, |cm|::stream_span(stream, cur));
+    let cls0: u32 = |dispatch|::classify_top_level_item_word(code0, word0);
+    let is_pub: bool = cls0 == |dispatch|::ITEM_WORD_PUBLIC;
+    let flags0: u8 = match is_pub {
+        true -> ITEM_FLAG_PUBLIC,
+        false -> 0u8
+    };
+    let head_pos: u64 = match is_pub {
+        true -> |ti|::skip_trivia_within(stream, cur + 1u64, limit),
+        false -> cur
+    };
+    transition head_pos >= cur && head_pos < limit {
+        false -> err_item(PARSE_ERR_UNEXPECTED_TOKEN, item_start as u64, limit),
+        true -> {
+            let hcode: u8 = stream.kinds[head_pos];
+            let hword: @[u8] = token_word(source, |cm|::stream_span(stream, head_pos));
+            let hcls: u32 = |dispatch|::classify_top_level_item_word(hcode, hword);
+            transition {
+                hcls == |dispatch|::ITEM_WORD_RETIRED_MODULE || hcls == |dispatch|::ITEM_WORD_RETIRED_TARGET || hcls == |dispatch|::ITEM_WORD_RETIRED_LIBRARY || hcls == |dispatch|::ITEM_WORD_RETIRED_HOST || hcls == |dispatch|::ITEM_WORD_RETIRED_PLATFORM || hcls == |dispatch|::ITEM_WORD_RETIRED_ABI ->
+                    err_item(PARSE_ERR_RETIRED_ITEM, item_start as u64, limit),
+                hcls == |dispatch|::ITEM_WORD_USE -> parse_use_item(stream, head_pos, limit, item_start, flags0),
+                hcls == |dispatch|::ITEM_WORD_DATA -> parse_data_item(source, stream, head_pos, limit, item_start, flags0),
+                hcls == |dispatch|::ITEM_WORD_MACHINE -> parse_machine_item(source, stream, head_pos, limit, item_start, flags0),
+                hcls == |dispatch|::ITEM_WORD_DOMAIN -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_DOMAIN),
+                hcls == |dispatch|::ITEM_WORD_TRAIT -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_TRAIT),
+                hcls == |dispatch|::ITEM_WORD_CONST -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_CONST),
+                hcls == |dispatch|::ITEM_WORD_LET -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_LET),
+                hcls == |dispatch|::ITEM_WORD_CAPABILITY -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_CAPABILITY),
+                hcls == |dispatch|::ITEM_WORD_MEASURE -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_MEASURE),
+                hcls == |dispatch|::ITEM_WORD_PROPOSITION -> parse_other_item(stream, head_pos, limit, item_start, flags0, ITEM_KIND_PROPOSITION),
+                _ -> err_item(PARSE_ERR_UNEXPECTED_TOKEN, item_start as u64, limit)
+            }
+        }
+    }
+}
+
+machine parse_items_loop(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    pos: u64,
+    remaining: u64,
+    limit: u64,
+    table: @mutable ParsedModuleTable
+) -> ParseModuleOutcome
+    requires pos <= limit && remaining == limit - pos && limit <= |cm|::COMPACT_MAX_TOKENS
+    terminates by remaining
+{
+    let cur: u64 = |ti|::skip_trivia_within(stream, pos, limit);
+    transition cur >= pos && cur < limit {
+        false -> ParseModuleOutcome {
+                status: PARSE_OK,
+                error_offset: 0u64,
+                item_count: table.item_count
+            },
+        true -> {
+            let item: OneItemResult = parse_one_item(source, stream, cur, limit);
+            transition item.status == PARSE_OK {
+                false -> ParseModuleOutcome {
+                        status: item.status,
+                        error_offset: item.error_offset,
+                        item_count: table.item_count
+                    },
+                true -> {
+                    let next_rem: u64 = limit - item.next_pos;
+                    transition next_rem < remaining && push_item(table, item.row) {
+                        true -> parse_items_loop(source, stream, item.next_pos, next_rem, limit, table),
+                        false -> ParseModuleOutcome {
+                                status: PARSE_ERR_CAPACITY,
+                                error_offset: item.row.span_start as u64,
+                                item_count: table.item_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// End-to-end Stage 00 -> Stage 01 pipeline: lexes `source` into `stream` and parses
+// top-level declarations into `table`.
+public machine parse_source_module(
+    source: @[u8],
+    stream: @mutable |cm|::CompactTokenStream,
+    table: @mutable ParsedModuleTable
+) -> ParseModuleOutcome {
+    table.item_count = 0u64;
+    let lex_out: |lex00|::CompactLexOutcome = |lex00|::lex_compact(source, stream);
+    match lex_out.status == |lex00|::LEX_OK {
+        false -> ParseModuleOutcome {
+                status: PARSE_ERR_LEX,
+                error_offset: lex_out.error_offset,
+                item_count: 0u64
+            },
+        true -> {
+            let cursor: |ti|::ParserCursor = |ti|::cursor_new(stream, 0u32);
+            transition cursor.pos <= cursor.end && cursor.end <= |cm|::COMPACT_MAX_TOKENS {
+                true -> parse_items_loop(source, stream, cursor.pos, cursor.end - cursor.pos, cursor.end, table),
+                false -> ParseModuleOutcome {
+                        status: PARSE_ERR_UNEXPECTED_TOKEN,
+                        error_offset: 0u64,
+                        item_count: 0u64
+                    }
+            }
+        }
+    }
+}

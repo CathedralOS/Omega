@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use compact_lexer_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage00_compact_lexer" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../literals" }));
+    _ = builder.tests.group::<|test|::Stage00CompactLexerTests::run, |test|::with_compact_lexer_bufs>();
+}
