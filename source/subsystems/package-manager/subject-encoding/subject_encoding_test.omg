@@ -40,11 +40,32 @@ public machine test_bounded_encoder_framing_and_budget_limits()
     assert_true(|fs|::encoder_bytes_bounded(@mutable enc, 33u64, 65u8, 32u64) == |fs|::ENC_ERR_FIELD_LIMIT);
     assert_true(|fs|::encoder_check(@mutable enc) == |fs|::ENC_OK);
 
-    // Exceeding tight budget sets sticky failed flag.
+    // Exceeding tight budget sets sticky failed flag and surfaces ENC_ERR_RECORD_OR_BUDGET immediately.
     mutable tight: |fs|::BoundedEncoder = |fs|::encoder_new(64u64, 4u64);
-    _ = |fs|::encoder_fixed_fill(@mutable tight, 5u64, 9u8);
+    assert_true(|fs|::encoder_fixed_fill(@mutable tight, 5u64, 9u8) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
     assert_true(|fs|::encoder_check(@mutable tight) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
     assert_true(tight.len == 0u64);
+
+    // Prefix fits (4 bytes) but payload overflows encoder budget: must return ENC_ERR_RECORD_OR_BUDGET, not ENC_OK.
+    mutable tight_payload: |fs|::BoundedEncoder = |fs|::encoder_new(6u64, 6u64);
+    assert_true(|fs|::encoder_bytes_bounded(@mutable tight_payload, 4u64, 65u8, 32u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+    assert_true(|fs|::encoder_check(@mutable tight_payload) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+
+    // Non-payload tail writers (encode_optional_alias, encode_package_selection, encode_package_navigation, encode_resolution) also propagate overflow.
+    mutable full_enc: |fs|::BoundedEncoder = |fs|::encoder_new(0u64, 0u64);
+    assert_true(|sse|::encode_optional_alias(@mutable full_enc, false, 0u64, 0u8, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+    assert_true(|sse|::encode_package_selection(@mutable full_enc, |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 }, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+    assert_true(|sse|::encode_package_navigation(@mutable full_enc, |sse|::EncNavigation { is_member: false, path_len: 0u64, path_fill: 0u8 }, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+    assert_true(|fs|::encode_resolution(
+        @mutable full_enc,
+        |fs|::EncResolution {
+            tag: |fs|::TAG_RES_BUNDLED,
+            git_hex_len: 0u64,
+            commit_fill: 0u8,
+            tree_fill: 0u8,
+            content_byte: 1u8
+        }
+    ) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
 }
 
 public machine test_source_lineage_key_and_resolution_wire_tags()

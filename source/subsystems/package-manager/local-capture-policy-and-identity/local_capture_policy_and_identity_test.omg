@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -69,12 +68,17 @@ public machine test_canonical_relative_path_bytes_single_alloc()
     src[14u64] = 47u8;
 
     let res: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 15u64);
+    assert_true(res.ok);
     assert_true(res.len == 13u64);
     assert_true(res.component_heap_allocs == 0u64);
     assert_true(res.bytes[3u64] == 47u8);
     assert_true(res.bytes[7u64] == 47u8);
     assert_true(res.bytes[8u64] == 97u8);
     assert_true(res.bytes[12u64] == 103u8);
+
+    // Overlong path (> 64 bytes) fails closed with ok == false instead of collapsing to empty path.
+    let too_long: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 65u64);
+    assert_true(!too_long.ok && too_long.len == 0u64);
 }
 
 public machine test_frozen_package_identity_and_fast_paths()
@@ -132,4 +136,12 @@ public machine test_frozen_package_identity_and_fast_paths()
     assert_true(!with_link.was_already_sorted);
     assert_true(!with_link.skipped_symlink_pass);
     assert_true(with_link.commitment != ok.commitment);
+
+    // Unknown node_kind fails closed with ID_INVALID_NODE_KIND instead of forging a symlink.
+    entries[3u64].node_kind = 99u64;
+    let bad_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
+    assert_true(bad_kind.err == |lc|::ID_INVALID_NODE_KIND);
+    entries[3u64].node_kind = 0u64;
+    let zero_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
+    assert_true(zero_kind.err == |lc|::ID_INVALID_NODE_KIND);
 }
