@@ -26,9 +26,11 @@ source/subsystems/compiler/psi/artifact/wire service_schema_wire/service_schema_
 source/subsystems/compiler/psi/artifact/wire storage_operations/storage_operations.omg
 source/subsystems/compiler/psi/artifact/wire structural_field_wire/structural_field_wire.omg
 source/subsystems/compiler/psi/artifact/wire structural_place_wire/structural_place_wire.omg
+source/subsystems/compiler/psi/artifact/wire structural_result_wire/structural_result_wire.omg
 source/subsystems/compiler/psi/artifact/wire structural_type_foundations/structural_type_foundations.omg
 source/subsystems/compiler/psi/artifact/wire structural_type_wire/structural_type_wire.omg
 source/subsystems/compiler/psi/artifact/wire terminator_wire/terminator_wire.omg
+source/subsystems/compiler/source-to-psi pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations/imports.omg
 source/subsystems/compiler/source-to-psi representations/prepared-source/finite_family.omg
 source/subsystems/source analysis/model.omg
 source/subsystems/source analysis/timings.omg
