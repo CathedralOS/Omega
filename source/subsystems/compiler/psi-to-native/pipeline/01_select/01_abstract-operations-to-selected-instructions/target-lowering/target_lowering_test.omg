@@ -873,23 +873,28 @@ public machine test_scalar_integer_lowering_folding_and_byte_views(
     require_ok(|so|::lower_integer_operation(op_wadd, @mutable vals[..]).error == |so|::SC_OK);
     require_ok(vals[6u64].kind == |so|::VAL_INT_IMM && vals[6u64].imm.unsigned_val == 4u64);
 
-    // 3. Proof-bearing mixed-width exact add (u8 + u8 -> i16) stays VAL_INT_RUNTIME!
-    let op_eadd: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
-        op_kind: |so|::OP_ARITH,
-        psi_op: 8u64,
-        result_idx: 7u64,
-        ty: i16_t,
-        aux_ty: i16_t,
-        const_is_int: false,
-        const_val: |so|::int_val_u(0u64),
-        left_idx: 0u64,
-        right_idx: 1u64,
-        policy: |so|::POLICY_EXACT,
-        sub_op: |so|::ARITH_ADD,
-        has_obligation: true
-    };
-    require_ok(|so|::lower_integer_operation(op_eadd, @mutable vals[..]).error == |so|::SC_OK);
-    require_ok(vals[7u64].kind == |so|::VAL_INT_RUNTIME && vals[7u64].expr_kind == |so|::EXPR_ARITH);
+    // 3. Exact operations require matching types. Widening is a separate operation.
+    mutable exact: |so|::IntegerOpSpec = op_wadd;
+    exact.psi_op = 8u64;
+    exact.result_idx = 7u64;
+    exact.ty = i16_t;
+    exact.policy = |so|::POLICY_EXACT;
+    exact.has_obligation = true;
+    require_ok(|so|::lower_integer_operation(exact, @mutable vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+    exact.sub_op = |so|::ARITH_SUB;
+    require_ok(|so|::lower_integer_operation(exact, @mutable vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+    require_ok(vals[7u64].kind == |so|::VAL_ABSENT);
+    require_ok(!|so|::admits_exact_add_operands(i16_t, i16_t, u8_t) && !|so|::admits_exact_add_operands(i16_t, u8_t, i16_t));
+    require_ok(!|so|::admits_exact_subtract_operands(i16_t, i16_t, u8_t) && !|so|::admits_exact_subtract_operands(i16_t, u8_t, i16_t));
+    require_ok(!|so|::admits_exact_add_operands(u8_t, u8_t, i8_t) && !|so|::admits_exact_subtract_operands(u8_t, u8_t, i8_t));
+    require_ok(|so|::admits_exact_add_operands(i16_t, i16_t, i16_t) && |so|::admits_exact_subtract_operands(i16_t, i16_t, i16_t));
+
+    // 250 + 2 fits u8. Keep the proof-bearing operation intact.
+    exact.sub_op = |so|::ARITH_ADD;
+    exact.ty = u8_t;
+    exact.right_idx = 3u64;
+    require_ok(|so|::lower_integer_operation(exact, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[7u64].kind == |so|::VAL_INT_RUNTIME && vals[7u64].expr_kind == |so|::EXPR_ARITH && vals[7u64].psi_op == 8u64);
 
     // 4. Wrapping signed right shift: (-16i8) >> 2u8 == -4i8; exact shift stays runtime.
     let op_wshr: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
@@ -1008,6 +1013,21 @@ public machine test_scalar_integer_lowering_folding_and_byte_views(
     require_ok(vals[12u64].kind == |so|::VAL_INT_IMM && vals[12u64].imm.is_signed && vals[12u64].imm.signed_val == 250i64);
     require_ok(vals[13u64].kind == |so|::VAL_INT_RUNTIME && vals[13u64].expr_kind == |so|::EXPR_EXACT_CAST);
     require_ok(vals[14u64].kind == |so|::VAL_INT_IMM && vals[14u64].imm.unsigned_val == 5u64);
+
+    // Widening must increase the width for both immediate and runtime values.
+    mutable widen: |so|::IntegerOpSpec = op_wid;
+    widen.result_idx = 15u64;
+    widen.psi_op = 16u64;
+    widen.ty = u8_t;
+    require_ok(|so|::lower_integer_operation(widen, @mutable vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+    widen.left_idx = 7u64;
+    require_ok(|so|::lower_integer_operation(widen, @mutable vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+    require_ok(vals[15u64].kind == |so|::VAL_ABSENT);
+    widen.ty = i16_t;
+    require_ok(|so|::lower_integer_operation(widen, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[15u64].kind == |so|::VAL_INT_RUNTIME && vals[15u64].expr_kind == |so|::EXPR_WIDEN);
+    require_ok(!|so|::int_can_widen_to(i8_t, u32_t) && !|so|::int_can_widen_to(u8_t, i8_t));
+    require_ok(|so|::int_can_widen_to(u8_t, u32_t) && |so|::int_can_widen_to(i8_t, i16_t));
 
     // 7. Byte-view referent sizing.
     let bv1: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BORROWED_VIEW, 0u64);
