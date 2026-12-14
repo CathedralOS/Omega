@@ -92,9 +92,13 @@ public machine fixed_integer_type(
                 _ ->
                     match scalar.int_carrier != |sc|::INT_CARRIER_FIXED || scalar.int_bits == 0u16 {
                         true -> FixedIntegerResult { status: FIC_ERR_UNBOUNDED_INTEGER, carrier: fallback },
-                        _ -> FixedIntegerResult {
-                                status: FIC_OK,
-                                carrier: |ic|::FixedInteger { sign: scalar.int_sign, width: scalar.int_bits as u64 }
+                        _ ->
+                            match scalar.int_sign != |ic|::SIGN_SIGNED && scalar.int_sign != |ic|::SIGN_UNSIGNED {
+                                true -> FixedIntegerResult { status: FIC_ERR_RESULT_NOT_INTEGER, carrier: fallback },
+                                _ -> FixedIntegerResult {
+                                        status: FIC_OK,
+                                        carrier: |ic|::FixedInteger { sign: scalar.int_sign, width: scalar.int_bits as u64 }
+                                    }
                             }
                     }
             }
@@ -161,27 +165,31 @@ public machine validate_float_integer_conversion(
                                     let target: FixedIntegerResult = fixed_integer_type(conv.result_scalar);
                                     match target.status != FIC_OK {
                                         true -> target.status,
-                                        _ -> {
-                                            let expected_sem: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(
-                                                enc,
-                                                conv.operation.operation
-                                            );
-                                            match !semantic_contract_eq(@conv.operation, @expected_sem) {
+                                        _ ->
+                                            match !|fs|::float_semantic_op_is_valid(conv.operation.operation) {
                                                 true -> FIC_ERR_CONTRACT_MISMATCH,
                                                 _ -> {
-                                                    let sig: |fs|::FloatSemanticSignature = |fs|::operation_signature(conv.operation.operation);
-                                                    let want_param: |fs|::FloatSemanticValueKind = |fs|::value_kind_simple(|fs|::VALUE_KIND_MEANING);
-                                                    let want_res: |fs|::FloatSemanticValueKind = |fs|::value_kind_integer(target.carrier);
-                                                    match sig.param_count == 1u8 && |fs|::value_kind_eq(sig.p0, want_param) && |fs|::value_kind_eq(
-                                                            sig.result,
-                                                            want_res
-                                                        ) {
-                                                        true -> FIC_OK,
-                                                        _ -> FIC_ERR_SIGNATURE_MISMATCH
+                                                    let expected_sem: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(
+                                                        enc,
+                                                        conv.operation.operation
+                                                    );
+                                                    match !semantic_contract_eq(@conv.operation, @expected_sem) {
+                                                        true -> FIC_ERR_CONTRACT_MISMATCH,
+                                                        _ -> {
+                                                            let sig: |fs|::FloatSemanticSignature = |fs|::operation_signature(conv.operation.operation);
+                                                            let want_param: |fs|::FloatSemanticValueKind = |fs|::value_kind_simple(|fs|::VALUE_KIND_MEANING);
+                                                            let want_res: |fs|::FloatSemanticValueKind = |fs|::value_kind_integer(target.carrier);
+                                                            match sig.param_count == 1u8 && |fs|::value_kind_eq(sig.p0, want_param) && |fs|::value_kind_eq(
+                                                                    sig.result,
+                                                                    want_res
+                                                                ) {
+                                                                true -> FIC_OK,
+                                                                _ -> FIC_ERR_SIGNATURE_MISMATCH
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
                                 }
                             }

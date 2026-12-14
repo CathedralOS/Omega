@@ -254,15 +254,20 @@ machine args_are_topological(
     v: ClauseValueEntry,
     pos: u64
 ) -> bool {
-    let ok0: bool = match v.arg_count >= 1u8 {
-        true -> (v.arg0 as u64) < pos,
-        false -> true
-    };
-    let ok1: bool = match v.arg_count >= 2u8 {
-        true -> (v.arg1 as u64) < pos,
-        false -> true
-    };
-    ok0 && ok1
+    match v.arg_count <= 2u8 {
+        false -> false,
+        true -> {
+            let ok0: bool = match v.arg_count >= 1u8 {
+                true -> (v.arg0 as u64) < pos,
+                false -> true
+            };
+            let ok1: bool = match v.arg_count >= 2u8 {
+                true -> (v.arg1 as u64) < pos,
+                false -> true
+            };
+            ok0 && ok1
+        }
+    }
 }
 
 machine validate_clause_loop(
@@ -277,53 +282,63 @@ machine validate_clause_loop(
         false -> CLAUSE_OK,
         true -> {
             let v: ClauseValueEntry = values[entry_index];
-            match v.carrier.kind == CARRIER_FLOAT_MEANING || v.operand_kind == OPERAND_FLOAT_MEANING {
-                true -> CLAUSE_ERR_MIXED_FLOAT_MEANING,
-                false -> {
-                    let step_status: u8 = match v.operand_kind {
-                        2u8 ->
-                            match v.carrier.kind == CARRIER_STRUCTURAL && v.projected_has_index && !v.projected_has_extent_or_align && v.projected_indices_valid {
-                                true -> CLAUSE_OK,
-                                false -> CLAUSE_ERR_INVALID
-                            },
-                        0u8 ->
-                            match v.scalar_matches_carrier {
-                                true -> CLAUSE_OK,
-                                false -> CLAUSE_ERR_CARRIER_MISMATCH
-                            },
-                        4u8 ->
-                            match args_are_topological(v, entry_index) {
-                                true -> CLAUSE_OK,
-                                false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
-                            },
-                        5u8 ->
-                            match args_are_topological(v, entry_index) {
-                                true -> CLAUSE_OK,
-                                false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
-                            },
-                        7u8 ->
-                            match v.carrier.kind == CARRIER_STRUCTURAL && args_are_topological(v, entry_index) {
-                                true -> CLAUSE_OK,
-                                false -> CLAUSE_ERR_INVALID
-                            },
-                        8u8 -> {
-                            let subj: u64 = v.subject as u64;
-                            match v.carrier.kind == CARRIER_SCALAR_BOOL && subj < entry_index {
-                                false -> CLAUSE_ERR_INVALID,
-                                true ->
-                                    match values[subj].carrier.kind == CARRIER_STRUCTURAL {
+            match v.carrier.kind > CARRIER_SCALAR_ADDRESS {
+                true -> CLAUSE_ERR_INVALID,
+                false ->
+                    match v.carrier.kind == CARRIER_FLOAT_MEANING || v.operand_kind == OPERAND_FLOAT_MEANING {
+                        true -> CLAUSE_ERR_MIXED_FLOAT_MEANING,
+                        false -> {
+                            let step_status: u8 = match v.operand_kind {
+                                0u8 ->
+                                    match v.scalar_matches_carrier {
+                                        true -> CLAUSE_OK,
+                                        false -> CLAUSE_ERR_CARRIER_MISMATCH
+                                    },
+                                1u8 -> CLAUSE_OK,
+                                2u8 ->
+                                    match v.carrier.kind == CARRIER_STRUCTURAL && v.projected_has_index && !v.projected_has_extent_or_align && v.projected_indices_valid {
                                         true -> CLAUSE_OK,
                                         false -> CLAUSE_ERR_INVALID
+                                    },
+                                3u8 -> CLAUSE_OK,
+                                4u8 ->
+                                    match v.decl_kind <= DECL_SELECTED {
+                                        false -> CLAUSE_ERR_INVALID,
+                                        true ->
+                                            match args_are_topological(v, entry_index) {
+                                                true -> CLAUSE_OK,
+                                                false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
+                                            }
+                                    },
+                                5u8 ->
+                                    match args_are_topological(v, entry_index) {
+                                        true -> CLAUSE_OK,
+                                        false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
+                                    },
+                                7u8 ->
+                                    match v.carrier.kind == CARRIER_STRUCTURAL && args_are_topological(v, entry_index) {
+                                        true -> CLAUSE_OK,
+                                        false -> CLAUSE_ERR_INVALID
+                                    },
+                                8u8 -> {
+                                    let subj: u64 = v.subject as u64;
+                                    match v.carrier.kind == CARRIER_SCALAR_BOOL && subj < entry_index {
+                                        false -> CLAUSE_ERR_INVALID,
+                                        true ->
+                                            match values[subj].carrier.kind == CARRIER_STRUCTURAL {
+                                                true -> CLAUSE_OK,
+                                                false -> CLAUSE_ERR_INVALID
+                                            }
                                     }
+                                },
+                                _ -> CLAUSE_ERR_INVALID
+                            };
+                            match step_status == CLAUSE_OK {
+                                true -> validate_clause_loop(values, count, entry_index + 1u64),
+                                false -> step_status
                             }
-                        },
-                        _ -> CLAUSE_OK
-                    };
-                    match step_status == CLAUSE_OK {
-                        true -> validate_clause_loop(values, count, entry_index + 1u64),
-                        false -> step_status
+                        }
                     }
-                }
             }
         }
     }
