@@ -587,14 +587,39 @@ public machine sethi_ullman_solve_roots_with_model(
         }
     }
 
+    machine ec_has_exact_arith(
+        g: @AeGraph,
+        cur: u16,
+        steps: u8
+    ) -> bool
+        requires steps <= 32u8
+        terminates by (32u8 - steps)
+    {
+        let nid: u64 = cur as u64;
+        transition nid > 0u64 && nid < |tp|::AE_MAX_NODES && steps < 32u8 {
+            true -> {
+                let n: AeNode = g.nodes[nid];
+                let is_exact_arith: bool = (n.kind == |tp|::AE_ADD || n.kind == |tp|::AE_SUB || n.kind == |tp|::AE_MUL || n.kind == |aec|::AE_ADD_IMM)
+                    && (n.op_flags & 1u8) == 0u8;
+                transition is_exact_arith {
+                    true -> true,
+                    _ -> ec_has_exact_arith(g, g.node_next[nid], steps + 1u8)
+                }
+            },
+            _ -> false
+        }
+    }
+
     machine flatten_class_list(
         g: @AeGraph,
         ec_count: u64,
         has_zero: bool,
+        has_exact: bool,
         cur: u16,
         steps: u8,
         flat_nodes: @mutable [|dp|::ENodeRecord; 256],
         flat_to_ae_nid: @mutable [u16; 256],
+        preserves_exact: @mutable [bool; 256],
         write_pos: u64
     ) -> u64
         requires ec_count < |tp|::AE_MAX_ECLASSES, steps <= 32u8, write_pos <= 256u64
@@ -609,11 +634,12 @@ public machine sethi_ullman_solve_roots_with_model(
                 // so the zero-dependency constant always beats keeping `x` live.
                 let skip_self_zero: bool = has_zero && (n.kind == |tp|::AE_XOR || n.kind == |tp|::AE_SUB) && n.lhs > 0u16 && n.lhs == n.rhs;
                 match skip_self_zero {
-                    true -> flatten_class_list(g, ec_count, has_zero, next_n, steps + 1u8, flat_nodes, flat_to_ae_nid, write_pos),
+                    true -> flatten_class_list(g, ec_count, has_zero, has_exact, next_n, steps + 1u8, flat_nodes, flat_to_ae_nid, preserves_exact, write_pos),
                     _ -> {
                         flat_nodes[write_pos] = ae_node_to_record(n, ec_count);
                         flat_to_ae_nid[write_pos] = nid as u16;
-                        flatten_class_list(g, ec_count, has_zero, next_n, steps + 1u8, flat_nodes, flat_to_ae_nid, write_pos + 1u64)
+                        preserves_exact[write_pos] = !has_exact || (n.op_flags & 1u8) == 0u8;
+                        flatten_class_list(g, ec_count, has_zero, has_exact, next_n, steps + 1u8, flat_nodes, flat_to_ae_nid, preserves_exact, write_pos + 1u64)
                     }
                 }
             },
@@ -627,6 +653,7 @@ public machine sethi_ullman_solve_roots_with_model(
         cid: u64,
         flat_nodes: @mutable [|dp|::ENodeRecord; 256],
         flat_to_ae_nid: @mutable [u16; 256],
+        preserves_exact: @mutable [bool; 256],
         classes: @mutable [|dp|::EClassSpan; 128],
         write_pos: u64
     ) -> u64
@@ -638,16 +665,17 @@ public machine sethi_ullman_solve_roots_with_model(
                 let ec: u64 = cid + 1u64;
                 let has_zero: bool = ec_has_const_zero(g, ec as u16);
                 let first: u16 = g.eclasses[ec].first_node;
-                let end_raw: u64 = flatten_class_list(g, ec_count, has_zero, first, 0u8, flat_nodes, flat_to_ae_nid, write_pos);
+                let has_exact: bool = ec_has_exact_arith(g, first, 0u8);
+                let end_raw: u64 = flatten_class_list(g, ec_count, has_zero, has_exact, first, 0u8, flat_nodes, flat_to_ae_nid, preserves_exact, write_pos);
                 transition end_raw >= write_pos && end_raw <= 256u64 {
                     true -> {
                         let span_len: u64 = end_raw - write_pos;
                         classes[cid] = |dp|::EClassSpan { nodes_start: write_pos as u32, nodes_len: span_len as u32 };
-                        flatten_all_classes(g, ec_count, cid + 1u64, flat_nodes, flat_to_ae_nid, classes, end_raw)
+                        flatten_all_classes(g, ec_count, cid + 1u64, flat_nodes, flat_to_ae_nid, preserves_exact, classes, end_raw)
                     },
                     _ -> {
                         classes[cid] = |dp|::EClassSpan { nodes_start: write_pos as u32, nodes_len: 0u32 };
-                        flatten_all_classes(g, ec_count, cid + 1u64, flat_nodes, flat_to_ae_nid, classes, write_pos)
+                        flatten_all_classes(g, ec_count, cid + 1u64, flat_nodes, flat_to_ae_nid, preserves_exact, classes, write_pos)
                     }
                 }
             },
@@ -920,6 +948,7 @@ public machine sethi_ullman_solve_roots_with_model(
     {
         mutable flat_nodes: [|dp|::ENodeRecord; 256];
         mutable flat_to_ae_nid: [u16; 256];
+        mutable preserves_exact: [bool; 256];
         mutable classes: [|dp|::EClassSpan; 128];
         mutable topo: [u32; 128];
         mutable placed: [bool; 128];
@@ -929,7 +958,16 @@ public machine sethi_ullman_solve_roots_with_model(
         mutable shared: [u64; 128];
         mutable roots0: [u32; 128];
 
-        let flat_n_raw: u64 = flatten_all_classes(g, ec_count, 0u64, @mutable flat_nodes, @mutable flat_to_ae_nid, @mutable classes, 0u64);
+        let flat_n_raw: u64 = flatten_all_classes(
+            g,
+            ec_count,
+            0u64,
+            @mutable flat_nodes,
+            @mutable flat_to_ae_nid,
+            @mutable preserves_exact,
+            @mutable classes,
+            0u64
+        );
         let flat_n: u64 = match flat_n_raw <= 256u64 {
             true -> flat_n_raw,
             _ -> 256u64
@@ -953,12 +991,13 @@ public machine sethi_ullman_solve_roots_with_model(
             _ -> 128u64
         };
 
-        let chose_dag: bool = |dp|::solve_dp_roots(
+        let chose_dag: bool = |dp|::solve_dp_roots_with_exact_preference(
             @topo[0u64..topo_len],
             @classes[0u64..ec_count],
             @flat_nodes[0u64..flat_n],
             @roots0[0u64..r0_len],
             model,
+            @preserves_exact[0u64..flat_n],
             @mutable tree[0u64..ec_count],
             @mutable proposal[0u64..ec_count],
             @mutable marks[0u64..ec_count],

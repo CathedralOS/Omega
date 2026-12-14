@@ -27,6 +27,7 @@ public data ClassCost [copy] {
     vec_regs_needed: u16;
     ready: bool;
     literal_reads: u8;
+    exact_penalty: u8;
     tie_rank: u8;
 }
 
@@ -83,7 +84,11 @@ machine candidate_beats(
                                                 _ ->
                                                     match cand.regs_needed != best.regs_needed {
                                                         true -> cand.regs_needed < best.regs_needed,
-                                                        _ -> cand.tie_rank < best.tie_rank
+                                                        _ ->
+                                                            match cand.exact_penalty != best.exact_penalty {
+                                                                true -> cand.exact_penalty < best.exact_penalty,
+                                                                _ -> cand.tie_rank < best.tie_rank
+                                                            }
                                                     }
                                             }
                                     }
@@ -106,6 +111,7 @@ machine empty_class_cost(
         total_cost: 0u32,
         best_node: 0u32,
         literal_reads: 0u8,
+        exact_penalty: 0u8,
         tie_rank: 255u8
     }
 }
@@ -196,7 +202,28 @@ machine finish_class_cost(
         total_cost: total,
         best_node: nid,
         literal_reads: literal_reads,
+        exact_penalty: 0u8,
         tie_rank: tie_rank
+    }
+}
+
+machine with_exact_penalty(
+    cost: ClassCost,
+    exact_penalty: u8
+) -> ClassCost {
+    ClassCost {
+        subtree_bytes: cost.subtree_bytes,
+        ready: cost.ready,
+        cycle_cost: cost.cycle_cost,
+        throughput_q4: cost.throughput_q4,
+        regs_needed: cost.regs_needed,
+        gpr_regs_needed: cost.gpr_regs_needed,
+        vec_regs_needed: cost.vec_regs_needed,
+        total_cost: cost.total_cost,
+        best_node: cost.best_node,
+        literal_reads: cost.literal_reads,
+        exact_penalty: exact_penalty,
+        tie_rank: cost.tie_rank
     }
 }
 
@@ -219,6 +246,7 @@ machine child_cost(
                 total_cost: cost.total_cost,
                 best_node: cost.best_node,
                 literal_reads: cost.literal_reads,
+                exact_penalty: cost.exact_penalty,
                 tie_rank: cost.tie_rank
             },
         _ -> cost
@@ -398,6 +426,16 @@ machine node_is_emittable(
     }
 }
 
+machine node_preserves_exact(
+    preserves_exact: @[bool],
+    n_idx: u64
+) -> bool {
+    match preserves_exact.length == 0u64 {
+        true -> true,
+        _ -> n_idx >= preserves_exact.length || preserves_exact[n_idx]
+    }
+}
+
 machine solve_class_nodes(
     nodes: @[ENodeRecord],
     n_idx: u64,
@@ -406,6 +444,7 @@ machine solve_class_nodes(
     can_emit: @[bool],
     prices: @[u32],
     has_const_val: @[bool],
+    preserves_exact: @[bool],
     costs: @[ClassCost],
     model: |cm|::TargetCostModel,
     best: ClassCost
@@ -419,20 +458,38 @@ machine solve_class_nodes(
         true -> best,
         _ ->
             match !node_is_emittable(can_emit, n_idx) {
-                true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, costs, model, best),
+                true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, preserves_exact, costs, model, best),
                 _ -> {
                     let node: ENodeRecord = nodes[n_idx];
-                    let cand: ClassCost = eval_node_cost(node, n_idx as u32, shared, costs, nodes, prices, has_const_val, model);
-                    transition !cand.ready {
-                        true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, costs, model, best),
+                    let raw_cand: ClassCost = eval_node_cost(node, n_idx as u32, shared, costs, nodes, prices, has_const_val, model);
+                    transition !raw_cand.ready {
+                        true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, preserves_exact, costs, model, best),
                         _ -> {
+                            let penalty: u8 = match node_preserves_exact(preserves_exact, n_idx) {
+                                true -> 0u8,
+                                _ -> 1u8
+                            };
+                            let cand: ClassCost = with_exact_penalty(raw_cand, penalty);
                             let next_best: ClassCost = pick_best(cand, best);
-                            // External leaf global-optimum early exit (0 bytes, 0 cycles, 0 tput, 1 reg, tie_rank 0).
+                            // External leaf global-optimum early exit (0 bytes, 0 cycles, 0 tput, 1 reg, 0 exact penalty, tie_rank 0).
                             let is_global_opt: bool = next_best.subtree_bytes == 0u64 && next_best.total_cost == 0u32 && next_best.cycle_cost == 0u32
-                                && next_best.throughput_q4 == 0u32 && next_best.regs_needed == 1u16 && next_best.tie_rank == 0u8;
+                                && next_best.throughput_q4 == 0u32 && next_best.regs_needed == 1u16 && next_best.exact_penalty == 0u8 && next_best.tie_rank == 0u8;
                             transition is_global_opt {
                                 true -> next_best,
-                                _ -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, costs, model, next_best)
+                                _ ->
+                                    solve_class_nodes(
+                                        nodes,
+                                        n_idx + 1u64,
+                                        n_end,
+                                        shared,
+                                        can_emit,
+                                        prices,
+                                        has_const_val,
+                                        preserves_exact,
+                                        costs,
+                                        model,
+                                        next_best
+                                    )
                             }
                         }
                     }
@@ -461,6 +518,7 @@ machine solve_topo_loop_priced(
     can_emit: @[bool],
     prices: @[u32],
     has_const_val: @[bool],
+    preserves_exact: @[bool],
     selected_has: @[bool],
     selected_node: @[u32],
     costs: @mutable [ClassCost]
@@ -489,6 +547,7 @@ machine solve_topo_loop_priced(
                                         can_emit,
                                         prices,
                                         has_const_val,
+                                        preserves_exact,
                                         costs,
                                         model,
                                         empty_class_cost()
@@ -504,6 +563,7 @@ machine solve_topo_loop_priced(
                                         can_emit,
                                         prices,
                                         has_const_val,
+                                        preserves_exact,
                                         selected_has,
                                         selected_node,
                                         costs
@@ -527,6 +587,7 @@ machine solve_topo_loop_priced(
                                         can_emit,
                                         prices,
                                         has_const_val,
+                                        preserves_exact,
                                         costs,
                                         model,
                                         empty_class_cost()
@@ -542,6 +603,7 @@ machine solve_topo_loop_priced(
                                         can_emit,
                                         prices,
                                         has_const_val,
+                                        preserves_exact,
                                         selected_has,
                                         selected_node,
                                         costs
@@ -569,7 +631,22 @@ public machine solve_dp_extraction_priced(
     selected_node: @[u32],
     costs: @mutable [ClassCost]
 ) -> bool {
-    solve_topo_loop_priced(topo_order, classes, nodes, model, 0u64, shared, can_emit, prices, has_const_val, selected_has, selected_node, costs)
+    let empty_bool: [bool; 1] = [false];
+    solve_topo_loop_priced(
+        topo_order,
+        classes,
+        nodes,
+        model,
+        0u64,
+        shared,
+        can_emit,
+        prices,
+        has_const_val,
+        @empty_bool[0u64..0u64],
+        selected_has,
+        selected_node,
+        costs
+    )
 }
 
 public machine solve_dp_extraction(
@@ -591,6 +668,7 @@ public machine solve_dp_extraction(
         @empty_u64[0u64..0u64],
         @empty_bool[0u64..0u64],
         @empty_u32[0u64..0u64],
+        @empty_bool[0u64..0u64],
         @empty_bool[0u64..0u64],
         @empty_bool[0u64..0u64],
         @empty_u32[0u64..0u64],
@@ -787,6 +865,7 @@ public data ForestScore [copy] {
     bytes: u64;
     cycles: u64;
     throughput: u64;
+    exact_losses: u64;
     spill: u32;
     ok: bool;
 }
@@ -805,7 +884,11 @@ public machine forest_score_lt(
                 _ ->
                     match left.cycles != right.cycles {
                         true -> left.cycles < right.cycles,
-                        _ -> left.throughput < right.throughput
+                        _ ->
+                            match left.throughput != right.throughput {
+                                true -> left.throughput < right.throughput,
+                                _ -> left.exact_losses < right.exact_losses
+                            }
                     }
             }
         }
@@ -941,6 +1024,7 @@ machine visit_forest(
         bytes: 0u64,
         cycles: 0u64,
         throughput: 0u64,
+        exact_losses: 0u64,
         spill: 0u32
     };
     transition {
@@ -982,6 +1066,7 @@ machine visit_forest(
                                         bytes: score.bytes +% node_bytes,
                                         cycles: score.cycles +% (own.latency as u64),
                                         throughput: score.throughput +% (own.recip_throughput_q4 as u64),
+                                        exact_losses: score.exact_losses +% (cost.exact_penalty as u64),
                                         spill: match spill > score.spill {
                                             true -> spill,
                                             _ -> score.spill
@@ -1018,6 +1103,7 @@ public machine score_forest_priced(
         bytes: 0u64,
         cycles: 0u64,
         throughput: 0u64,
+        exact_losses: 0u64,
         spill: 0u32
     };
     let seeded: bool = init_forest(roots, marks, shared, 0u64);
@@ -1029,6 +1115,7 @@ public machine score_forest_priced(
                 bytes: 0u64,
                 cycles: 0u64,
                 throughput: 0u64,
+                exact_losses: 0u64,
                 spill: 0u32
             };
             visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, topo.length, false, zero)
@@ -1047,8 +1134,41 @@ public machine solve_dp_roots(
     marks: @mutable [ForestClass],
     shared: @mutable [u64]
 ) -> bool {
+    let empty_bool: [bool; 1] = [false];
+    solve_dp_roots_with_exact_preference(topo, classes, nodes, roots, model, @empty_bool[0u64..0u64], tree, proposal, marks, shared)
+}
+
+public machine solve_dp_roots_with_exact_preference(
+    topo: @[u32],
+    classes: @[EClassSpan],
+    nodes: @[ENodeRecord],
+    roots: @[u32],
+    model: |cm|::TargetCostModel,
+    preserves_exact: @[bool],
+    tree: @mutable [ClassCost],
+    proposal: @mutable [ClassCost],
+    marks: @mutable [ForestClass],
+    shared: @mutable [u64]
+) -> bool {
     // The return value selects the proposal. The ordinary tree solution stays in tree.
-    let ok: bool = solve_dp_extraction(topo, classes, nodes, model, tree);
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_u32: [u32; 1] = [0u32];
+    let empty_bool: [bool; 1] = [false];
+    let ok: bool = solve_topo_loop_priced(
+        topo,
+        classes,
+        nodes,
+        model,
+        0u64,
+        @empty_u64[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        preserves_exact,
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        tree
+    );
     transition {
         !ok || roots.length == 0u64 -> false,
         _ -> {
@@ -1056,13 +1176,12 @@ public machine solve_dp_roots(
             transition {
                 !seeded -> false,
                 _ -> {
-                    let empty_u32: [u32; 1] = [0u32];
-                    let empty_bool: [bool; 1] = [false];
                     let zero: ForestScore = ForestScore {
                         ok: true,
                         bytes: 0u64,
                         cycles: 0u64,
                         throughput: 0u64,
+                        exact_losses: 0u64,
                         spill: 0u32
                     };
                     let graph: ForestScore = visit_forest(topo, classes, nodes, tree, @empty_u32[0u64..0u64], model, marks, shared, topo.length, true, zero);
@@ -1078,6 +1197,7 @@ public machine solve_dp_roots(
                                 @empty_bool[0u64..0u64],
                                 @empty_u32[0u64..0u64],
                                 @empty_bool[0u64..0u64],
+                                preserves_exact,
                                 @empty_bool[0u64..0u64],
                                 @empty_u32[0u64..0u64],
                                 proposal
