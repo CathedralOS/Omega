@@ -11,6 +11,7 @@ public const NODE_SYMLINK: u64 = 3u64;
 public const PROJ_OK: u64 = 0u64;
 public const PROJ_ERR_NOT_AUTHENTICATED_DIR: u64 = 1u64;
 public const PROJ_ERR_CEILING_EXCEEDED: u64 = 2u64;
+public const PROJ_ERR_INVALID_INPUT: u64 = 3u64;
 
 public const ROSTER_OK: u64 = 0u64;
 public const ROSTER_ERR_MISMATCH: u64 = 1u64;
@@ -58,18 +59,6 @@ public data ApplyPlan [copy] {
     removes_proposal: bool;
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
-{
-    transition (value > limit) {
-        true -> limit,
-        false -> value
-    }
-}
-
 machine project_member_scan_loop(
     entries: @[CapturedTreeRow; 8],
     count: u64,
@@ -80,7 +69,7 @@ machine project_member_scan_loop(
     member_bytes: u64,
     overflowed: bool
 ) -> MemberProjectionResult
-    requires count <= 8u64 && idx <= count
+    requires count <= 8u64 && idx <= count && projected_count <= idx
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -118,36 +107,39 @@ machine project_member_scan_loop(
         },
         false -> {
             let row: CapturedTreeRow = entries[idx];
-            let is_dir_match: bool = row.self_dir_id == member_dir_id && row.node_kind == NODE_DIR;
-            let next_found: bool = found_dir || is_dir_match;
-            let is_descendant: bool = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
-            transition (is_descendant) {
-                false -> project_member_scan_loop(entries, count, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
-                true -> {
-                    let add_bytes: u64 = transition_file_bytes(row.node_kind, row.byte_len);
-                    transition (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
-                        true ->
-                            project_member_scan_loop(
-                                entries,
-                                count,
-                                idx + 1u64,
-                                member_dir_id,
-                                next_found,
-                                (projected_count & 255u64) + 1u64,
-                                U64_MAX_VALUE,
-                                true
-                            ),
-                        false ->
-                            project_member_scan_loop(
-                                entries,
-                                count,
-                                idx + 1u64,
-                                member_dir_id,
-                                next_found,
-                                (projected_count & 255u64) + 1u64,
-                                member_bytes + add_bytes,
-                                false
-                            )
+            transition (row.node_kind < NODE_DIR || row.node_kind > NODE_SYMLINK) {
+                true ->
+                    MemberProjectionResult {
+                        status: PROJ_ERR_INVALID_INPUT,
+                        projected_count: 0u64,
+                        total_entries: 0u64,
+                        total_bytes: 0u64,
+                        tree_scans: 1u64
+                    },
+                false -> {
+                    let is_dir_match: bool = row.self_dir_id == member_dir_id && row.node_kind == NODE_DIR;
+                    let next_found: bool = found_dir || is_dir_match;
+                    let is_descendant: bool = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
+                    transition (is_descendant) {
+                        false -> project_member_scan_loop(entries, count, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
+                        true -> {
+                            let add_bytes: u64 = transition_file_bytes(row.node_kind, row.byte_len);
+                            transition (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
+                                true ->
+                                    project_member_scan_loop(entries, count, idx + 1u64, member_dir_id, next_found, projected_count + 1u64, U64_MAX_VALUE, true),
+                                false ->
+                                    project_member_scan_loop(
+                                        entries,
+                                        count,
+                                        idx + 1u64,
+                                        member_dir_id,
+                                        next_found,
+                                        projected_count + 1u64,
+                                        member_bytes + add_bytes,
+                                        false
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -174,40 +166,50 @@ public machine project_workspace_member_single_pass(
     max_entries: u64,
     max_bytes: u64
 ) -> MemberProjectionResult {
-    let count: u64 = cap_u64(raw_count, 8u64);
-    let scan: MemberProjectionResult = project_member_scan_loop(entries, count, 0u64, member_dir_id, false, 0u64, 0u64, false);
-    transition (scan.status != PROJ_OK) {
-        true -> scan,
+    transition (raw_count > 8u64) {
+        true -> MemberProjectionResult {
+                status: PROJ_ERR_INVALID_INPUT,
+                projected_count: 0u64,
+                total_entries: 0u64,
+                total_bytes: 0u64,
+                tree_scans: 0u64
+            },
         false -> {
-            transition (prev_entries > U64_MAX_VALUE - scan.projected_count || prev_bytes > U64_MAX_VALUE - scan.total_bytes) {
-                true ->
-                    MemberProjectionResult {
-                        status: PROJ_ERR_CEILING_EXCEEDED,
-                        projected_count: scan.projected_count,
-                        total_entries: prev_entries,
-                        total_bytes: prev_bytes,
-                        tree_scans: 1u64
-                    },
+            let scan: MemberProjectionResult = project_member_scan_loop(entries, raw_count, 0u64, member_dir_id, false, 0u64, 0u64, false);
+            transition (scan.status != PROJ_OK) {
+                true -> scan,
                 false -> {
-                    let next_entries: u64 = prev_entries + scan.projected_count;
-                    let next_bytes: u64 = prev_bytes + scan.total_bytes;
-                    transition (next_entries > max_entries || next_bytes > max_bytes) {
+                    transition (prev_entries > U64_MAX_VALUE - scan.projected_count || prev_bytes > U64_MAX_VALUE - scan.total_bytes) {
                         true ->
                             MemberProjectionResult {
                                 status: PROJ_ERR_CEILING_EXCEEDED,
                                 projected_count: scan.projected_count,
-                                total_entries: next_entries,
-                                total_bytes: next_bytes,
+                                total_entries: prev_entries,
+                                total_bytes: prev_bytes,
                                 tree_scans: 1u64
                             },
-                        false ->
-                            MemberProjectionResult {
-                                status: PROJ_OK,
-                                projected_count: scan.projected_count,
-                                total_entries: next_entries,
-                                total_bytes: next_bytes,
-                                tree_scans: 1u64
+                        false -> {
+                            let next_entries: u64 = prev_entries + scan.projected_count;
+                            let next_bytes: u64 = prev_bytes + scan.total_bytes;
+                            transition (next_entries > max_entries || next_bytes > max_bytes) {
+                                true ->
+                                    MemberProjectionResult {
+                                        status: PROJ_ERR_CEILING_EXCEEDED,
+                                        projected_count: scan.projected_count,
+                                        total_entries: next_entries,
+                                        total_bytes: next_bytes,
+                                        tree_scans: 1u64
+                                    },
+                                false ->
+                                    MemberProjectionResult {
+                                        status: PROJ_OK,
+                                        projected_count: scan.projected_count,
+                                        total_entries: next_entries,
+                                        total_bytes: next_bytes,
+                                        tree_scans: 1u64
+                                    }
                             }
+                        }
                     }
                 }
             }

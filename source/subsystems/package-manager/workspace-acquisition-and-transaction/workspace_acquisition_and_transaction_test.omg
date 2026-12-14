@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -26,8 +25,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -90,6 +88,34 @@ public machine test_single_pass_workspace_member_projection()
     // Ceiling exceeded on bytes
     let too_big: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass(@rows, 4u64, 1u64, 0u64, 400u64, 10u64, 500u64);
     assert_eq_u64(too_big.status, |wat|::PROJ_ERR_CEILING_EXCEEDED);
+
+    // raw_count > 8 fails closed instead of clamping.
+    let bad_count: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass(@rows, 9u64, 1u64, 0u64, 0u64, 10u64, 500u64);
+    assert_eq_u64(bad_count.status, |wat|::PROJ_ERR_INVALID_INPUT);
+
+    // Unknown node_kind outside {DIR, FILE, SYMLINK} fails closed instead of counting 0 bytes.
+    let bad_kind_rows: [|wat|::CapturedTreeRow; 8] = [
+        |wat|::CapturedTreeRow {
+            parent_dir_id: 0u64,
+            self_dir_id: 1u64,
+            node_kind: |wat|::NODE_DIR,
+            byte_len: 0u64
+        },
+        |wat|::CapturedTreeRow {
+            parent_dir_id: 1u64,
+            self_dir_id: 0u64,
+            node_kind: 99u64,
+            byte_len: 999u64
+        },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let bad_kind: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass(@bad_kind_rows, 2u64, 1u64, 0u64, 0u64, 10u64, 500u64);
+    assert_eq_u64(bad_kind.status, |wat|::PROJ_ERR_INVALID_INPUT);
 }
 
 public machine test_workspace_roster_and_declaration_kind_validation()

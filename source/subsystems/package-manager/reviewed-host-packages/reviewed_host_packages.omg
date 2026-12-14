@@ -23,6 +23,7 @@ public const PROVIDER_STATUS_MISSING_ROOT_OCCURRENCE: u8 = 3u8;
 public const PROVIDER_STATUS_FOREIGN_GRANT_PACKAGE: u8 = 4u8;
 public const PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE: u8 = 5u8;
 public const PROVIDER_STATUS_CAPACITY_EXCEEDED: u8 = 6u8;
+public const PROVIDER_STATUS_DUPLICATE_ROOT_OCCURRENCE: u8 = 7u8;
 
 public data ReviewedOccurrenceRow [copy] {
     is_product_purpose: bool;
@@ -362,12 +363,12 @@ machine collect_product_occurrences_loop(
     found_root: @mutable bool,
     root_grant_start: @mutable u64,
     root_grant_count: @mutable u64
-) -> bool
+) -> u8
     requires occurrence_index <= occurrences.length
     terminates by occurrences.length - occurrence_index
 {
     match occurrence_index < occurrences.length {
-        false -> true,
+        false -> PROVIDER_STATUS_OK,
         true -> {
             let row: ReviewedOccurrenceRow = occurrences[occurrence_index];
             match row.is_product_purpose {
@@ -386,36 +387,41 @@ machine collect_product_occurrences_loop(
                 true -> {
                     let written: u64 = $product_package_count;
                     match written < product_packages.length {
-                        false -> false,
+                        false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            product_packages[written] = row.package_identity;
-                            $product_package_count = written + 1u64;
                             let current_bindings: u64 = $native_binding_total;
-                            match current_bindings < 1000000u64 && row.native_binding_count <= 1000000u64 - current_bindings {
+                            match current_bindings <= 1000000u64 && row.native_binding_count <= 1000000u64 - current_bindings {
+                                false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
                                 true -> {
-                                    $native_binding_total = current_bindings + row.native_binding_count;
-                                },
-                                false -> {}
-                            };
-                            match row.package_identity == root_package {
-                                true -> {
-                                    $found_root = true;
-                                    $root_grant_start = row.semantic_grant_start;
-                                    $root_grant_count = row.semantic_grant_count;
-                                },
-                                false -> {}
-                            };
-                            collect_product_occurrences_loop(
-                                occurrences,
-                                root_package,
-                                occurrence_index + 1u64,
-                                product_packages,
-                                product_package_count,
-                                native_binding_total,
-                                found_root,
-                                root_grant_start,
-                                root_grant_count
-                            )
+                                    match row.package_identity == root_package && $found_root {
+                                        true -> PROVIDER_STATUS_DUPLICATE_ROOT_OCCURRENCE,
+                                        false -> {
+                                            product_packages[written] = row.package_identity;
+                                            $product_package_count = written + 1u64;
+                                            $native_binding_total = current_bindings + row.native_binding_count;
+                                            match row.package_identity == root_package {
+                                                true -> {
+                                                    $found_root = true;
+                                                    $root_grant_start = row.semantic_grant_start;
+                                                    $root_grant_count = row.semantic_grant_count;
+                                                },
+                                                false -> {}
+                                            };
+                                            collect_product_occurrences_loop(
+                                                occurrences,
+                                                root_package,
+                                                occurrence_index + 1u64,
+                                                product_packages,
+                                                product_package_count,
+                                                native_binding_total,
+                                                found_root,
+                                                root_grant_start,
+                                                root_grant_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -461,7 +467,7 @@ public machine validate_host_providers(
                     mutable found_root: bool = false;
                     mutable root_grant_start: u64 = 0u64;
                     mutable root_grant_count: u64 = 0u64;
-                    let collected: bool = collect_product_occurrences_loop(
+                    let collect_status: u8 = collect_product_occurrences_loop(
                         occurrences,
                         root_package,
                         0u64,
@@ -472,10 +478,10 @@ public machine validate_host_providers(
                         @mutable root_grant_start,
                         @mutable root_grant_count
                     );
-                    match !collected {
+                    match collect_status != PROVIDER_STATUS_OK {
                         true ->
                             HostProvidersValidationOutcome {
-                                status: PROVIDER_STATUS_CAPACITY_EXCEEDED,
+                                status: collect_status,
                                 product_package_count: product_package_count,
                                 native_binding_total: native_binding_total,
                                 root_grant_count: 0u64,
