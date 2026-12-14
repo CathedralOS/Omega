@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -234,6 +233,24 @@ public machine test_build_entries_capture_mismatch_and_record_decode()
         @mutable decoded_out[..]
     );
     assert_true(decoded_dup.status == |entries|::BUILD_ENTRIES_ERR_DUPLICATE_KEY);
+
+    // Out-of-bounds spans and oversized entry_count fail closed instead of comparing equal or clamping.
+    assert_true(|entries|::verify_build_entries_capture(@name_bytes[..], @one_entry[..], 2u64, @bad_captured_files[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @decoded_out[..], 5u64, @name_bytes[5..10]));
+
+    let oob_entry: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: 18u32, name_length: 5u32, content_digest_low: 1u64, content_digest_high: 2u64, span_start: 0u32, span_end: 5u32 }];
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @oob_entry[..], 1u64, @name_bytes[5..10]));
+    let oob_decode: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(@name_bytes[..], @oob_entry[..], @mutable decoded_out[..]);
+    assert_true(oob_decode.status == |entries|::BUILD_ENTRIES_ERR_INVALID_SPAN);
+
+    let oob_decl: [|entries|::SelectedBuildDeclarationRow; 1] = [|entries|::SelectedBuildDeclarationRow { is_default_toolchain_build: false, is_machine_kind: true, is_user_origin: true, is_build_scope: true, matches_package_root: true, name_start: 4294967295u32, name_length: 5u32, content_digest_low: 1u64, content_digest_high: 2u64, span_start: 0u32, span_end: 5u32 }];
+    let oob_sel: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_bytes[..],
+        @oob_decl[..],
+        @bad_captured_files[..],
+        @mutable decoded_out[..]
+    );
+    assert_true(oob_sel.status == |entries|::BUILD_ENTRIES_ERR_INVALID_SPAN);
 }
 
 public machine test_package_source_binding_reuse_and_metadata_fallback()
@@ -304,4 +321,8 @@ public machine test_independent_component_suppliers_normalize_and_decode()
     let incoming_duplicate: [u64; 3] = [10u64, 30u64, 10u64];
     let decode_dup: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_duplicate[..], @mutable decoded[..]);
     assert_true(decode_dup.status == |bindings|::BINDING_ERR_DUPLICATE_SUPPLIER);
+
+    // Oversized supplier_count fails closed instead of clamping silently.
+    let norm_oob: |bindings|::SupplierListOutcome = |bindings|::try_normalize_independent_suppliers(@mutable asc_suppliers[..], 4u64);
+    assert_true(norm_oob.status == |bindings|::BINDING_ERR_CAPACITY_EXCEEDED && norm_oob.supplier_count == 0u64);
 }

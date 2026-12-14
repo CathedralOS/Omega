@@ -370,4 +370,6 @@ public machine test_physical_modes_direct_children_required_members_and_requests
     require_true(|ss|::first_sorted_index_ge(@pool[..], @tree[..], 7u64, oob_name) == 7u64);
     mutable oob_rows: [|ss|::CapturedMetadataRow; 1] = [make_dir_row(oob_name)];
     require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable oob_rows[..], 1u64) == |ss|::SNAP_ERR_NON_CANONICAL_NAME);
+    let oob_kids: |ss|::DirectChildrenResult = |ss|::direct_children_of_dir(@pool[..], @tree[..], 7u64, oob_name, @mutable children[..]);
+    require_true(oob_kids.status == |ss|::SNAP_ERR_NON_CANONICAL_NAME && oob_kids.count == 0u64);
 }

@@ -148,6 +148,17 @@ public machine test_logical_inventory_filtering_lookup_and_take()
     require_true(t1.found && t1.syntax_handle == 103u64);
     let t2: |inv|::TakeSyntaxResult = |inv|::take_retained_syntax(@pool[..], @mutable units[..], 4u64, @by_name[..], s_ops);
     require_true(!t2.found);
+
+    // Out-of-bounds TextSpans return SPAN_CMP_INVALID instead of 0i8 (EQUAL) and fail closed.
+    let oob_span: |inv|::TextSpan = |inv|::TextSpan { offset: 255u64, len: 4u64 };
+    require_true(|inv|::cmp_text_spans(@pool[..], s_root, oob_span) == |inv|::SPAN_CMP_INVALID);
+    require_true(|inv|::cmp_text_spans(@pool[..], oob_span, oob_span) == |inv|::SPAN_CMP_INVALID);
+    require_true(!|inv|::spans_equal(@pool[..], oob_span, oob_span));
+    let oob_list: [|inv|::TextSpan; 1] = [oob_span];
+    require_true(|inv|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @oob_list[..], 1u64, @oob_list[..], 1u64));
+    let bad_merge: |inv|::MergeSpansResult = |inv|::merge_combined_excluded(@pool[..], @oob_list[..], 1u64, @bf_in[..], 0u64, @mutable merged_ex[..]);
+    require_true(bad_merge.status == |inv|::INV_ERR_INVALID_SPAN);
+    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], oob_span).found);
 }
 
 public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
@@ -303,8 +314,7 @@ machine push_str(
         terminates by n - idx
     {
         transition idx == n {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 pool[offset + idx] = src[idx];
                 copy(pool, offset, src, n, idx + 1u64)

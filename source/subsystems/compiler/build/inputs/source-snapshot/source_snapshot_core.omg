@@ -768,10 +768,10 @@ machine compare_to_dir_prefix(
     cand: NameSpan,
     dir_name: NameSpan
 ) -> i8 {
-    transition dir_name.len == 0u64 {
-        true -> 0i8,
+    transition cand.offset > pool.length || cand.len > pool.length - cand.offset || dir_name.offset > pool.length || dir_name.len > pool.length - dir_name.offset {
+        true -> 2i8,
         false -> {
-            transition cand.offset > pool.length || cand.len > pool.length - cand.offset || dir_name.offset > pool.length || dir_name.len > pool.length - dir_name.offset {
+            transition dir_name.len == 0u64 {
                 true -> 0i8,
                 false -> {
                     let min_len: u64 = match cand.len < dir_name.len {
@@ -909,11 +909,16 @@ public machine direct_children_of_dir(
 ) -> DirectChildrenResult
     requires count <= available.length
 {
-    let start: u64 = match dir_name.len == 0u64 {
-        true -> 0u64,
-        _ -> binary_search_dir_prefix_start(pool, available, 0u64, count, dir_name)
-    };
-    scan_direct_children(pool, available, start, count, dir_name, out_indices, 0u64)
+    transition dir_name.offset > pool.length || dir_name.len > pool.length - dir_name.offset {
+        true -> DirectChildrenResult { status: SNAP_ERR_NON_CANONICAL_NAME, count: 0u64 },
+        false -> {
+            let start: u64 = match dir_name.len == 0u64 {
+                true -> 0u64,
+                _ -> binary_search_dir_prefix_start(pool, available, 0u64, count, dir_name)
+            };
+            scan_direct_children(pool, available, start, count, dir_name, out_indices, 0u64)
+        }
+    }
 }
 
 machine check_required_members_step(

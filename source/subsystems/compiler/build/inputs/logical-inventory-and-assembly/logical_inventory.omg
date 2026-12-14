@@ -5,6 +5,8 @@
 
 public const INV_OK: u8 = 0u8;
 public const INV_ERR_CAPACITY: u8 = 1u8;
+public const INV_ERR_INVALID_SPAN: u8 = 2u8;
+public const SPAN_CMP_INVALID: i8 = 2i8;
 
 public data TextSpan [copy] {
     offset: u64;
@@ -44,28 +46,26 @@ public data BuildInventoryResult [copy] {
     unit_count: u64;
 }
 
+machine span_in_bounds(
+    pool: @[u8],
+    span: TextSpan
+) -> bool {
+    span.offset <= pool.length && span.len <= pool.length - span.offset
+}
+
 public machine cmp_text_spans(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
 ) -> i8 {
     transition a.offset <= pool.length && b.offset <= pool.length {
-        false -> 0i8,
+        false -> SPAN_CMP_INVALID,
         true -> {
             let a_avail: u64 = pool.length - a.offset;
             let b_avail: u64 = pool.length - b.offset;
             transition a.len <= a_avail && b.len <= b_avail {
-                false -> 0i8,
-                true -> {
-                    let limit: u64 = match a.len < b.len {
-                        true -> a.len,
-                        _ -> b.len
-                    };
-                    transition limit <= pool.length - a.offset && limit <= pool.length - b.offset {
-                        true -> walk(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
-                        _ -> 0i8
-                    }
-                }
+                false -> SPAN_CMP_INVALID,
+                true -> walk(pool, a.offset, b.offset, a.len, b.len, 0u64)
             }
         }
     }
@@ -75,17 +75,16 @@ public machine cmp_text_spans(
         b_off: u64,
         a_len: u64,
         b_len: u64,
-        limit: u64,
         idx: u64
     ) -> i8
         requires a_off <= pool.length
         requires b_off <= pool.length
-        requires limit <= pool.length - a_off
-        requires limit <= pool.length - b_off
-        requires idx <= limit
-        terminates by limit - idx
+        requires a_len <= pool.length - a_off
+        requires b_len <= pool.length - b_off
+        requires idx <= a_len && idx <= b_len
+        terminates by a_len - idx
     {
-        transition idx == limit {
+        transition idx == a_len || idx == b_len {
             true -> {
                 transition a_len < b_len {
                     true -> -1i8,
@@ -105,7 +104,7 @@ public machine cmp_text_spans(
                     _ -> {
                         transition ca > cb {
                             true -> 1i8,
-                            _ -> walk(pool, a_off, b_off, a_len, b_len, limit, idx + 1u64)
+                            _ -> walk(pool, a_off, b_off, a_len, b_len, idx + 1u64)
                         }
                     }
                 }
@@ -332,15 +331,20 @@ machine insert_unique_sorted_spans(
         true -> MergeSpansResult { status: INV_OK, len: cur_len },
         _ -> {
             let item: TextSpan = src[idx];
-            let hit: LookupIndexResult = search_sorted_span(pool, @out[..], cur_len, item);
-            transition hit.found {
-                true -> insert_unique_sorted_spans(pool, src, src_len, out, cur_len, idx + 1u64),
+            transition !span_in_bounds(pool, item) {
+                true -> MergeSpansResult { status: INV_ERR_INVALID_SPAN, len: cur_len },
                 _ -> {
-                    transition cur_len == out.length {
-                        true -> MergeSpansResult { status: INV_ERR_CAPACITY, len: cur_len },
+                    let hit: LookupIndexResult = search_sorted_span(pool, @out[..], cur_len, item);
+                    transition hit.found {
+                        true -> insert_unique_sorted_spans(pool, src, src_len, out, cur_len, idx + 1u64),
                         _ -> {
-                            shift_span_right(out, cur_len, hit.index, cur_len, item);
-                            insert_unique_sorted_spans(pool, src, src_len, out, cur_len + 1u64, idx + 1u64)
+                            transition cur_len == out.length {
+                                true -> MergeSpansResult { status: INV_ERR_CAPACITY, len: cur_len },
+                                _ -> {
+                                    shift_span_right(out, cur_len, hit.index, cur_len, item);
+                                    insert_unique_sorted_spans(pool, src, src_len, out, cur_len + 1u64, idx + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -572,7 +576,7 @@ public machine lookup_unit_index(
     requires unit_count <= units.length
     requires unit_count <= by_name.length
 {
-    transition unit_count == 0u64 {
+    transition unit_count == 0u64 || !span_in_bounds(pool, target) {
         true -> LookupIndexResult { found: false, index: 0u64 },
         _ -> {
             let first_u: u64 = by_name[0u64] as u64;
@@ -598,7 +602,7 @@ public machine lookup_unit_index(
                                                     transition c_last == 0i8 {
                                                         true -> LookupIndexResult { found: true, index: last_u },
                                                         _ -> {
-                                                            transition c_last < 0i8 || last_pos <= 1u64 {
+                                                            transition c_last < 0i8 || c_last == SPAN_CMP_INVALID || last_pos <= 1u64 {
                                                                 true -> LookupIndexResult { found: false, index: 0u64 },
                                                                 _ -> bsearch(pool, units, unit_count, by_name, target, 1u64, last_pos - 1u64)
                                                             }
@@ -645,15 +649,20 @@ public machine lookup_unit_index(
                                 transition c == 0i8 {
                                     true -> LookupIndexResult { found: true, index: u_idx },
                                     _ -> {
-                                        transition c < 0i8 {
-                                            true -> {
-                                                let rem: u64 = span - half;
-                                                transition rem >= 1u64 {
-                                                    true -> bsearch(pool, units, unit_count, by_name, target, mid + 1u64, rem - 1u64),
-                                                    _ -> LookupIndexResult { found: false, index: 0u64 }
+                                        transition c == SPAN_CMP_INVALID {
+                                            true -> LookupIndexResult { found: false, index: 0u64 },
+                                            _ -> {
+                                                transition c < 0i8 {
+                                                    true -> {
+                                                        let rem: u64 = span - half;
+                                                        transition rem >= 1u64 {
+                                                            true -> bsearch(pool, units, unit_count, by_name, target, mid + 1u64, rem - 1u64),
+                                                            _ -> LookupIndexResult { found: false, index: 0u64 }
+                                                        }
+                                                    },
+                                                    _ -> bsearch(pool, units, unit_count, by_name, target, lo, half)
                                                 }
-                                            },
-                                            _ -> bsearch(pool, units, unit_count, by_name, target, lo, half)
+                                            }
                                         }
                                     }
                                 }
