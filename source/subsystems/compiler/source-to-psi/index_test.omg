@@ -2267,6 +2267,28 @@ machine index_selection_owners(
     require_true(prog.sat_row_count == 1 && prog.sat_rows[1].impl_decl == 1 && prog.sat_rows[1].trait_op_decl > 0);
 }
 
+machine index_stream_provider_before_boundary(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "impl.omgapi.omguse api.omg as api;public Actual satisfies |api|::Required { machine get() -> u32 { 1 } }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(prog);
+    let file: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 8, 15, 89, prog);
+    require_true(file > 0 && |index|::scan_stream_item(src, 15, 34, ts, prog) && |index|::scan_stream_item(src, 34, 104, ts, prog));
+    require_true(|index|::register_stream_declarations(src, file, prog) && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, false));
+    |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 0, 8), true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.entries[1].sub_count == 1 && declarations.provider_member_count == 1);
+    let member: |tables|::StreamProviderMember = declarations.provider_members[0];
+    require_true(member.boundary_file == (|arena|::fnv1a_span32(src, 8, 7) as u64) && member.boundary_name == |arena|::fnv1a_span(src, 65, 8)
+        && member.operation == |arena|::fnv1a_span(src, 84, 3));
+}
+
 machine index_stream_selected_machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
