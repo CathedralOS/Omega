@@ -27,23 +27,41 @@ pub(crate) fn extend_membership<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     while context.allows_membership() && input.at_contextual("in") {
         input = input.take_contextual("in")?;
-        let subject = expression;
-        (expression, input) = parse_test(syntax_trees, subject, input)?;
+        (expression, input) =
+            parse_membership_chain(syntax_trees, expression, input, MembershipForm::Expression)?;
+    }
+    Ok((expression, input))
+}
 
-        while let Some(operator) = membership_connector(input) {
-            let (right, rest) = parse_test(syntax_trees, subject, input.after_raw_prefix(1))?;
-            input = rest;
-            expression =
-                syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::Binary(TableBinaryExpression {
-                        policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                        negation: false,
-                        left: expression,
-                        operator,
-                        right,
-                    }));
-        }
+#[derive(Clone, Copy)]
+pub(crate) enum MembershipForm {
+    Expression,
+    Proof,
+}
+
+/// All tests in one connected chain share a subject. A second `in`
+/// starts a new chain with the result of the previous one.
+pub(crate) fn parse_membership_chain<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    subject: ExpressionHandle,
+    input: Input<'tokens, 'source>,
+    form: MembershipForm,
+) -> ParseResult<'tokens, 'source, ExpressionHandle> {
+    let (mut expression, mut input) = parse_test(syntax_trees, subject, input, form)?;
+
+    while let Some(operator) = membership_connector(input) {
+        let (right, rest) = parse_test(syntax_trees, subject, input.after_raw_prefix(1), form)?;
+        input = rest;
+        expression =
+            syntax_trees
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    negation: false,
+                    left: expression,
+                    operator,
+                    right,
+                }));
     }
 
     Ok((expression, input))
@@ -53,6 +71,7 @@ fn parse_test<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     value: ExpressionHandle,
     input: Input<'tokens, 'source>,
+    form: MembershipForm,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     let (domain, rest) = parse_path_handle_span(input, |member| {
         syntax_trees
@@ -64,6 +83,9 @@ fn parse_test<'tokens, 'source>(
             syntax_trees,
             rest.take_punctuation(PunctuationKind::ColonColon, "::")?,
         )?
+    } else if matches!(form, MembershipForm::Proof) {
+        // Standalone proof facts also admit type-style arguments.
+        crate::types::references::parse_domain_argument_handles(syntax_trees, rest)?
     } else {
         (arena::HandleSpan::empty(), rest)
     };
@@ -75,8 +97,11 @@ fn parse_test<'tokens, 'source>(
                 domain,
                 domain_arguments,
             }));
-    syntax_trees
-        .expressions
-        .set_source_span(test, input.source_span_until(rest));
+    // A proof fact records one source span for the entire authored fact.
+    if matches!(form, MembershipForm::Expression) {
+        syntax_trees
+            .expressions
+            .set_source_span(test, input.source_span_until(rest));
+    }
     Ok((test, rest))
 }
