@@ -46,6 +46,22 @@ class ConstructionInputTests(unittest.TestCase):
             with self.subTest(plain=plain):
                 self.assertEqual(pack_space_runs(plain), packed)
 
+    def test_deployment_references_use_only_previous_bytes(self):
+        from whole_request import pack_space_runs
+
+        # Minimum and maximum length, including an overlapping copy.
+        self.assertEqual(pack_space_runs(b'abcdefabcdef'), b'abcdef~!#(#')
+        self.assertEqual(pack_space_runs(b'x' * 97), b'x~!##}')
+        self.assertEqual(pack_space_runs(b'x' * 98), b'x~!##}x')
+        self.assertEqual(pack_space_runs(b'abcdeabcde'), b'abcdeabcde')
+        self.assertEqual(pack_space_runs(b'~!###'), b'~~!###')
+
+        # Both distance digits are maximal at 91 squared. One byte more
+        # must emit the literal instead of wrapping the displacement.
+        for distance, tail in [(8281, b'~!}}#'), (8282, b'abcdef')]:
+            prefix = b'abcdef' + b' ' * (distance - 6)
+            self.assertEqual(pack_space_runs(prefix + b'abcdef'), pack_space_runs(prefix) + tail)
+
     def test_space_runs_encode_only_the_approved_packet(self):
         import whole_request
         from independent.process_domain import epsilon_literal

@@ -3,7 +3,6 @@
 import argparse
 from hashlib import sha256
 import json
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -28,12 +27,48 @@ def constructor_source(work, source_root=ROOT):
 
 
 def pack_space_runs(packet):
-    """Encode only the approved literal. The independent input remains byte-exact."""
-    def encode(match):
-        run = match[0]
-        return b'~~' if run == b'~' else bytes((126, len(run) + 31))
+    """Encode the approved literal. The independent input stays byte-exact."""
+    packed = bytearray()
+    # Each distance digit has 91 printable values, '#' through '}'.
+    window = 91 * 91
+    latest = {}
+    expire = window
+    start = 0
+    while start < len(packet):
+        # Keep at most two windows of prefix positions in memory.
+        if start >= expire:
+            latest = {key: pos for key, pos in latest.items() if start - pos <= window}
+            expire = start + window
+        if packet.startswith(b'    ', start):
+            end = min(start + 94, len(packet))
+            pos = start + 4
+            while pos < end and packet[pos] == 32:
+                pos += 1
+            packed.extend((126, pos - start + 31))
+            start = pos
+            continue
 
-    return re.sub(rb'~| {4,94}', encode, packet)
+        # A five-byte back-reference must replace at least six bytes. A
+        # repeated pattern may continue past the start of this occurrence.
+        prefix = packet[start:start + 6]
+        previous = latest.get(prefix)
+        latest[prefix] = start
+        if previous is not None and start - previous <= window:
+            count = 6
+            limit = min(96, len(packet) - start)
+            while count < limit and packet[previous + count] == packet[start + count]:
+                count += 1
+            high, low = divmod(start - previous - 1, 91)
+            packed.extend(b'~!')
+            packed.extend((high + 35, low + 35, count + 29))
+            start += count
+        else:
+            octet = packet[start]
+            packed.append(octet)
+            if octet == 126:
+                packed.append(octet)
+            start += 1
+    return bytes(packed)
 
 
 def deployment_constructor(work, packet, manifest, source_root=ROOT, *,
@@ -83,7 +118,7 @@ def main():
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="prepare a v2 process deployment from the exact Git commit and package roots")
     parser.add_argument("--pack-spaces", action="store_true",
-                        help="encode repeated spaces in the embedded deployment, keeping product.bin unchanged")
+                        help="encode spaces and repeated bytes in the embedded deployment, keeping product.bin unchanged")
     purpose = parser.add_mutually_exclusive_group()
     purpose.add_argument("--plan-target", metavar="TARGET",
                         help="replay the complete v2 Build graph for a concrete target without compiling a Product")

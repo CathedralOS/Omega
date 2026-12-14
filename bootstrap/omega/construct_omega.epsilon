@@ -158,8 +158,9 @@ machine Main::probe_encoded(@mutable self, encoding: DeploymentEncoding, target:
 }
 
 // Compare in place before any header read. "~~" encodes a literal tilde.
-// "~#" through "~}" encode 4 through 94 spaces. Both streams must end
-// together, including when the final encoded item is a run.
+// "~#" through "~}" encode 4 through 94 spaces. "~!" introduces two
+// base-91 digits for distance minus one and one for length minus six.
+// Both streams must end together, including after a final run.
 machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -> i32 {
     transition true { true -> next(0, 0) }
     machine next(src: i32, dst: i32) {
@@ -189,7 +190,40 @@ machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -
     machine code(src: i32, dst: i32, byte: i32) {
         transition byte {
             '~' -> literal(src, dst, '~')
+            '!' -> reference(src, dst)
             _ -> run(src, dst, byte - 31)
+        }
+    }
+    machine reference(src: i32, dst: i32) {
+        transition packed.len - src >= 3 {
+            true -> digits(src + 3, dst, packed[src], packed[src + 1], packed[src + 2])
+            _ -> return 0
+        }
+    }
+    machine digits(src: i32, dst: i32, high: i32, low: i32, size: i32) {
+        transition (high >= 35) && (high <= 125) && (low >= 35) && (low <= 125) && (size >= 35) && (size <= 125) {
+            true -> bounds(src, dst, (high - 35) * 91 + low - 34, size - 29)
+            _ -> return 0
+        }
+    }
+    machine bounds(src: i32, dst: i32, distance: i32, count: i32) {
+        transition (distance <= dst) && (count <= request.len - dst) {
+            true -> repeat(src, dst, dst - distance, dst + count)
+            _ -> return 0
+        }
+    }
+    // Even for overlapping runs, prior is strictly before the byte
+    // being checked. Only an already verified byte may supply its value.
+    machine repeat(src: i32, dst: i32, prior: i32, end: i32) {
+        transition dst < end {
+            true -> same(src, dst, prior, end)
+            _ -> next(src, dst)
+        }
+    }
+    machine same(src: i32, dst: i32, prior: i32, end: i32) {
+        transition request[dst] == request[prior] {
+            true -> repeat(src, dst + 1, prior + 1, end)
+            _ -> return 0
         }
     }
     machine run(src: i32, dst: i32, count: i32) {
