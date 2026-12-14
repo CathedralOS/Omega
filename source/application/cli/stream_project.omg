@@ -50,6 +50,7 @@ public machine compile(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    |psi|::set_machine_address_bytes(ir, |sa_cor|::target_addr_bytes(target));
     |loader|::reset_stream_pass_stats(stats);
     |emit|::reset_output(out);
     mutable ms: |sa_cor|::CliMonoState;
