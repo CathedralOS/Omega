@@ -16,6 +16,7 @@ public data Issue [copy] {
     case Expected(code: u8);
     case UnknownCause(name: |tokens|::TokenSpan);
     case Expression(error: |expressions|::ExpressionError);
+    case DiscardNonCall;
     case BareArrow;
     case RetiredTrap;
     case RetiredRelax;
@@ -110,8 +111,14 @@ machine sequence(
                         }
                     }
                 },
-                |dispatch|::STATEMENT_WORD_EXPRESSION -> {
-                    transition expression_statement(source, stream, cursor, generation, table) {
+                _ -> {
+                    let step: ExpressionStep = match kind {
+                        |dispatch|::STATEMENT_WORD_EXPRESSION -> expression_statement(source, stream, cursor, generation, table),
+                        |dispatch|::STATEMENT_WORD_DISCARD_UNDERSCORE ->
+                            assignment(source, stream, |input|::cursor_advance(stream, cursor), generation, table, |spans|::PageHandle { .. }, true),
+                        _ -> ExpressionStep::Stop { result: Result::Incomplete }
+                    };
+                    transition step {
                         ExpressionStep::Stop { result } -> result,
                         ExpressionStep::Parsed { rest } -> {
                             transition index < 4294967295u32 {
@@ -120,8 +127,7 @@ machine sequence(
                             }
                         }
                     }
-                },
-                _ -> Result::Incomplete
+                }
             }
         }
     }
@@ -186,13 +192,16 @@ machine expression_statement(
 ) -> ExpressionStep {
     transition |expressions|::parse_expression_handle(source, stream, cursor, generation, @mutable table.expressions) {
         |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+        |expressions|::ExpressionResult::Expected { code, site } ->
+            ExpressionStep::Stop {
+                result: Result::Refused { issue: Issue::Expected { code: code }, site: site }
+            },
         |expressions|::ExpressionResult::Refused { error, site } ->
             ExpressionStep::Stop {
                 result: Result::Refused { issue: Issue::Expression { error: error }, site: site }
             },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
-            let index: u32 = table.statements.count;
             let id: u64 = handle.arena_index as u64;
             let tail: u8 = |dispatch|::classify_statement_tail(code, false);
             transition {
@@ -204,22 +213,72 @@ machine expression_statement(
                         false -> ExpressionStep::Stop { result: Result::Incomplete }
                     }
                 },
-                tail != |dispatch|::STATEMENT_TAIL_SEMICOLON -> ExpressionStep::Stop { result: Result::Incomplete },
-                code != |input|::PUNCT_SEMICOLON ->
-                    ExpressionStep::Stop {
-                        result: Result::Refused {
-                            issue: Issue::Expected { code: |input|::PUNCT_SEMICOLON },
-                            site: rest
-                        }
-                    },
-                (index as u64) < table.statements.statements.length && index < 4294967295u32 -> {
-                    table.statements.statements[index as u64] = |flow|::StatementNode::Expression { expression: handle };
-                    table.statements.count = index + 1u32;
-                    ExpressionStep::Parsed { rest: |input|::cursor_advance(stream, rest) }
-                },
+                tail == |dispatch|::STATEMENT_TAIL_ASSIGN -> assignment(source, stream, rest, generation, table, handle, false),
+                tail == |dispatch|::STATEMENT_TAIL_SEMICOLON ->
+                    terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::Expression { expression: handle }),
                 _ -> ExpressionStep::Stop { result: Result::Incomplete }
             }
         }
+    }
+}
+
+// statements/parse.rs and local_data.rs. Both forms require a semicolon
+// before the discard form checks that the right hand side was a call.
+machine assignment(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    equal: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    target: |spans|::PageHandle,
+    discard: bool
+) -> ExpressionStep {
+    let start: |input|::ParserCursor = |input|::cursor_advance(stream, equal);
+    transition |expressions|::parse_expression_handle(source, stream, start, generation, @mutable table.expressions) {
+        |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+        |expressions|::ExpressionResult::Expected { code, site } ->
+            ExpressionStep::Stop {
+                result: Result::Refused { issue: Issue::Expected { code: code }, site: site }
+            },
+        |expressions|::ExpressionResult::Refused { error, site } ->
+            ExpressionStep::Stop {
+                result: Result::Refused { issue: Issue::Expression { error: error }, site: site }
+            },
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            transition discard && |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
+                true -> ExpressionStep::Stop {
+                        result: Result::Refused { issue: Issue::DiscardNonCall, site: start }
+                    },
+                false -> {
+                    let assignment_node: |flow|::TableAssignment = |flow|::TableAssignment { target: target, value: handle };
+                    terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::Assignment { value: assignment_node })
+                }
+            }
+        }
+    }
+}
+
+machine terminated(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    table: @mutable |flow|::StatementTable,
+    node: |flow|::StatementNode
+) -> ExpressionStep {
+    let index: u32 = table.count;
+    transition {
+        |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
+            ExpressionStep::Stop {
+                result: Result::Refused {
+                    issue: Issue::Expected { code: |input|::PUNCT_SEMICOLON },
+                    site: rest
+                }
+            },
+        (index as u64) < table.statements.length && index < 4294967295u32 -> {
+            table.statements[index as u64] = node;
+            table.count = index + 1u32;
+            ExpressionStep::Parsed { rest: |input|::cursor_advance(stream, rest) }
+        },
+        _ -> ExpressionStep::Stop { result: Result::Incomplete }
     }
 }
 
@@ -257,6 +316,7 @@ public machine expression_message(
 ) -> @[u8] {
     match issue {
         Issue::Expression { error } -> |expressions|::error_message(error),
+        Issue::DiscardNonCall -> "`_ =` discards a call result; only a call can follow `_ =`",
         _ -> ""
     }
 }

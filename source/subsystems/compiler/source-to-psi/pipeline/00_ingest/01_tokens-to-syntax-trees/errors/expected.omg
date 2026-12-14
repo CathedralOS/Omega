@@ -641,6 +641,7 @@ public machine statement_error(
         |body|::Issue::Expected { code } -> token(stream, cursor, code),
         |body|::Issue::UnknownCause { name } -> here(stream, cursor, Reason::MachineClause { issue: |clauses|::Issue::UnknownCause { name: name } }),
         |body|::Issue::Expression { .. } -> here(stream, cursor, Reason::StatementExpression { issue: issue }),
+        |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::StatementExpression { issue: issue }),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
         |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),
         |body|::Issue::RetiredRelax -> here(stream, cursor, Reason::RetiredRelax),

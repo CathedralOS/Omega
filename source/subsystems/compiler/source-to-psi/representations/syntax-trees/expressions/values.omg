@@ -281,6 +281,8 @@ public machine insert_transition_subjects(
 public data TableMemberExpression [copy] {
     receiver: |rel|::PageHandle;
     access_source_span: |rel|::SyntaxSourceSpan;
+    // Keep |file|::Type as source-backed parts so trivia is excluded.
+    file_qualifier: |identifiers|::Identifier;
     qualifier: |identifiers|::Identifier;
     member: |identifiers|::Identifier;
 }

@@ -202,6 +202,7 @@ machine fixed_array(
     start.constant_position = true;
     transition |expressions|::parse_expression_handle(source, stream, start, element.generation, @mutable tables.expressions) {
         |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
         |expressions|::ExpressionResult::Refused { error, site } ->
             Step::Stop {
                 result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
