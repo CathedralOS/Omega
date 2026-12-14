@@ -94,7 +94,7 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
         .chain(fields)
         .chain(payloads)
     {
-        let Some(name) = unresolved_name(source, reference) else {
+        let Some(name) = unresolved_name(source, reference, false) else {
             continue;
         };
         let owner = declaration_of(source, symbol);
@@ -189,9 +189,12 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
 
 /// The written name of the type `reference` holds, when resolution bound it
 /// to nothing. Generic arguments are not entered.
-fn unresolved_name<'p>(
+/// A static signature must also bind the type an alias expands to. For
+/// deferred checks, the alias declaration owns names in its expansion.
+pub(super) fn unresolved_name<'p>(
     source: &'p resolved::SymbolResolvedTrees,
     mut reference: &'p TypeReference,
+    follow_aliases: bool,
 ) -> Option<&'p DiagnosticName> {
     loop {
         match reference {
@@ -213,6 +216,7 @@ fn unresolved_name<'p>(
             TypeReference::Constrained(constrained) => {
                 reference = source.child_type_reference(constrained.base_type);
             }
+            TypeReference::AliasUse { expansion, .. } if follow_aliases => reference = expansion,
             TypeReference::AliasUse { .. }
             | TypeReference::ConstExpression(_)
             | TypeReference::Callable { .. }
