@@ -114,7 +114,52 @@ public machine test_failed_range_and_array_rewind()
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.handle_count == 1);
 }
 
-public machine test_full_utf16_array_has_room_for_its_own_node()
+public machine test_byte_lookup_table_keeps_the_extent_and_all_elements()
+    satisfies BracketTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 535];
+    // Write the prefix and 255 comma-separated entries, then finish with "0];".
+    write_table(@mutable source[0..532], 0);
+    source[532] = 48u8;
+    source[533] = 93u8;
+    source[534] = 59u8;
+    check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 258 && file.roots.tables.expressions.handle_count == 256);
+    check(file.roots.tables.expressions.expression_handles[0].arena_index == 2);
+    check(file.roots.tables.expressions.expression_handles[255].arena_index == 257);
+    match file.roots.tables.expressions.nodes[257] {
+        |values|::ExpressionNode::ArrayLiteral { elements } -> {
+            check(elements.start.arena_index == 1 && elements.count == 256);
+            check(file.roots.tables.expressions.spans[257].span.start == 21 && file.roots.tables.expressions.spans[257].span.end == source.length - 1);
+        },
+        _ -> check(false)
+    };
+
+    machine write_table(
+        source: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            true -> {
+                let prefix: [u8; 22] = "const T: [u8; 256] = [";
+                let entry: [u8; 2] = "0,";
+                source[index] = match index < prefix.length {
+                    true -> prefix[index],
+                    false -> entry[(index - prefix.length) % 2]
+                };
+                write_table(source, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_utf16_array_keeps_all_128_units()
     satisfies BracketTests::run
     crashes? Trap
 {

@@ -545,9 +545,16 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
         _ -> check(false)
     };
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
-    // After 127 ASCII units, the high surrogate fills the last element
+    let pair: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xF0\\x9F\\x98\\x80\" }";
+    check(|syntax|::parse_text(pair, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 130 && file.roots.tables.expressions.handle_count == 129);
+    check_array(file.roots.tables.expressions.nodes[129], 1u32, 129u32);
+    check_unit(@file.roots.tables.expressions, 127, 0xD83D);
+    check_unit(@file.roots.tables.expressions, 128, 0xDE00);
+
+    // After 255 ASCII units, the high surrogate fills the last element
     // handle. Failure on the low surrogate must rewind both tables.
-    let overflow: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xF0\\x9F\\x98\\x80\" }";
+    let overflow: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xF0\\x9F\\x98\\x80\" }";
     check(|syntax|::parse_text(overflow, @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(|syntax|::parse_text("machine f() { utf16\"Z\" }", @mutable file) in |syntax|::ParseResult::Complete);

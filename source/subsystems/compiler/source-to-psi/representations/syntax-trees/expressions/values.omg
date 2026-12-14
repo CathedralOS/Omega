@@ -131,9 +131,10 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
-// A single array expression can have 128 operands, 127 binary nodes and
-// the enclosing array. Keep the node and its source span in lockstep.
-const EXPRESSION_CAPACITY: u64 = 256u64;
+// A byte lookup table needs one handle per byte value. Its declared
+// length and the enclosing array each need a node and a span as well.
+public const EXPRESSION_LIST_CAPACITY: u64 = 256u64;
+const EXPRESSION_CAPACITY: u64 = EXPRESSION_LIST_CAPACITY + 2u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; 128];
@@ -145,7 +146,7 @@ public data ExpressionTable {
     nodes: [ExpressionNode; EXPRESSION_CAPACITY];
     spans: [|rel|::SyntaxSourceSpan; EXPRESSION_CAPACITY];
     count: u64;
-    expression_handles: [|rel|::PageHandle; 128];
+    expression_handles: [|rel|::PageHandle; EXPRESSION_LIST_CAPACITY];
     handle_count: u32;
     path_members: [|identifiers|::Identifier; 128];
     path_count: u32;
