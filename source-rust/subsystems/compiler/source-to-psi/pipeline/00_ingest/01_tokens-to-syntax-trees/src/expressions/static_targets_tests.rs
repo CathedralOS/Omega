@@ -264,6 +264,89 @@ fn applied_requirement_call_keeps_its_trait_application_as_static_receiver() {
 }
 
 #[test]
+fn generic_type_operands_require_a_delimiter_and_equality_context() {
+    use crate::expressions::primary::try_generic_type_operand;
+    use crate::token_input::cursor::Input;
+
+    let accepts = |suffix: &str, allow_body, equality| {
+        let source = format!("Box<u8> /* gap */ {suffix}");
+        let tokens = Lexer::new(&source).tokenize().unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let parsed = try_generic_type_operand(&mut syntax, input, allow_body, |_| equality);
+        if let Some((_, rest)) = parsed {
+            assert_eq!(
+                rest.first_token()
+                    .map(|token| rest.spelling(token))
+                    .unwrap_or(""),
+                suffix
+            );
+            true
+        } else {
+            assert_eq!(syntax.type_references.type_reference_count(), 0);
+            false
+        }
+    };
+    for suffix in [
+        "",
+        "->",
+        "==",
+        "!=",
+        "||",
+        "&&",
+        ",",
+        ";",
+        "}",
+        ")",
+        "requires",
+        "ensures",
+        "terminates",
+        "decreases",
+        "reaches",
+        "effects",
+        "invokes",
+        "suspends",
+        "blocks",
+        "crashes",
+        "boundary",
+        "satisfies",
+    ] {
+        assert!(accepts(suffix, false, true), "{suffix}");
+    }
+    for suffix in ["+", ">", "]", "(", "name", "requires_more"] {
+        assert!(!accepts(suffix, true, true), "{suffix}");
+    }
+    assert!(accepts("{", true, true));
+    assert!(!accepts("{", false, true));
+    assert!(!accepts("==", true, false));
+}
+
+#[test]
+fn type_lookahead_stops_at_the_leading_array_and_skips_lifetime_trivia() {
+    use crate::expressions::primary::{starts_fixed_array_type, starts_lifetime_reference_type};
+    use crate::token_input::cursor::Input;
+    for (source, array, lifetime) in [
+        ("[[u8; 2]; 4]", true, false),
+        ("[[u8; 2]]; later", false, false),
+        ("[{ value; }]", false, false),
+        ("[(value; 1)]", false, false),
+        ("[);", false, false),
+        ("[};", false, false),
+        ("@ /* gap */ 'view u8", false, true),
+        ("@ /* gap */ u8", false, false),
+        ("@", false, false),
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        assert_eq!(starts_fixed_array_type(input), array, "{source}");
+        assert_eq!(starts_lifetime_reference_type(input), lifetime, "{source}");
+    }
+}
+
+#[test]
 fn boolean_type_operands_preserve_constructor_and_value_contexts() {
     let cases = [
         (

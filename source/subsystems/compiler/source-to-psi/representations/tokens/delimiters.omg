@@ -14,6 +14,7 @@ public const COMMA: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
 public data ScanScope [copy] {
     case Input;
     case LeadingGroup;
+    case LeadingArray;
 }
 
 public machine scan_top_level(
@@ -46,6 +47,8 @@ public machine scan_top_level(
                     !|tokens|::compact_is_punctuation(code) -> scan(kinds, index + 1u64, delimiter, scope, paren_depth, bracket_depth, brace_depth),
                     code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
                     code == RIGHT_PAREN && paren_depth == 0u64 && (scope in ScanScope::LeadingGroup) -> kinds.length,
+                    (scope in ScanScope::LeadingArray) && ((code == RIGHT_BRACKET && bracket_depth == 0u64) || (code == RIGHT_PAREN && paren_depth == 0u64) || (code == RIGHT_BRACE && brace_depth == 0u64)) ->
+                        kinds.length,
                     _ ->
                         scan(
                             kinds,

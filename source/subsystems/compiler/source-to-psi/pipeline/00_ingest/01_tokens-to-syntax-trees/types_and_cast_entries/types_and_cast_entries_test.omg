@@ -1,7 +1,9 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
-use type_reference_dispatch.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/delimiters.omg;
+use type_reference_dispatch.omg as types;
 use cast_entries_and_suffixes.omg as casts;
 
 public trait Stage01TypesAndCastEntriesTests {
@@ -26,105 +28,54 @@ public machine test_enter_type_and_static_argument_dispatch()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap
 {
-    let empty_word: [u8; 1] = [0u8];
-    let dyn_word: [u8; 3] = [100u8, 121u8, 110u8];
-    let machine_word: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
-    let true_word: [u8; 4] = [116u8, 114u8, 117u8, 101u8];
-    let false_word: [u8; 5] = [102u8, 97u8, 108u8, 115u8, 101u8];
-    let named_word: [u8; 3] = [117u8, 54u8, 52u8];
+    let machine_code: u8 = |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE);
+    assert_true(|types|::classify_enter_type_head(punctuation_code("@"), "") == |types|::ENTER_TYPE_BORROW);
+    assert_true(|types|::classify_enter_type_head(|delimiters|::LEFT_PAREN, "") == |types|::ENTER_TYPE_UNIT);
+    assert_true(|types|::classify_enter_type_head(|delimiters|::LEFT_BRACKET, "") == |types|::ENTER_TYPE_BRACKET);
+    assert_true(|types|::classify_enter_type_head(|tokens|::KIND_IDENTIFIER, "dyn") == |types|::ENTER_TYPE_RETIRED_DYN);
+    assert_true(|types|::classify_enter_type_head(machine_code, "machine") == |types|::ENTER_TYPE_RETIRED_MACHINE);
+    assert_true(|types|::classify_enter_type_head(|tokens|::KIND_IDENTIFIER, "u64") == |types|::ENTER_TYPE_NAMED);
 
-    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_AT, @empty_word[0u64..0u64]) == |type_reference_dispatch|::ENTER_TYPE_BORROW);
-    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_LEFT_PAREN, @empty_word[0u64..0u64]) == |type_reference_dispatch|::ENTER_TYPE_UNIT);
-    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_LEFT_BRACKET, @empty_word[0u64..0u64]) == |type_reference_dispatch|::ENTER_TYPE_BRACKET);
-    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_OTHER, @dyn_word[0u64..3u64]) == |type_reference_dispatch|::ENTER_TYPE_RETIRED_DYN);
-    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_OTHER, @machine_word[0u64..7u64]) == |type_reference_dispatch|::ENTER_TYPE_RETIRED_MACHINE);
-    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_OTHER, @named_word[0u64..3u64]) == |type_reference_dispatch|::ENTER_TYPE_NAMED);
+    check(machine_code, |types|::STATIC_ARGUMENT_RETIRED_MACHINE);
+    check(|tokens|::INT_BASE, |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(|tokens|::FLOAT_BASE, |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(|tokens|::compact_encode_keyword(|keywords|::KW_TRUE), |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(|tokens|::compact_encode_keyword(|keywords|::KW_FALSE), |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(punctuation_code("-"), |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(punctuation_code("!"), |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(punctuation_code("~"), |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    check(|tokens|::KIND_IDENTIFIER, |types|::STATIC_ARGUMENT_PATH_PROBE);
+    check(punctuation_code("|"), |types|::STATIC_ARGUMENT_PATH_PROBE);
+    check(punctuation_code("@"), |types|::STATIC_ARGUMENT_ORDINARY_TYPE);
+    check(|tokens|::compact_encode_keyword(|keywords|::KW_SELF_VALUE), |types|::STATIC_ARGUMENT_ORDINARY_TYPE);
+    let unit: [u8; 3] = [
+        |delimiters|::LEFT_PAREN,
+        |tokens|::KIND_COMMENT_BLOCK,
+        |delimiters|::RIGHT_PAREN
+    ];
+    let group: [u8; 2] = [|delimiters|::LEFT_PAREN, |tokens|::INT_BASE];
+    assert_true(|types|::classify_static_argument_head(@unit[..]) == |types|::STATIC_ARGUMENT_ORDINARY_TYPE);
+    assert_true(|types|::classify_static_argument_head(@group[..]) == |types|::STATIC_ARGUMENT_CONST_EXPRESSION);
 
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        false,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
-        false,
-        true,
-        @machine_word[0u64..7u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_RETIRED_MACHINE);
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        true,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
-        false,
-        false,
-        @empty_word[0u64..0u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        false,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
-        false,
-        true,
-        @true_word[0u64..4u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        false,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
-        false,
-        true,
-        @false_word[0u64..5u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        false,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_LEFT_PAREN,
-        true,
-        false,
-        @empty_word[0u64..0u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        false,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
-        false,
-        true,
-        @named_word[0u64..3u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_PATH_PROBE);
-    assert_true(|type_reference_dispatch|::classify_static_argument_head(
-        false,
-        |type_reference_dispatch|::TYPE_PUNCTUATION_AT,
-        false,
-        false,
-        @empty_word[0u64..0u64]
-    ) == |type_reference_dispatch|::STATIC_ARGUMENT_ORDINARY_TYPE);
+    machine check(
+        code: u8,
+        expected: u32
+    )
+        crashes? Trap
+    {
+        let kinds: [u8; 1] = [code];
+        assert_true(|types|::classify_static_argument_head(@kinds[..]) == expected);
+    }
 }
 
-public machine test_generic_completion_and_operand_terminators()
+public machine test_generic_completion()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap
 {
-    let join_word: [u8; 4] = [74u8, 111u8, 105u8, 110u8];
-    let slice_word: [u8; 5] = [83u8, 108u8, 105u8, 99u8, 101u8];
-    let vector_word: [u8; 6] = [86u8, 101u8, 99u8, 116u8, 111u8, 114u8];
-
-    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@join_word[0u64..4u64], 0u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_RETIRED_JOIN);
-    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@slice_word[0u64..5u64], 0u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_SLICE);
-    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@slice_word[0u64..5u64], 1u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_GENERIC);
-    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@vector_word[0u64..6u64], 0u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_GENERIC);
-
-    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(true, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, false, false));
-    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(
-        false,
-        |type_reference_dispatch|::OPERAND_PUNCTUATION_EQUAL_EQUAL,
-        false,
-        false
-    ));
-    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(false, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, true, false));
-    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(
-        false,
-        |type_reference_dispatch|::OPERAND_PUNCTUATION_LEFT_BRACE,
-        false,
-        true
-    ));
-    assert_true(!|type_reference_dispatch|::accepts_generic_type_operand_terminator(
-        false,
-        |type_reference_dispatch|::OPERAND_PUNCTUATION_LEFT_BRACE,
-        false,
-        false
-    ));
-    assert_true(!|type_reference_dispatch|::accepts_generic_type_operand_terminator(false, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, false, true));
+    assert_true(|types|::classify_generic_type_completion("Join", 0u64, 1u64) == |types|::GENERIC_COMPLETION_RETIRED_JOIN);
+    assert_true(|types|::classify_generic_type_completion("Slice", 0u64, 1u64) == |types|::GENERIC_COMPLETION_SLICE);
+    assert_true(|types|::classify_generic_type_completion("Slice", 1u64, 1u64) == |types|::GENERIC_COMPLETION_GENERIC);
+    assert_true(|types|::classify_generic_type_completion("Vector", 0u64, 1u64) == |types|::GENERIC_COMPLETION_GENERIC);
 }
 
 machine punctuation_code(
@@ -224,29 +175,20 @@ public machine test_static_argument_path_fast_paths_and_arena_rules()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap
 {
-    let u64_word: [u8; 3] = [117u8, 54u8, 52u8];
-    let dyn_word: [u8; 3] = [100u8, 121u8, 110u8];
-    let inner_word: [u8; 5] = [73u8, 110u8, 110u8, 101u8, 114u8];
-
-    // Bare identifier before `,` or `>` emits `Named` directly; `dyn` is still rejected.
-    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_COMMA) == |type_reference_dispatch|::STATIC_PATH_ROUTE_DIRECT_NAMED);
-    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_GREATER) == |type_reference_dispatch|::STATIC_PATH_ROUTE_DIRECT_NAMED);
-    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@dyn_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_GREATER) == |type_reference_dispatch|::STATIC_PATH_ROUTE_RETIRED_DYN);
-
-    // Identifier followed by `<` (`Inner<u8>`) or `in` (`u64 in Wrapping`) skips const-expression probing.
-    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@inner_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_LESS) == |type_reference_dispatch|::STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT);
-    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_IN) == |type_reference_dispatch|::STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT);
-
-    // Arithmetic/path followups (e.g. `N + 1`, `pkg::CONST + 1`) still probe const expressions.
-    assert_true(|type_reference_dispatch|::classify_static_argument_path_head_followup(@u64_word[..], |type_reference_dispatch|::STATIC_PATH_FOLLOWUP_OTHER) == |type_reference_dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR);
-
-    // `NamedPostCheck` is deferred strictly to `<...>` applications.
-    assert_true(|type_reference_dispatch|::requires_named_post_check(true));
-    assert_true(!|type_reference_dispatch|::requires_named_post_check(false));
+    assert_true(|types|::classify_static_argument_path_head_followup("u64", punctuation_code(","), "") == |types|::STATIC_PATH_ROUTE_DIRECT_NAMED);
+    assert_true(|types|::classify_static_argument_path_head_followup("u64", punctuation_code(">"), "") == |types|::STATIC_PATH_ROUTE_DIRECT_NAMED);
+    assert_true(|types|::classify_static_argument_path_head_followup("dyn", punctuation_code(">"), "") == |types|::STATIC_PATH_ROUTE_RETIRED_DYN);
+    assert_true(|types|::classify_static_argument_path_head_followup("Inner", punctuation_code("<"), "") == |types|::STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT);
+    assert_true(|types|::classify_static_argument_path_head_followup("u64", |tokens|::KIND_IDENTIFIER, "in") == |types|::STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT);
+    assert_true(|types|::classify_static_argument_path_head_followup("u64", |tokens|::KIND_IDENTIFIER, "into") == |types|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR);
+    assert_true(|types|::classify_static_argument_path_head_followup("N", punctuation_code("+"), "") == |types|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR);
+    assert_true(|types|::classify_static_argument_path_head_followup("pkg", punctuation_code("::"), "") == |types|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR);
+    assert_true(|types|::requires_named_post_check(punctuation_code("<")));
+    assert_true(!|types|::requires_named_post_check(punctuation_code(">")));
 
     // Only non-empty ordinary generic applications allocate a type-reference argument span.
-    assert_true(|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_GENERIC, 2u64));
-    assert_true(!|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_GENERIC, 0u64));
-    assert_true(!|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_SLICE, 1u64));
-    assert_true(!|type_reference_dispatch|::requires_generic_argument_span(|type_reference_dispatch|::GENERIC_COMPLETION_RETIRED_JOIN, 1u64));
+    assert_true(|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_GENERIC, 2u64));
+    assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_GENERIC, 0u64));
+    assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_SLICE, 1u64));
+    assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_RETIRED_JOIN, 1u64));
 }
