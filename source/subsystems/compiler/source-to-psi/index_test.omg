@@ -1560,6 +1560,10 @@ machine index_postfix_selectors(
     require_true(!|index|::parse_file("machine f() { a[1 as u8<2,3] }", tokens, program));
     require_true(!|index|::parse_file("machine f() { x as [ + A, - B ] }", tokens, program));
     require_true(|index|::parse_file("machine f() { let a []: [u8;2] = [1,2]; let p: @mutable [u8] = @mutable a[..]; }", tokens, program));
+    require_true(|index|::parse_file("machine f() { let p: @write [Cell; 2] = @write a; let q: @mutable [Cell; 2] = @mutable b; }", tokens, program));
+    require_true(|index|::parse_file("machine f() { let p: @'a write [Pair<A,B>; 2] = @write a; }", tokens, program));
+    reject("machine f() { a.write[0;1] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 23, 1, tokens, program);
+    reject("machine f() { a.mutable[0;1] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 25, 1, tokens, program);
     require_true(|index|::parse_file("machine f() { machine nested(x [erased,]: Nat) {} }", tokens, program));
     reject("machine f() { a[0,] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 17, 1, tokens, program);
     reject("machine f() { a[0,1] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 17, 1, tokens, program);
@@ -1663,6 +1667,24 @@ machine index_delimiters_between_windows(
     require_true(|index|::scan_file(@source[..], tokens, program));
     source[4115] = 93;
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+}
+
+machine index_borrow_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // After 1022 calls and a two-token statement, write ends the first
+    // window and the fixed array type starts the second.
+    mutable borrowed: [u8; 4123];
+    write(@mutable borrowed[..4102], @source[..4102], 0);
+    write(@mutable borrowed[4102..], "1;let p:@write[C;2];}", 0);
+    require_true(|index|::scan_file(@borrowed[..], tokens, program));
 }
 
 machine index_operands_between_windows(
