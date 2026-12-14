@@ -1194,6 +1194,52 @@ machine soundness_joined_field_bounds(
     );
 }
 
+machine soundness_mutated_field_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let upper: bool = !|drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine change(r:@mutable R) { r.next = 100; } machine f(i:u64,j:u64,n:u64,b:bool) -> u64 requires i < n, j < n ensures result < n { mutable r:R = match b { true -> R { tag:n, next:i }, _ -> R { tag:n, next:j } }; change(@mutable r); r.next }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    let lower: bool = !|drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine change(r:@mutable R) { r.next = 0; } machine f(i:u64,j:u64,n:u64,b:bool) -> u64 requires i > n, j > n ensures result > n { mutable r:R = match b { true -> R { tag:n, next:i }, _ -> R { tag:n, next:j } }; change(@mutable r); r.next }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    let field: bool = !|drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine change(r:@mutable u64) { $r = 100; } machine f(i:u64,j:u64,n:u64,b:bool) -> u64 requires i < n, j < n ensures result < n { mutable r:R = match b { true -> R { tag:n, next:i }, _ -> R { tag:n, next:j } }; change(@mutable r.next); r.next }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    let sibling: bool = |drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine change(r:@mutable u64) { $r = 100; } machine f(i:u64,j:u64,n:u64,b:bool) -> u64 requires i < n, j < n ensures result < n { mutable r:R = match b { true -> R { tag:n, next:i }, _ -> R { tag:n, next:j } }; change(@mutable r.tag); r.next }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match upper && lower && field && sibling {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
 machine soundness_copied_field_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

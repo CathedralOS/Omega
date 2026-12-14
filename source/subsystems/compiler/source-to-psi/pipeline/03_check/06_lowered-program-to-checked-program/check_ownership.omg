@@ -1972,6 +1972,28 @@ public machine root_has_data_inv(
             && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
     }
 }
+
+// A write replaces the value in this slot. Its comparison witnesses and
+// exact bits belong to the old value just as its interval and key do.
+machine invalidate_scalar_slot(
+    slot: u64,
+    lo: |cint|::SmInt,
+    hi: |cint|::SmInt,
+    cs: @mutable |cst|::CheckState
+)
+    requires slot < 128
+{
+    cs.place_val[slot] = 0;
+    cs.place_le_val[slot] = 0;
+    cs.place_ge_val[slot] = 0;
+    cs.place_bits_known[slot] = 0;
+    cs.place_lo[slot] = lo.mag;
+    cs.place_hi[slot] = hi.mag;
+    cs.place_lo_neg[slot] = lo.neg;
+    cs.place_hi_neg[slot] = hi.neg;
+    cs.place_key[slot] = fresh_val_key(cs);
+}
+
 public machine invalidate_root_facts_p(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2057,12 +2079,7 @@ public machine invalidate_call_root_facts(
                     true -> |cint|::carrier_max_sm_p(prog, fty),
                     _ -> |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }
                 };
-                cs.place_val[slot] = 0;
-                cs.place_lo[slot] = wlo.mag;
-                cs.place_hi[slot] = whi.mag;
-                cs.place_lo_neg[slot] = wlo.neg;
-                cs.place_hi_neg[slot] = whi.neg;
-                cs.place_key[slot] = fresh_val_key(cs);
+                invalidate_scalar_slot(slot, wlo, whi, cs);
                 clear_slots(prog, ir, pid, base, fc, eff_ty, eb, j + 1, cs)
             },
             _ -> {}
@@ -2108,23 +2125,9 @@ machine invalidate_root_field_facts(
             _ -> |cint|::carrier_max(pty)
         };
         match base > 0 && base < 128 && f_idx < fc && f_idx < 64 && base + f_idx < 128 {
-            true -> zero_one(base + f_idx, wide_hi, cs),
+            true -> invalidate_scalar_slot(base + f_idx, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: wide_hi }, cs),
             _ -> {}
         };
-    }
-    machine zero_one(
-        slot: u64,
-        wide_hi: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires slot < |psi|::MAX_PLACES
-    {
-        cs.place_val[slot] = 0;
-        cs.place_lo[slot] = 0;
-        cs.place_hi[slot] = wide_hi;
-        cs.place_lo_neg[slot] = 0;
-        cs.place_hi_neg[slot] = 0;
-        cs.place_key[slot] = fresh_val_key(cs);
     }
 }
 
@@ -2182,24 +2185,9 @@ public machine invalidate_root_field_facts_p(
             _ -> |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }
         };
         match base > 0 && base < 128 && eff_idx < fc && eff_idx < 64 && base + eff_idx < 128 {
-            true -> zero_one(base + eff_idx, wlo, whi, cs),
+            true -> invalidate_scalar_slot(base + eff_idx, wlo, whi, cs),
             _ -> {}
         };
-    }
-    machine zero_one(
-        slot: u64,
-        wlo: |cint|::SmInt,
-        whi: |cint|::SmInt,
-        cs: @mutable |cst|::CheckState
-    )
-        requires slot < 128
-    {
-        cs.place_val[slot] = 0;
-        cs.place_lo[slot] = wlo.mag;
-        cs.place_hi[slot] = whi.mag;
-        cs.place_lo_neg[slot] = wlo.neg;
-        cs.place_hi_neg[slot] = whi.neg;
-        cs.place_key[slot] = fresh_val_key(cs);
     }
 }
 
