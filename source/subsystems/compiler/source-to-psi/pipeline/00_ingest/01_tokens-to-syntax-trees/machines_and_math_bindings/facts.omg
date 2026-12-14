@@ -196,7 +196,8 @@ machine parse_fact_list(
                         false -> parse_fact_list(owner, source, stream, next, generation, page, table, remaining - 1)
                     }
                 },
-                |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> Result::Incomplete,
+                // Only machine outcome clauses have a separate arrow grammar.
+                (owner in FactOwner::Machine) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> Result::Incomplete,
                 _ -> Result::ExpectedSeparator { site: rest }
             }
         },

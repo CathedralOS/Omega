@@ -482,6 +482,7 @@ public machine test_capability_state_contract_errors()
     refused(@mutable file, "capability C { state read() requires true boundary Old }", 42, 50, boundary);
     refused(@mutable file, "capability C { state read(x: u8,) {} }", 32, 33, "expected identifier, found punctuation `)`");
     refused(@mutable file, "capability C { state read() requires true : false }", 42, 43, "expected `;`, `,`, or end of proof facts");
+    refused(@mutable file, "capability C { state read() requires true -> false }", 42, 44, "expected `;`, `,`, or end of proof facts");
     refused(@mutable file, "capability C { state bad() requires 1 in 2 }", 43, 44, "`in` range proof facts require a range separator");
 
     machine refused(
