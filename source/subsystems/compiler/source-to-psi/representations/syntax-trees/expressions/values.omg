@@ -85,7 +85,11 @@ public data ExpressionTable {
     fields: [TableStructLiteralField; 128];
     field_count: u32;
     evidence: [|identifiers|::Identifier; 128];
+    static_arguments: [StaticMachineArgument; 128];
+    lifetimes: [|identifiers|::Identifier; 128];
     evidence_count: u32;
+    static_count: u32;
+    lifetime_count: u32;
 }
 
 public machine record_qualifier(
@@ -112,6 +116,8 @@ public data ExpressionCheckpoint [copy] {
     path_count: u32;
     field_count: u32;
     evidence_count: u32;
+    static_count: u32;
+    lifetime_count: u32;
     owned_len: u64;
 }
 
@@ -125,6 +131,8 @@ public machine checkpoint(
         path_count: table.path_count,
         field_count: table.field_count,
         evidence_count: table.evidence_count,
+        static_count: table.static_count,
+        lifetime_count: table.lifetime_count,
         owned_len: table.path_text.owned_len
     }
 }
@@ -139,6 +147,8 @@ public machine rewind(
     table.path_count = saved.path_count;
     table.field_count = saved.field_count;
     table.evidence_count = saved.evidence_count;
+    table.static_count = saved.static_count;
+    table.lifetime_count = saved.lifetime_count;
     table.path_text.owned_len = saved.owned_len;
 }
 
@@ -395,4 +405,12 @@ public data TableCallExpression [copy] {
     arguments: |rel|::PageHandleSpan;
     evidence_arguments: |rel|::PageHandleSpan;
     operational_acknowledgement: |semantics|::CallOperationalAcknowledgement;
+}
+
+// expressions/values.rs::StaticMachineArgument. Name paths share the
+// expression identifier page. A projected evidence term has one member.
+public data StaticMachineArgument [copy] {
+    case Name(path: |rel|::PageHandleSpan);
+    case EvidenceProjection(term: |identifiers|::Identifier, member: |identifiers|::Identifier);
+    case ConstLiteral(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
 }
