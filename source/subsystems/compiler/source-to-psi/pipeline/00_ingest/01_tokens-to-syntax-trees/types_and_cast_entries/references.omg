@@ -27,6 +27,7 @@ public data TypePosition [copy] {
     case Ordinary;
     case BindingAnnotation;
     case WithoutDomainSuffix;
+    case Effect;
 }
 
 public data TypeError [copy] {
@@ -128,7 +129,7 @@ machine next_domain_constraint(
     table: @mutable |types|::TypeReferenceTable,
     pending: @mutable |args|::Pending
 ) -> Step {
-    transition |names|::parse_static_name(stream, cursor, base.generation, table) {
+    transition |names|::parse_static_name(stream, cursor, base.generation, true, table) {
         |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
         |names|::NameResult::Expected { site, code } -> expected(site, code),
         |names|::NameResult::Parsed { name, rest } -> {
@@ -139,7 +140,7 @@ machine next_domain_constraint(
                         name: name,
                         target: target,
                         allows_some: false,
-                        start: pending.argument_count
+                        start: pending.handles.argument_count
                     };
                     Step::Enter {
                         frame: TypeFrame::Application { call: call },
@@ -449,14 +450,14 @@ machine finish_argument(
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        !|args|::push_argument(pending, current) -> Step::Stop { result: TypeResult::Incomplete },
+        !|args|::push_argument(@mutable pending.handles, current) -> Step::Stop { result: TypeResult::Incomplete },
         code == |input|::PUNCT_COMMA -> Step::Enter {
                 frame: TypeFrame::Application { call: call },
                 rest: |input|::cursor_advance(stream, cursor)
             },
         code != GREATER -> expected(cursor, GREATER),
         _ -> {
-            let range: |spans|::PageHandleSpan = |args|::finish_arguments(pending, call.start, table, current.generation);
+            let range: |spans|::PageHandleSpan = |args|::finish_arguments(@mutable pending.handles, call.start, table, current.generation);
             transition range.count == 0 {
                 true -> Step::Stop { result: TypeResult::Incomplete },
                 false -> {
@@ -570,49 +571,62 @@ machine enter_type(
         kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
                 result: TypeResult::Refused { error: inline_callable_error(), site: cursor }
             },
-        _ -> {
-            let names_before: u64 = tables.type_references.used;
-            transition |names|::parse_static_name(stream, cursor, generation, @mutable tables.type_references) {
-                |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
-                |names|::NameResult::Expected { site, code } -> expected(site, code),
-                |names|::NameResult::Parsed { name, rest } -> {
-                    let next: u8 = |input|::cursor_code(stream, rest);
-                    transition {
-                        next == |input|::PUNCT_LEFT_BRACKET ->
-                            Step::Stop {
-                                result: TypeResult::Refused {
-                                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
-                                    site: rest
-                                }
-                            },
-                        |dispatch|::requires_named_post_check(next) -> {
-                            mutable types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
-                            types_before.used = names_before;
-                            let post_check: |args|::NamedPostCheck = |args|::NamedPostCheck {
-                                authored: cursor,
-                                types_before: types_before,
-                                values_before: |values|::checkpoint(@tables.expressions)
-                            };
-                            let first: u64 = tables.type_references.lifetime_count;
-                            begin_generic(
-                                source,
-                                stream,
-                                |input|::cursor_advance(stream, rest),
-                                name,
-                                first,
-                                start,
-                                @mutable tables.type_references,
-                                allows_some,
-                                post_check,
-                                |tokens|::COMPACT_MAX_TOKENS
-                            )
-                        },
-                        _ -> Step::Emit {
-                                node: |types|::TypeReferenceNode::Named { name: name },
-                                rest: rest
-                            }
+        _ -> enter_named(source, stream, cursor, generation, tables, start, allows_some, true)
+    }
+}
+
+// Effect references start with exactly one (possibly file-qualified)
+// declaration name. Their arguments still use the ordinary type grammar.
+machine enter_named(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    start: u64,
+    allows_some: bool,
+    allow_members: bool
+) -> Step {
+    let names_before: u64 = tables.type_references.used;
+    transition |names|::parse_static_name(stream, cursor, generation, allow_members, @mutable tables.type_references) {
+        |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
+        |names|::NameResult::Expected { site, code } -> expected(site, code),
+        |names|::NameResult::Parsed { name, rest } -> {
+            let next: u8 = |input|::cursor_code(stream, rest);
+            transition {
+                next == |input|::PUNCT_LEFT_BRACKET ->
+                    Step::Stop {
+                        result: TypeResult::Refused {
+                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
+                            site: rest
+                        }
+                    },
+                |dispatch|::requires_named_post_check(next) -> {
+                    mutable types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
+                    types_before.used = names_before;
+                    let post_check: |args|::NamedPostCheck = |args|::NamedPostCheck {
+                        authored: cursor,
+                        types_before: types_before,
+                        values_before: |values|::checkpoint(@tables.expressions)
+                    };
+                    let first: u64 = tables.type_references.lifetime_count;
+                    begin_generic(
+                        source,
+                        stream,
+                        |input|::cursor_advance(stream, rest),
+                        name,
+                        first,
+                        start,
+                        @mutable tables.type_references,
+                        allows_some,
+                        post_check,
+                        |tokens|::COMPACT_MAX_TOKENS
+                    )
+                },
+                _ -> Step::Emit {
+                        node: |types|::TypeReferenceNode::Named { name: name },
+                        rest: rest
                     }
-                }
             }
         }
     }
@@ -839,7 +853,7 @@ public machine initialize(
 ) {
     stack.depth = 0;
     stack.without_domain_suffix = false;
-    stack.pending.argument_count = 0;
+    stack.pending.handles.argument_count = 0;
     stack.pending.constraint_count = 0;
     stack.expressions.base = 0;
     stack.expressions.matches.used = 0;
@@ -915,13 +929,17 @@ machine parse(
     mutable stack: Stack;
     initialize(@mutable stack, tables.expressions.field_count);
     stack.without_domain_suffix = match start {
-        Start::Type { position } -> position in TypePosition::WithoutDomainSuffix,
+        Start::Type { position } -> (position in TypePosition::WithoutDomainSuffix) || (position in TypePosition::Effect),
         _ -> false
     };
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
     let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
     let first: Step = match start {
-        Start::Type { position } -> enter_type(source, stream, cursor, generation, tables, 0, position in TypePosition::BindingAnnotation),
+        Start::Type { position } ->
+            match position {
+                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, 0, false, false),
+                _ -> enter_type(source, stream, cursor, generation, tables, 0, position in TypePosition::BindingAnnotation)
+            },
         Start::Expression { goal } -> {
             stack.expressions.goal = goal;
             Step::Expression {
@@ -1019,7 +1037,7 @@ machine finish_expression(
                                         false -> {
                                             |values|::rewind(@mutable tables.expressions, probe.values_before);
                                             |types|::rewind(@mutable tables.type_references, probe.types_before);
-                                            stack.pending.argument_count = first;
+                                            stack.pending.handles.argument_count = first;
                                             stack.pending.constraint_count = probe.constraints;
                                             stack.expressions.field_lists = probe.fields;
                                             stack.expressions.matches.used = probe.matches;
@@ -1055,7 +1073,7 @@ machine cast_step(
             },
         |casts|::Action::Target { site, cursor } -> Step::Enter { frame: TypeFrame::CastTarget { site: site }, rest: cursor },
         |casts|::Action::Domain { site, cursor } -> {
-            transition |names|::parse_static_name(stream, cursor, generation, @mutable tables.type_references) {
+            transition |names|::parse_static_name(stream, cursor, generation, true, @mutable tables.type_references) {
                 |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
                 |names|::NameResult::Expected { site as failure, code } -> expected(failure, code),
                 |names|::NameResult::Parsed { name, rest } -> {
@@ -1064,7 +1082,7 @@ machine cast_step(
                             let call: |args|::Application = |args|::Application {
                                 name: name,
                                 target: |args|::Target::Cast { site: site },
-                                start: stack.pending.argument_count,
+                                start: stack.pending.handles.argument_count,
                                 allows_some: false
                             };
                             Step::Enter {
@@ -1101,7 +1119,7 @@ machine begin_requirement_type(
     table: @mutable |types|::TypeReferenceTable,
     start: u64
 ) -> Step {
-    transition |names|::parse_static_name(stream, rest, generation, table) {
+    transition |names|::parse_static_name(stream, rest, generation, true, table) {
         |names|::NameResult::Parsed { name, rest as separator } -> {
             let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
             let first: u64 = table.lifetime_count;
@@ -1143,7 +1161,7 @@ machine advance_type(
                                     stack.expressions.base = test.depth + 1;
                                     let call: |args|::Application = |args|::Application {
                                         target: |args|::Target::Membership { test: test },
-                                        start: stack.pending.argument_count,
+                                        start: stack.pending.handles.argument_count,
                                         ..
                                     };
                                     Step::Enter { frame: TypeFrame::Application { call: call }, rest: cursor }
@@ -1231,7 +1249,7 @@ machine advance_type(
                 true -> {
                     stack.frames[depth] = frame;
                     stack.depth = depth + 1;
-                    let start: u64 = stack.pending.argument_count;
+                    let start: u64 = stack.pending.handles.argument_count;
                     transition frame {
                         TypeFrame::AppliedRequirement { head_end,.. } -> {
                             transition {

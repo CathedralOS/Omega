@@ -13,6 +13,8 @@ use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_expressions}/parse.omg as expressions;
 use facts.omg;
+use effects.omg as services;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use ranking.omg;
 
 public data Issue [copy] {
@@ -29,8 +31,10 @@ public data Issue [copy] {
     case RetiredIncreases;
     case RetiredRankingBlock;
     case MissingRangeSeparator(found: u8);
-    case MissingService;
-    case TrailingService;
+    case Service(issue: |services|::Issue);
+    case BoundOnOrdinary;
+    case BoundOnBody;
+    case BoundOnMethod;
     case RetiredEffects;
     case RetiredVia;
     case RetiredCrashNone;
@@ -46,6 +50,7 @@ public data Result [copy] {
     case Identifier(refusal: |input|::ParseRefusal);
     case Invalid(issue: Issue, site: |input|::SourceSpan);
     case Expected(site: |input|::ParserCursor, code: u8);
+    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
     case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
     case Incomplete;
 }
@@ -54,6 +59,7 @@ data Step [copy] {
     case Taken(kind: |syntax|::ClauseKind, rest: |input|::ParserCursor);
     case Invalid(issue: Issue, at: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
+    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
     case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
     case Identifier(refusal: |input|::ParseRefusal);
     case Incomplete;
@@ -75,7 +81,12 @@ public machine parse_machine_clauses(
     item.suspend_modality = |semantics|::MODALITY_NEVER;
     item.block_modality = |semantics|::MODALITY_NEVER;
     let first: u32 = page.used;
-    scan(source, stream, cursor, item, page, table, first, first, false)
+    mutable pending: |services|::Pending;
+    pending.explicit = false;
+    pending.bound = false;
+    pending.reaches.argument_count = 0;
+    pending.invokes.argument_count = 0;
+    scan(source, stream, cursor, item, page, table, first, first, @mutable pending)
 }
 
 machine scan(
@@ -87,7 +98,7 @@ machine scan(
     table: @mutable |trees|::SyntaxTreeTables,
     first: u32,
     index: u32,
-    explicit_reach: bool
+    pending: @mutable |services|::Pending
 ) -> Result
     terminates by 4294967295u32 - index
     crashes? Trap
@@ -109,10 +120,13 @@ machine scan(
                 },
                 false -> {}
             };
-            Result::Parsed {
-                declaration: item,
-                rest: cursor,
-                explicit_reach: explicit_reach
+            transition |services|::publish(pending, @mutable item, table) {
+                true -> Result::Parsed {
+                        declaration: item,
+                        rest: cursor,
+                        explicit_reach: pending.explicit
+                    },
+                false -> Result::Incomplete
             }
         },
         cursor.pos == cursor.end || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_RIGHT_BRACE || (index > first && |tokens|::compact_is_punctuation(code) && code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW) ->
@@ -123,9 +137,10 @@ machine scan(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_clause(source, stream, cursor, @mutable item, table, index == first);
+            let step: Step = take_clause(source, stream, cursor, @mutable item, table, pending, index == first);
             transition step {
                 Step::Incomplete -> Result::Incomplete,
+                Step::Type { error, site } -> Result::Type { error: error, site: site },
                 Step::Expected { site, code as required } -> Result::Expected { site: site, code: required },
                 Step::Expression { site, error } -> Result::Expression { site: site, error: error },
                 Step::Identifier { refusal } -> Result::Identifier { refusal: refusal },
@@ -200,8 +215,7 @@ machine scan(
                                                 }
                                             };
                                             page.used = index + 1u32;
-                                            let reached: bool = explicit_reach || (kind in |syntax|::ClauseKind::ReachesNone);
-                                            scan(source, stream, next, item, page, table, first, index + 1u32, reached)
+                                            scan(source, stream, next, item, page, table, first, index + 1u32, pending)
                                         }
                                     }
                                 }
@@ -246,6 +260,7 @@ machine take_clause(
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |services|::Pending,
     first: bool
 ) -> Step
     crashes? Trap
@@ -317,7 +332,14 @@ machine take_clause(
                 }
             }
         },
-        word == |effects|::CLAUSE_WORD_REACHES -> take_reaches(source, stream, after),
+        word == |effects|::CLAUSE_WORD_REACHES || word == |effects|::CLAUSE_WORD_INVOKES -> {
+            transition |services|::parse(source, stream, after, item.path.start.generation, table, pending, word == |effects|::CLAUSE_WORD_INVOKES) {
+                |services|::Result::Parsed { kind, rest as next } -> Step::Taken { kind: kind, rest: next },
+                |services|::Result::Invalid { issue, site } -> Step::Invalid { issue: Issue::Service { issue: issue }, at: site },
+                |services|::Result::Type { error, site } -> Step::Type { error: error, site: site },
+                |services|::Result::Incomplete -> Step::Incomplete
+            }
+        },
         word == |effects|::CLAUSE_WORD_REQUIRES -> Step::Taken { kind: |syntax|::ClauseKind::Requires, rest: after },
         word == |effects|::CLAUSE_WORD_ENSURES -> Step::Taken { kind: |syntax|::ClauseKind::Ensures, rest: after },
         word == |effects|::CLAUSE_WORD_CRASHES -> {
@@ -368,29 +390,5 @@ machine take_crash(
                     }
             }
         }
-    }
-}
-
-machine take_reaches(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
-) -> Step {
-    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let none: bool = |keywords|::lexeme_equals(spelling, "none");
-    let rest: |input|::ParserCursor = match none {
-        true -> |input|::cursor_advance(stream, cursor),
-        false -> cursor
-    };
-    let code: u8 = |input|::cursor_code(stream, rest);
-    let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)));
-    // Nonempty service lists and installation bounds need type references.
-    let boundary: bool = code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (word != |effects|::CLAUSE_WORD_OTHER && word != |effects|::CLAUSE_WORD_RETIRED_INCREASES);
-    let status: u32 = |effects|::validate_reaches_clause_transition(false, 0u32, false, none, boundary, boundary);
-    transition {
-        status == |effects|::REACHES_CHECK_NONE_WITH_TRAILING -> Step::Invalid { issue: Issue::TrailingService, at: rest },
-        status == |effects|::REACHES_CHECK_EMPTY_CLAUSE -> Step::Invalid { issue: Issue::MissingService, at: cursor },
-        none && status == |effects|::REACHES_CHECK_OK -> Step::Taken { kind: |syntax|::ClauseKind::ReachesNone, rest: rest },
-        _ -> Step::Incomplete
     }
 }

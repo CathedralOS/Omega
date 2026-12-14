@@ -33,9 +33,13 @@ public data Application [copy] {
 
 // Match the two destination pages. Each frame remembers the start of
 // its suffix, so suspending a constraint never widens an argument slot.
-public data Pending {
+public data HandleList {
     arguments: [|spans|::PageHandle; 128];
     argument_count: u64;
+}
+
+public data Pending {
+    handles: HandleList;
     constraints: [|types|::DomainConstraint; 128];
     constraint_count: u64;
 }
@@ -59,7 +63,7 @@ public machine span(
 // Only nonempty lists reach these machines. A default span signals
 // insufficient space and leaves both counts unchanged.
 public machine push_argument(
-    pending: @mutable Pending,
+    pending: @mutable HandleList,
     value: |spans|::PageHandle
 ) -> bool {
     let slot: u64 = pending.argument_count;
@@ -74,7 +78,7 @@ public machine push_argument(
 }
 
 public machine finish_arguments(
-    pending: @mutable Pending,
+    pending: @mutable HandleList,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
     generation: u32

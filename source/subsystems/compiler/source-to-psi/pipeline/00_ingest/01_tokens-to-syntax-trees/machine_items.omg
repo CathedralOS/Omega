@@ -5,6 +5,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use {stage01_machines_and_math_bindings}/machines.omg;
+use {stage01_machines_and_math_bindings}/clauses.omg as contracts;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -99,9 +100,11 @@ machine parse_prefix(
                         },
                         end: members[(used + n - 1u32) as u64].source_span.span.end
                     };
-                    transition |qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) {
-                        false -> Result::Incomplete,
-                        true -> Result::Parsed { declaration: declaration, rest: rest, next_member: used + n }
+                    transition {
+                        declaration.service_reach_is_installation_bound && declaration.bodyless && !declaration.boundary -> invalid_bound(stream, rest, false),
+                        !|qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) ->
+                            Result::Incomplete,
+                        _ -> Result::Parsed { declaration: declaration, rest: rest, next_member: used + n }
                     }
                 }
             }
@@ -169,6 +172,7 @@ machine parse_children(
             mutable item: |declarations|::Machine = frame.item;
             item.span.span.end = |tokens|::stream_span(stream, cursor.pos).end as u64;
             transition {
+                item.service_reach_is_installation_bound -> invalid_bound(stream, rest, item.boundary),
                 current > 0 && item.is_public -> refuse(stream, frame.site, |expected|::MemberError::Export),
                 !publish(@mutable tables.nested_machines, @stack.frames[current + 1..limit], @mutable item) -> Result::Incomplete,
                 current == 0 -> Result::Parsed { declaration: item, rest: rest, next_member: used },
@@ -317,5 +321,19 @@ machine publish(
                 copy_children(items, children, index + 1)
             }
         }
+    }
+}
+
+machine invalid_bound(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    boundary: bool
+) -> Result {
+    let issue: |contracts|::Issue = match boundary {
+        true -> |contracts|::Issue::BoundOnBody,
+        false -> |contracts|::Issue::BoundOnOrdinary
+    };
+    Result::Refused {
+        error: |expected|::machine_clause(issue, |input|::expected_one_of_here(stream, rest, 0u8).source_span)
     }
 }

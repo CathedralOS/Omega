@@ -11,6 +11,8 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_machines_and_math_bindings}/effects.omg as services;
+use {stage01_contracts}/effects_and_clauses.omg as checks;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_statements_and_transitions}/transition_blocks.omg as blocks;
 use {stage01_statements_and_transitions}/pattern_fields.omg as fields;
@@ -1003,9 +1005,38 @@ machine clause_message(
         |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
         |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
         |clauses|::Issue::DuplicateSuspend -> |src|::append_bytes(out, 0, "duplicate `suspends` operational clause"),
-        |clauses|::Issue::TrailingService ->
-            |src|::append_bytes(out, 0, "`reaches none` admits no service members; write `reaches <Service> + ...` to name services"),
-        |clauses|::Issue::MissingService -> |src|::append_bytes(out, 0, "expected a service after `reaches`; write `reaches none` for an empty reach ceiling"),
+        |clauses|::Issue::BoundOnBody ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement, not on a checked body or realization"
+            ),
+        |clauses|::Issue::BoundOnOrdinary ->
+            |src|::append_bytes(out, 0, "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement"),
+        |clauses|::Issue::BoundOnMethod -> |src|::append_bytes(out, 0, "`reaches <= Bound` is permitted only on a bodyless boundary-trait requirement"),
+        |clauses|::Issue::Service { issue as service } -> {
+            transition service {
+                |services|::Issue::Missing -> |src|::append_bytes(out, 0, "expected a service after `reaches`; write `reaches none` for an empty reach ceiling"),
+                |services|::Issue::Trailing ->
+                    |src|::append_bytes(out, 0, "`reaches none` admits no service members; write `reaches <Service> + ...` to name services"),
+                |services|::Issue::DuplicateBound -> |src|::append_bytes(out, 0, "an installation-bound reach row must be declared once as `reaches <= Bound`"),
+                |services|::Issue::Combined -> |src|::append_bytes(out, 0, "an installation-bound reach bound cannot be combined with another `reaches` clause"),
+                |services|::Issue::EmptyBound ->
+                    |src|::append_bytes(out, 0, "an installation-bound reach row requires a nonempty upper bound after `reaches <=`"),
+                |services|::Issue::Retired { name, replacement } -> {
+                    let prefix: u64 = |src|::append_bytes(out, 0, "`reaches ");
+                    let spelling: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
+                    let info: u64 = |src|::append_bytes(out, spelling, "` is invalid: `reaches` contains boundary-service identities only; write `");
+                    let clause: @[u8] = match replacement {
+                        |checks|::RETIRED_REACH_SUSPEND -> "suspends",
+                        |checks|::RETIRED_REACH_BLOCK -> "blocks",
+                        _ -> "the appropriate independent `suspends` and/or `blocks` clause"
+                    };
+                    let suggestion: u64 = |src|::append_bytes(out, info, clause);
+                    |src|::append_bytes(out, suggestion, "` as an independent operational clause")
+                }
+            }
+        },
         |clauses|::Issue::RetiredCrashNone -> |src|::append_bytes(out, 0, "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes"),
         |clauses|::Issue::RetiredEffects -> |src|::append_bytes(out, 0, "the `effects` reach clause is retired; write `reaches <Service> + ...`"),
         |clauses|::Issue::RetiredVia ->

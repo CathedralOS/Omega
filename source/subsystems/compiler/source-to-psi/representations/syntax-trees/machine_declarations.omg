@@ -12,6 +12,8 @@ public data ClauseKind [copy] {
     case TerminatesQuestion;
     case TerminatesBy;
     case ReachesNone;
+    case Reaches;
+    case Invokes;
     case Suspends;
     case Blocks;
     case Requires;
@@ -74,6 +76,9 @@ public data Machine [copy] {
     block_modality: u8;
     declares_no_crash_route: bool;
     clauses: |spans|::PageHandleSpan;
+    service_reaches: |spans|::PageHandleSpan;
+    service_reach_is_installation_bound: bool;
+    invokes: |spans|::PageHandleSpan;
     span: |spans|::SyntaxSourceSpan;
 }
 

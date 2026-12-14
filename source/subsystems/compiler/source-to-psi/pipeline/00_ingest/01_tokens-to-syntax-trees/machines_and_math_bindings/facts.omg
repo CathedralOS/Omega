@@ -72,10 +72,18 @@ machine boundary_at(
     cursor: |input|::ParserCursor
 ) -> bool {
     let code: u8 = |input|::cursor_code(stream, cursor);
+    cursor.pos >= cursor.end || code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA
+        || code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE || clause_boundary(source, stream, cursor)
+}
+
+public machine clause_boundary(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        cursor.pos >= cursor.end || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> true,
-        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA || code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE ->
-            true,
+        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> true,
         !|tokens|::compact_is_identifier_for_parser(code) -> false,
         _ -> {
             let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
