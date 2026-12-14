@@ -39,10 +39,22 @@ public machine take_integer_literal(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> IntegerResult {
-    let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(|input|::cursor_code(stream, cursor));
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
+        true -> parse_integer_literal(source, stream, cursor, |tokens|::decode_integer_literal_kind(code)),
+        false -> IntegerResult::Invalid
+    }
+}
+
+machine parse_integer_literal(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    kind: |tokens|::IntegerLiteralKind
+) -> IntegerResult {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
-    let radix: u8 = match kind.num_base {
+    let radix: u8 = match kind.base {
         |tokens|::NUM_BASE_BINARY -> |numbers|::RADIX_BINARY,
         |tokens|::NUM_BASE_OCTAL -> |numbers|::RADIX_OCTAL,
         |tokens|::NUM_BASE_HEXADECIMAL -> |numbers|::RADIX_HEXADECIMAL,
@@ -52,26 +64,26 @@ public machine take_integer_literal(
         true -> 0,
         false -> 2
     };
-    transition kind.tag == |tokens|::TAG_INT_LITERAL && !kind.flag_a && prefix < spelling.length {
+    transition !kind.empty_digits && prefix < spelling.length {
         false -> IntegerResult::Invalid,
         true -> {
             let body: @[u8] = @spelling[prefix..];
-            let end: u64 = match kind.flag_b {
+            let end: u64 = match kind.has_suffix {
                 true -> suffix_start(body, body.length),
                 false -> body.length
             };
-            let carrier: |numbers|::LandedIntegerType = match kind.flag_b {
+            let carrier: |numbers|::LandedIntegerType = match kind.has_suffix {
                 true -> |numbers|::landed_from_name(@body[end..]),
                 false -> |numbers|::landed_none()
             };
-            transition kind.flag_b && (end == 0 || carrier.kind == |numbers|::LANDED_NONE) {
+            transition kind.has_suffix && (end == 0 || carrier.kind == |numbers|::LANDED_NONE) {
                 true -> IntegerResult::UnknownSuffix,
                 false -> {
                     let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(false, radix, @body[..end]);
                     transition {
                         !parsed.ok || end > 4294967295u64 -> IntegerResult::Invalid,
                         _ -> {
-                            let value: |numbers|::IntegerLiteral = match kind.flag_b {
+                            let value: |numbers|::IntegerLiteral = match kind.has_suffix {
                                 true ->
                                     |numbers|::int_lit_with_landing(
                                         parsed.literal,
@@ -116,8 +128,8 @@ machine float_suffix_start(
     transition index < text.length {
         false -> index,
         true -> {
-            let b: u8 = text[index];
-            transition (b >= 65 && b <= 90) || (b >= 97 && b <= 122) {
+            let byte: u8 = text[index];
+            transition (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
                 false -> float_suffix_start(text, index + 1, skip_exponent),
                 true -> {
                     transition skip_exponent {
@@ -135,19 +147,31 @@ public machine take_float_text(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> FloatResult {
-    let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(|input|::cursor_code(stream, cursor));
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition code >= |tokens|::FLOAT_BASE && code < |tokens|::COMPACT_KIND_COUNT {
+        true -> validate_float_literal(source, stream, cursor, |tokens|::decode_float_literal_kind(code)),
+        false -> FloatResult::Invalid
+    }
+}
+
+machine validate_float_literal(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    kind: |tokens|::FloatLiteralKind
+) -> FloatResult {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let text: @[u8] = |text|::spelling(source, span);
-    transition kind.tag == |tokens|::TAG_FLOAT_LITERAL && !kind.flag_b && text.length > 0 {
+    transition !kind.empty_exponent && text.length > 0 {
         false -> FloatResult::Invalid,
         true -> {
-            let offset: u64 = match kind.flag_c {
-                true -> float_suffix_start(text, 0, kind.flag_a),
+            let offset: u64 = match kind.has_suffix {
+                true -> float_suffix_start(text, 0, kind.has_exponent),
                 false -> text.length
             };
             let suffix: @[u8] = @text[offset..];
             transition {
-                !kind.flag_c || |keywords|::lexeme_equals(suffix, "f32") || |keywords|::lexeme_equals(suffix, "f64") ->
+                !kind.has_suffix || |keywords|::lexeme_equals(suffix, "f32") || |keywords|::lexeme_equals(suffix, "f64") ->
                     FloatResult::Taken {
                         spelling: |floats|::float_spelling_source_backed(cursor.source_owner, cursor.source_id, span.start, span.end),
                         rest: |input|::cursor_advance(stream, cursor)

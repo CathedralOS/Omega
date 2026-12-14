@@ -55,7 +55,8 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     let invalid_code: u8 = |cm|::COMPACT_KIND_COUNT;
     require_true(!|cm|::stream_push_raw(@mutable bufs.stream, invalid_code, 0u32));
     require_true(bufs.stream.token_len == 0u64);
-    require_true(|cm|::compact_decode(invalid_code).tag == |cm|::TAG_INVALID);
+    require_true(|cm|::compact_decode(invalid_code) in |cm|::TokenKind::Invalid);
+    require_true(|cm|::compact_decode(255u8) in |cm|::TokenKind::Invalid);
     require_true(!|cm|::compact_is_trivia(invalid_code));
     require_true(!|cm|::compact_is_keyword(invalid_code));
     require_true(!|cm|::compact_is_punctuation(invalid_code));
@@ -70,8 +71,8 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     {
         transition code < |cm|::COMPACT_KIND_COUNT {
             true -> {
-                let decoded: |cm|::DecodedTokenKind = |cm|::compact_decode(code);
-                require_true(decoded.tag != |cm|::TAG_INVALID);
+                let decoded: |cm|::TokenKind = |cm|::compact_decode(code);
+                require_true(!(decoded in |cm|::TokenKind::Invalid));
                 require_true(|cm|::compact_reencode(decoded) == code);
                 let is_trivia: bool = |cm|::compact_is_trivia(code);
                 let is_keyword: bool = |cm|::compact_is_keyword(code);
@@ -81,6 +82,25 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
                 require_true(is_keyword == (code >= 5u8 && code < 33u8));
                 require_true(is_punctuation == (code >= 33u8 && code < 96u8));
                 require_true(is_numeric == (code >= 96u8 && code < 120u8));
+                match decoded {
+                    |cm|::TokenKind::NumericLiteral { literal } -> {
+                        match literal {
+                            |cm|::NumericLiteralKind::Integer { integer } -> {
+                                require_true(code >= 96u8 && code < 112u8);
+                                require_true(integer.base == (code / 4u8) % 4u8);
+                                require_true(integer.empty_digits == (code % 4u8 >= 2u8));
+                                require_true(integer.has_suffix == (code % 2u8 == 1u8));
+                            },
+                            |cm|::NumericLiteralKind::Float { float } -> {
+                                require_true(code >= 112u8);
+                                require_true(float.has_exponent == (code >= 116u8));
+                                require_true(float.empty_exponent == (code % 4u8 >= 2u8));
+                                require_true(float.has_suffix == (code % 2u8 == 1u8));
+                            }
+                        }
+                    },
+                    _ -> require_true(!is_numeric)
+                };
                 check_all(code + 1u8)
             },
             _ -> {}
