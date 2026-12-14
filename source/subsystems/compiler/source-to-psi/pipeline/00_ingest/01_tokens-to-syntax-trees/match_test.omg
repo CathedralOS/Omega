@@ -109,6 +109,15 @@ public machine test_match_errors_rewind_nested_pages()
     check(file.roots.tables.expressions.arm_count == 0 && file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.pattern_count == 0);
     check(|syntax|::parse_text("machine f() { match {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { match x { _ } }", @mutable file) in |syntax|::ParseResult::Parse);
+    match |syntax|::parse_text("machine f() { match x { 0 -> 1, false } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 32 && error.end == 37);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { match x { 1 if -> a, _ -> b } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { match x { true -> 1, false -> 2 } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 2 && file.roots.tables.expressions.arm_count == 2);
 }

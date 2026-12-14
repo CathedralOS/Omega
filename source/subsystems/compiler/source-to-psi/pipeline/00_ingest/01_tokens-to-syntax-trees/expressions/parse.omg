@@ -1267,7 +1267,6 @@ machine match_arms(
                 }
             }
         },
-        frame.subjects.count > 0u32 && code == |input|::PUNCT_COMMA -> refuse(ExpressionError::MissingArrow, cursor),
         _ -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
             let next: |arms|::Frame = |arms|::Frame {
@@ -1276,11 +1275,30 @@ machine match_arms(
                 subjects: frame.subjects,
                 arm_base: frame.arm_base,
                 arm_start: span.start as u64,
+                input_end: cursor.end,
                 ..
             };
-            transition |keywords|::lexeme_equals(|text|::spelling(source, span), "_") {
-                true -> match_after_pattern(stream, stack, depth, next, after),
-                false -> descend(stack, depth, Frame::Match { state: next }, cursor)
+            // patterns/rows.rs splits a subject row at its top-level arrow.
+            // Subjectless conditions parse directly on the enclosing cursor.
+            mutable row: |input|::ParserCursor = cursor;
+            let split: |input|::OptionalTokenOffset = match frame.subjects.count > 0u32 {
+                true -> |input|::find_top_level_punctuation(stream, cursor, ARROW),
+                false -> |input|::OptionalTokenOffset { .. }
+            };
+            transition {
+                frame.subjects.count > 0u32 && !split.found -> refuse(ExpressionError::MissingArrow, cursor),
+                _ -> {
+                    match split.found && cursor.pos <= cursor.end && split.offset < cursor.end - cursor.pos {
+                        true -> {
+                            row.end = cursor.pos + split.offset;
+                        },
+                        false -> {}
+                    };
+                    transition |keywords|::lexeme_equals(|text|::spelling(source, span), "_") {
+                        true -> match_after_pattern(stream, stack, depth, next, |input|::cursor_advance(stream, row)),
+                        false -> descend(stack, depth, Frame::Match { state: next }, row)
+                    }
+                }
             }
         }
     }
@@ -1293,8 +1311,10 @@ machine match_after_pattern(
     frame: |arms|::Frame,
     rest: |input|::ParserCursor
 ) -> Step {
-    let code: u8 = |input|::cursor_code(stream, rest);
-    let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+    mutable boundary: |input|::ParserCursor = rest;
+    boundary.end = frame.input_end;
+    let code: u8 = |input|::cursor_code(stream, boundary);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, boundary);
     mutable next: |arms|::Frame = frame;
     transition {
         code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -1306,11 +1326,10 @@ machine match_after_pattern(
                 result: ExpressionResult::Expected { code: ARROW, site: rest }
             },
         code == |input|::PUNCT_LEFT_BRACE -> Step::Stop { result: ExpressionResult::Incomplete },
-        code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_COMMA -> refuse(ExpressionError::MissingArrow, rest),
         frame.phase in |arms|::Phase::Guard -> refuse(ExpressionError::GuardTail, rest),
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF -> {
             next.phase = |arms|::Phase::Guard;
-            descend(stack, depth, Frame::Match { state: next }, after)
+            descend(stack, depth, Frame::Match { state: next }, |input|::cursor_advance(stream, rest))
         },
         _ -> refuse(ExpressionError::PatternTail, rest)
     }

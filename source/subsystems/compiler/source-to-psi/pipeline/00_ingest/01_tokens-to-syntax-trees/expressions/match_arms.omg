@@ -17,6 +17,7 @@ public data Frame [copy] {
     start: u64;
     arm_base: u64;
     arm_start: u64;
+    input_end: u64;
     subjects: |rel|::PageHandleSpan;
     pattern: |rel|::PageHandle;
     guard: |rel|::PageHandle;
