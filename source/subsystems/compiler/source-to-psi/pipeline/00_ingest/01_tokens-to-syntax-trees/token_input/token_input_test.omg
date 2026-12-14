@@ -41,6 +41,64 @@ machine require_true(
     }
 }
 
+public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_token_or_source_end(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // " item " has a semantic token at 1..5 and ends after trailing trivia.
+    |cm|::stream_init(@mutable bufs.stream, 6u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 5u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+
+    mutable input: |ti|::ParserCursor = |ti|::ParserCursor {
+        source_id: 7u32,
+        pos: 1u64,
+        depth: |ti|::PARSER_MAX_NESTING_DEPTH - 1u16,
+        constant_position: true
+    };
+    transition |ti|::cursor_deepen(@bufs.stream, input) {
+        |ti|::DeepenResult::Deepened { cursor } -> {
+            require_true(cursor.depth == 1024u16 && cursor.constant_position);
+            require_true(cursor.source_id == input.source_id && cursor.pos == input.pos);
+            check_limit(@bufs.stream, cursor, false);
+            check_limit(@bufs.stream, |ti|::cursor_advance(@bufs.stream, cursor), true);
+            input.depth = 65535u16;
+            check_limit(@bufs.stream, input, false);
+        },
+        _ -> require_true(false)
+    }
+
+    machine check_limit(
+        stream: @|cm|::CompactTokenStream,
+        cursor: |ti|::ParserCursor,
+        at_end: bool
+    )
+        crashes? Trap
+    {
+        transition |ti|::cursor_deepen(stream, cursor) {
+            |ti|::DeepenResult::NestingLimit { refusal } -> {
+                require_true(refusal.source_span.source_id == 7u32 && refusal.expected_count == 0u8);
+                require_true(refusal.found_eof == at_end);
+                transition at_end {
+                    true -> {
+                        require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_END && refusal.found_kind == |cm|::TAG_INVALID);
+                        require_true(refusal.source_span.start == 6u32 && refusal.source_span.end == 6u32);
+                    },
+                    false -> {
+                        require_true(refusal.kind == |ti|::REFUSAL_INVALID_SYNTAX && refusal.found_kind == |cm|::KIND_IDENTIFIER);
+                        require_true(refusal.source_span.start == 1u32 && refusal.source_span.end == 5u32);
+                    }
+                }
+            },
+            _ -> require_true(false)
+        }
+    }
+}
+
 public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     bufs: @mutable TokenInputTestBufs
 )
@@ -82,7 +140,6 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     // cursor_new skips leading whitespace to token 1 ('f').
     let c0: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
     require_true(c0.pos == 1u64);
-    require_true(|ti|::cursor_can_deepen(c0));
 
     // Top-level ';' skips the nested ';' at index 8 and finds index 13.
     let semi: |ti|::OptionalPos = |ti|::find_top_level_punctuation(@bufs.stream, c0, |ti|::PUNCT_SEMICOLON);
@@ -108,6 +165,7 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
 
     // Expected-token refusal at token vs EOF.
     let tok_err: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, c0, 2u8);
+    require_true(tok_err.expected_count == 2u8);
     require_true(tok_err.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && !tok_err.found_eof && tok_err.found_kind == |cm|::KIND_IDENTIFIER);
     let eof_cursor: |ti|::ParserCursor = |ti|::ParserCursor {
         source_id: 7u32,
@@ -116,5 +174,6 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
         constant_position: false
     };
     let eof_err: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, eof_cursor, 1u8);
+    require_true(eof_err.expected_count == 1u8);
     require_true(eof_err.kind == |ti|::REFUSAL_UNEXPECTED_END && eof_err.found_eof && eof_err.source_span.start == 14u32);
 }

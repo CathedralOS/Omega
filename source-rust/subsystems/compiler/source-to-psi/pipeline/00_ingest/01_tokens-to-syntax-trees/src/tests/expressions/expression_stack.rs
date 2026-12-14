@@ -529,6 +529,50 @@ fn nested_expressions_parse_on_a_small_thread_stack() {
     }
 }
 
+#[test]
+fn cursor_depth_limit_preserves_context_and_refuses_at_the_token_or_source_end() {
+    use crate::ParseRefusalKind;
+    use crate::token_input::cursor::{Input, MAX_NESTING_DEPTH};
+    use source_text::{SourceId, SourceSpan, Span};
+
+    let tokens = Lexer::new(" item ").tokenize().unwrap();
+    let source_id = SourceId(7);
+    let mut parsed = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut parsed)
+        .with_constant_position(true)
+        .with_depth(MAX_NESTING_DEPTH - 1);
+    let deepest = input.deepen().unwrap();
+    assert_eq!(deepest.depth(), 1024);
+    assert!(deepest.constant_position());
+    let token_span = SourceSpan::new(source_id, Span::new(1, 5));
+    assert_eq!(deepest.first_source_span(), Some(token_span));
+
+    let (_, end) = deepest.expect_token().unwrap();
+    for (cursor, kind, span) in [
+        (deepest, ParseRefusalKind::InvalidSyntax, token_span),
+        (
+            deepest.with_depth(u16::MAX),
+            ParseRefusalKind::InvalidSyntax,
+            token_span,
+        ),
+        (
+            end,
+            ParseRefusalKind::UnexpectedEnd,
+            SourceSpan::new(source_id, Span::new(6, 6)),
+        ),
+    ] {
+        let Err(error) = cursor.deepen() else {
+            panic!("accepted nesting beyond the parser limit");
+        };
+        assert_eq!(error.kind, kind);
+        assert_eq!(error.source_span, span);
+        assert_eq!(
+            error.message,
+            "expression or type nesting is too deep (exceeds the maximum of 1024 levels)"
+        );
+    }
+}
+
 /// Nested slices, fixed arrays, borrows, generics, and domain-constrained types
 /// are parsed by the type-reference frame loop, so nesting uses heap frames
 /// rather than host stack: 1000 levels parse on a 256 KiB thread stack, and

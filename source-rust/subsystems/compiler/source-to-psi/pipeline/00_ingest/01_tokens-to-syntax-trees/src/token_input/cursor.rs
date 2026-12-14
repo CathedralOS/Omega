@@ -227,10 +227,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 "expression or type nesting is too deep (exceeds the maximum of {MAX_NESTING_DEPTH} levels)"
             )));
         }
-        Ok(Self {
-            depth: self.depth + 1,
-            ..self
-        })
+        Ok(self.with_depth(self.depth + 1))
     }
 
     pub(crate) fn with_depth(self, depth: u16) -> Self {
