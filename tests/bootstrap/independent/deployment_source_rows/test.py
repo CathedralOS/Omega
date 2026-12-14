@@ -176,6 +176,34 @@ def main(reader):
                    build_entries=[(0, 0), (1, 1)])[0]
     bad_packets.append(changed(local, 40 + 2 * 12 + 20 + 4, 1))
 
+    # The final package supplies both the Product and a local Build. Every
+    # other requester uses the unique core default, including requester 64.
+    def many_packages(count):
+        packages = [('core', 1)] + [(f'dep{index}', 0) for index in range(1, count)]
+        return encode(packages, [], [(count - 1, lib)], 0, b'main', paths=['main.omg'],
+                      build_sources=[(0, 'defaults/build.omg', build), (count - 1, 'build.omg', build)],
+                      build_entries=[(index, 0) for index in range(count - 1)] + [(count - 1, 1)])[0]
+
+    for count in (64, 65, 128):
+        packet = many_packages(count)
+        accepted = subprocess.run([reader], input=packet, capture_output=True, check=True)
+        assert accepted.stdout[:8] == b'DRW2' + struct.pack('<I', count) and not accepted.stderr
+        rows = list(struct.iter_unpack('<5I', accepted.stdout[12:]))
+        assert [row[0] for row in rows] == [count - 1, 0, count - 1]
+        last_selection = 40 + count * 12 + 20 + (count - 1) * 8
+        bad_packets.extend([changed(packet, last_selection, 0),
+                            changed(packet, last_selection + 4, 0),
+                            changed(packet, last_selection + 4, 2)])
+
+    try:
+        many_packages(129)
+    except ValueError as error:
+        assert 'capacity exceeded' in str(error)
+    else:
+        raise AssertionError('captured 129 packages')
+    oversized = subprocess.run([reader], input=changed(packet, 8, 129), capture_output=True)
+    assert oversized.returncode == 1 and not oversized.stdout and b'unsupported deployment header' in oversized.stderr
+
     for packet in bad_packets:
         result = subprocess.run([reader], input=packet, capture_output=True)
         assert result.returncode == 1 and result.stdout == b'' and result.stderr, result
