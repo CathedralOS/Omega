@@ -320,6 +320,14 @@ public machine cursor_code(
     }
 }
 
+// Leave ::< for expression arguments, including when trivia precedes '<'.
+public machine at_path_member(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> bool {
+    cursor_code(stream, cursor) == PUNCT_COLON_COLON && cursor_code(stream, cursor_advance(stream, cursor)) != |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS
+}
+
 public data IdentifierResult [copy] {
     case Taken(member: |identifiers|::Identifier, rest: ParserCursor);
     case Refused(refusal: ParseRefusal);

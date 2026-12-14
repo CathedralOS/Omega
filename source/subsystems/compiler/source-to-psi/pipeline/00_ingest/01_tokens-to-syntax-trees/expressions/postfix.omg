@@ -1,25 +1,14 @@
 // expressions/postfix.rs::parse_member_suffix
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
-use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg as rel;
-
-const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 
 public data MemberResult [copy] {
     case Parsed(value: |values|::TableMemberExpression, after: |input|::ParserCursor);
     case Full;
     case ExpectedIdentifier(site: |input|::ParserCursor);
-}
-
-// Leave ::< for the expression arguments parser.
-public machine at_path_member(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
-) -> bool {
-    |input|::cursor_code(stream, cursor) == SEPARATOR && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) != |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS
 }
 
 public machine parse_member_suffix(
@@ -60,7 +49,7 @@ machine member_head(
         |input|::IdentifierResult::Taken { member, rest } -> {
             mutable node: |values|::TableMemberExpression = base;
             transition {
-                at_path_member(stream, rest) -> {
+                |input|::at_path_member(stream, rest) -> {
                     node.qualifier = member;
                     qualified_member(stream, |input|::cursor_advance(stream, rest), node)
                 },

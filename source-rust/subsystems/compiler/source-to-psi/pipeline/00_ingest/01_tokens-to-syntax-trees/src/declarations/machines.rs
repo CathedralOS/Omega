@@ -208,7 +208,7 @@ fn parse_machine_path<'tokens, 'source>(
     let owner = if owner_length == first_length {
         first
     } else {
-        attached_data_name(input, rest, owner_length)
+        input.path_name_until(rest, owner_length)
     };
     let members = [owner, entry_name];
     let name = Identifier::from_path(&input, &members);
@@ -222,24 +222,4 @@ fn parse_machine_path<'tokens, 'source>(
         },
         after_entry,
     ))
-}
-
-fn attached_data_name<'tokens, 'source>(
-    start: Input<'tokens, 'source>,
-    separator: Input<'tokens, 'source>,
-    spelling_length: usize,
-) -> Identifier {
-    let owner = start.name_until(separator);
-    if owner.source_span().span.len() == spelling_length {
-        return owner;
-    }
-
-    // Only paths with interior trivia need a normalized spelling.
-    let mut spelling = String::with_capacity(spelling_length);
-    for token in start.slice_before(separator).iter_tokens() {
-        if !token.is_trivia() {
-            spelling.push_str(start.spelling(token));
-        }
-    }
-    Identifier::new(spelling, owner.source_span())
 }

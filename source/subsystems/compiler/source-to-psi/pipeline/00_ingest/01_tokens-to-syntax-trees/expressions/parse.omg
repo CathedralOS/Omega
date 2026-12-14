@@ -357,7 +357,7 @@ machine chain_operand(
         },
         false -> {
             let index: u64 = right.arena_index as u64;
-            let extra_member: bool = |postfix|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
+            let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
             transition depth == 0 && (stop || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
                 true -> Step::Stop {

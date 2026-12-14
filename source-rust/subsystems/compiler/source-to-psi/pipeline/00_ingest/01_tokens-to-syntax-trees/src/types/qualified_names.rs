@@ -57,6 +57,36 @@ fn boolean_domain_indices_retain_literal_identity_and_span_in_qualifications_and
 }
 
 #[test]
+fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
+    use crate::token_input::cursor::Input;
+    use std::sync::Arc;
+
+    for (authored, spelling) in [
+        ("Packet::Header", "Packet::Header"),
+        ("|wire|::Packet::Header::Tag", "|wire|::Packet::Header::Tag"),
+        (
+            "| wire | :: Packet /* gap */ :: Header",
+            "|wire|::Packet::Header",
+        ),
+    ] {
+        let source: Arc<str> = format!(" {authored} :: /* gap */ <u8>").into();
+        let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
+        let mut trees = SyntaxTrees::new(SourceId(17));
+        let input = Input::new(SourceId(17), &tokens, &mut trees);
+        let (name, rest) = super::references::parse_static_name(input).unwrap();
+        assert!(rest.at_expression_arguments());
+        let location = name.source_span();
+        assert_eq!(location.source_id, SourceId(17));
+        let original = &source[location.span.start..location.span.end];
+        assert_eq!(original, authored);
+        assert_eq!(name.as_str(&trees), spelling);
+        if authored == spelling {
+            assert!(std::ptr::eq(name.as_str(&trees), original));
+        }
+    }
+}
+
+#[test]
 fn qualified_type_names_reject_missing_path_members() {
     for name in [
         "dungeon::",

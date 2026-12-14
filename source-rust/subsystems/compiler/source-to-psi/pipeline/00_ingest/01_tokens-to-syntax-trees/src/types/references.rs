@@ -15,21 +15,19 @@ pub(crate) const INLINE_CALLABLE_TYPE_ERROR: &str =
 pub(crate) fn parse_static_name<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Identifier> {
-    let (first, mut input) = input.take_path_head()?;
-    if !input.at_path_member() {
-        return Ok((first, input));
+    let (first, mut rest) = input.take_path_head()?;
+    if !rest.at_path_member() {
+        return Ok((first, rest));
     }
-    let mut name = first.as_str(&input).to_owned();
-    let mut source_span = first.source_span();
-    while input.at_path_member() {
-        input = input.take_path_separator()?;
-        let (member, rest) = input.take_identifier()?;
-        name.push_str("::");
-        name.push_str(member.as_str(&input));
-        source_span.span.end = member.source_span().span.end;
-        input = rest;
+    let mut spelling_length = first.as_str(&input).len();
+    loop {
+        let (member, after_member) = rest.take_path_separator()?.take_identifier()?;
+        spelling_length += "::".len() + member.source_span().span.len();
+        rest = after_member;
+        if !rest.at_path_member() {
+            return Ok((input.path_name_until(rest, spelling_length), rest));
+        }
     }
-    Ok((Identifier::new(name, source_span), input))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
