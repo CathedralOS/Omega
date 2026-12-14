@@ -5,6 +5,7 @@ use commands/analyze.omg as analyze_cmd;
 use commands/compile.omg as compile_cmd;
 use commands/format.omg as format_cmd;
 use commands/inspect.omg as inspect_cmd;
+use commands/packages.omg as packages_cmd;
 use commands/run.omg as run_cmd;
 use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -76,6 +77,37 @@ machine run_usage_message(
         |args|::RunUsageReason::MissingRootPath -> "missing root Omega source path",
         |args|::RunUsageReason::MaxBytesRequiresPsi -> "--max-psi-input-bytes applies to a saved .psi program",
         |args|::RunUsageReason::TrustedArtifactRequiresPsi -> "--trusted-artifact applies to a saved .psi program"
+    }
+}
+
+machine packages_usage_message(
+    reason: |args|::PackagesUsageReason
+) -> @[u8] {
+    match reason {
+        |args|::PackagesUsageReason::DuplicateFlag -> "duplicate option",
+        |args|::PackagesUsageReason::MissingValue -> "missing option value",
+        |args|::PackagesUsageReason::UnknownFlag -> "unrecognized option",
+        |args|::PackagesUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |args|::PackagesUsageReason::InvalidSourceKind -> "--kind requires `local` or `git`",
+        |args|::PackagesUsageReason::MixedLocatorAndProject -> "a --kind package-source audit cannot include project audit arguments",
+        |args|::PackagesUsageReason::MissingSourceKind -> "--kind <local|git> is required to audit a package source",
+        |args|::PackagesUsageReason::RevDisallowedForLocal -> "--rev applies only to --kind git",
+        |args|::PackagesUsageReason::MissingLocator -> "missing source locator",
+        |args|::PackagesUsageReason::EmptyLocator -> "source locator must not be empty",
+        |args|::PackagesUsageReason::OptionNotValidForKind -> "option is not valid for this package command",
+        |args|::PackagesUsageReason::PackageOnlyInstall -> "--package is only valid for install",
+        |args|::PackagesUsageReason::AsOnlyInstall -> "--as is only valid for install",
+        |args|::PackagesUsageReason::EmptyPositional -> "source or package selection must not be empty",
+        |args|::PackagesUsageReason::InstallMultipleSources -> "install requires exactly one source",
+        |args|::PackagesUsageReason::DuplicatePositional -> "duplicate package selection",
+        |args|::PackagesUsageReason::DiscardReviewWithGrants -> "--discard-review cannot accept Build grants",
+        |args|::PackagesUsageReason::ResumeAndDiscardReview -> "--resume and --discard-review cannot be combined",
+        |args|::PackagesUsageReason::DiscardReviewAndAcceptAll -> "--discard-review and --dangerously-accept-all cannot be combined",
+        |args|::PackagesUsageReason::ResumeOrDiscardWithSelection ->
+            "--resume and --discard-review reuse the pending package selection, targets and Build inputs",
+        |args|::PackagesUsageReason::InstallMissingSource -> "install requires a source",
+        |args|::PackagesUsageReason::InvalidGrantService -> "--allow requires Network or ProgramLaunch",
+        |args|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination"
     }
 }
 
@@ -231,6 +263,99 @@ public machine run()
         |args|::Invocation::ReadError -> {
             |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
             |process_exit|::ProcessExit::exit_process(1);
+        },
+        |args|::Invocation::PackagesGuide -> {
+            |usage|::packages_guide(false);
+        },
+        |args|::Invocation::PackagesHelp -> {
+            |usage|::packages_usage(false);
+        },
+        |args|::Invocation::PackagesHelpAdd -> {
+            |usage|::packages_help_add(false);
+        },
+        |args|::Invocation::PackagesHelpUpdate -> {
+            |usage|::packages_help_update(false);
+        },
+        |args|::Invocation::PackagesHelpUsage -> {
+            |usage|::packages_help_usage(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::UnknownPackages { length } -> {
+            |err|::ErrorConsole::write("unknown packages command `");
+            match length <= argument.length {
+                true -> {
+                    |err|::ErrorConsole::write(@argument[0..length]);
+                },
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("`");
+            |usage|::packages_usage(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::PackagesInstallHelp -> {
+            |usage|::packages_install(false);
+        },
+        |args|::Invocation::PackagesUpdateHelp -> {
+            |usage|::packages_update(false);
+        },
+        |args|::Invocation::PackagesAuditHelp -> {
+            |usage|::packages_audit(false);
+        },
+        |args|::Invocation::PackagesInstallUsage { reason } -> {
+            |err|::ErrorConsole::write_line(packages_usage_message(reason));
+            |usage|::packages_install(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::PackagesUpdateUsage { reason } -> {
+            |err|::ErrorConsole::write_line(packages_usage_message(reason));
+            |usage|::packages_update(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::PackagesAuditUsage { reason } -> {
+            |err|::ErrorConsole::write_line(packages_usage_message(reason));
+            |usage|::packages_audit(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline as _ } -> {
+            transition !has_project || project_length <= argument.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                true -> {
+                    let project_slice: @[u8] = match has_project {
+                        true -> @argument[0..project_length],
+                        false -> "."
+                    };
+                    blocks? |packages_cmd|::run_project_audit(has_project, project_slice, details);
+                }
+            }
+        },
+        |args|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev } -> {
+            transition locator_length <= argument.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                true -> {
+                    blocks? |packages_cmd|::run_source_audit(is_git, @argument[0..locator_length], has_rev);
+                }
+            }
+        },
+        |args|::Invocation::PackagesCommandRun { discard_review, has_project, project_length } -> {
+            transition !has_project || project_length <= argument.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                true -> {
+                    let project_slice: @[u8] = match has_project {
+                        true -> @argument[0..project_length],
+                        false -> "."
+                    };
+                    blocks? |packages_cmd|::run_package_command(discard_review, has_project, project_slice);
+                }
+            }
         },
         |args|::Invocation::ParseSource { length } -> {
             let success: bool = match length <= argument.length {

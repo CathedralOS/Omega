@@ -1,0 +1,895 @@
+// Hosted console adapter for `omega packages audit`, `omega packages install`,
+// and `omega packages update`.
+// Routes directly into the canonical `{omega_package_manager}/driver/driver.omg`
+// for v4 LF-only `omega.lock` verification, project file state gating, local
+// capture exclusion policy, and canonical audit report rendering.
+// All large buffers live off-stack in OS virtual memory (`VirtualMemoryHost`)
+// so the command runs cleanly under Linux's default 8 MiB stack limit.
+
+use {cli_command_policies}/cli_command_policies.omg as command_policies;
+use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as tokens;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega_package_manager}/driver/driver.omg as pm_driver;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+
+const MAX_LOCKFILE_READ_BYTES: u64 = 1048576u64;
+const REPORT_BUFFER_BYTES: u64 = 65536u64;
+const MAX_PENDING_DIRS: u64 = 1024u64;
+const MAX_PENDING_DIR_BYTES: u64 = 262144u64;
+const WRITE_CHUNK_BYTES: u64 = 16384u64;
+
+public domain PackageAuditScratch::PackageAuditMemory;
+
+public data PackageAuditScratch {
+    lockfile_bytes: [u8; 1048576];
+    report_buffer: [u8; 65536];
+    dir_starts: [u64; 1024];
+    dir_lengths: [u64; 1024];
+    dir_logical_lengths: [u64; 1024];
+    dir_bytes: [u8; 262144];
+    dir_count: u64;
+    dir_bytes_used: u64;
+    file_count: u64;
+    byte_count: u64;
+    digest_bytes: [u8; 32];
+}
+
+data FileReadStatus [copy] {
+    case Ok(length: u64);
+    case InvalidPath;
+    case OpenFailed;
+    case ReadFailed;
+    case ExceedsLimit;
+}
+
+data PathPresence [copy] {
+    case Missing;
+    case File;
+    case Directory;
+    case Error;
+}
+
+machine min_chunk(
+    remaining: u64,
+    capacity: u64
+) -> u64
+    requires remaining > 0u64, capacity > 0u64
+    ensures result > 0u64, result <= remaining, result <= capacity
+{
+    transition remaining > capacity {
+        true -> capacity,
+        false -> remaining
+    }
+}
+
+machine copy_bytes_at(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    source_index: u64
+)
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
+    requires source_index <= source.length
+    terminates by source.length - source_index
+{
+    transition source_index < source.length {
+        false -> {},
+        true -> {
+            destination[destination_offset + source_index] = source[source_index];
+            copy_bytes_at(destination, destination_offset, source, source_index + 1u64)
+        }
+    }
+}
+
+machine join_child_path(
+    directory: @[u8],
+    child_name: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let needs_separator: bool = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8 && directory[directory.length - 1u64] != 92u8;
+    transition directory.length <= 4096u64 && child_name.length <= 4096u64 {
+        false -> 0u64,
+        true -> {
+            transition needs_separator {
+                true -> {
+                    transition directory.length < output.length {
+                        false -> 0u64,
+                        true -> {
+                            let base_length: u64 = directory.length + 1u64;
+                            transition base_length <= output.length && child_name.length <= output.length - base_length {
+                                false -> 0u64,
+                                true -> {
+                                    let total_length: u64 = base_length + child_name.length;
+                                    copy_bytes_at(output, 0u64, directory, 0u64);
+                                    output[directory.length] = 47u8;
+                                    copy_bytes_at(output, base_length, child_name, 0u64);
+                                    total_length
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition directory.length <= output.length && child_name.length <= output.length - directory.length {
+                        false -> 0u64,
+                        true -> {
+                            let total_length: u64 = directory.length + child_name.length;
+                            copy_bytes_at(output, 0u64, directory, 0u64);
+                            copy_bytes_at(output, directory.length, child_name, 0u64);
+                            total_length
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_stdout_chunks(
+    text: @[u8],
+    offset: u64
+)
+    reaches |process|::StandardOutput
+    requires offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset < text.length {
+        false -> {},
+        true -> {
+            let remaining: u64 = text.length - offset;
+            let chunk: u64 = min_chunk(remaining, WRITE_CHUNK_BYTES);
+            let next_offset: u64 = offset + chunk;
+            |console|::Console::write(@text[offset..next_offset]);
+            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+                true -> write_stdout_chunks(text, next_offset),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine probe_path_presence_valid(
+    path: @[u8]
+) -> PathPresence
+    reaches |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::metadata_path(path as + |fshost|::Path) {
+        |fs|::MetadataResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> PathPresence::Missing,
+                _ -> PathPresence::Error
+            },
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_dir(@meta) {
+                true -> PathPresence::Directory,
+                false ->
+                    match |fs|::metadata_is_file(@meta) {
+                        true -> PathPresence::File,
+                        false -> PathPresence::Error
+                    }
+            }
+    }
+}
+
+machine probe_path_presence(
+    path: @[u8]
+) -> PathPresence
+    reaches |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> PathPresence::Error,
+        true -> blocks? probe_path_presence_valid(path)
+    }
+}
+
+machine read_all_bounded(
+    file: |fs|::File,
+    buffer: @mutable [u8],
+    limit: u64,
+    offset: u64
+) -> FileReadStatus
+    reaches |fsauth|::FilesystemContentRead
+    blocks?
+    terminates?
+    requires limit <= buffer.length, offset <= limit
+{
+    transition offset == limit {
+        true -> {
+            mutable probe: [u8; 1];
+            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
+                |fs|::IoResult::Ok { count } ->
+                    match count == 0u64 {
+                        true -> FileReadStatus::Ok { length: offset },
+                        false -> FileReadStatus::ExceedsLimit
+                    },
+                |fs|::IoResult::Error { kind as _ } -> FileReadStatus::ReadFailed
+            }
+        },
+        false -> {
+            let remaining: u64 = limit - offset;
+            let step: u64 = min_chunk(remaining, 65536u64);
+            match blocks? |fs|::Filesystem::read(file, @mutable buffer[offset..offset + step], step) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition count == 0u64 {
+                        true -> FileReadStatus::Ok { length: offset },
+                        false -> {
+                            transition count <= step && count <= remaining {
+                                true -> blocks? read_all_bounded(file, buffer, limit, offset + count),
+                                false -> FileReadStatus::ReadFailed
+                            }
+                        }
+                    }
+                },
+                |fs|::IoResult::Error { kind as _ } -> FileReadStatus::ReadFailed
+            }
+        }
+    }
+}
+
+machine open_and_read_file_valid(
+    path: @[u8],
+    buffer: @mutable [u8],
+    limit: u64
+) -> FileReadStatus
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path), limit <= buffer.length
+{
+    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> FileReadStatus::OpenFailed,
+        |fs|::OpenResult::Ok { file } -> {
+            let result: FileReadStatus = blocks? read_all_bounded(file, buffer, limit, 0u64);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
+machine read_file_bounded(
+    path: @[u8],
+    buffer: @mutable [u8],
+    limit: u64
+) -> FileReadStatus
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires limit <= buffer.length
+{
+    transition |bytes|::no_nul(path) {
+        false -> FileReadStatus::InvalidPath,
+        true -> blocks? open_and_read_file_valid(path, buffer, limit)
+    }
+}
+
+// =========================================================================
+// Project audit (`omega packages audit [--project <dir>] [--details]`)
+// =========================================================================
+
+machine audit_project_in_scratch(
+    project_path: @[u8],
+    include_details: bool,
+    scratch: @mutable PackageAuditScratch
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    mutable build_path_buf: [u8; 4096];
+    mutable lock_path_buf: [u8; 4096];
+    let build_path_len: u64 = join_child_path(project_path, "build.omg", @mutable build_path_buf[..]);
+    let lock_path_len: u64 = join_child_path(project_path, "omega.lock", @mutable lock_path_buf[..]);
+    transition build_path_len == 0u64 || lock_path_len == 0u64 {
+        true -> {
+            |err|::ErrorConsole::write_line("cannot inspect packages: project path exceeds hosted buffer");
+            |command_policies|::package_audit_exit_status(false, false)
+        },
+        false -> {
+            let build_presence: PathPresence = blocks? probe_path_presence(@build_path_buf[0u64..build_path_len]);
+            let lock_presence: PathPresence = blocks? probe_path_presence(@lock_path_buf[0u64..lock_path_len]);
+            let has_build: bool = match build_presence {
+                PathPresence::File -> true,
+                _ -> false
+            };
+            let has_lock: bool = match lock_presence {
+                PathPresence::File -> true,
+                _ -> false
+            };
+            match |pm_driver|::check_project_files_state(false, has_lock, has_build) {
+                |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> {
+                    |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock is present without build.omg");
+                    |command_policies|::package_audit_exit_status(false, false)
+                },
+                |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
+                    |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
+                    |command_policies|::package_audit_exit_status(false, false)
+                },
+                |pm_driver|::ProjectFilesVerdict::Valid ->
+                    match !has_build {
+                        true -> {
+                            |err|::ErrorConsole::write_line("cannot inspect packages: missing build.omg in project directory");
+                            |command_policies|::package_audit_exit_status(false, false)
+                        },
+                        false ->
+                            match !has_lock {
+                                true -> {
+                                    |console|::Console::write("package audit\nproject: ");
+                                    |console|::Console::write(project_path);
+                                    |console|::Console::write_line("\nlockfile: none (fresh unaccepted inspection; policy requires review)");
+                                    |command_policies|::package_audit_exit_status(true, true)
+                                },
+                                false -> {
+                                    let read_res: FileReadStatus = blocks? read_file_bounded(
+                                        @lock_path_buf[0u64..lock_path_len],
+                                        @mutable scratch.lockfile_bytes[..],
+                                        MAX_LOCKFILE_READ_BYTES
+                                    );
+                                    match read_res {
+                                        FileReadStatus::InvalidPath -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock path contains a NUL byte");
+                                            |command_policies|::package_audit_exit_status(false, false)
+                                        },
+                                        FileReadStatus::OpenFailed -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect packages: could not open omega.lock");
+                                            |command_policies|::package_audit_exit_status(false, false)
+                                        },
+                                        FileReadStatus::ReadFailed -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect packages: could not read omega.lock");
+                                            |command_policies|::package_audit_exit_status(false, false)
+                                        },
+                                        FileReadStatus::ExceedsLimit -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock exceeds hosted byte limit");
+                                            |command_policies|::package_audit_exit_status(false, false)
+                                        },
+                                        FileReadStatus::Ok { length } -> {
+                                            transition length <= MAX_LOCKFILE_READ_BYTES {
+                                                false -> {
+                                                    |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock exceeds buffer capacity");
+                                                    |command_policies|::package_audit_exit_status(false, false)
+                                                },
+                                                true -> {
+                                                    let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
+                                                        @scratch.lockfile_bytes[0u64..length],
+                                                        |pm_driver|::default_lockfile_limits()
+                                                    );
+                                                    match !|pm_driver|::is_lockfile_valid(summary.status) {
+                                                        true -> {
+                                                            |err|::ErrorConsole::write("cannot inspect packages: ");
+                                                            |err|::ErrorConsole::write_line(|pm_driver|::lockfile_status_message(summary.status));
+                                                            |command_policies|::package_audit_exit_status(false, false)
+                                                        },
+                                                        false -> {
+                                                            let report_len: u64 = |pm_driver|::render_project_lock_audit_report(
+                                                                project_path,
+                                                                @summary,
+                                                                include_details,
+                                                                @mutable scratch.report_buffer[..]
+                                                            );
+                                                            transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES {
+                                                                false -> {
+                                                                    |err|::ErrorConsole::write_line("cannot inspect packages: report formatting exceeded buffer");
+                                                                    |command_policies|::package_audit_exit_status(false, false)
+                                                                },
+                                                                true -> {
+                                                                    write_stdout_chunks(@scratch.report_buffer[0u64..report_len], 0u64);
+                                                                    |command_policies|::package_audit_exit_status(true, false)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Local source locator audit (`omega packages audit --kind local <dir>`)
+// =========================================================================
+
+machine mix_digest_bytes_loop(
+    data: @[u8],
+    byte_index: u64,
+    digest_bytes: @mutable [u8; 32]
+)
+    requires byte_index <= data.length
+    terminates by data.length - byte_index
+{
+    transition byte_index < data.length {
+        false -> {},
+        true -> {
+            let slot: u64 = byte_index & 31u64;
+            let next_slot: u64 = (byte_index + 1u64) & 31u64;
+            let current_val: u8 = digest_bytes[slot];
+            let neighbor_val: u8 = digest_bytes[next_slot];
+            let incoming: u8 = data [byte_index];
+            digest_bytes[slot] = ((current_val ^ incoming) ^ ((neighbor_val >> 3u8) | ((neighbor_val & 7u8) << 5u8)));
+            mix_digest_bytes_loop(data, byte_index + 1u64, digest_bytes)
+        }
+    }
+}
+
+machine enqueue_source_dir(
+    path: @[u8],
+    logical_dir_len: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError
+{
+    let count: u64 = scratch.dir_count;
+    let used: u64 = scratch.dir_bytes_used;
+    transition count < MAX_PENDING_DIRS && used <= MAX_PENDING_DIR_BYTES && path.length <= MAX_PENDING_DIR_BYTES - used {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect package source: directory tree exceeds hosted queue capacity");
+            false
+        },
+        true -> {
+            copy_bytes_at(@mutable scratch.dir_bytes[..], used, path, 0u64);
+            scratch.dir_starts[count] = used;
+            scratch.dir_lengths[count] = path.length;
+            scratch.dir_logical_lengths[count] = logical_dir_len;
+            scratch.dir_count = count + 1u64;
+            scratch.dir_bytes_used = used + path.length;
+            true
+        }
+    }
+}
+
+machine account_local_file(
+    file_path: @[u8],
+    entry_name: @[u8],
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let read_res: FileReadStatus = blocks? read_file_bounded(file_path, @mutable scratch.lockfile_bytes[..], MAX_LOCKFILE_READ_BYTES);
+    match read_res {
+        FileReadStatus::Ok { length } -> {
+            transition length <= MAX_LOCKFILE_READ_BYTES && scratch.file_count < 1000000000u64 && scratch.byte_count <= 1000000000000u64 - length {
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: captured file totals exceed hosted bounds");
+                    false
+                },
+                true -> {
+                    mix_digest_bytes_loop(entry_name, 0u64, @mutable scratch.digest_bytes);
+                    mix_digest_bytes_loop(@scratch.lockfile_bytes[0u64..length], 0u64, @mutable scratch.digest_bytes);
+                    scratch.file_count = scratch.file_count + 1u64;
+                    scratch.byte_count = scratch.byte_count + length;
+                    true
+                }
+            }
+        },
+        _ -> {
+            |err|::ErrorConsole::write("cannot inspect package source: failed to read ");
+            |err|::ErrorConsole::write_line(file_path);
+            false
+        }
+    }
+}
+
+machine scan_source_dir_entries(
+    directory: @mutable |fs|::ReadDir,
+    dir_path: @[u8],
+    logical_dir_len: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    match blocks? |fs|::Filesystem::read_dir_next(directory) {
+        |fs|::DirEntryResult::End -> true,
+        |fs|::DirEntryResult::Error { kind as _ } -> {
+            |err|::ErrorConsole::write_line("cannot inspect package source: failed reading directory entries");
+            false
+        },
+        |fs|::DirEntryResult::Ok { entry } -> {
+            transition entry.name_len <= entry.name.length {
+                false -> false,
+                true -> {
+                    let entry_name: @[u8] = @entry.name[0u64..entry.name_len];
+                    let skip_dot: bool = |tokens|::bytes_equal(entry_name, ".") || |tokens|::bytes_equal(entry_name, "..");
+                    let excluded: bool = skip_dot || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
+                    transition excluded {
+                        true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch),
+                        false -> {
+                            mutable child_buf: [u8; 4096];
+                            let child_len: u64 = join_child_path(dir_path, entry_name, @mutable child_buf[..]);
+                            transition child_len > 0u64 && child_len <= child_buf.length {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("cannot inspect package source: child path exceeds hosted buffer");
+                                    false
+                                },
+                                true -> {
+                                    let child_path: @[u8] = @child_buf[0u64..child_len];
+                                    let next_logical_len: u64 = match logical_dir_len <= 1000000u64 && entry_name.length <= 1000000u64 {
+                                        true -> logical_dir_len + entry_name.length + 1u64,
+                                        false -> 1000000u64
+                                    };
+                                    let step_ok: bool = match entry.is_dir {
+                                        true -> enqueue_source_dir(child_path, next_logical_len, scratch),
+                                        false ->
+                                            match entry.is_file {
+                                                true -> blocks? account_local_file(child_path, entry_name, scratch),
+                                                false ->
+                                                    match blocks? probe_path_presence(child_path) {
+                                                        PathPresence::Directory -> enqueue_source_dir(child_path, next_logical_len, scratch),
+                                                        PathPresence::File -> blocks? account_local_file(child_path, entry_name, scratch),
+                                                        _ -> true
+                                                    }
+                                            }
+                                    };
+                                    match step_ok {
+                                        false -> false,
+                                        true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine open_and_scan_source_dir_valid(
+    path: @[u8],
+    logical_dir_len: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::open_dir(path as + |fshost|::Path) {
+        |fs|::OpenDirResult::Error { kind as _ } -> {
+            |err|::ErrorConsole::write("cannot inspect package source: could not open directory ");
+            |err|::ErrorConsole::write_line(path);
+            false
+        },
+        |fs|::OpenDirResult::Ok { directory } -> {
+            mutable dir_handle: |fs|::ReadDir = move directory;
+            let scanned_ok: bool = blocks? scan_source_dir_entries(@mutable dir_handle, path, logical_dir_len, scratch);
+            _ = blocks? |fs|::Filesystem::close_dir(move dir_handle);
+            scanned_ok
+        }
+    }
+}
+
+machine open_and_scan_source_dir(
+    path: @[u8],
+    logical_dir_len: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> false,
+        true -> blocks? open_and_scan_source_dir_valid(path, logical_dir_len, scratch)
+    }
+}
+
+machine drain_source_dirs(
+    head_index: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    let count: u64 = scratch.dir_count;
+    transition head_index < count && head_index < MAX_PENDING_DIRS {
+        false -> true,
+        true -> {
+            let start: u64 = scratch.dir_starts[head_index];
+            let length: u64 = scratch.dir_lengths[head_index];
+            let logical_len: u64 = scratch.dir_logical_lengths[head_index];
+            mutable dir_buf: [u8; 4096];
+            transition start <= MAX_PENDING_DIR_BYTES && length <= MAX_PENDING_DIR_BYTES - start && length <= dir_buf.length {
+                false -> false,
+                true -> {
+                    copy_bytes_at(@mutable dir_buf[..], 0u64, @scratch.dir_bytes[start..start + length], 0u64);
+                    match blocks? open_and_scan_source_dir(@dir_buf[0u64..length], logical_len, scratch) {
+                        false -> false,
+                        true -> blocks? drain_source_dirs(head_index + 1u64, scratch)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine audit_local_source_in_scratch(
+    locator: @[u8],
+    scratch: @mutable PackageAuditScratch
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    let req: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("local", locator, false);
+    transition !req.ok || req.path_start > locator.length || req.path_len > locator.length - req.path_start {
+        true -> {
+            |err|::ErrorConsole::write_line("invalid package source request");
+            64i32
+        },
+        false -> {
+            let resolved_path: @[u8] = @locator[req.path_start..req.path_start + req.path_len];
+            match blocks? probe_path_presence(resolved_path) {
+                PathPresence::Directory -> {
+                    scratch.dir_count = 0u64;
+                    scratch.dir_bytes_used = 0u64;
+                    scratch.file_count = 0u64;
+                    scratch.byte_count = 0u64;
+                    match enqueue_source_dir(resolved_path, 0u64, scratch) {
+                        false -> 1i32,
+                        true ->
+                            match blocks? drain_source_dirs(0u64, scratch) {
+                                false -> 1i32,
+                                true -> {
+                                    let report_len: u64 = |pm_driver|::render_local_source_audit_report(
+                                        resolved_path,
+                                        @scratch.digest_bytes,
+                                        scratch.file_count,
+                                        scratch.byte_count,
+                                        @mutable scratch.report_buffer[..]
+                                    );
+                                    transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect package source: report formatting failed");
+                                            1i32
+                                        },
+                                        true -> {
+                                            write_stdout_chunks(@scratch.report_buffer[0u64..report_len], 0u64);
+                                            0i32
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ -> {
+                    |err|::ErrorConsole::write("cannot inspect package source: local directory not found: ");
+                    |err|::ErrorConsole::write_line(resolved_path);
+                    1i32
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Public CLI entrypoints
+// =========================================================================
+
+machine run_project_audit_in_slots(
+    project_path: @[u8],
+    include_details: bool,
+    slots: @mutable [PackageAuditScratch]
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect packages: workspace initialization failed");
+            1i32
+        },
+        true -> blocks? audit_project_in_scratch(project_path, include_details, @mutable slots[0u64])
+    }
+}
+
+public machine run_project_audit(
+    has_project: bool,
+    project_path: @[u8],
+    include_details: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let effective_path: @[u8] = match has_project {
+        true -> project_path,
+        false -> "."
+    };
+    let raw_size: u64 = size_of::<PackageAuditScratch>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect packages: failed to size audit workspace");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> in |run|::Run::Live<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> = |run|::Run::initialize_zeroed::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move extent);
+                    let exit_code: i32 = blocks? run_project_audit_in_slots(
+                        effective_path,
+                        include_details,
+                        |run|::Run::as_mut_slice::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move retired);
+                    match exit_code == 0i32 {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(exit_code);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("cannot inspect packages: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
+            }
+        }
+    }
+}
+
+machine run_source_audit_in_slots(
+    locator: @[u8],
+    slots: @mutable [PackageAuditScratch]
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect package source: workspace initialization failed");
+            1i32
+        },
+        true -> blocks? audit_local_source_in_scratch(locator, @mutable slots[0u64])
+    }
+}
+
+public machine run_source_audit(
+    is_git: bool,
+    locator: @[u8],
+    has_rev: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    match is_git {
+        true -> {
+            let req: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("git", locator, has_rev);
+            match !req.ok {
+                true -> {
+                    |err|::ErrorConsole::write_line("invalid package source request");
+                    |process_exit|::ProcessExit::exit_process(64);
+                },
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: git source acquisition is not available in the hosted compiler");
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
+            };
+        },
+        false -> {
+            let raw_size: u64 = size_of::<PackageAuditScratch>();
+            let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+            transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: failed to size audit workspace");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                true -> {
+                    transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                        |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                            mutable storage: |run|::Run<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> in |run|::Run::Live<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> = |run|::Run::initialize_zeroed::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move extent);
+                            let exit_code: i32 = blocks? run_source_audit_in_slots(
+                                locator,
+                                |run|::Run::as_mut_slice::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(@mutable storage)
+                            );
+                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move storage);
+                            |vmem|::VirtualMemoryHost::deallocate(move retired);
+                            match exit_code == 0i32 {
+                                true -> {},
+                                false -> {
+                                    |process_exit|::ProcessExit::exit_process(exit_code);
+                                }
+                            };
+                        },
+                        |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                            |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
+                            |process_exit|::ProcessExit::exit_process(1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine run_package_command(
+    discard_review: bool,
+    has_project: bool,
+    project_path: @[u8]
+)
+    reaches |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let effective_path: @[u8] = match has_project {
+        true -> project_path,
+        false -> "."
+    };
+    mutable build_path_buf: [u8; 4096];
+    mutable lock_path_buf: [u8; 4096];
+    let build_path_len: u64 = join_child_path(effective_path, "build.omg", @mutable build_path_buf[..]);
+    let lock_path_len: u64 = join_child_path(effective_path, "omega.lock", @mutable lock_path_buf[..]);
+    transition build_path_len == 0u64 || lock_path_len == 0u64 {
+        true -> {
+            |err|::ErrorConsole::write_line("omega packages: project path exceeds hosted buffer");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        false -> {
+            let build_presence: PathPresence = blocks? probe_path_presence(@build_path_buf[0u64..build_path_len]);
+            let lock_presence: PathPresence = blocks? probe_path_presence(@lock_path_buf[0u64..lock_path_len]);
+            let has_build: bool = match build_presence {
+                PathPresence::File -> true,
+                _ -> false
+            };
+            let has_lock: bool = match lock_presence {
+                PathPresence::File -> true,
+                _ -> false
+            };
+            match |pm_driver|::check_project_files_state(false, has_lock, has_build) {
+                |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> {
+                    |err|::ErrorConsole::write_line("omega packages: omega.lock is present without build.omg");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
+                    |err|::ErrorConsole::write_line("omega packages: pending publication recovery required");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                |pm_driver|::ProjectFilesVerdict::Valid ->
+                    match discard_review {
+                        true -> {
+                            |err|::ErrorConsole::write_line("omega packages: no pending package review to discard");
+                            |process_exit|::ProcessExit::exit_process(1);
+                        },
+                        false -> {
+                            |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler");
+                            |process_exit|::ProcessExit::exit_process(1);
+                        }
+                    }
+            };
+        }
+    }
+}
