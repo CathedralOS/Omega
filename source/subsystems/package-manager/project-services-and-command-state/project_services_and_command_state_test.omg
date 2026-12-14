@@ -46,8 +46,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -61,26 +60,62 @@ machine test_services_requests_handoffs_and_frames(
     crashes? Trap
 {
     // Ascending append fast path: (Product, 0), (Product, 1), (Build, 0)
-    let c1: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], 0, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 0, settled_idx: 10 });
-    let c2: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c1, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 11 });
-    let c3: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c2, |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 0, settled_idx: 20 });
-    require_true(c3 == 3);
+    let c1: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        0,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 0, settled_idx: 10 }
+    );
+    require_true(c1.ok);
+    let c2: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c1.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 11 }
+    );
+    require_true(c2.ok);
+    let c3: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c2.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 0, settled_idx: 20 }
+    );
+    require_true(c3.ok && c3.count == 3);
 
     // Out-of-order replacement of (Product, 1) -> settled_idx 99 and out-of-order insert of (Product, 2)
-    let c4: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c3, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 99 });
-    require_true(c4 == 3);
-    let c5: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c4, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 2, settled_idx: 12 });
-    require_true(c5 == 4);
+    let c4: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c3.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 99 }
+    );
+    require_true(c4.ok && c4.count == 3);
+    let c5: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c4.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 2, settled_idx: 12 }
+    );
+    require_true(c5.ok && c5.count == 4);
 
-    let lk: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_PRODUCT, 1);
+    // Negative twins: inserting a 5th distinct request into 4-slot buffer fails closed (both append and sorted insert), while overwriting succeeds.
+    let c_ov_append: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c5.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 9, settled_idx: 50 }
+    );
+    require_true(!c_ov_append.ok && c_ov_append.count == 4);
+    let c_ov_shift: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c5.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 3, settled_idx: 51 }
+    );
+    require_true(!c_ov_shift.ok && c_ov_shift.count == 4);
+
+    let lk: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5.count, |ps|::PURPOSE_PRODUCT, 1);
     require_true(lk.found && lk.value == 99);
-    let lk_ins: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_PRODUCT, 2);
+    let lk_ins: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5.count, |ps|::PURPOSE_PRODUCT, 2);
     require_true(lk_ins.found && lk_ins.value == 12);
-    let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_BUILD, 5);
+    let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5.count, |ps|::PURPOSE_BUILD, 5);
     require_true(!miss.found);
 
     // Completed dependency sorted index: ascending append, out-of-order insert, in-place overwrite
-    let d1: u64 = |ps|::record_completed_dependency(
+    let d1: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
         @mutable bufs.completed[..],
         0,
         |ps|::CompletedDependencyEntry {
@@ -90,9 +125,10 @@ machine test_services_requests_handoffs_and_frames(
             completed_index: 0
         }
     );
-    let d2: u64 = |ps|::record_completed_dependency(
+    require_true(d1.ok);
+    let d2: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
         @mutable bufs.completed[..],
-        d1,
+        d1.count,
         |ps|::CompletedDependencyEntry {
             package_id: 20,
             purpose: |ps|::PURPOSE_BUILD,
@@ -100,9 +136,10 @@ machine test_services_requests_handoffs_and_frames(
             completed_index: 1
         }
     );
-    let d3: u64 = |ps|::record_completed_dependency(
+    require_true(d2.ok);
+    let d3: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
         @mutable bufs.completed[..],
-        d2,
+        d2.count,
         |ps|::CompletedDependencyEntry {
             package_id: 10,
             purpose: |ps|::PURPOSE_BUILD,
@@ -110,9 +147,10 @@ machine test_services_requests_handoffs_and_frames(
             completed_index: 2
         }
     );
-    let d4: u64 = |ps|::record_completed_dependency(
+    require_true(d3.ok);
+    let d4: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
         @mutable bufs.completed[..],
-        d3,
+        d3.count,
         |ps|::CompletedDependencyEntry {
             package_id: 10,
             purpose: |ps|::PURPOSE_PRODUCT,
@@ -120,14 +158,26 @@ machine test_services_requests_handoffs_and_frames(
             completed_index: 7
         }
     );
-    require_true(d4 == 3);
-    let hit_overwritten: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 10, |ps|::PURPOSE_PRODUCT, 1);
+    require_true(d4.ok && d4.count == 3);
+    // Negative twin: recording a new completed dependency into a full slice fails closed.
+    let d_ov: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
+        @mutable bufs.completed[0..3],
+        3,
+        |ps|::CompletedDependencyEntry {
+            package_id: 99,
+            purpose: |ps|::PURPOSE_PRODUCT,
+            target: 1,
+            completed_index: 8
+        }
+    );
+    require_true(!d_ov.ok && d_ov.count == 3);
+    let hit_overwritten: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 10, |ps|::PURPOSE_PRODUCT, 1);
     require_true(hit_overwritten.found && hit_overwritten.value == 7);
-    let hit_inserted: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 10, |ps|::PURPOSE_BUILD, 2);
+    let hit_inserted: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 10, |ps|::PURPOSE_BUILD, 2);
     require_true(hit_inserted.found && hit_inserted.value == 2);
-    let hit_tail: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 20, |ps|::PURPOSE_BUILD, 1);
+    let hit_tail: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 20, |ps|::PURPOSE_BUILD, 1);
     require_true(hit_tail.found && hit_tail.value == 1);
-    let completed_miss: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 10, |ps|::PURPOSE_PRODUCT, 2);
+    let completed_miss: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 10, |ps|::PURPOSE_PRODUCT, 2);
     require_true(!completed_miss.found);
 
     // Stored handoff slot prefilter, digest matching, and bundled reopen decisions
