@@ -10,10 +10,8 @@ Soundness invariants (mirroring `source-rust/` Wave 1 `#10731`):
 - Records ONLY immutable SSA entry parameters (`PLACE_PARAM` with
   `mutable_flag == 0`) and closed scalar return types — never mutable places or
   branch-local guards.
-- Preserves narrow-ABI entry soundness via `is_narrow_abi_entry_param`: narrow
-  parameters (`width < 64`) may arrive with unnormalized upper bits in ABI
-  registers until normalized, so downstream passes must never elide carrier
-  extension casts directly on raw narrow-ABI entry reads.
+- Downstream passes must normalize narrow ABI entry reads before using these
+  bounds to remove casts or masks.
 */
 
 use {compiler_psi}/psi.omg;
@@ -21,144 +19,7 @@ use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
-
-public data ScalarRangeSpec [copy] {
-    kind: u8;
-    bits: u8;
-}
-
-public machine scalar_type_spec(
-    ty: u16
-) -> ScalarRangeSpec {
-    transition ty {
-        2 -> ScalarRangeSpec { kind: |vr|::SCALAR_BOOL, bits: 1u8 },
-        3 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 8u8 },
-        9 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 16u8 },
-        4 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 32u8 },
-        11 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 32u8 },
-        5 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 64u8 },
-        12 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 64u8 },
-        13 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 8u8 },
-        14 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 16u8 },
-        15 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 32u8 },
-        16 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 64u8 },
-        _ -> width_spec(ty)
-    }
-
-    machine width_spec(
-        ty: u16
-    ) -> ScalarRangeSpec {
-        transition {
-            |psi|::is_uint_width(ty) -> {
-                let w: u64 = |psi|::int_bit_width(ty);
-                match w >= 1 && w <= 64 {
-                    true -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: w as u8 },
-                    _ -> ScalarRangeSpec { kind: |vr|::SCALAR_OTHER, bits: 0u8 }
-                }
-            },
-            |psi|::is_sint_width(ty) -> {
-                let w: u64 = |psi|::int_bit_width(ty);
-                match w >= 1 && w <= 64 {
-                    true -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: w as u8 },
-                    _ -> ScalarRangeSpec { kind: |vr|::SCALAR_OTHER, bits: 0u8 }
-                }
-            },
-            _ -> ScalarRangeSpec { kind: |vr|::SCALAR_OTHER, bits: 0u8 }
-        }
-    }
-}
-
-public machine value_range_for_flat_type(
-    ty: u16
-) -> |vr|::OptValueRange {
-    let spec: ScalarRangeSpec = scalar_type_spec(ty);
-    |vr|::value_range_from_scalar_type(spec.kind, spec.bits)
-}
-
-// Exact two's-complement conversion of `OP_CONST_INT.imm` to `I128`.
-public machine i128_from_const_bits(
-    bits: u64,
-    is_signed: bool
-) -> |vr|::I128 {
-    transition is_signed && (bits >= 9223372036854775808u64) {
-        true -> |vr|::I128 { hi: -1i64, lo: bits },
-        _ -> |vr|::I128 { hi: 0i64, lo: bits }
-    }
-}
-
-// True iff `pid` is a narrow-ABI entry parameter (`width < 64`).
-public machine is_narrow_abi_entry_param(
-    ir: @|psi|::TerminalMachine,
-    pid: u64
-) -> bool {
-    transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
-        true -> chk_narrow(ir, pid),
-        _ -> false
-    }
-
-    machine chk_narrow(
-        ir: @|psi|::TerminalMachine,
-        pid: u64
-    ) -> bool
-        requires pid < |psi|::MAX_PLACES
-    {
-        let p: |psi|::Place = ir.places[pid];
-        let w: u64 = |psi|::int_bit_width(p.type_id);
-        p.kind == |psi|::PLACE_PARAM && w > 0 && w < 64
-    }
-}
-
-// If `vid` is an `OP_READ` of an immutable entry parameter (`PLACE_PARAM`,
-// `mutable_flag == 0`), returns that `PlaceId`; otherwise returns 0.
-public machine val_immutable_param_place(
-    ir: @|psi|::TerminalMachine,
-    vid: u64
-) -> u64 {
-    transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
-        true -> chk_val(ir, vid),
-        _ -> 0
-    }
-
-    machine chk_val(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> u64
-        requires vid < |psi|::MAX_VALS
-    {
-        let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
-            true -> chk_inst(ir, di),
-            _ -> 0
-        }
-    }
-
-    machine chk_inst(
-        ir: @|psi|::TerminalMachine,
-        di: u64
-    ) -> u64
-        requires di < |psi|::MAX_INSTS
-    {
-        let ins: |psi|::Inst = ir.insts[di];
-        let pid: u64 = ins.arg0;
-        transition ins.op == |psi|::OP_READ && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
-            true -> chk_place(ir, pid),
-            _ -> 0
-        }
-    }
-
-    machine chk_place(
-        ir: @|psi|::TerminalMachine,
-        pid: u64
-    ) -> u64
-        requires pid < |psi|::MAX_PLACES
-    {
-        let p: |psi|::Place = ir.places[pid];
-        transition p.kind == |psi|::PLACE_PARAM && p.mutable_flag == 0 {
-            true -> pid,
-            _ -> 0
-        }
-    }
-}
+use representations/psi_value_ranges.omg as psi_ranges;
 
 // Extract Stage 03 certified `MachineValueRanges` for one admitted machine body.
 // Parameter entries are keyed by immutable entry `PlaceId` (`1..=ir.place_count`).
@@ -181,7 +42,7 @@ public machine admit_value_ranges(
     ) -> bool {
         seed_params(ir, 1, out);
         |vr|::machine_ranges_sort_params(out);
-        let ret_r: |vr|::OptValueRange = value_range_for_flat_type(ir.ret_type);
+        let ret_r: |vr|::OptValueRange = |psi_ranges|::carrier_range(ir.ret_type);
         match ret_r.some {
             true -> {
                 out.has_return_range = true;
@@ -221,7 +82,7 @@ public machine admit_value_ranges(
         let is_imm_param: bool = p.kind == |psi|::PLACE_PARAM && p.mutable_flag == 0;
         match is_imm_param {
             true -> {
-                let opt_r: |vr|::OptValueRange = value_range_for_flat_type(p.type_id);
+                let opt_r: |vr|::OptValueRange = |psi_ranges|::carrier_range(p.type_id);
                 match opt_r.some {
                     true -> {
                         _ = |vr|::machine_ranges_push_param(out, pid, opt_r.value);
@@ -429,112 +290,34 @@ public machine admit_value_ranges(
     ) -> u64
         requires cnt < 32
     {
-        let lhs_p: u64 = val_immutable_param_place(ir, lhs_v);
-        let rhs_p: u64 = val_immutable_param_place(ir, rhs_v);
-        let lhs_c: bool = val_is_const_int(ir, lhs_v);
-        let rhs_c: bool = val_is_const_int(ir, rhs_v);
-        transition {
-            lhs_p > 0 && rhs_c -> push_one(ir, op, neg, true, lhs_p, rhs_v, cbuf, cnt),
-            rhs_p > 0 && lhs_c -> push_one(ir, op, neg, false, rhs_p, lhs_v, cbuf, cnt),
-            _ -> cnt
-        }
-    }
-
-    machine push_one(
-        ir: @|psi|::TerminalMachine,
-        op: u8,
-        neg: bool,
-        lhs_is_val: bool,
-        pid: u64,
-        const_v: u64,
-        cbuf: @mutable [|vr|::RangeConstraint; 32],
-        cnt: u64
-    ) -> u64
-        requires cnt < 32
-    {
-        transition pid < |psi|::MAX_PLACES && const_v > 0 && const_v < |psi|::MAX_VALS {
-            true -> do_push(ir, op, neg, lhs_is_val, pid, const_v, cbuf, cnt),
-            _ -> cnt
-        }
-    }
-
-    machine do_push(
-        ir: @|psi|::TerminalMachine,
-        op: u8,
-        neg: bool,
-        lhs_is_val: bool,
-        pid: u64,
-        const_v: u64,
-        cbuf: @mutable [|vr|::RangeConstraint; 32],
-        cnt: u64
-    ) -> u64
-        requires pid < |psi|::MAX_PLACES, const_v < |psi|::MAX_VALS, cnt < 32
-    {
-        let c_di: u64 = ir.vals[const_v].def_inst;
-        transition c_di > 0 && c_di < |psi|::MAX_INSTS {
-            true -> emit_c(ir, op, neg, lhs_is_val, pid, c_di, cbuf, cnt),
-            _ -> cnt
-        }
-    }
-
-    machine emit_c(
-        ir: @|psi|::TerminalMachine,
-        op: u8,
-        neg: bool,
-        lhs_is_val: bool,
-        pid: u64,
-        c_di: u64,
-        cbuf: @mutable [|vr|::RangeConstraint; 32],
-        cnt: u64
-    ) -> u64
-        requires pid < |psi|::MAX_PLACES, c_di < |psi|::MAX_INSTS, cnt < 32
-    {
-        let is_sig: bool = |psi|::is_signed_type(ir.places[pid].type_id);
-        let c_ins: |psi|::Inst = ir.insts[c_di];
-        let bits: u64 = match c_ins.arg0 != 0 {
-            true -> 0u64 -% c_ins.imm,
-            _ -> c_ins.imm
+        let left_place: u64 = |psi_ranges|::immutable_parameter_place(ir, lhs_v);
+        let parameter_on_left: bool = left_place != 0;
+        let parameter: u64 = match parameter_on_left {
+            true -> left_place,
+            _ -> |psi_ranges|::immutable_parameter_place(ir, rhs_v)
         };
-        let c128: |vr|::I128 = i128_from_const_bits(bits, is_sig);
-        cbuf[cnt] = |vr|::RangeConstraint {
-            op: op,
-            negated: neg,
-            lhs_is_val: lhs_is_val,
-            value_id: pid,
-            constant: c128
-        };
-        cnt + 1
-    }
-
-    machine val_is_const_int(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> bool {
-        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
-            true -> chk_c(ir, vid),
-            _ -> false
+        transition parameter != 0 {
+            true -> {
+                let constant_id: u64 = match parameter_on_left {
+                    true -> rhs_v,
+                    _ -> lhs_v
+                };
+                let constant: |vr|::OptI128 = |psi_ranges|::constant_for_value(ir, constant_id);
+                match constant.some {
+                    true -> {
+                        cbuf[cnt] = |vr|::RangeConstraint {
+                            op: op,
+                            negated: neg,
+                            lhs_is_val: parameter_on_left,
+                            value_id: parameter,
+                            constant: constant.value
+                        };
+                        cnt + 1
+                    },
+                    _ -> cnt
+                }
+            },
+            _ -> cnt
         }
-    }
-
-    machine chk_c(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> bool
-        requires vid < |psi|::MAX_VALS
-    {
-        let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
-            true -> chk_ci(ir, di),
-            _ -> false
-        }
-    }
-
-    machine chk_ci(
-        ir: @|psi|::TerminalMachine,
-        di: u64
-    ) -> bool
-        requires di < |psi|::MAX_INSTS
-    {
-        ir.insts[di].op == |psi|::OP_CONST_INT
     }
 }

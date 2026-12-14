@@ -1318,6 +1318,19 @@ mod tests {
     }
 
     #[test]
+    fn signed_constants_keep_their_sign_in_mask_bounds() {
+        let carrier = ValueRange::from_scalar_type(ScalarType::Integer(i64_ty())).unwrap();
+        for (value, mask, expected) in [(-2, 3, 2), (2, -3, 0), (2, 3, 2)] {
+            let input = ValueRange::from_constant(IntegerValue::Signed(value)).unwrap();
+            let operand = ValueRange::from_constant(IntegerValue::Signed(mask)).unwrap();
+            assert_eq!(input.unsigned_bit_width(), (value >= 0).then_some(2));
+            assert_eq!(operand.unsigned_bit_width(), (mask >= 0).then_some(2));
+            let result = input.bitwise_and(operand, carrier);
+            assert!(result.min <= expected && expected <= result.max);
+        }
+    }
+
+    #[test]
     fn saturating_ranges_cover_all_four_bit_intervals() {
         for carrier in [
             ValueRange { min: -8, max: 7 },

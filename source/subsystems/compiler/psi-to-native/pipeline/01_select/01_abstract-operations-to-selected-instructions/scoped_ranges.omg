@@ -22,6 +22,7 @@ Mirrors `source-rust/` `#10817` (`scoped_ranges.rs`) 1:1:
 
 use {compiler_psi}/psi.omg;
 use representations/operation-evidence/value_ranges.omg as vr;
+use representations/psi_value_ranges.omg as psi_ranges;
 
 public const SR_MAX_VALS: u64 = 512u64;
 public const SR_MAX_BLOCKS: u64 = 24u64;
@@ -122,54 +123,6 @@ machine zero_range(
 machine opt_none(
 ) -> |vr|::OptValueRange {
     |vr|::OptValueRange { some: false, value: zero_range() }
-}
-
-// Exact two's-complement conversion of `OP_CONST_INT.imm` to `I128`.
-public machine i128_from_const_bits(
-    bits: u64,
-    is_signed: bool
-) -> |vr|::I128 {
-    match is_signed && bits >= 9223372036854775808u64 {
-        true -> |vr|::I128 { hi: -1i64, lo: bits },
-        _ -> |vr|::I128 { hi: 0i64, lo: bits }
-    }
-}
-
-public machine carrier_range_for_flat_type(
-    ty: u16
-) -> |vr|::OptValueRange {
-    match ty {
-        2u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_BOOL, 1u8),
-        3u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 8u8),
-        9u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 16u8),
-        4u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 32u8),
-        11u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 32u8),
-        5u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8),
-        12u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8),
-        13u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 8u8),
-        14u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 16u8),
-        15u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 32u8),
-        16u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8),
-        _ -> width_carrier(ty)
-    }
-
-    machine width_carrier(
-        ty: u16
-    ) -> |vr|::OptValueRange {
-        let w: u64 = |psi|::int_bit_width(ty);
-        match w >= 1u64 && w <= 64u64 {
-            true ->
-                match |psi|::is_uint_width(ty) {
-                    true -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, w as u8),
-                    _ ->
-                        match |psi|::is_sint_width(ty) {
-                            true -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, w as u8),
-                            _ -> opt_none()
-                        }
-                },
-            _ -> opt_none()
-        }
-    }
 }
 
 // Query the proved range of `vid` at block `block_id` (checks block-scoped
@@ -620,7 +573,7 @@ machine collect_tracked_places(
                 let eligible: bool = p.kind == |psi|::PLACE_LOCAL && p.mutable_flag == 0u8 && !sc.place_aliased[pid] && sc.tracked_count < SR_MAX_TRACKED_PLACES;
                 match eligible {
                     true -> {
-                        let car: |vr|::OptValueRange = carrier_range_for_flat_type(p.type_id);
+                        let car: |vr|::OptValueRange = |psi_ranges|::carrier_range(p.type_id);
                         match car.some {
                             true -> {
                                 let slot: u64 = sc.tracked_count;
@@ -1157,7 +1110,7 @@ machine transfer_inst(
         match vid == 0u64 || vid >= SR_MAX_VALS {
             true -> false,
             _ -> {
-                let car_opt: |vr|::OptValueRange = carrier_range_for_flat_type(ins.type_id);
+                let car_opt: |vr|::OptValueRange = |psi_ranges|::carrier_range(ins.type_id);
                 match !car_opt.some {
                     true -> false,
                     _ -> {
@@ -1190,13 +1143,8 @@ machine transfer_inst(
         let b_refs: @BlockRefs = @sc.tmp_b_refs;
         match ins.op {
             1u8 -> {
-                let is_sig: bool = |psi|::is_signed_type(ins.type_id);
-                let bits: u64 = match ins.arg0 != 0u64 {
-                    true -> 0u64 -% ins.imm,
-                    _ -> ins.imm
-                };
-                let c: |vr|::I128 = i128_from_const_bits(bits, is_sig);
-                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: c, max: c }, car);
+                let constant: |vr|::I128 = |psi_ranges|::integer_constant(ins);
+                let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: constant, max: constant }, car);
                 match tight.some {
                     true -> tight.value,
                     _ -> car

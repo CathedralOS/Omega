@@ -131,6 +131,61 @@ machine close_single_block(
     };
 }
 
+machine signed_constants_preserve_required_masks(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    checks: @mutable |cst|::CheckState,
+    graph: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    // -2 & 3 = 2 and 2 & -3 = 0. Neither operation can forward an operand.
+    // The positive twin 2 & 3 can forward 2.
+    require_true(check_mask(body, 1, 0, false));
+    require_true(check_mask(body, 0, 1, false));
+    require_true(check_mask(body, 0, 0, true));
+
+    machine check_mask(
+        body: @mutable |psi|::TerminalMachine,
+        value_negative: u64,
+        mask_negative: u64,
+        redundant: bool
+    ) -> bool {
+        |psi|::reset_terminal_machine(body);
+        body.ok = true;
+        body.ret_type = |psi|::TY_I64;
+        let value: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_I64, value_negative, 0, 2, 0u8);
+        let mask: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_I64, mask_negative, 0, 3, 0u8);
+        let masked: u64 = emit_val_inst(body, |psi|::OP_BIT_AND, |psi|::TY_I64, value, mask, 0, 0u8);
+        let return_index: u64 = emit_raw_inst(
+            body,
+            |psi|::Inst {
+                op: |psi|::OP_RETURN,
+                type_id: |psi|::TY_I64,
+                dst: 0,
+                arg0: masked,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0u8
+        );
+        close_single_block(body);
+        mutable ranges: |vr|::MachineValueRanges;
+        |vr|::machine_ranges_init(@mutable ranges);
+        let removed: u32 = |ree|::eliminate_redundant_extensions(body, @ranges, false);
+        match return_index > 0 && return_index < |psi|::MAX_INSTS {
+            true ->
+                match redundant {
+                    true -> removed == 1u32 && body.insts[return_index].arg0 == value,
+                    _ -> removed == 0u32 && body.insts[return_index].arg0 == masked
+                },
+            _ -> false
+        }
+    }
+}
+
 // Test 1: Wave 1 (#10731) ProvedValueRanges extraction + redundant low-bit mask elision.
 machine t1_wave1_vr_extract_and_mask_elision(
     prog: @mutable |pops|::ProgramArena,
