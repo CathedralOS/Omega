@@ -430,6 +430,7 @@ fn status_refresh_defaults_to_lan_fleet_and_preserves_exit_1_reports() {
         Some("/srv/Omega"),
     );
     assert!(script.contains("explicit_repo='/srv/Omega'"));
+    assert!(script.contains("git -C \"$worktree_dir\" clean -fdx -- samples"));
     assert!(script.contains("mbx xtask sample-gate --filter 'samples/programs/basics/standalone' --jobs 4 --out \"$artifacts/sample-gate.json\""));
     assert!(script.contains("if [ -s \"$artifacts/sample-gate.json\" ] && [ \"$code\" -le 1 ]"));
 }
