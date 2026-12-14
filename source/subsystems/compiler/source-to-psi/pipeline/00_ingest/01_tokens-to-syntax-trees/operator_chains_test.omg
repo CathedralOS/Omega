@@ -1,3 +1,5 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/keywords.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
@@ -144,4 +146,68 @@ public machine test_member_binding_across_group_and_assignment()
     };
     check(|syntax|::parse_text("machine f() { a.b + c. }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0);
+}
+
+public machine test_operand_start_is_not_a_path_separator()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("use lib.omg; machine f() { flags | |lib|::MASK }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1);
+    check_error(@mutable file, "use lib.omg; machine f() { flags||lib|::MASK }", 38, 40);
+    check(|syntax|::parse_text("use lib.omg; machine f() { x + |lib|::BASE }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1);
+    check_error(@mutable file, "use lib.omg; machine f() { x +|lib|::BASE }", 35, 37);
+    check_error(@mutable file, "data Row = [u8; ::N];", 16, 18);
+    check_error(@mutable file, "machine f() { a + /*x*/ ::B }", 24, 26);
+
+    machine check_error(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, file) {
+            |syntax|::ParseResult::Parse { error } -> {
+                check(error.start == start && error.end == end);
+                mutable bytes: [u8; 128];
+                let count: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(count <= bytes.length && |keywords|::lexeme_equals(@bytes[0..count], "expected expression"));
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+        check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.qualifiers.used == 0);
+    }
+}
+
+public machine test_bare_constructors_do_not_consume_path_members()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { T { x: U { y: n }, z: Q /*c*/ :: value } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.path_count == 3 && file.roots.tables.expressions.field_count == 3);
+    match file.roots.tables.expressions.nodes[0] {
+        |values|::ExpressionNode::Name { members,.. } -> {
+            check(members.start.arena_index == 1 && members.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Name { members,.. } -> {
+            check(members.start.arena_index == 2 && members.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { a + data::field }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.path_count == 3);
 }

@@ -160,13 +160,17 @@ machine run(
                         },
                         false -> {}
                     };
-                    let code: u8 = |input|::cursor_code(stream, cursor);
-                    let next: Step = match {
-                        code == |tokens|::KIND_IDENTIFIER || code == |paths|::PIPE -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
-                        code == |input|::PUNCT_LEFT_PAREN -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
-                        code == |input|::PUNCT_LEFT_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
+                    let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
+                        true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], false, false),
+                        false -> |lookahead|::PRIMARY_DISPATCH_ERR
+                    };
+                    let next: Step = match head {
+                        |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
+                        |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
+                        |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
+                        |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
                         _ -> Step::Value {
-                                result: primary(source, stream, cursor, generation, table),
+                                result: primary(source, stream, cursor, generation, table, head),
                                 depth: depth
                             }
                     };
@@ -638,7 +642,8 @@ machine primary(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |values|::ExpressionTable
+    table: @mutable |values|::ExpressionTable,
+    head: u32
 ) -> ExpressionResult {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
@@ -647,11 +652,11 @@ machine primary(
         span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
     };
     transition {
-        delimiter(cursor, code) || range_separator(code) || |operators|::requires_left_operand(code) ->
-            ExpressionResult::Refused { error: ExpressionError::ExpectedExpression, site: cursor },
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE -> ExpressionResult::Refused { error: ExpressionError::RetiredSelf, site: cursor },
+        head == |lookahead|::PRIMARY_DISPATCH_ERR && !|operators|::starts_unary_prefix(code) ->
+            ExpressionResult::Refused { error: ExpressionError::ExpectedExpression, site: cursor },
         table.count >= table.nodes.length -> ExpressionResult::Incomplete,
-        code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
+        head == |lookahead|::PRIMARY_DISPATCH_INTEGER -> {
             transition |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Invalid -> ExpressionResult::Refused { error: ExpressionError::InvalidInteger, site: cursor },
                 |literals|::IntegerResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownIntegerSuffix, site: cursor },
@@ -659,7 +664,7 @@ machine primary(
                     insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits }, rest)
             }
         },
-        code >= |tokens|::FLOAT_BASE && code < |tokens|::COMPACT_KIND_COUNT -> {
+        head == |lookahead|::PRIMARY_DISPATCH_FLOAT -> {
             transition |literals|::take_float_text(source, stream, cursor) {
                 |literals|::FloatResult::Taken { spelling, rest } ->
                     insert(table, generation, location, |values|::ExpressionNode::Float { spelling: spelling }, rest),
@@ -668,14 +673,14 @@ machine primary(
                 |literals|::FloatResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownFloatSuffix, site: cursor }
             }
         },
-        code == |tokens|::KIND_STRING_LITERAL -> {
+        head == |lookahead|::PRIMARY_DISPATCH_STRING -> {
             transition |input|::take_string_bytes(stream, cursor) {
                 |input|::StringResult::Taken { byte_start, byte_end, rest } ->
                     insert(table, generation, location, |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end }, rest),
                 |input|::StringResult::Refused { refusal } -> ExpressionResult::Incomplete
             }
         },
-        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE ->
+        head == |lookahead|::PRIMARY_DISPATCH_BOOL ->
             insert(
                 table,
                 generation,
@@ -945,8 +950,47 @@ public machine struct_literal_fields(
         _ -> StructLiteralStep::PageFull
     }
 }
-// expressions/parse.rs::primary_path_head. A constructor consumes the
-// path directly. Only an ordinary name gets a separate expression node.
+
+// expressions/parse.rs::primary_identifier_head. A bare constructor owns its
+// name directly. Only a value needs a member in the identifier path page.
+machine primary_identifier_head(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64
+) -> Step {
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { .. } -> refuse(ExpressionError::ExpectedExpression, cursor),
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let slot: u32 = table.path_count;
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            transition {
+                code == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") ->
+                    Step::Value {
+                        result: utf16_literal(stream, rest, span.start as u64, generation, table),
+                        depth: depth
+                    },
+                code == |input|::PUNCT_LEFT_BRACE -> begin_constructor(source, stream, rest, generation, table, stack, depth, member),
+                slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> Step::Stop { result: ExpressionResult::Incomplete },
+                _ -> {
+                    table.path_members[slot as u64] = member;
+                    table.path_count = slot + 1u32;
+                    let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: member, members: members };
+                    Step::Value {
+                        result: insert(table, generation, member.source_span, node, rest),
+                        depth: depth
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine primary_path_head(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -956,39 +1000,40 @@ machine primary_path_head(
     stack: @mutable ExpressionStack,
     depth: u64
 ) -> Step {
-    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-    transition |input|::cursor_code(stream, after) == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") {
-        true -> Step::Value {
-                result: utf16_literal(stream, after, span.start as u64, generation, table),
-                depth: depth
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
+        |paths|::PathResult::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+        |paths|::PathResult::Expected { expected, site } -> Step::Stop {
+                result: ExpressionResult::Expected { code: expected, site: site }
             },
-        false -> {
-            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
-                |paths|::PathResult::Full -> Step::Stop { result: ExpressionResult::Incomplete },
-                |paths|::PathResult::Expected { expected, site } -> Step::Stop {
-                        result: ExpressionResult::Expected { code: expected, site: site }
-                    },
-                |paths|::PathResult::Parsed { name, members, rest } -> {
-                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
-                        false ->
-                            Step::Value {
-                                result: insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members }, rest),
-                                depth: depth
-                            },
-                        true -> {
-                            let frame: StructLiteralFrame = StructLiteralFrame {
-                                constructor_name: name,
-                                field_base: stack.field_lists.pending_count,
-                                ..
-                            };
-                            constructor_fields(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, depth, frame)
-                        }
+        |paths|::PathResult::Parsed { name, members, rest } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
+                true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name),
+                false ->
+                    Step::Value {
+                        result: insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members }, rest),
+                        depth: depth
                     }
-                }
             }
         }
     }
+}
+
+machine begin_constructor(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    name: |identifiers|::Identifier
+) -> Step {
+    let frame: StructLiteralFrame = StructLiteralFrame {
+        constructor_name: name,
+        field_base: stack.field_lists.pending_count,
+        ..
+    };
+    constructor_fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, stack, depth, frame)
 }
 
 machine after_comma(

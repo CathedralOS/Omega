@@ -8,7 +8,6 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as rel;
 use postfix.omg;
 
-public const PIPE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE;
 const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 
 public data PathResult [copy] {

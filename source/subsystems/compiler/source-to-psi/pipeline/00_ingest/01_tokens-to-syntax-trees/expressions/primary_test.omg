@@ -211,8 +211,7 @@ public machine test_single_dispatch_primary()
     check(|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_PAREN), |primary|::PRIMARY_DISPATCH_GROUP);
     check(|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_BRACKET), |primary|::PRIMARY_DISPATCH_BRACKET);
     check(|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_PAREN), |primary|::PRIMARY_DISPATCH_ERR);
-    assert_true(|primary|::needs_membership_frame(true));
-    assert_true(!|primary|::needs_membership_frame(false));
+    check(|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON), |primary|::PRIMARY_DISPATCH_ERR);
 
     machine check(
         code: u8,
