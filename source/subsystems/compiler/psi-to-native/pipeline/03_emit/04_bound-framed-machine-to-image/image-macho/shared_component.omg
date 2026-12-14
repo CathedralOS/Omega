@@ -843,7 +843,7 @@ public machine emit_macho_dylib_image(
     };
     let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > 4096u64 {
+    match !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > 4096u64 {
         true -> |memit|::MachoEmitResult {
                 status: |memit|::EMIT_ERR_INVALID_INPUT,
                 bytes_written: 0u64,

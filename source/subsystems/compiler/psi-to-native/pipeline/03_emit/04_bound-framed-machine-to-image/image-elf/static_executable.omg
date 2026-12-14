@@ -341,8 +341,7 @@ machine zero_range(
             out[start] = 0u8;
             zero_range(out, start + 1u64, end)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -381,90 +380,96 @@ public machine emit_static_elf_executable(
                                 sections: sections
                             },
                         _ ->
-                            match sections.total_file_size > out.length || sections.text_offset > sections.total_file_size {
+                            match text.length > 18446744073709551615u64 - sections.text_offset {
                                 true -> StaticEmitResult {
-                                        status: ELF_ERR_BUFFER_TOO_SMALL,
+                                        status: ELF_ERR_OVERFLOW,
                                         total_bytes: 0u64,
                                         entry_address: 0u64,
                                         sections: sections
                                     },
-                                _ -> {
-                                    let entry_address: u64 = sections.text_address + entry_offset;
-                                    let h0: |cb|::WriteResult = write_elf_header(
-                                        out,
-                                        0u64,
-                                        ET_EXEC,
-                                        machine_id,
-                                        entry_address,
-                                        ELF_HEADER_SIZE,
-                                        0u64,
-                                        STATIC_PROGRAM_HEADER_COUNT as u16,
-                                        0u16,
-                                        0u16,
-                                        0u16
-                                    );
-                                    let text_seg_size: u64 = match text.length <= 18446744073709551615u64 - sections.text_offset {
-                                        true -> sections.text_offset + text.length,
-                                        _ -> 0u64
-                                    };
-                                    let h1: |cb|::WriteResult = write_program_header(
-                                        out,
-                                        h0.next_pos,
-                                        PT_LOAD,
-                                        PF_R | PF_X,
-                                        0u64,
-                                        IMAGE_BASE,
-                                        IMAGE_BASE,
-                                        text_seg_size,
-                                        text_seg_size,
-                                        sections.page_size
-                                    );
-                                    let h2: |cb|::WriteResult = write_program_header(
-                                        out,
-                                        h1.next_pos,
-                                        PT_LOAD,
-                                        PF_R | PF_W,
-                                        sections.data_offset,
-                                        sections.data_address,
-                                        sections.data_address,
-                                        data.length,
-                                        sections.data_memory_size,
-                                        sections.page_size
-                                    );
-                                    match h2.next_pos <= sections.text_offset {
-                                        true -> zero_range(out, h2.next_pos, sections.text_offset),
-                                        _ -> {
-                                        }
-                                    };
-                                    let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
-                                    let wd: |cb|::WriteResult = match
-                                    data.length > 0u64 {
-                                        true -> {
-                                            match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
-                                                true -> zero_range(out, wt.next_pos, sections.data_offset),
-                                                _ -> {
-                                                }
-                                            };
-                                            |cb|::write_bytes(out, sections.data_offset, data)
-                                        }, _ -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
-                                    }
-                                    ;
-                                    match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
+                                _ ->
+                                    match sections.total_file_size > out.length || sections.text_offset > sections.total_file_size {
                                         true ->
                                             StaticEmitResult {
-                                                status: ELF_OK,
-                                                total_bytes: sections.total_file_size,
-                                                entry_address: entry_address,
-                                                sections: sections
-                                            },
-                                        _ -> StaticEmitResult {
                                                 status: ELF_ERR_BUFFER_TOO_SMALL,
                                                 total_bytes: 0u64,
                                                 entry_address: 0u64,
                                                 sections: sections
+                                            },
+                                        _ -> {
+                                            let entry_address: u64 = sections.text_address + entry_offset;
+                                            let h0: |cb|::WriteResult = write_elf_header(
+                                                out,
+                                                0u64,
+                                                ET_EXEC,
+                                                machine_id,
+                                                entry_address,
+                                                ELF_HEADER_SIZE,
+                                                0u64,
+                                                STATIC_PROGRAM_HEADER_COUNT as u16,
+                                                0u16,
+                                                0u16,
+                                                0u16
+                                            );
+                                            let text_seg_size: u64 = sections.text_offset + text.length;
+                                            let h1: |cb|::WriteResult = write_program_header(
+                                                out,
+                                                h0.next_pos,
+                                                PT_LOAD,
+                                                PF_R | PF_X,
+                                                0u64,
+                                                IMAGE_BASE,
+                                                IMAGE_BASE,
+                                                text_seg_size,
+                                                text_seg_size,
+                                                sections.page_size
+                                            );
+                                            let h2: |cb|::WriteResult = write_program_header(
+                                                out,
+                                                h1.next_pos,
+                                                PT_LOAD,
+                                                PF_R | PF_W,
+                                                sections.data_offset,
+                                                sections.data_address,
+                                                sections.data_address,
+                                                data.length,
+                                                sections.data_memory_size,
+                                                sections.page_size
+                                            );
+                                            match h2.next_pos <= sections.text_offset {
+                                                true -> zero_range(out, h2.next_pos, sections.text_offset),
+                                                _ -> {}
+                                            };
+                                            let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
+                                            let wd: |cb|::WriteResult = match
+                                            data.length > 0u64 {
+                                                true -> {
+                                                    match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
+                                                        true -> zero_range(out, wt.next_pos, sections.data_offset),
+                                                        _ -> {}
+                                                    };
+                                                    |cb|::write_bytes(out, sections.data_offset, data)
+                                                }, _ -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
                                             }
+                                            ;
+                                            match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
+                                                true ->
+                                                    StaticEmitResult {
+                                                        status: ELF_OK,
+                                                        total_bytes: sections.total_file_size,
+                                                        entry_address: entry_address,
+                                                        sections: sections
+                                                    },
+                                                _ ->
+                                                    StaticEmitResult {
+                                                        status: ELF_ERR_BUFFER_TOO_SMALL,
+                                                        total_bytes: 0u64,
+                                                        entry_address: 0u64,
+                                                        sections: sections
+                                                    }
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
             }

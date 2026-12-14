@@ -45,6 +45,7 @@ public data MachOPlanInputs [copy] {
 }
 
 public data MachOImagePlan [copy] {
+    ok: bool;
     has_dyld_info: bool;
     has_data_segment: bool;
     has_data_segment_index: bool;
@@ -169,21 +170,29 @@ public machine plan_macho_container(
     let symtab_offset: u64 = |cs|::align_up(export_offset + inp.export_size, 8u64);
     let strtab_offset: u64 = |cs|::align_up(symtab_offset + inp.symtab_size, 8u64);
     let code_signature_offset: u64 = |cs|::align_up(strtab_offset + inp.strtab_size, page_size);
-    let cs_limit: u64 = match code_signature_offset <= 268435456u64 {
-        true -> code_signature_offset,
-        false -> 268435456u64
-    };
-    let code_sig_size: u64 = |cs|::code_signature_size(cs_limit, inp.code_signature_identifier_len, inp.isa);
     let linkedit_vmaddr: u64 = match has_data_segment {
         true -> data_address + data_vm_size,
         false -> MACHO_EXECUTABLE_BASE + bind_offset
     };
     let linkedit_offset: u64 = rebase_offset;
-    let linkedit_delta: u64 = bounded_delta(code_signature_offset, linkedit_offset);
+    let plan_ok: bool = code_signature_offset <= 268435456u64 && code_signature_offset >= linkedit_offset && code_signature_offset - linkedit_offset <= 1073741824u64;
+    let cs_limit: u64 = match code_signature_offset <= 268435456u64 {
+        true -> code_signature_offset,
+        false -> 268435456u64
+    };
+    let code_sig_size: u64 = match plan_ok {
+        true -> |cs|::code_signature_size(cs_limit, inp.code_signature_identifier_len, inp.isa),
+        false -> 0u64
+    };
+    let linkedit_delta: u64 = match plan_ok {
+        true -> code_signature_offset - linkedit_offset,
+        false -> 0u64
+    };
     let linkedit_filesize: u64 = linkedit_delta + code_sig_size;
     let linkedit_vmsize: u64 = |cs|::align_up(linkedit_filesize, page_size);
     let data_seg_idx: u8 = macho_data_segment_index(inp.data_len, inp.bss_size, inp.is_dylib);
     MachOImagePlan {
+        ok: plan_ok,
         has_dyld_info: has_dyld_info,
         has_data_segment: has_data_segment,
         has_data_segment_index: data_seg_idx != 255u8,
@@ -208,18 +217,5 @@ public machine plan_macho_container(
         linkedit_offset: linkedit_offset,
         linkedit_filesize: linkedit_filesize,
         linkedit_vmsize: linkedit_vmsize
-    }
-
-    machine bounded_delta(
-        hi: u64,
-        lo: u64
-    ) -> u64
-        ensures result <= 1073741824u64
-        reaches none
-    {
-        match hi >= lo && hi - lo <= 1073741824u64 {
-            true -> hi - lo,
-            false -> 0u64
-        }
     }
 }

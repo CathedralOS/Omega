@@ -249,4 +249,25 @@ public machine test_validate_completion_custody_precedence()
         |cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
         true
     ) == |cr|::COMPLETION_CUSTODY_OK);
+
+    // 5. Negative twins: unknown execution_kind/realization_kind and oversized argument path_len fail closed.
+    require_true(!|cr|::execution_realization_pair_is_exact(0u32, |cr|::BUILTIN_NONE, |cr|::REALIZATION_OTHER));
+    require_true(!|cr|::execution_realization_pair_is_exact(99u32, |cr|::BUILTIN_NONE, |cr|::REALIZATION_OTHER));
+    require_true(!|cr|::execution_realization_pair_is_exact(|cr|::EXEC_OTHER, |cr|::BUILTIN_NONE, 99u32));
+    require_true(|cr|::validate_completion_custody(@one_arg[..], @one_source[..], @one_receipt[..], 99u32, |cr|::BUILTIN_NONE, |cr|::REALIZATION_OTHER, true) == |cr|::COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY);
+
+    mutable over_arg: |cr|::StructuralArgumentRecord = make_argument(1u64);
+    over_arg.path_len = |cr|::MAX_PATH_SEGMENTS + 1u64;
+    let over_args: [|cr|::StructuralArgumentRecord; 1] = [over_arg];
+    let no_sources: [|cr|::CompletionClaimSourceRecord; 0] = [];
+    let no_receipts: [|cr|::CompletionReceiptRecord; 0] = [];
+    require_true(|cr|::validate_completion_custody(
+        @over_args[..],
+        @no_sources[..],
+        @no_receipts[..],
+        |cr|::EXEC_OTHER,
+        |cr|::BUILTIN_NONE,
+        |cr|::REALIZATION_OTHER,
+        true
+    ) == |cr|::COMPLETION_CUSTODY_ERR_ARGUMENT_PATH);
 }
