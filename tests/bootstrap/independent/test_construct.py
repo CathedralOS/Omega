@@ -131,6 +131,7 @@ class ConstructionInputTests(unittest.TestCase):
                 self.assertEqual(manifest['units'][entry]['path'], root + '/main.omg')
                 self.assertEqual(len(manifest['units']), units)
                 members = {item['path'] for item in manifest['units']}
+                self.assertEqual(len(members), units, 'each Product source must have one package owner')
                 self.assertIn(root + '/main.omg', members)
                 self.assertEqual('source/application/construction/main.omg' in members, not product_cli)
                 self.assertNotIn('source/application/ocreq/main.omg', members)
