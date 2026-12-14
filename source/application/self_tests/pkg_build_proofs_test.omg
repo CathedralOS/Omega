@@ -3251,6 +3251,31 @@ machine m19_g9_r7_eu_sel(
 }
 
 // Selections in an uncalled helper cannot displace a later active one.
+machine build_representation_choices(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    let separate: @[u8] = "use {left}/main.omg as a; use {right}/main.omg as c; machine build(b: @mutable BuildPlan) { Build::select_representation::<|a|::Token,|c|::Carrier>(b); Build::select_representation::<|c|::Token,|c|::Carrier>(b); Build::select_provider::<Slot,Impl>(b, linux_x86_64, CompositionMode::Independent); Build::select_provider::<Slot,Impl>(b, windows_x86_64, CompositionMode::Fused); }";
+    |fix|::require_true(|cli|::parse_build_file_policies(separate, ts, @mutable cfg, @mutable prov));
+    |fix|::require_true(cfg.representation_count == 2 && cfg.selection_count == 2 && cfg.selections[0].independent && !cfg.selections[1].independent);
+    let first: |sa_cor|::RepresentationSelection = cfg.representations[0];
+    |fix|::require_true(|sa_cor|::span_eq(separate, first.subject.alias_start, first.subject.alias_len, "a"));
+    |fix|::require_true(|sa_cor|::span_eq(separate, first.conformance.alias_start, first.conformance.alias_len, "c"));
+    |fix|::require_true(|sa_cor|::span_eq(separate, first.conformance.name_start, first.conformance.name_len, "Carrier"));
+    let unused: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::select_representation::<Token,A>(b); } machine build(b: @mutable BuildPlan) { Build::select_representation::<Token,B>(b); }";
+    |fix|::require_true(|cli|::parse_build_file_policies(unused, ts, @mutable cfg, @mutable prov) && cfg.representation_count == 2 && cfg.selection_count == 0);
+    let twice: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_representation::<Token,A>(b); Build::select_representation::<Token,A>(b); }";
+    |fix|::require_true(!|cli|::parse_build_file_policies(twice, ts, @mutable cfg, @mutable prov) && cfg.err_code == |sa_cor|::CHK_BUILD_DUP_REPRESENTATION
+        && cfg.err_pos == cfg.representations[1].subject.name_start);
+    let aliases: @[u8] = "use {p}/main.omg as a; use {p}/main.omg as c; machine build(b: @mutable BuildPlan) { Build::select_representation::<|a|::Token,A>(b); Build::select_representation::<|c|::Token,B>(b); }";
+    |fix|::require_true(!|cli|::parse_build_file_policies(aliases, ts, @mutable cfg, @mutable prov) && cfg.err_code == |sa_cor|::CHK_BUILD_DUP_REPRESENTATION);
+}
+
 machine build_selection_after_inactive_rows(
     ts: @mutable |lex|::TokenStream
 )
