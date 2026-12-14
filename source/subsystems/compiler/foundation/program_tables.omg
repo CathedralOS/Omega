@@ -1148,6 +1148,10 @@ public data NativeCallbackParameter [copy] {
     name_len: u64;
     binder_start: u64;
     binder_len: u64;
+    // Bound only after all files and their generic requirements are indexed.
+    binder_gparam: u64;
+    requirement_decl: u64;
+    static_machine_ordinal: u64;
 }
 
 public data TraitOp [copy] {

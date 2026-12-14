@@ -1352,7 +1352,16 @@ public machine scan_declarations(
 ) -> bool
     terminates?
 {
-    scan_declarations_mode(src, ts, false, prog)
+    scan_declarations_mode(src, ts, false, prog) && check_summary_parameters(prog)
+}
+
+// A streamed summary cannot yet preserve the callback binder and requirement.
+// Refuse before the source arena is reused and the native positions are lost.
+machine check_summary_parameters(
+    prog: @mutable |pops|::ProgramArena
+) -> bool {
+    let pos: u64 = prog.native_callbacks[1].name_start;
+    prog.native_callback_count == 0 || |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, pos)
 }
 
 machine scan_declarations_mode(
@@ -1393,12 +1402,6 @@ machine loop_items_stream(
         let k: u16 = ts.tokens[idx].kind;
         let next_i: u64 = match_item(src, ts, idx, k, syntax_only, prog);
         transition {
-            // Do not publish a callable with missing native arguments until
-            // the hosted ABI lowering can resolve and place callback binders.
-            next_i > idx && !syntax_only && prog.native_callback_count != 0 -> {
-                let pos: u64 = prog.native_callbacks[1].name_start;
-                |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, pos)
-            },
             next_i > idx -> loop_items_stream(src, ts, next_i, syntax_only, prog),
             _ -> false
         }
@@ -1913,7 +1916,7 @@ public machine scan_stream_item(
     requires item_s < item_e, item_e <= src.length
     terminates?
 {
-    scan_stream_item_mode(src, item_s, item_e, ts, false, prog)
+    scan_stream_item_mode(src, item_s, item_e, ts, false, prog) && check_summary_parameters(prog)
 }
 
 machine scan_stream_item_mode(

@@ -1525,15 +1525,15 @@ machine index_native_callback_parameters(
     crashes? Trap
     terminates?
 {
-    let src: @[u8] = "boundary trait T { machine f<const Entry: Handler::run>(native callback start from Entry, x: u8, native callback finish from Exit,) reaches none; machine g(native callback start from Other) reaches none; }";
+    let src: @[u8] = "boundary trait T { machine f<const Entry: Handler::run>(native callback start from Entry, x: u8, native callback finish from Exit,) reaches none; machine g(native callback start from Other) reaches none; } trait Handler { machine run(); }";
     require_true(|index|::parse_file(src, ts, prog));
-    require_true(prog.trait_op_count == 2 && prog.native_callback_count == 3 && prog.param_count == 1 && prog.decls[2].param_count == 1 && prog.decls[3].param_count == 0);
+    require_true(prog.trait_op_count == 3 && prog.native_callback_count == 3 && prog.param_count == 1 && prog.decls[2].param_count == 1 && prog.decls[3].param_count == 0);
     let first: |tables|::NativeCallbackParameter = prog.native_callbacks[1];
     let last: |tables|::NativeCallbackParameter = prog.native_callbacks[2];
     require_true(first.operation == 1 && first.native_ordinal == 0 && first.name_start == 72 && first.name_len == 5 && first.binder_start == 83
         && first.binder_len == 5 && last.operation == 1 && last.native_ordinal == 2 && last.name_start == 113 && last.name_len == 6 && last.binder_start == 125
         && last.binder_len == 4 && prog.native_callbacks[3].operation == 2 && prog.native_callbacks[3].native_ordinal == 0);
-    require_true(!|index|::scan_file(src, ts, prog) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    require_true(!|index|::scan_file(src, ts, prog) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID && prog.err_pos == 125 && prog.err_len == 4);
     require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from X, native callback a from Y) reaches none; }", ts, prog));
     require_true(!|index|::parse_file("boundary trait T { machine f(native callback a for X) reaches none; }", ts, prog));
     require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from) reaches none; }", ts, prog));
@@ -1541,6 +1541,48 @@ machine index_native_callback_parameters(
     require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from X) reaches none {} }", ts, prog));
     require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from X); }", ts, prog));
     require_true(|index|::scan_file("machine f(native: u8) {}", ts, prog) && prog.native_callback_count == 0 && prog.param_count == 1);
+}
+
+machine index_native_callback_binders(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "trait Handler { machine run(); } boundary trait T { machine f<const N: u64, const Entry: Handler::run, const Exit: Handler::run>(x: u8, native callback finish from Exit, y: u8, native callback start from Entry, z: u8) reaches none; }";
+    require_true(|index|::scan_file(src, ts, prog));
+    let finish: |tables|::NativeCallbackParameter = prog.native_callbacks[1];
+    let start: |tables|::NativeCallbackParameter = prog.native_callbacks[2];
+    require_true(finish.binder_gparam == 3 && finish.static_machine_ordinal == 1 && finish.requirement_decl == 2 && finish.native_ordinal == 1);
+    require_true(start.binder_gparam == 2 && start.static_machine_ordinal == 0 && start.requirement_decl == 2 && start.native_ordinal == 3);
+    require_true(prog.param_count == 3 && prog.native_parameter_ordinal[1] == 0 && prog.native_parameter_ordinal[2] == 2 && prog.native_parameter_ordinal[3] == 4);
+    require_true(!|index|::scan_file(
+        "trait Handler { machine run(); } boundary trait T { machine f<const Entry: Handler::run>(native callback a from Entry, native callback b from Entry) reaches none; }",
+        ts,
+        prog
+    ) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    require_true(!|index|::scan_file(
+        "trait Handler { machine run(); } boundary trait T { machine f<const Entry: Handler::run>(a: u8, native callback a from Entry) reaches none; }",
+        ts,
+        prog
+    ) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    require_true(!|index|::scan_file("boundary trait T { machine f<const Entry: u64>(native callback a from Entry) reaches none; }", ts, prog)
+        && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    require_true(!|index|::scan_file(
+        "data Callable = machine() reaches none; boundary trait T { machine f<const Entry: Callable>(native callback a from Entry) reaches none; }",
+        ts,
+        prog
+    ));
+    require_true(!|index|::scan_file(
+        "trait Handler { machine run(); machine run(x: u8); } boundary trait T { machine f<const Entry: Handler::run>(native callback a from Entry) reaches none; }",
+        ts,
+        prog
+    ));
+    let streamed: @[u8] = "boundary trait T { machine f<const Entry: Handler::run>(native callback a from Entry) reaches none; }";
+    |arena|::reset_program(prog);
+    require_true(streamed.length > 0 && !|index|::scan_stream_item(streamed, 0, streamed.length, ts, prog) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
 }
 
 machine index_boundary_record_lifetime(

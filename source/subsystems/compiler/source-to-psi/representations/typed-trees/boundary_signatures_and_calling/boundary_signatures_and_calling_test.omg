@@ -1,4 +1,3 @@
-use boundary_telescope_layout.omg as btl;
 use boundary_abi_index.omg as bai;
 
 public trait BoundarySignaturesAndCallingTests {
@@ -13,54 +12,11 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
     }
-}
-
-public machine test_boundary_telescope_two_pointer_layout()
-    satisfies BoundarySignaturesAndCallingTests::run
-    crashes? Trap
-{
-    mutable direct: [|btl|::DirectCallbackSpec; 2] = [
-        |btl|::DirectCallbackSpec { name_id: 200u64, binder_id: 20u64, native_ordinal: 3u64 },
-        |btl|::DirectCallbackSpec { name_id: 100u64, binder_id: 10u64, native_ordinal: 1u64 }
-    ];
-    let runtime_names: [u64; 3] = [1u64, 2u64, 3u64];
-    mutable out_ordinals: [u64; 3] = [0u64, 0u64, 0u64];
-
-    let layout: |btl|::TelescopeLayoutResult = |btl|::plan_boundary_telescope(@mutable direct[..], 2u64, @runtime_names[..], 3u64, @mutable out_ordinals[..]);
-    require_true(layout.status == |btl|::TELESCOPE_OK);
-    require_true(layout.runtime_assigned_count == 3u64);
-    require_true(out_ordinals[0u64] == 0u64);
-    require_true(out_ordinals[1u64] == 2u64);
-    require_true(out_ordinals[2u64] == 4u64);
-
-    mutable dup_binder: [|btl|::DirectCallbackSpec; 2] = [
-        |btl|::DirectCallbackSpec { name_id: 200u64, binder_id: 10u64, native_ordinal: 0u64 },
-        |btl|::DirectCallbackSpec { name_id: 201u64, binder_id: 10u64, native_ordinal: 1u64 }
-    ];
-    let bad_binder: |btl|::TelescopeLayoutResult = |btl|::plan_boundary_telescope(
-        @mutable dup_binder[..],
-        2u64,
-        @runtime_names[..],
-        3u64,
-        @mutable out_ordinals[..]
-    );
-    require_true(bad_binder.status == |btl|::TELESCOPE_ERR_DUPLICATE_BINDER);
-
-    mutable name_clash: [|btl|::DirectCallbackSpec; 1] = [|btl|::DirectCallbackSpec { name_id: 2u64, binder_id: 10u64, native_ordinal: 0u64 }];
-    let bad_name: |btl|::TelescopeLayoutResult = |btl|::plan_boundary_telescope(
-        @mutable name_clash[..],
-        1u64,
-        @runtime_names[..],
-        3u64,
-        @mutable out_ordinals[..]
-    );
-    require_true(bad_name.status == |btl|::TELESCOPE_ERR_DUPLICATE_ORDINAL_OR_NAME);
 }
 
 public machine test_sorted_boundary_abi_index_and_governing_lookup()
