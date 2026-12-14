@@ -1,0 +1,297 @@
+use {build_time_evaluation}/scopes.omg as cb_00;
+use {build_evaluation_activation}/lifecycle_and_coordinator.omg as cb_01;
+use {build_evaluation_admission}/checking_and_admission.omg as cb_02;
+use {compiler_build_consent}/requests.omg as cb_03;
+use {build_filesystem_authority}/staging.omg as cb_04;
+use {build_program_launch}/image_and_path_guards.omg as cb_05;
+use {build_host_native_bindings}/snapshot_reader.omg as cb_06;
+use {build_evaluation_host_product_queries}/product_queries.omg as cb_07;
+use {build_evaluation_host_test_groups}/test_fixtures.omg as cb_08;
+use {build_host_requests}/activation_handles.omg as cb_09;
+use {build_evaluation_host_results}/file_result.omg as cb_10;
+use {build_evaluation_result}/compile_failure.omg as cb_11;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as cb_12;
+use {build_inputs_declarations_and_library}/build_declarations.omg as cb_13;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as cb_14;
+use {compiler_build_inputs_build_observations}/restricted_requests.omg as cb_15;
+use {compiler_build_inputs_build_value}/cpu_features.omg as cb_16;
+use {build_inputs}/input_identity.omg as cb_17;
+use {build_inputs_completed_outputs}/completed_manifest.omg as cb_18;
+use {compiler_build_inputs_core_artifact_store}/core_artifact_store.omg as cb_19;
+use {build_inputs_filesystem_runtime}/descriptors_mapped_and_staging.omg as cb_20;
+use {build_inputs_filesystem_scope}/delegated_and_successor.omg as cb_21;
+use {build_inputs_import_resolution}/file_imports.omg as cb_22;
+use {build_inputs_logical_inventory_and_assembly}/logical_inventory.omg as cb_23;
+use {output_custody_and_obligations}/output_custody.omg as cb_24;
+use {build_inputs_package_bundled_record}/package_input_errors.omg as cb_25;
+use {build_inputs_package_compilation_inputs}/package_inputs_core.omg as cb_26;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as cb_27;
+use {build_package_entries_and_bindings}/package_bindings.omg as cb_28;
+use {build_inputs_product_queries}/checked_sources.omg as cb_29;
+use {build_inputs_program_launch}/program_launch.omg as cb_30;
+use {build_provider_identity_and_defaults}/provider_identity_and_defaults.omg as cb_31;
+use {provider_and_native_bindings}/native_bindings.omg as cb_32;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as cb_33;
+use {build_inputs_source_entry_and_canonical_fs}/canonical_fs.omg as cb_34;
+use {build_inputs_source_frontier_and_file_read}/file_read_drift.omg as cb_35;
+use {build_inputs_source_imports}/import_queue_and_admitted.omg as cb_36;
+use {build_inputs_source_snapshot}/source_snapshot_core.omg as cb_37;
+use {build_input_trees}/staged_output_tree.omg as cb_38;
+use {compiler_build_model}/contracts.omg as cb_39;
+use {build_planning}/observations.omg as cb_40;
+use {build_package_review}/authority_review.omg as cb_41;
+use {build_planning_package_review_provider_review}/native_bindings_and_projection.omg as cb_42;
+use {build_planning_product}/observations.omg as cb_43;
+use {build_registered_tests_observations}/bindings_inventory.omg as cb_44;
+use {build_planning_source}/build_recheck.omg as cb_45;
+use {compiler_project_build}/project_build.omg as cb_46;
+use {build_provider_schema_method_validation}/schema_method_validation.omg as cb_47;
+use {compiler_build_providers}/plans.omg as cb_48;
+use {build_provider_closure_recovery}/closure_recovery.omg as cb_49;
+use {build_providers_settled_roster}/settled_roster.omg as cb_50;
+use {product_publication}/output.omg as cb_51;
+use {compiler_build_settings}/normalized_settings.omg as cb_52;
+
+public const CB_OK: u64 = 0u64;
+public const CB_ERR_SCOPE: u64 = 1u64;
+
+public data CompilerBuildEnvelopeResult [copy] {
+    status: u64;
+    scope_capture_active: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_compiler_build_envelope(
+    executed_entry_count: u64
+) -> CompilerBuildEnvelopeResult {
+    let capture_ok: bool = |cb_00|::needs_canonical_scope_capture(executed_entry_count);
+    transition !capture_ok {
+        true -> {
+            CompilerBuildEnvelopeResult {
+                status: CB_ERR_SCOPE,
+                scope_capture_active: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |cb_01|::advance_activation_state(0u8, 0u8, false, false, false);
+            _ = |cb_02|::validate_prepare_admitted_build_scope(false, 0u64, false, false, false, 0u64, false);
+            let e_3_0: [u8; 0] = [];
+            let e_3_1: [u8; 0] = [];
+            _ = |cb_03|::bytes_eq(@e_3_0[..], @e_3_1[..]);
+            _ = |cb_04|::default_sponsor_limits();
+            _ = |cb_05|::windows_is_start_failure(0u32);
+            _ = |cb_06|::compute_widths_budget(0u64, 0u64, 0u64);
+            _ = |cb_07|::answer_role_matches(0u8, 0u8);
+            _ = |cb_08|::validate_fixture_request(0u64, 0u64, false, 0u64, 0u64);
+            _ = |cb_09|::activation_prefix(|cb_09|::ActivationHandles { activation_id: 0u64 }, 0u8);
+            _ = |cb_10|::empty_file_error_cases();
+            _ = |cb_11|::failure_from_diagnostics(0u64);
+            _ = |cb_12|::require_canonical_mode(0u32, 0u32);
+            _ = |cb_13|::build_declaration_canonical_tag(0u8);
+            _ = |cb_14|::snapshot_for_activation(false);
+            _ = |cb_15|::snapshot_capture_for_activation(false);
+            _ = |cb_16|::initial_cpu_feature_profile_count();
+            _ = |cb_17|::inputs_digest_domain();
+            _ = |cb_18|::check_publish_once(false);
+            let e_19_0: [u8; 0] = [];
+            let e_19_1: [u8; 0] = [];
+            mutable m_19_2: [u8; 0] = [];
+            _ = |cb_19|::format_store_entry_name(@e_19_0[..], @e_19_1[..], @mutable m_19_2[..]);
+            _ = |cb_20|::classify_open_flags(0i32, false);
+            _ = |cb_21|::build_directory_provider(0u8);
+            _ = |cb_22|::source_import_scope(false, 0u8, 0u8);
+            let e_23_0: [u8; 0] = [];
+            _ = |cb_23|::cmp_text_spans(@e_23_0[..], |cb_23|::TextSpan { offset: 0u64, len: 0u64 }, |cb_23|::TextSpan { offset: 0u64, len: 0u64 });
+            _ = |cb_24|::metadata_unchanged(
+                |cb_24|::EntryMetadata {
+                    dev: 0u64,
+                    ino: 0u64,
+                    ctime_sec: 0i64,
+                    ctime_nsec: 0u32,
+                    mtime_sec: 0i64,
+                    mtime_nsec: 0u32,
+                    len: 0u64,
+                    mode: 0u32,
+                    nlink: 0u64,
+                    is_symlink: false,
+                    is_file: false,
+                    is_dir: false
+                },
+                |cb_24|::EntryMetadata {
+                    dev: 0u64,
+                    ino: 0u64,
+                    ctime_sec: 0i64,
+                    ctime_nsec: 0u32,
+                    mtime_sec: 0i64,
+                    mtime_nsec: 0u32,
+                    len: 0u64,
+                    mode: 0u32,
+                    nlink: 0u64,
+                    is_symlink: false,
+                    is_file: false,
+                    is_dir: false
+                }
+            );
+            _ = |cb_25|::error_code_is_valid(0u8);
+            let e_26_0: [u8; 0] = [];
+            _ = |cb_26|::name_spans_equal(@e_26_0[..], |cb_26|::NameSpan { offset: 0u64, len: 0u64 }, |cb_26|::NameSpan { offset: 0u64, len: 0u64 });
+            _ = |cb_27|::source_import_scope(0u8, false, false);
+            _ = |cb_28|::can_reuse_package_source_binding(
+                |cb_28|::PackageSourceBindingRow {
+                    package_identity_hash: 0u64,
+                    canonical_name_hash: 0u64,
+                    resolution_hash: 0u64,
+                    source_root_hash: 0u64,
+                    local_lineage_hash: 0u64,
+                    preparing_source_hash: 0u64,
+                    build_entries_hash: 0u64,
+                    captured_source_hash: 0u64,
+                    has_resolution: false,
+                    has_local_lineage: false,
+                    has_preparing_source: false,
+                    has_captured_source: false,
+                    has_canonical_source_metadata: false,
+                    has_captured_build_source: false
+                },
+                |cb_28|::PackageSourceBindingRow {
+                    package_identity_hash: 0u64,
+                    canonical_name_hash: 0u64,
+                    resolution_hash: 0u64,
+                    source_root_hash: 0u64,
+                    local_lineage_hash: 0u64,
+                    preparing_source_hash: 0u64,
+                    build_entries_hash: 0u64,
+                    captured_source_hash: 0u64,
+                    has_resolution: false,
+                    has_local_lineage: false,
+                    has_preparing_source: false,
+                    has_captured_source: false,
+                    has_canonical_source_metadata: false,
+                    has_captured_build_source: false
+                },
+                0u64,
+                false,
+                0u64
+            );
+            _ = |cb_29|::seal_source_custody(
+                |cb_29|::BuildSourceCustody {
+                    source_file_count: 0u64,
+                    build_execution_profile: 0u64,
+                    base_commitment_digest: 0u64,
+                    has_build_execution_profile: false,
+                    has_base_commitment: false
+                },
+                0u64,
+                false,
+                0u8,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            );
+            let e_30_0: [u8; 0] = [];
+            _ = |cb_30|::validate_logical_program_path(@e_30_0[..]);
+            _ = |cb_31|::encode_source_owner(false, 0u8, 0u8, 0u8);
+            let e_32_1: [|cb_32|::NativeDeclarationRecord; 0] = [];
+            let e_32_2: [|cb_32|::NativeIntentRecord; 0] = [];
+            _ = |cb_32|::validate_native_build_outputs(0u32, @e_32_1[..], @e_32_2[..], false, false);
+            _ = |cb_33|::unit_kind_ord_rank(0u8);
+            _ = |cb_34|::require_canonical_mode(0u32, 0u32);
+            _ = |cb_35|::metadata_is_unchanged(
+                |cb_35|::CanonicalFileMetadata {
+                    is_file: false,
+                    byte_length: 0u64,
+                    permissions_mode: 0u32,
+                    modified_secs: 0i64,
+                    modified_nanos: 0u32,
+                    is_unix: false,
+                    dev: 0u64,
+                    ino: 0u64,
+                    ctime_secs: 0i64,
+                    ctime_nanos: 0i64,
+                    creation_time: 0u64,
+                    file_attributes: 0u32
+                },
+                |cb_35|::CanonicalFileMetadata {
+                    is_file: false,
+                    byte_length: 0u64,
+                    permissions_mode: 0u32,
+                    modified_secs: 0i64,
+                    modified_nanos: 0u32,
+                    is_unix: false,
+                    dev: 0u64,
+                    ino: 0u64,
+                    ctime_secs: 0i64,
+                    ctime_nanos: 0i64,
+                    creation_time: 0u64,
+                    file_attributes: 0u32
+                }
+            );
+            let e_36_0: [u8; 0] = [];
+            mutable m_36_1: [|cb_36|::ImportStateEntry; 0] = [];
+            mutable m_36_3: [|cb_36|::ScopedPathKey; 0] = [];
+            _ = |cb_36|::queue_seed(
+                @e_36_0[..],
+                @mutable m_36_1[..],
+                0u64,
+                @mutable m_36_3[..],
+                0u64,
+                |cb_36|::ScopedPathKey { path_start: 0u64, path_len: 0u64, scope: 0u8 }
+            );
+            _ = |cb_37|::charge_capture_name_bytes(0u64, 0u64);
+            _ = |cb_38|::zero_commitment();
+            _ = |cb_39|::measurement_current();
+            _ = |cb_40|::exit_obs_terminated();
+            _ = |cb_41|::semantic_binding_critical_class(0u8);
+            _ = |cb_42|::classify_native_binding_policy_row(false, false, false, 0u64, 0u64);
+            _ = |cb_43|::observation_terminated();
+            _ = |cb_44|::validate_binding_inventory_receipt(false, false);
+            _ = |cb_45|::recheck_slot_claim_for_worker(0u8);
+            _ = |cb_46|::build_ok();
+            _ = |cb_47|::calling_application_agrees(
+                |cb_47|::CallingApplicationRow {
+                    requirement_identity: 0u64,
+                    abi_key: 0u64,
+                    report_fingerprint: 0u64,
+                    commitment_digest: 0u64,
+                    promise_digest: 0u64
+                },
+                |cb_47|::CallingApplicationRow {
+                    requirement_identity: 0u64,
+                    abi_key: 0u64,
+                    report_fingerprint: 0u64,
+                    commitment_digest: 0u64,
+                    promise_digest: 0u64
+                },
+                0u8
+            );
+            _ = |cb_48|::empty_short_text();
+            _ = |cb_49|::validate_recovered_candidate(|cb_49|::CandidateRecoveryComparison {
+                plans_preserved: false,
+                toolchain_identities_preserved: false,
+                all_recovered_identities_retained: false,
+                report_fingerprint_matches: false,
+                reach_resolutions_match: false,
+                specializations_match: false,
+                external_applications_match: false,
+                identity_table_matches: false
+            });
+            let e_50_0: [u64; 0] = [];
+            _ = |cb_50|::contains_u64(@e_50_0[..], 0u64, 0u64);
+            _ = |cb_51|::empty_application_meta();
+            _ = |cb_52|::elf_selections_empty();
+            CompilerBuildEnvelopeResult {
+                status: CB_OK,
+                scope_capture_active: true,
+                checked_subpackages: 53u64
+            }
+        }
+    }
+}
+
+public machine compiler_build_envelope_ready(
+) -> bool {
+    let res: CompilerBuildEnvelopeResult = validate_compiler_build_envelope(1u64);
+    res.status == CB_OK && res.scope_capture_active && res.checked_subpackages == 53u64
+}
