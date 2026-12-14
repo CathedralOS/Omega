@@ -7,14 +7,13 @@ use syntax_trees::statement::TableOutcomeProofSelector;
 /// Named and positional patterns introduce only the written bindings.
 /// Waivers and value tests never reserve a name.
 pub(crate) fn check_pattern_binding(
-    syntax_trees: &SyntaxTrees,
     input: Input<'_, '_>,
     earlier: &[TableMatchField],
     name: &str,
 ) -> Result<(), ParseError> {
     if earlier.iter().any(|field| {
         matches!(&field.action, MatchFieldAction::Bind(binding)
-            if binding.as_str(syntax_trees) == name)
+            if binding.as_str(&input) == name)
     }) {
         return Err(input.error_here(format!(
             "pattern binding `{name}` is introduced more than once in this pattern"

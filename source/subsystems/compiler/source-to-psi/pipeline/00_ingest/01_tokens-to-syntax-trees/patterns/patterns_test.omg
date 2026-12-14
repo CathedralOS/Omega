@@ -270,6 +270,15 @@ public machine test_starts_positional_arm_and_parse(
     |cm|::stream_finish(@mutable bufs.stream);
     require_true(!|pos|::starts_positional_arm(@bufs.stream.kinds[..5u64]));
     _ = check_pattern(bufs, "(a) ->", 5u64, |pos|::POS_ERR_SINGLE_NAME_NO_COMMA, 0u64);
+    match bufs.stream.finished && bufs.stream.token_len == 5u64 {
+        true -> {
+            let grouped: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(@bufs.stream, "(a) ->", 0u64, 5u64, @mutable bufs.rows[..0u64]);
+            require_true(grouped.status == |pos|::POS_ERR_SINGLE_NAME_NO_COMMA && grouped.row_len == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 
     |cm|::stream_init(@mutable bufs.stream, 5u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
@@ -300,6 +309,44 @@ public machine test_starts_positional_arm_and_parse(
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 6u32);
     |cm|::stream_finish(@mutable bufs.stream);
     _ = check_pattern(bufs, "(.., b)", 6u64, |pos|::POS_ERR_REST_NOT_LAST, 2u64);
+}
+
+public machine test_positional_rows_reuse_only_the_refused_span(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "(a,)(a,a)(a,)";
+    |cm|::stream_init(@mutable bufs.stream, 13u32);
+    push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
+    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |delimiters|::COMMA, 2u32);
+    push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 3u32);
+    push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 4u32);
+    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 5u32);
+    push(@mutable bufs.stream, |delimiters|::COMMA, 6u32);
+    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 7u32);
+    push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 8u32);
+    push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 9u32);
+    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32);
+    push(@mutable bufs.stream, |delimiters|::COMMA, 11u32);
+    push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 12u32);
+    |cm|::stream_finish(@mutable bufs.stream);
+    match bufs.stream.finished && bufs.stream.token_len == 13u64 {
+        true -> {
+            let first: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(@bufs.stream, source, 0u64, 13u64, @mutable bufs.rows[..1u64]);
+            require_true(first.status == |pos|::POS_OK && first.row_len == 1u64 && first.next_pos == 4u64);
+            let duplicate: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(@bufs.stream, source, 4u64, 13u64, @mutable bufs.rows[1u64..2u64]);
+            require_true(duplicate.status == |pos|::POS_ERR_DUPLICATE_BINDING && duplicate.row_len == 0u64 && duplicate.next_pos == 7u64);
+            let last: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(@bufs.stream, source, 9u64, 13u64, @mutable bufs.rows[1u64..2u64]);
+            require_true(last.status == |pos|::POS_OK && last.row_len == 1u64 && last.next_pos == 13u64);
+            require_true(bufs.rows[0u64].written.start == 1u32 && bufs.rows[1u64].written.start == 10u32);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_positional_rows_keep_long_source_offsets(

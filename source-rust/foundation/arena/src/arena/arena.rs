@@ -1215,6 +1215,12 @@ impl<T: Default> Arena<T> {
 }
 
 impl<T: Default> ArenaSpanInserter<'_, T> {
+    /// Only the rows written by this insertion, excluding earlier spans in the arena.
+    pub fn inserted(&self) -> &[T] {
+        let start = self.arena.items.len() - self.count as usize;
+        &self.arena.items[start..]
+    }
+
     pub fn insert(&mut self, item: T) -> Handle<T> {
         let arena_index = next_arena_index(self.arena.items.len());
 

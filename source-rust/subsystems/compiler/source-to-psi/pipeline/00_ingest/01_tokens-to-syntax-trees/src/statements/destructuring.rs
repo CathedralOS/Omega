@@ -1,8 +1,11 @@
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::parse_expression_handle;
-use crate::token_input::cursor::Input;
+use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
+use syntax_trees::expression::{
+    ExpressionNode, MatchFieldAction, TableMatchField, TableMemberExpression,
+};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{StatementHandle, StatementNode, TableLocalData};
 use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
@@ -18,15 +21,11 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Result<Option<(HandleSpan<StatementHandle>, Input<'tokens, 'source>)>, ParseError> {
-    use syntax_trees::expression::{
-        ExpressionNode, MatchFieldAction, TableMatchField, TableMemberExpression,
-    };
-
     if !input.at_keyword(KeywordKind::Let) {
         return Ok(None);
     }
     let after_let = input.take_keyword(KeywordKind::Let, "let")?;
-    let (head, rows, after_pattern) = if after_let.at_punctuation(PunctuationKind::LeftBrace) {
+    let (head, fields, after_pattern) = if after_let.at_punctuation(PunctuationKind::LeftBrace) {
         reject_retired_proof_output_binding(input, after_let)?;
         let (rows, rest) = named_rows(syntax_trees, after_let)?;
         (
@@ -100,9 +99,6 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         coverage is decided on this roster once the subject's type has given
         each entry its field.
     */
-    let pattern_fields = syntax_trees
-        .expressions
-        .insert_match_fields(rows.iter().cloned());
     let marker = syntax_trees
         .statements
         .insert(StatementNode::LocalData(TableLocalData {
@@ -112,26 +108,23 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             initial_value: value,
             is_mutable: false,
             relevance: language_core::BindingRelevance::Relevant,
-            pattern_fields,
+            pattern_fields: fields,
         }));
     let marker = syntax_trees.items.append_statement_handle(marker);
     statements.push_contiguous(marker);
 
-    for TableMatchField {
-        selector,
-        member,
-        action,
-        ..
-    } in rows
-    {
-        let MatchFieldAction::Bind(binding) = action else {
+    for field in fields.handles() {
+        let row = syntax_trees.expressions.match_field(field);
+        let MatchFieldAction::Bind(binding) = &row.action else {
             continue;
         };
-        let position = match selector {
+        let position = match row.selector {
             language_core::PatternSelector::Name => None,
             language_core::PatternSelector::Position(position) => Some(position),
             language_core::PatternSelector::Rest => continue,
         };
+        let binding = binding.clone();
+        let member = row.member.clone();
         let written = member.source_span();
         let read = syntax_trees
             .expressions
@@ -225,87 +218,80 @@ fn names_pattern_head(input: Input<'_, '_>) -> bool {
 /// field, `field as name` renames it, `field as _` waives it, and a final
 /// `..` waives every field the pattern does not mention.
 fn named_rows<'tokens, 'source>(
-    syntax_trees: &SyntaxTrees,
+    syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Result<
-    (
-        Vec<syntax_trees::expression::TableMatchField>,
-        Input<'tokens, 'source>,
-    ),
-    ParseError,
-> {
-    use syntax_trees::expression::{MatchFieldAction, TableMatchField};
-
+) -> ParseResult<'tokens, 'source, HandleSpan<TableMatchField>> {
     let mut rest = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-    let mut rows: Vec<TableMatchField> = Vec::new();
-    while !rest.at_punctuation(PunctuationKind::RightBrace) {
-        if rest.at_punctuation(PunctuationKind::DotDot) {
-            let (marker, after_marker) = rest.take_rest_marker()?;
-            let after_marker = match after_marker.take_comma()? {
-                Some(next) => next,
-                None => after_marker,
-            };
-            if !after_marker.at_punctuation(PunctuationKind::RightBrace) {
-                return Err(after_marker.error_here(
-                    "`..` waives the fields this pattern does not mention, so it is the last \
-                     thing in the pattern",
-                ));
-            }
-            rows.push(TableMatchField {
-                component: language_core::PatternComponent::Fields,
-                selector: language_core::PatternSelector::Rest,
-                member: marker,
-                action: MatchFieldAction::Waive,
-            });
-            rest = after_marker;
-            break;
-        }
-        let row_start = rest;
-        let (field, after_field) = rest.take_identifier()?;
-        let (action, after_action) = if after_field.at_keyword(KeywordKind::As) {
-            let after_as = after_field.take_keyword(KeywordKind::As, "as")?;
-            if after_as.at_contextual("_") {
-                (MatchFieldAction::Waive, after_as.take_contextual("_")?)
-            } else {
-                let (renamed, after_renamed) = after_as.take_identifier()?;
-                (MatchFieldAction::Bind(renamed), after_renamed)
-            }
-        } else if after_field.at_punctuation(PunctuationKind::Colon) {
-            // patterns.md, "Irrefutable data bindings": "A pattern that can
-            // fail rejects".
-            return Err(after_field.error_here(
-                "a `let` pattern binds or waives each field and cannot test its value; \
-                 use a `match` arm for a pattern that can fail",
-            ));
-        } else {
-            (MatchFieldAction::Bind(field.clone()), after_field)
-        };
-        if let MatchFieldAction::Bind(binding) = &action {
-            crate::patterns::fields::check_pattern_binding(
-                syntax_trees,
-                row_start,
-                &rows,
-                binding.as_str(syntax_trees),
-            )?;
-        }
-        rows.push(TableMatchField {
-            component: language_core::PatternComponent::Fields,
-            selector: language_core::PatternSelector::Name,
-            member: field,
-            action,
-        });
-        rest = match after_action.take_comma()? {
-            Some(next) => next,
-            None => {
-                if !after_action.at_punctuation(PunctuationKind::RightBrace) {
-                    return Err(after_action
-                        .error_here("expected `,` or `}` after a field of this data pattern"));
+    let rows = syntax_trees.expressions.try_insert_match_fields(|rows| {
+        while !rest.at_punctuation(PunctuationKind::RightBrace) {
+            if rest.at_punctuation(PunctuationKind::DotDot) {
+                let (marker, after_marker) = rest.take_rest_marker()?;
+                let after_marker = match after_marker.take_comma()? {
+                    Some(next) => next,
+                    None => after_marker,
+                };
+                if !after_marker.at_punctuation(PunctuationKind::RightBrace) {
+                    return Err(after_marker.error_here(
+                        "`..` waives the fields this pattern does not mention, so it is the last \
+                         thing in the pattern",
+                    ));
                 }
-                after_action
+                rows.insert(TableMatchField {
+                    component: language_core::PatternComponent::Fields,
+                    selector: language_core::PatternSelector::Rest,
+                    member: marker,
+                    action: MatchFieldAction::Waive,
+                });
+                rest = after_marker;
+                break;
             }
-        };
-    }
-    let rest = rest.take_punctuation(PunctuationKind::RightBrace, "}")?;
+            let row_start = rest;
+            let (field, after_field) = rest.take_identifier()?;
+            let (action, after_action) = if after_field.at_keyword(KeywordKind::As) {
+                let after_as = after_field.take_keyword(KeywordKind::As, "as")?;
+                if after_as.at_contextual("_") {
+                    (MatchFieldAction::Waive, after_as.take_contextual("_")?)
+                } else {
+                    let (renamed, after_renamed) = after_as.take_identifier()?;
+                    (MatchFieldAction::Bind(renamed), after_renamed)
+                }
+            } else if after_field.at_punctuation(PunctuationKind::Colon) {
+                // patterns.md, "Irrefutable data bindings": "A pattern that can
+                // fail rejects".
+                return Err(after_field.error_here(
+                    "a `let` pattern binds or waives each field and cannot test its value; \
+                     use a `match` arm for a pattern that can fail",
+                ));
+            } else {
+                (MatchFieldAction::Bind(field.clone()), after_field)
+            };
+            if let MatchFieldAction::Bind(binding) = &action {
+                crate::patterns::fields::check_pattern_binding(
+                    row_start,
+                    rows.inserted(),
+                    binding.as_str(&row_start),
+                )?;
+            }
+            rows.insert(TableMatchField {
+                component: language_core::PatternComponent::Fields,
+                selector: language_core::PatternSelector::Name,
+                member: field,
+                action,
+            });
+            rest = match after_action.take_comma()? {
+                Some(next) => next,
+                None => {
+                    if !after_action.at_punctuation(PunctuationKind::RightBrace) {
+                        return Err(after_action
+                            .error_here("expected `,` or `}` after a field of this data pattern"));
+                    }
+                    after_action
+                }
+            };
+        }
+        rest = rest.take_punctuation(PunctuationKind::RightBrace, "}")?;
+        Ok(())
+    })?;
     Ok((rows, rest))
 }
 
@@ -313,7 +299,6 @@ fn try_parse_proof_output_binding<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     after_let: Input<'tokens, 'source>,
 ) -> Option<(HandleSpan<StatementHandle>, Input<'tokens, 'source>)> {
-    use syntax_trees::expression::ExpressionNode;
     use syntax_trees::statement::{TableProofOutputBindingStatement, TableProofOutputSelector};
 
     let mut rest = after_let
@@ -411,6 +396,26 @@ mod tests {
     use super::*;
     use crate::frontend_fixture::Lexer;
     use source_text::SourceId;
+
+    #[test]
+    fn named_rows_limit_duplicate_checks_to_the_current_pattern() {
+        let tokens = Lexer::new("{a}{a,a}{b as a}").tokenize().unwrap();
+        let source_id = SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let (first, duplicate) = named_rows(&mut syntax, input).unwrap();
+        let Err(error) = named_rows(&mut syntax, duplicate) else {
+            panic!("a repeated binding must reject the pattern");
+        };
+        assert_eq!(error.source_span.span.start, 6);
+        let (last, _) = named_rows(&mut syntax, duplicate.restarted_from(5)).unwrap();
+        assert_eq!(first.start().arena_index() + 1, last.start().arena_index());
+        let renamed = syntax.expressions.match_field(last.start());
+        assert_eq!(renamed.member.as_str(&syntax), "b");
+        assert!(
+            matches!(&renamed.action, MatchFieldAction::Bind(binding) if binding.as_str(&syntax) == "a")
+        );
+    }
 
     #[test]
     fn typed_pattern_lookahead_accepts_only_complete_paths() {

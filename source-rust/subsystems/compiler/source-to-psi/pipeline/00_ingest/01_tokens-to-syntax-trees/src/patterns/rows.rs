@@ -428,8 +428,9 @@ fn parse_decomposition<'tokens, 'source>(
         // place its field once the subject is typed.
         let (written, pattern_rest) =
             crate::patterns::positional::parse_positional_pattern(syntax_trees, pattern_input)?;
-        let fields = written
-            .rows
+        let fields = syntax_trees
+            .expressions
+            .match_fields(written.rows)
             .iter()
             .filter_map(|row| match (&row.action, row.selector) {
                 (
@@ -446,7 +447,7 @@ fn parse_decomposition<'tokens, 'source>(
             })
             .collect::<Vec<_>>();
         let pattern = TableDestructurePattern {
-            fields: syntax_trees.expressions.insert_match_fields(written.rows),
+            fields: written.rows,
             has_rest: written.has_rest,
             ..Default::default()
         };

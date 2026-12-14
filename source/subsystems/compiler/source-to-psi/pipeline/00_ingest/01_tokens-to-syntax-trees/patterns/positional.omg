@@ -210,9 +210,9 @@ public machine parse_positional_pattern(
                                     true -> refuse(POS_ERR_EXPECTED_COMMA_OR_CLOSE, following),
                                     false -> refuse(POS_ERR_INVALID_COMPONENT, position)
                                 },
-                            count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
                             !waived && has_duplicate_binding(source, @rows[0u64..count], 0u64, written) -> refuse(POS_ERR_DUPLICATE_BINDING, position),
                             close && count == 0u64 -> refuse(POS_ERR_SINGLE_NAME_NO_COMMA, opening),
+                            count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
                             _ -> {
                                 rows[count] = PositionalFieldRow {
                                     selector_kind: SELECTOR_POSITION,
