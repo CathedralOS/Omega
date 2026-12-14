@@ -114,7 +114,7 @@ machine next_domain_constraint(
                         name: name,
                         target: target,
                         allows_some: false,
-                        start: pending.arguments.used
+                        start: pending.used
                     };
                     Step::Enter {
                         frame: TypeFrame::Application { call: call },
@@ -137,7 +137,7 @@ machine finish_domain(
     pending: @mutable |args|::Pending
 ) -> Step {
     transition {
-        !|args|::push(@mutable pending.constraints, domain) -> Step::Stop { result: TypeResult::Incomplete },
+        !|args|::push(pending, |args|::Entry::Constraint { domain: domain }) -> Step::Stop { result: TypeResult::Incomplete },
         |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND ->
             Step::Domain {
                 base: base,
@@ -145,7 +145,7 @@ machine finish_domain(
                 rest: |input|::cursor_advance(stream, rest)
             },
         _ -> {
-            transition |args|::finish(@mutable pending.constraints, start, @mutable table.constraints[..], @mutable table.constraint_count, base.generation) {
+            transition |args|::finish(pending, start, table, base.generation) {
                 |args|::Published::Full -> Step::Stop { result: TypeResult::Incomplete },
                 |args|::Published::Complete { range } ->
                     Step::Emit {
@@ -277,7 +277,7 @@ machine enter_argument(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let code: u8 = |input|::cursor_code(stream, cursor);
+    let head: u8 = |input|::cursor_code(stream, cursor);
     let generation: u32 = call.name.path.start.generation;
     let generic: bool = call.target in |args|::Target::Generic;
     let next: u8 = |input|::cursor_code(stream, after);
@@ -287,7 +287,7 @@ machine enter_argument(
         false -> |dispatch|::STATIC_ARGUMENT_ORDINARY_TYPE
     };
     transition {
-        generic && code == APOSTROPHE -> Step::Stop {
+        generic && head == APOSTROPHE -> Step::Stop {
                 result: TypeResult::Refused { error: TypeError::LateLifetime, site: cursor }
             },
         generic && |keywords|::lexeme_equals(word, "some") && |tokens|::compact_is_identifier_for_parser(next) -> {
@@ -347,14 +347,14 @@ machine finish_argument(
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        !|args|::push(@mutable pending.arguments, current) -> Step::Stop { result: TypeResult::Incomplete },
+        !|args|::push(pending, |args|::Entry::Argument { handle: current }) -> Step::Stop { result: TypeResult::Incomplete },
         code == |input|::PUNCT_COMMA -> Step::Enter {
                 frame: TypeFrame::Application { call: call },
                 rest: |input|::cursor_advance(stream, cursor)
             },
         code != GREATER -> expected(cursor, GREATER),
         _ -> {
-            transition |args|::finish(@mutable pending.arguments, call.start, @mutable table.arguments[..], @mutable table.argument_count, current.generation) {
+            transition |args|::finish(pending, call.start, table, current.generation) {
                 |args|::Published::Full -> Step::Stop { result: TypeResult::Incomplete },
                 |args|::Published::Complete { range } -> {
                     transition call.target {
@@ -600,8 +600,7 @@ public machine parse_type_reference_handle(
 ) -> TypeResult {
     mutable stack: [TypeFrame; 128];
     mutable pending: |args|::Pending;
-    pending.arguments.used = 0;
-    pending.constraints.used = 0;
+    pending.used = 0;
     let arguments: u64 = tables.type_references.argument_count;
     let lifetimes: u64 = tables.type_references.lifetime_count;
     let used: u64 = tables.type_references.used;
@@ -664,7 +663,7 @@ machine run_type_parser(
                 false -> TypeResult::Incomplete,
                 true -> {
                     stack[depth] = frame;
-                    let start: u64 = pending.arguments.used;
+                    let start: u64 = pending.used;
                     let next: Step = match frame {
                         TypeFrame::Application { call } -> enter_argument(source, stream, rest, call, start, tables),
                         TypeFrame::Borrow { allows_some,.. } ->
@@ -687,7 +686,7 @@ machine run_type_parser(
                         at_domain_suffix(source, stream, node, rest) && remaining > 0 -> {
                             let next: Step = Step::Domain {
                                 base: current,
-                                first: pending.constraints.used,
+                                first: pending.used,
                                 rest: |input|::cursor_advance(stream, rest)
                             };
                             run_type_parser(source, stream, generation, tables, pending, stack, depth, next, remaining - 1)
