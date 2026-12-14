@@ -26,6 +26,7 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
+use commands/inspection_error.omg;
 use {wire}/digest_encoder.omg as digest;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = 10000000u64;
@@ -397,9 +398,10 @@ machine run_in_scratch(
                                 }
                             }
                         },
-                        _ -> {
+                        refusal -> {
                             |err|::ErrorConsole::write_line("compilation failed");
-                            |err|::ErrorConsole::write_line("  error: cannot inspect Psi artifact: invalid or rejected PSIART module");
+                            |err|::ErrorConsole::write("  error: ");
+                            |inspection_error|::report(refusal);
                             200i32
                         }
                     }

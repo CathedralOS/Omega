@@ -42,6 +42,7 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
+use commands/inspection_error.omg;
 use arguments/arguments.omg as args;
 use commands/analyze_render.omg as render;
 
@@ -2688,32 +2689,6 @@ machine count_all_machine_cycles_loop(
 }
 
 // ============================================================================
-// Inspection error reporting (matches commands/inspect.omg)
-// ============================================================================
-
-machine report_inspection_error(
-    insp: |mi|::ModuleInspection
-) -> i32
-    reaches |process|::StandardError
-{
-    match insp {
-        |mi|::ModuleInspection::Module { summary as _ } -> 0i32,
-        |mi|::ModuleInspection::UnsupportedDebugSection -> {
-            |err|::ErrorConsole::write_line("error: saved Psi artifact contains an unsupported debug section");
-            200i32
-        },
-        |mi|::ModuleInspection::InvalidCatalog { status as _, failed_section as _, failed_offset as _ } -> {
-            |err|::ErrorConsole::write_line("error: saved Psi artifact failed closed-module validation");
-            200i32
-        },
-        |mi|::ModuleInspection::RecordRefusal { reason as _ } -> {
-            |err|::ErrorConsole::write_line("error: saved Psi artifact failed closed-module validation");
-            200i32
-        }
-    }
-}
-
-// ============================================================================
 // Main entry: run_artifact
 // ============================================================================
 
@@ -2836,7 +2811,10 @@ machine execute_analyze(
                                                         @ws.artifact_bytes[0..art_len],
                                                         @mutable ws.scratch
                                                     ),
-                                                other -> report_inspection_error(other)
+                                                other -> {
+                                                    |inspection_error|::report(other);
+                                                    1i32
+                                                }
                                             }
                                         }
                                     }
