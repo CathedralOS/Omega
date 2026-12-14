@@ -46,20 +46,24 @@ impl CheckedBuildRecheck {
 }
 
 impl BuildRecheck {
-    /// Builds a recheck for `product`, or `None` if its Build needs no recheck.
-    pub(super) fn owed_by(product: &PlannedProduct) -> Option<(Self, Arc<()>)> {
-        let evaluated = &product.evaluated;
+    pub(super) fn required(evaluated: &super::EvaluatedBuild) -> bool {
         let constants = &evaluated.constants;
-        let needs_recheck = evaluated.subject_validation == BuildSubjectValidation::NeedsOwnerCheck
+        evaluated.subject_validation == BuildSubjectValidation::NeedsOwnerCheck
             || constants.folded_under_providers
             || constants.read.iter().any(|read| {
                 read.declaration
                     .as_ref()
                     .is_none_or(|decl| !decl.source().origin.is_toolchain())
-            });
-        if !needs_recheck {
+            })
+    }
+
+    /// Builds a recheck for `product`, or `None` if its Build needs no recheck.
+    pub(super) fn owed_by(product: &PlannedProduct) -> Option<(Self, Arc<()>)> {
+        let evaluated = &product.evaluated;
+        if !Self::required(evaluated) {
             return None;
         }
+        let constants = &evaluated.constants;
         let token = Arc::new(());
         let stage = product.source.build_scope_stage_inputs();
         let files = stage
@@ -556,10 +560,6 @@ pub mod test_support {
 
     pub fn subject_validation(product: &PlannedProduct) -> BuildSubjectValidation {
         product.evaluated.subject_validation
-    }
-
-    pub fn set_subject_validation(product: &mut PlannedProduct, state: BuildSubjectValidation) {
-        product.evaluated.subject_validation = state;
     }
 
     pub fn constants_read_len(product: &PlannedProduct) -> usize {
