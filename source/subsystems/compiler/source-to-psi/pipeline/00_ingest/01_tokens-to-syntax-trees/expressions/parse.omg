@@ -182,6 +182,7 @@ data Frame [copy] {
 public data Step [copy] {
     case Membership(action: |membership|::Action);
     case Block(opening: |input|::ParserCursor, depth: u64);
+    case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
     case AppliedRequirement(cursor: |input|::ParserCursor, head_end: u64, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
@@ -228,6 +229,7 @@ public machine advance(
 ) -> Step {
     transition step {
         Step::Stop { .. } -> step,
+        Step::ZeroValue { .. } -> step,
         Step::AppliedRequirement { .. } -> step,
         Step::Membership { action } -> {
             transition action {
@@ -293,19 +295,28 @@ public machine advance(
                 },
                 |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
                 |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
-                    match |generic|::try_applied_requirement_head(stream, cursor, generation) {
-                        |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
-                        |generic|::RequirementHead::Called { head_end, receiver_end, target, rest } -> {
-                            mutable receiver: |input|::ParserCursor = cursor;
-                            receiver.end = receiver_end;
-                            Step::AppliedRequirement {
-                                cursor: receiver,
-                                head_end: head_end,
-                                target: target,
-                                rest: rest,
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                    transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |generic|::at_expression_arguments(stream, after)
+                            && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "zero_value") {
+                        true -> Step::ZeroValue {
+                                cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, after)),
                                 depth: depth
+                            },
+                        false ->
+                            match |generic|::try_applied_requirement_head(stream, cursor, generation) {
+                                |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
+                                |generic|::RequirementHead::Called { head_end, receiver_end, target, rest } -> {
+                                    mutable receiver: |input|::ParserCursor = cursor;
+                                    receiver.end = receiver_end;
+                                    Step::AppliedRequirement {
+                                        cursor: receiver,
+                                        head_end: head_end,
+                                        target: target,
+                                        rest: rest,
+                                        depth: depth
+                                    }
+                                }
                             }
-                        }
                     }
                 },
                 |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
@@ -757,6 +768,43 @@ machine list_span(
     |rel|::SyntaxSourceSpan {
         source_id: closing.source_id as u64,
         span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u64 }
+    }
+}
+
+// expressions/parse.rs::primary. The intrinsic accepts exactly one type
+// and an empty argument list. Its value participates in normal postfix parsing.
+public machine finish_zero_value(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @ExpressionStack,
+    depth: u64,
+    type_reference: |rel|::PageHandle,
+    cursor: |input|::ParserCursor
+) -> Step {
+    let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+    let opening: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let closing: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
+    transition {
+        |input|::cursor_code(stream, cursor) != greater -> Step::Stop {
+                result: ExpressionResult::Expected { code: greater, site: cursor }
+            },
+        |input|::cursor_code(stream, opening) != |input|::PUNCT_LEFT_PAREN ->
+            Step::Stop {
+                result: ExpressionResult::Expected { code: |input|::PUNCT_LEFT_PAREN, site: opening }
+            },
+        |input|::cursor_code(stream, closing) != |input|::PUNCT_RIGHT_PAREN ->
+            Step::Stop {
+                result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: closing }
+            },
+        depth >= stack.starts.length -> Step::Stop { result: ExpressionResult::Incomplete },
+        _ -> {
+            let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], closing);
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::ZeroValue { type_reference: type_reference };
+            Step::Value {
+                result: insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
+                depth: depth
+            }
+        }
     }
 }
 

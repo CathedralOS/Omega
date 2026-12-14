@@ -82,6 +82,7 @@ data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
+    case ZeroValue(base: u64, level: u64);
     case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
     case Application(call: |args|::Application);
@@ -660,6 +661,12 @@ machine unwind(
                     }
             }
         },
+        TypeFrame::ZeroValue { base, level } -> {
+            expressions.base = base;
+            Step::Expression {
+                next: |expressions|::finish_zero_value(stream, @mutable tables.expressions, expressions, level, current, cursor)
+            }
+        },
         TypeFrame::AppliedRequirement { base, level, target, after_member,.. } -> {
             expressions.base = base;
             let index: u64 = current.arena_index as u64;
@@ -1214,6 +1221,19 @@ machine advance_type(
                     }
                 },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
+                |expressions|::Step::ZeroValue { cursor, depth as level } -> {
+                    let base: u64 = stack.expressions.base;
+                    transition level < stack.expressions.frames.length {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.expressions.base = level + 1;
+                            Step::Enter {
+                                frame: TypeFrame::ZeroValue { base: base, level: level },
+                                rest: cursor
+                            }
+                        }
+                    }
+                },
                 |expressions|::Step::AppliedRequirement { cursor, head_end, target, rest, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level <= stack.expressions.frames.length {
