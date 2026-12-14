@@ -35,5 +35,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/type_system" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees/display_and_root_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees/paths_and_copying" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "typed-trees" }));
     _ = builder.tests.group::<|pkg_tests|::SourceToPsiRepresentationsTests::run>();
 }
