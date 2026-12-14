@@ -16,6 +16,8 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/traits_and_capabilities.omg as tc;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
+use {syntax_trees_text}/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
@@ -36,6 +38,7 @@ public data ParsedRootItems {
     imports: [|imports|::UseItem; 128];
     import_count: u64;
     tables: |trees|::SyntaxTreeTables;
+    qualifiers: |qualifiers|::QualifierPage;
 }
 
 public data ParseResult [copy] {
@@ -55,6 +58,7 @@ public machine clear(
     roots.used = 0;
     roots.import_count = 0;
     |trees|::clear(@mutable roots.tables);
+    roots.qualifiers.used = 0;
 }
 
 public machine parse_into(
@@ -70,7 +74,9 @@ public machine parse_into(
     transition stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length {
         true -> {
             let cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);
-            let result: ParseResult = parse_input_items(source, stream, cursor, generation, roots);
+            mutable pending: |qualifiers|::Pending;
+            pending.count = 0;
+            let result: ParseResult = parse_input_items(source, stream, cursor, generation, roots, @mutable pending);
             match result {
                 ParseResult::Complete -> {},
                 _ -> {
@@ -87,7 +93,8 @@ machine finish(
     source: @[u8],
     source_id: u32,
     generation: u32,
-    roots: @ParsedRootItems
+    roots: @mutable ParsedRootItems,
+    pending: @|qualifiers|::Pending
 ) -> ParseResult {
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
@@ -106,7 +113,12 @@ machine finish(
                 @mutable lengths[0..count]
             );
             transition checked {
-                |imports|::FileImportCheck::Valid -> ParseResult::Complete,
+                |imports|::FileImportCheck::Valid -> {
+                    transition |qualifiers|::attach(source, generation, @mutable roots.imports[0..count], pending, @mutable roots.qualifiers) {
+                        true -> ParseResult::Complete,
+                        false -> ParseResult::Incomplete
+                    }
+                },
                 |imports|::FileImportCheck::PackedContract { site } -> ParseResult::Refused { error: |expected|::packed(site.span.start, site.span.end) },
                 |imports|::FileImportCheck::Duplicate { conflict } -> ParseResult::Refused { error: |expected|::duplicate(conflict) },
                 |imports|::FileImportCheck::InvalidPage -> ParseResult::Incomplete
@@ -171,7 +183,8 @@ machine parse_input_items(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    roots: @mutable ParsedRootItems
+    roots: @mutable ParsedRootItems,
+    pending: @mutable |qualifiers|::Pending
 ) -> ParseResult
     requires roots.count <= 128
     terminates by 128u64 - roots.count
@@ -183,7 +196,7 @@ machine parse_input_items(
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {
-        cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots),
+        cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots, pending),
         slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
         _ -> {
             let start: u64 = span.start as u64;
@@ -193,6 +206,7 @@ machine parse_input_items(
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
             transition {
                 word == |items|::ITEM_WORD_MACHINE -> {
+                    let first: u64 = roots.tables.type_references.count;
                     transition |machines|::parse_machine(
                             source,
                             @mutable roots.clauses,
@@ -207,13 +221,22 @@ machine parse_input_items(
                         ) {
                         |machines|::MachineResult::Parsed { declaration, rest } -> {
                             let n: u32 = declaration.path.count;
-                            transition used <= 128u32 && n <= 128u32 - used && rest.pos > cursor.pos {
+                            transition used < 128u32 && n > 0u32 && n <= 128u32 - used && rest.pos > cursor.pos {
                                 false -> ParseResult::Incomplete,
                                 true -> {
-                                    roots.items[slot] = Root::Machine { declaration: declaration };
-                                    roots.used = used + n;
-                                    roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots)
+                                    let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
+                                        start: roots.members[used as u64].source_span.span.start,
+                                        end: roots.members[(used + n - 1u32) as u64].source_span.span.end
+                                    };
+                                    transition |qualifiers|::close_types(pending, @roots.tables.type_references, first, declaration.span.span, owner) {
+                                        false -> ParseResult::Incomplete,
+                                        true -> {
+                                            roots.items[slot] = Root::Machine { declaration: declaration };
+                                            roots.used = used + n;
+                                            roots.count = slot + 1;
+                                            parse_input_items(source, stream, rest, generation, roots, pending)
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -224,12 +247,20 @@ machine parse_input_items(
                     }
                 },
                 word == |items|::ITEM_WORD_DATA -> {
+                    let first: u64 = roots.tables.type_references.count;
                     let parsed: |records|::DataResult = |records|::parse_data_definition(source, stream, after, generation, visible, @mutable roots.tables);
                     transition parsed {
                         |records|::DataResult::Parsed { item, rest } -> {
-                            roots.items[slot] = Root::Data { item: item };
-                            roots.count = slot + 1;
-                            parse_input_items(source, stream, rest, generation, roots)
+                            let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
+                            let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
+                            transition |qualifiers|::close_types(pending, @roots.tables.type_references, first, owner, owner) {
+                                false -> ParseResult::Incomplete,
+                                true -> {
+                                    roots.items[slot] = Root::Data { item: item };
+                                    roots.count = slot + 1;
+                                    parse_input_items(source, stream, rest, generation, roots, pending)
+                                }
+                            }
                         },
                         |records|::DataResult::Refused { error } -> ParseResult::Refused { error: error },
                         |records|::DataResult::Incomplete -> ParseResult::Incomplete
@@ -253,7 +284,7 @@ machine parse_input_items(
                                     roots.items[slot] = Root::Package { declaration: declaration };
                                     roots.used = used + n;
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots)
+                                    parse_input_items(source, stream, rest, generation, roots, pending)
                                 },
                                 _ -> ParseResult::Incomplete
                             }
@@ -276,7 +307,7 @@ machine parse_input_items(
                             roots.items[slot] = Root::Use { index: index };
                             roots.used = used + n;
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, parsed.rest, generation, roots)
+                            parse_input_items(source, stream, parsed.rest, generation, roots, pending)
                         },
                         _ -> ParseResult::Incomplete
                     }
@@ -288,7 +319,7 @@ machine parse_input_items(
                                 true -> {
                                     roots.items[slot] = Root::Trait { declaration: declaration };
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots)
+                                    parse_input_items(source, stream, rest, generation, roots, pending)
                                 },
                                 false -> ParseResult::Incomplete
                             }
@@ -305,7 +336,7 @@ machine parse_input_items(
                                 rest.pos > cursor.pos -> {
                                     roots.items[slot] = Root::Capability { declaration: declaration };
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots)
+                                    parse_input_items(source, stream, rest, generation, roots, pending)
                                 },
                                 _ -> ParseResult::Incomplete
                             }
@@ -328,7 +359,7 @@ machine parse_input_items(
                                         true -> {
                                             roots.items[slot] = Root::Trait { declaration: declaration };
                                             roots.count = slot + 1;
-                                            parse_input_items(source, stream, rest, generation, roots)
+                                            parse_input_items(source, stream, rest, generation, roots, pending)
                                         },
                                         false -> ParseResult::Incomplete
                                     }

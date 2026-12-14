@@ -23,7 +23,7 @@ public machine parse_static_name(
     table: @mutable |types|::TypeReferenceTable
 ) -> NameResult {
     transition |input|::cursor_code(stream, cursor) == PIPE {
-        false -> members(stream, cursor, generation, |ids|::ident_missing(), table.used, table, |tokens|::COMPACT_MAX_TOKENS),
+        false -> members(stream, cursor, generation, |ids|::ident_missing(), 0u64, table.used, table, |tokens|::COMPACT_MAX_TOKENS),
         true -> {
             let alias: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::take_identifier(stream, alias, generation) {
@@ -33,7 +33,17 @@ public machine parse_static_name(
                     transition {
                         |input|::cursor_code(stream, rest) != PIPE -> NameResult::Expected { site: rest, code: PIPE },
                         |input|::cursor_code(stream, sep) != SEPARATOR -> NameResult::Expected { site: sep, code: SEPARATOR },
-                        _ -> members(stream, |input|::cursor_advance(stream, sep), generation, member, table.used, table, |tokens|::COMPACT_MAX_TOKENS)
+                        _ ->
+                            members(
+                                stream,
+                                |input|::cursor_advance(stream, sep),
+                                generation,
+                                member,
+                                |tokens|::stream_span(stream, cursor.pos).start as u64,
+                                table.used,
+                                table,
+                                |tokens|::COMPACT_MAX_TOKENS
+                            )
                     }
                 }
             }
@@ -46,6 +56,7 @@ machine members(
     cursor: |input|::ParserCursor,
     generation: u32,
     qualifier: |ids|::Identifier,
+    offset: u64,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
     remaining: u64
@@ -65,7 +76,7 @@ machine members(
                     transition |input|::cursor_code(stream, rest) == SEPARATOR && |input|::cursor_code(stream, next) != |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
                         true -> {
                             transition remaining > 0 {
-                                true -> members(stream, next, generation, qualifier, start, table, remaining - 1),
+                                true -> members(stream, next, generation, qualifier, offset, start, table, remaining - 1),
                                 false -> NameResult::Full
                             }
                         },
@@ -73,7 +84,7 @@ machine members(
                             let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
                             let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1 - start) as u32 };
                             NameResult::Parsed {
-                                name: |types|::StaticName { qualifier: qualifier, path: path },
+                                name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path },
                                 rest: rest
                             }
                         }
