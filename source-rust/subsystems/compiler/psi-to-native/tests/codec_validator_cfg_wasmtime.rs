@@ -3,7 +3,7 @@
 //! - Ambient import rejection & memory64/wasm32 address consistency
 //! - Linear memory arena + 1 MiB shadow stack + 64 KiB heap alignment
 //! - Stackifier (loops, parallel-copy swap cycles) & IrreducibleDispatch fallback
-//! - Real execution verification via `C:\Program Files\Wasmtime\bin\wasmtime.exe`
+//! - Real execution verification via `wasmtime`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,10 +33,11 @@ use target::TargetProfile;
 use target_vocabulary::{FixedActivationAction, FixedActivationCall, FixedCase, FixedField};
 use terminal_psi::{TerminalActivationStorage, TerminalIdentityIndex, TrappingIntegerPrimitive};
 
-const WASMTIME_BIN: &str = r"C:\Program Files\Wasmtime\bin\wasmtime.exe";
+#[path = "support/wasmtime.rs"]
+mod wasmtime;
 
 fn wasmtime_available() -> bool {
-    Path::new(WASMTIME_BIN).exists()
+    wasmtime::discover_wasmtime().is_some()
 }
 
 struct TempDirGuard(PathBuf);
@@ -66,13 +67,13 @@ impl Drop for TempDirGuard {
 }
 
 fn wasmtime_compile(dir: &Path, wasm_bytes: &[u8], mem64: bool) {
-    if !wasmtime_available() {
+    let Some(wasmtime_path) = wasmtime::discover_wasmtime() else {
         return;
-    }
+    };
     let wasm_path = dir.join("test.wasm");
     let cwasm_path = dir.join("test.cwasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write test.wasm");
-    let mut cmd = Command::new(WASMTIME_BIN);
+    let mut cmd = Command::new(&wasmtime_path);
     cmd.arg("compile");
     if mem64 {
         cmd.arg("-W").arg("memory64");
@@ -97,13 +98,10 @@ fn wasmtime_invoke(
     func_name: &str,
     args: &[&str],
 ) -> (bool, String, String) {
-    assert!(
-        wasmtime_available(),
-        "wasmtime executable must exist at {WASMTIME_BIN}"
-    );
+    let wasmtime_path = wasmtime::require_wasmtime("codec_validator_cfg_wasmtime");
     let wasm_path = dir.join("mod.wasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write mod.wasm");
-    let mut cmd = Command::new(WASMTIME_BIN);
+    let mut cmd = Command::new(&wasmtime_path);
     cmd.current_dir(dir)
         .arg("run")
         .arg("--dir=.")
@@ -122,13 +120,10 @@ fn wasmtime_invoke(
 }
 
 fn wasmtime_run_wasi(dir: &Path, wasm_bytes: &[u8]) -> (bool, String, String) {
-    assert!(
-        wasmtime_available(),
-        "wasmtime executable must exist at {WASMTIME_BIN}"
-    );
+    let wasmtime_path = wasmtime::require_wasmtime("codec_validator_cfg_wasmtime");
     let wasm_path = dir.join("wasi.wasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write wasi.wasm");
-    let out = Command::new(WASMTIME_BIN)
+    let out = Command::new(&wasmtime_path)
         .current_dir(dir)
         .arg("run")
         .arg("--dir=.")

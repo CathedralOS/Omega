@@ -1,13 +1,91 @@
 //! A process re-enters this test executable as the stock namespace supervisor.
 //! Both the approved program bytes and the scratch filesystem are real.
-#[cfg(target_os = "linux")]
+
+const TEST_NAME: &str = "confined";
+
+/// Handle standard `libtest` / `cargo-nextest` listing and filtering arguments
+/// for this `harness = false` integration test so test discovery never triggers
+/// host confinement setup.
+fn should_run_confined_test() -> bool {
+    let mut list_only = false;
+    let mut ignored_only = false;
+    let mut exact_match = false;
+    let mut benches_only = false;
+    let mut tests_flag = false;
+    let mut filters: Vec<String> = Vec::new();
+    let mut skip_filters: Vec<String> = Vec::new();
+    let mut positional_only = false;
+
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        if positional_only {
+            filters.push(argument);
+            continue;
+        }
+        match argument.as_str() {
+            "--" => positional_only = true,
+            "--list" => list_only = true,
+            "--ignored" => ignored_only = true,
+            "--exact" => exact_match = true,
+            "--bench" => benches_only = true,
+            "--test" => tests_flag = true,
+            "--skip" => {
+                if let Some(pattern) = arguments.next() {
+                    skip_filters.push(pattern);
+                }
+            }
+            "--format" | "--color" | "--test-threads" | "--logfile" | "--shuffle-seed" | "-Z" => {
+                let _ = arguments.next();
+            }
+            other if other.starts_with("--skip=") => {
+                skip_filters.push(other["--skip=".len()..].to_owned());
+            }
+            other if other.starts_with('-') => {}
+            _ => filters.push(argument),
+        }
+    }
+
+    let matches_pattern = |pattern: &str| {
+        if exact_match {
+            TEST_NAME == pattern
+        } else {
+            TEST_NAME.contains(pattern)
+        }
+    };
+    let excluded_by_bench_mode = benches_only && !tests_flag;
+    let selected = !ignored_only
+        && !excluded_by_bench_mode
+        && (filters.is_empty() || filters.iter().any(|pattern| matches_pattern(pattern)))
+        && !skip_filters.iter().any(|pattern| matches_pattern(pattern));
+
+    if list_only {
+        if selected {
+            println!("{TEST_NAME}: test");
+        }
+        return false;
+    }
+
+    selected
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    build_program_launch::run_worker_if_requested();
+
+    if !should_run_confined_test() {
+        return;
+    }
+
+    run_confined_test();
+}
+
+#[cfg(target_os = "linux")]
+fn run_confined_test() {
     use bounded_process::PrivateFilesystemFiles;
-    use build_program_launch::{ReviewedProgram, RunStatus, run_worker_if_requested};
+    use build_program_launch::{ReviewedProgram, RunStatus};
     use platform_custody::temporary_directory::TemporaryDirectory;
     use std::{process::Command, time::Duration};
 
-    run_worker_if_requested();
     let scratch = TemporaryDirectory::create("program-launch-test", false).unwrap();
     let image = scratch.path().join("reviewed");
     let worker = std::env::current_exe().unwrap();
@@ -76,7 +154,7 @@ fn main() {
 }
 
 #[cfg(windows)]
-fn main() {
+fn run_confined_test() {
     use bounded_process::PrivateFilesystemFiles;
     use build_program_launch::{ReviewedProgram, RunStatus};
     use platform_custody::temporary_directory::TemporaryDirectory;
@@ -231,7 +309,7 @@ fn main() {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn main() {
+fn run_confined_test() {
     use build_program_launch::ReviewedProgram;
     assert!(ReviewedProgram::capture(&std::env::current_exe().unwrap()).is_err());
 }

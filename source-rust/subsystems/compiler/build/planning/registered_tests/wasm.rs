@@ -13,24 +13,50 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use target::TargetProfile;
 
-#[cfg(windows)]
-const DEFAULT_WASMTIME_PATH: &str = r"C:\Program Files\Wasmtime\bin\wasmtime.exe";
-#[cfg(not(windows))]
-const DEFAULT_WASMTIME_PATH: &str = "/usr/local/bin/wasmtime";
+fn default_wasmtime_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
+            paths.push(
+                PathBuf::from(profile)
+                    .join(".wasmtime")
+                    .join("bin")
+                    .join("wasmtime.exe"),
+            );
+        }
+        paths.push(PathBuf::from(r"C:\Program Files\Wasmtime\bin\wasmtime.exe"));
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
+            paths.push(
+                PathBuf::from(home)
+                    .join(".wasmtime")
+                    .join("bin")
+                    .join("wasmtime"),
+            );
+        }
+        paths.push(PathBuf::from("/opt/homebrew/bin/wasmtime"));
+        paths.push(PathBuf::from("/usr/local/bin/wasmtime"));
+    }
+    paths
+}
 
-/// Locate `wasmtime` via `OMEGA_WASMTIME_BIN`, `"wasmtime"` on `PATH`, or the default host path.
+/// Locate `wasmtime` via `OMEGA_WASMTIME_BIN`, `"wasmtime"` on `PATH`, or standard host paths.
 pub(super) fn discover_wasmtime() -> Result<PathBuf, EngineError> {
+    let fallback_paths = default_wasmtime_paths();
     discover_wasmtime_with(
         std::env::var_os("OMEGA_WASMTIME_BIN").as_deref(),
         std::env::var_os("PATH").as_deref(),
-        Path::new(DEFAULT_WASMTIME_PATH),
+        &fallback_paths,
     )
 }
 
 fn discover_wasmtime_with(
     env_bin: Option<&std::ffi::OsStr>,
     path_var: Option<&std::ffi::OsStr>,
-    default_path: &Path,
+    fallback_paths: &[PathBuf],
 ) -> Result<PathBuf, EngineError> {
     if let Some(raw) = env_bin.filter(|value| !value.is_empty()) {
         let candidate = PathBuf::from(raw);
@@ -56,12 +82,18 @@ fn discover_wasmtime_with(
             }
         }
     }
-    if default_path.is_file() {
-        return Ok(default_path.to_path_buf());
+    for fallback_path in fallback_paths {
+        if fallback_path.is_file() {
+            return Ok(fallback_path.clone());
+        }
     }
+    let fallback_summary = fallback_paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
     Err(EngineError::Unavailable(format!(
-        "wasmtime was not found via OMEGA_WASMTIME_BIN, PATH, or {}",
-        default_path.display()
+        "wasmtime was not found via OMEGA_WASMTIME_BIN, PATH, or {fallback_summary}"
     )))
 }
 
@@ -523,27 +555,28 @@ mod tests {
         std::fs::write(&def_bin, b"").unwrap();
 
         let path_joined = std::env::join_paths([&path_dir]).unwrap();
+        let missing = dir.path().join("missing-wasmtime");
+        let fallbacks = [missing.clone(), def_bin.clone()];
         assert_eq!(
-            discover_wasmtime_with(Some(env_bin.as_os_str()), Some(&path_joined), &def_bin)
+            discover_wasmtime_with(Some(env_bin.as_os_str()), Some(&path_joined), &fallbacks)
                 .unwrap(),
             env_bin
         );
         assert_eq!(
-            discover_wasmtime_with(None, Some(&path_joined), &def_bin).unwrap(),
+            discover_wasmtime_with(None, Some(&path_joined), &fallbacks).unwrap(),
             path_bin
         );
         assert_eq!(
-            discover_wasmtime_with(None, None, &def_bin).unwrap(),
+            discover_wasmtime_with(None, None, &fallbacks).unwrap(),
             def_bin
         );
 
-        let missing = dir.path().join("missing-wasmtime");
         assert!(matches!(
-            discover_wasmtime_with(Some(missing.as_os_str()), Some(&path_joined), &def_bin),
+            discover_wasmtime_with(Some(missing.as_os_str()), Some(&path_joined), &fallbacks),
             Err(EngineError::Unavailable(_))
         ));
         assert!(matches!(
-            discover_wasmtime_with(None, None, &missing),
+            discover_wasmtime_with(None, None, std::slice::from_ref(&missing)),
             Err(EngineError::Unavailable(_))
         ));
     }
