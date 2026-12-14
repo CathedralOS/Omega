@@ -967,17 +967,23 @@ machine program_table_contains_path(
     }
 }
 
+public data MergeProgramsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 // Merges `source_grants` into `destination_table`, keeping the first grant per logical path.
+// Fails closed with `ok: false` if a new program grant does not fit in `destination_table`.
 // Mirrors `project_build.rs:332-340` and `project_build.rs:423-431`.
 public machine merge_used_programs(
     destination_table: @mutable [ProgramLaunchGrantSummary],
     existing_count: u64,
     source_grants: @[ProgramLaunchGrantSummary],
     source_count: u64
-) -> u64
+) -> MergeProgramsResult
     requires existing_count <= destination_table.length
     requires source_count <= source_grants.length
-    ensures result <= destination_table.length
+    ensures result.count <= destination_table.length
 {
     merge_loop(destination_table, existing_count, source_grants, source_count, 0u64)
 
@@ -987,11 +993,11 @@ public machine merge_used_programs(
         incoming_grants: @[ProgramLaunchGrantSummary],
         incoming_count: u64,
         incoming_index: u64
-    ) -> u64
+    ) -> MergeProgramsResult
         requires current_count <= target_table.length
         requires incoming_count <= incoming_grants.length
         requires incoming_index <= incoming_count
-        ensures result <= target_table.length
+        ensures result.count <= target_table.length
         terminates by incoming_count - incoming_index
     {
         match incoming_index < incoming_count {
@@ -1006,11 +1012,11 @@ public machine merge_used_programs(
                                 target_table[current_count] = candidate_grant;
                                 merge_loop(target_table, current_count + 1u64, incoming_grants, incoming_count, incoming_index + 1u64)
                             },
-                            false -> current_count
+                            false -> MergeProgramsResult { ok: false, count: current_count }
                         }
                 }
             },
-            false -> current_count
+            false -> MergeProgramsResult { ok: true, count: current_count }
         }
     }
 }
@@ -1080,113 +1086,127 @@ public machine finish_successor(
                 successor: empty_prepared_successor()
             },
         false -> {
-            let merged_program_count: u64 = merge_used_programs(
+            let merged_programs: MergeProgramsResult = merge_used_programs(
                 preparation_programs,
                 stage.preparations.used_program_count,
                 evaluation_programs,
                 evaluation_program_count
             );
-            match !stage.returned.complete_successor_ok {
+            match !merged_programs.ok {
                 true -> FinishSuccessorOutcome {
-                        failure: refusal(BUILD_ERR_SUCCESSOR_COMPLETE_FAILED),
+                        failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
                         successor: empty_prepared_successor()
                     },
                 false -> {
-                    let issuer_capture: CapturedLocalSourceSummary = stage.returned.successor_capture;
-                    let freeze_failed: bool = stage.returned.has_successor_directory && !successor_input.freeze_ok;
-                    match freeze_failed {
+                    let merged_program_count: u64 = merged_programs.count;
+                    match !stage.returned.complete_successor_ok {
                         true -> FinishSuccessorOutcome {
-                                failure: refusal(BUILD_ERR_SUCCESSOR_FREEZE_FAILED),
+                                failure: refusal(BUILD_ERR_SUCCESSOR_COMPLETE_FAILED),
                                 successor: empty_prepared_successor()
                             },
                         false -> {
-                            let next_capture: CapturedLocalSourceSummary = match stage.returned.has_successor_directory {
-                                true -> successor_input.frozen_capture,
-                                false -> issuer_capture
-                            };
-                            let next_package_capture: u8 = match stage.returned.has_successor_directory {
-                                true -> PACKAGE_CAPTURE_INVENTORY,
-                                false -> stage.preparations.package_capture
-                            };
-                            let same_directory_capture: bool = captured_source_equals(next_capture, issuer_capture);
-                            let switched_package_directory: bool = stage.returned.has_successor_directory && !same_directory_capture;
-                            let next_retained_file_count: u64 = match switched_package_directory {
-                                true -> 0u64,
-                                false -> saturating_add_u64(stage.preparations.retained_file_count, successor_input.retained_build_file_count)
-                            };
-                            match !stage.source.successor_providers_ok {
+                            let issuer_capture: CapturedLocalSourceSummary = stage.returned.successor_capture;
+                            let freeze_failed: bool = stage.returned.has_successor_directory && !successor_input.freeze_ok;
+                            match freeze_failed {
                                 true -> FinishSuccessorOutcome {
-                                        failure: refusal(BUILD_ERR_SUCCESSOR_PROVIDERS_FAILED),
+                                        failure: refusal(BUILD_ERR_SUCCESSOR_FREEZE_FAILED),
                                         successor: empty_prepared_successor()
                                     },
                                 false -> {
-                                    let enabled_atoms: u64 = stage.evaluation.enabled_unsafe_atoms;
-                                    let candidate_entry: SuccessorEntryRecord = SuccessorEntryRecord {
-                                        path_hash: successor_input.computed_path_hash,
-                                        content_identity: next_capture.content_identity,
-                                        libraries_digest: successor_input.libraries_digest,
-                                        providers_digest: successor_input.computed_providers_digest,
-                                        enabled_unsafe_atoms: enabled_atoms
+                                    let next_capture: CapturedLocalSourceSummary = match stage.returned.has_successor_directory {
+                                        true -> successor_input.frozen_capture,
+                                        false -> issuer_capture
                                     };
-                                    let repeated: bool = preparations_has_repeated_entry(preparation_entries, stage.preparations.entry_count, candidate_entry);
-                                    match repeated {
+                                    let next_package_capture: u8 = match stage.returned.has_successor_directory {
+                                        true -> PACKAGE_CAPTURE_INVENTORY,
+                                        false -> stage.preparations.package_capture
+                                    };
+                                    let same_directory_capture: bool = captured_source_equals(next_capture, issuer_capture);
+                                    let switched_package_directory: bool = stage.returned.has_successor_directory && !same_directory_capture;
+                                    let next_retained_file_count: u64 = match switched_package_directory {
+                                        true -> 0u64,
+                                        false -> saturating_add_u64(stage.preparations.retained_file_count, successor_input.retained_build_file_count)
+                                    };
+                                    match !stage.source.successor_providers_ok {
                                         true ->
                                             FinishSuccessorOutcome {
-                                                failure: refusal(BUILD_ERR_SUCCESSOR_REPEATED_INPUTS),
+                                                failure: refusal(BUILD_ERR_SUCCESSOR_PROVIDERS_FAILED),
                                                 successor: empty_prepared_successor()
                                             },
-                                        false ->
-                                            match stage.preparations.stage_count >= preparation_stages.length || stage.preparations.entry_count >= preparation_entries.length {
+                                        false -> {
+                                            let enabled_atoms: u64 = stage.evaluation.enabled_unsafe_atoms;
+                                            let candidate_entry: SuccessorEntryRecord = SuccessorEntryRecord {
+                                                path_hash: successor_input.computed_path_hash,
+                                                content_identity: next_capture.content_identity,
+                                                libraries_digest: successor_input.libraries_digest,
+                                                providers_digest: successor_input.computed_providers_digest,
+                                                enabled_unsafe_atoms: enabled_atoms
+                                            };
+                                            let repeated: bool = preparations_has_repeated_entry(
+                                                preparation_entries,
+                                                stage.preparations.entry_count,
+                                                candidate_entry
+                                            );
+                                            match repeated {
                                                 true ->
                                                     FinishSuccessorOutcome {
-                                                        failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
+                                                        failure: refusal(BUILD_ERR_SUCCESSOR_REPEATED_INPUTS),
                                                         successor: empty_prepared_successor()
                                                     },
-                                                false -> {
-                                                    let next_stage_count: u64 = stage.preparations.stage_count + 1u64;
-                                                    let next_entry_count: u64 = stage.preparations.entry_count + 1u64;
-                                                    let next_first_stage: u64 = match switched_package_directory {
-                                                        true -> next_stage_count,
-                                                        false -> stage.preparations.first_stage_in_package
-                                                    };
-                                                    preparation_stages[stage.preparations.stage_count] = BuildStageRecord {
-                                                        entry_path_hash: stage.returned.successor_entry_path_hash,
-                                                        configuration_digest: stage.evaluation.configuration_digest,
-                                                        dependency_validation_count: successor_input.stage_dependency_validation_count,
-                                                        has_independent_composition_request: successor_input.stage_has_independent_composition_request,
-                                                        validation_start: successor_input.stage_validation_start,
-                                                        validation_count: successor_input.stage_validation_count,
-                                                        restricted_start: successor_input.stage_restricted_start,
-                                                        restricted_count: successor_input.stage_restricted_count
-                                                    };
-                                                    preparation_entries[stage.preparations.entry_count] = candidate_entry;
-                                                    let updated_preparations: BuildPreparations = BuildPreparations {
-                                                        file_import_advisory_count: stage.source.file_import_advisory_count,
-                                                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                                                        package_capture: next_package_capture,
-                                                        first_stage_in_package: next_first_stage,
-                                                        used_program_count: merged_program_count,
-                                                        stage_count: next_stage_count,
-                                                        retained_file_count: next_retained_file_count,
-                                                        entry_count: next_entry_count
-                                                    };
-                                                    FinishSuccessorOutcome {
-                                                        failure: build_ok(),
-                                                        successor: PreparedSuccessor {
-                                                            directories_digest: stage.returned.successor_directories_digest,
-                                                            issuer: issuer_capture,
-                                                            enabled_unsafe_atoms: enabled_atoms,
-                                                            has_source_owner: successor_input.has_source_owner,
-                                                            source_owner_digest: successor_input.source_owner_digest,
-                                                            providers_digest: successor_input.computed_providers_digest,
-                                                            capture: next_capture,
-                                                            path_hash: successor_input.computed_path_hash,
-                                                            libraries_digest: successor_input.libraries_digest,
-                                                            preparations: updated_preparations
+                                                false ->
+                                                    match stage.preparations.stage_count >= preparation_stages.length || stage.preparations.entry_count >= preparation_entries.length {
+                                                        true ->
+                                                            FinishSuccessorOutcome {
+                                                                failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
+                                                                successor: empty_prepared_successor()
+                                                            },
+                                                        false -> {
+                                                            let next_stage_count: u64 = stage.preparations.stage_count + 1u64;
+                                                            let next_entry_count: u64 = stage.preparations.entry_count + 1u64;
+                                                            let next_first_stage: u64 = match switched_package_directory {
+                                                                true -> next_stage_count,
+                                                                false -> stage.preparations.first_stage_in_package
+                                                            };
+                                                            preparation_stages[stage.preparations.stage_count] = BuildStageRecord {
+                                                                entry_path_hash: stage.returned.successor_entry_path_hash,
+                                                                configuration_digest: stage.evaluation.configuration_digest,
+                                                                dependency_validation_count: successor_input.stage_dependency_validation_count,
+                                                                has_independent_composition_request: successor_input.stage_has_independent_composition_request,
+                                                                validation_start: successor_input.stage_validation_start,
+                                                                validation_count: successor_input.stage_validation_count,
+                                                                restricted_start: successor_input.stage_restricted_start,
+                                                                restricted_count: successor_input.stage_restricted_count
+                                                            };
+                                                            preparation_entries[stage.preparations.entry_count] = candidate_entry;
+                                                            let updated_preparations: BuildPreparations = BuildPreparations {
+                                                                file_import_advisory_count: stage.source.file_import_advisory_count,
+                                                                declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
+                                                                package_capture: next_package_capture,
+                                                                first_stage_in_package: next_first_stage,
+                                                                used_program_count: merged_program_count,
+                                                                stage_count: next_stage_count,
+                                                                retained_file_count: next_retained_file_count,
+                                                                entry_count: next_entry_count
+                                                            };
+                                                            FinishSuccessorOutcome {
+                                                                failure: build_ok(),
+                                                                successor: PreparedSuccessor {
+                                                                    directories_digest: stage.returned.successor_directories_digest,
+                                                                    issuer: issuer_capture,
+                                                                    enabled_unsafe_atoms: enabled_atoms,
+                                                                    has_source_owner: successor_input.has_source_owner,
+                                                                    source_owner_digest: successor_input.source_owner_digest,
+                                                                    providers_digest: successor_input.computed_providers_digest,
+                                                                    capture: next_capture,
+                                                                    path_hash: successor_input.computed_path_hash,
+                                                                    libraries_digest: successor_input.libraries_digest,
+                                                                    preparations: updated_preparations
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -1212,13 +1232,16 @@ public machine returned_stage_used_programs(
     evaluation_programs: @[ProgramLaunchGrantSummary],
     evaluation_program_count: u64,
     combined_programs: @mutable [ProgramLaunchGrantSummary]
-) -> u64
+) -> MergeProgramsResult
     requires preparation_program_count <= preparation_programs.length
     requires evaluation_program_count <= evaluation_programs.length
-    ensures result <= combined_programs.length
+    ensures result.count <= combined_programs.length
 {
-    let after_preparations: u64 = merge_used_programs(combined_programs, 0u64, preparation_programs, preparation_program_count);
-    merge_used_programs(combined_programs, after_preparations, evaluation_programs, evaluation_program_count)
+    let after_preparations: MergeProgramsResult = merge_used_programs(combined_programs, 0u64, preparation_programs, preparation_program_count);
+    match after_preparations.ok {
+        true -> merge_used_programs(combined_programs, after_preparations.count, evaluation_programs, evaluation_program_count),
+        false -> after_preparations
+    }
 }
 
 // Mirrors `ReturnedPlanningStage::has_dependency_validation` (`project_build.rs:437-444`).
@@ -1355,17 +1378,22 @@ machine contains_digest(
     }
 }
 
+data AppendDigestsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine append_unique_digests(
     destination: @mutable [u64],
     existing_count: u64,
     source_digests: @[u64],
     range_start: u64,
     range_count: u64
-) -> u64
+) -> AppendDigestsResult
     requires existing_count <= destination.length
     requires range_start <= source_digests.length
     requires range_count <= source_digests.length - range_start
-    ensures result <= destination.length
+    ensures result.count <= destination.length
 {
     append_loop(destination, existing_count, source_digests, range_start, range_count, 0u64)
 
@@ -1376,12 +1404,12 @@ machine append_unique_digests(
         start_offset: u64,
         total_count: u64,
         offset_index: u64
-    ) -> u64
+    ) -> AppendDigestsResult
         requires current_count <= target_digests.length
         requires start_offset <= incoming_digests.length
         requires total_count <= incoming_digests.length - start_offset
         requires offset_index <= total_count
-        ensures result <= target_digests.length
+        ensures result.count <= target_digests.length
         terminates by total_count - offset_index
     {
         match offset_index < total_count {
@@ -1396,11 +1424,11 @@ machine append_unique_digests(
                                 target_digests[current_count] = candidate_digest;
                                 append_loop(target_digests, current_count + 1u64, incoming_digests, start_offset, total_count, offset_index + 1u64)
                             },
-                            false -> current_count
+                            false -> AppendDigestsResult { ok: false, count: current_count }
                         }
                 }
             },
-            false -> current_count
+            false -> AppendDigestsResult { ok: true, count: current_count }
         }
     }
 }
@@ -1408,6 +1436,8 @@ machine append_unique_digests(
 // Mirrors `fn retain_preparations` (`project_build.rs:561-582`):
 // preserves every preparation stage's `(entry, configuration)` and deduplicates
 // `dependency_validation` subjects and `restricted_build_requests` onto the product.
+// Fails closed with `BUILD_ERR_CAPACITY_EXHAUSTED` if any output buffer overflows
+// or any stage's validation/restricted range exceeds its pool.
 public machine retain_preparations(
     preparation_stages: @[BuildStageRecord],
     preparation_stage_count: u64,
@@ -1473,7 +1503,7 @@ public machine retain_preparations(
                     false -> {
                         out_preparations[out_preparation_count] = stage_record;
                         let next_preparation_count: u64 = out_preparation_count + 1u64;
-                        let next_validation_count: u64 = match stage_record.validation_start <= validation_pool.length && stage_record.validation_count <= validation_pool.length - stage_record.validation_start {
+                        let val_res: AppendDigestsResult = match stage_record.validation_start <= validation_pool.length && stage_record.validation_count <= validation_pool.length - stage_record.validation_start {
                             true ->
                                 append_unique_digests(
                                     out_validations,
@@ -1482,32 +1512,53 @@ public machine retain_preparations(
                                     stage_record.validation_start,
                                     stage_record.validation_count
                                 ),
-                            false -> out_validation_count
+                            false -> AppendDigestsResult { ok: false, count: out_validation_count }
                         };
-                        let next_restricted_count: u64 = match stage_record.restricted_start <= restricted_pool.length && stage_record.restricted_count <= restricted_pool.length - stage_record.restricted_start {
-                            true ->
-                                append_unique_digests(
-                                    out_restricted,
-                                    out_restricted_count,
-                                    restricted_pool,
-                                    stage_record.restricted_start,
-                                    stage_record.restricted_count
-                                ),
-                            false -> out_restricted_count
-                        };
-                        retain_loop(
-                            stages,
-                            stage_count,
-                            stage_index + 1u64,
-                            validation_pool,
-                            restricted_pool,
-                            out_preparations,
-                            next_preparation_count,
-                            out_validations,
-                            next_validation_count,
-                            out_restricted,
-                            next_restricted_count
-                        )
+                        match val_res.ok {
+                            true -> {
+                                let res_res: AppendDigestsResult = match stage_record.restricted_start <= restricted_pool.length && stage_record.restricted_count <= restricted_pool.length - stage_record.restricted_start {
+                                    true ->
+                                        append_unique_digests(
+                                            out_restricted,
+                                            out_restricted_count,
+                                            restricted_pool,
+                                            stage_record.restricted_start,
+                                            stage_record.restricted_count
+                                        ),
+                                    false -> AppendDigestsResult { ok: false, count: out_restricted_count }
+                                };
+                                match res_res.ok {
+                                    true ->
+                                        retain_loop(
+                                            stages,
+                                            stage_count,
+                                            stage_index + 1u64,
+                                            validation_pool,
+                                            restricted_pool,
+                                            out_preparations,
+                                            next_preparation_count,
+                                            out_validations,
+                                            val_res.count,
+                                            out_restricted,
+                                            res_res.count
+                                        ),
+                                    false ->
+                                        RetainedPreparationCounts {
+                                            status: BUILD_ERR_CAPACITY_EXHAUSTED,
+                                            preparation_count: next_preparation_count,
+                                            dependency_validation_count: val_res.count,
+                                            restricted_build_request_count: res_res.count
+                                        }
+                                }
+                            },
+                            false ->
+                                RetainedPreparationCounts {
+                                    status: BUILD_ERR_CAPACITY_EXHAUSTED,
+                                    preparation_count: next_preparation_count,
+                                    dependency_validation_count: val_res.count,
+                                    restricted_build_request_count: out_restricted_count
+                                }
+                        }
                     }
                 }
             },

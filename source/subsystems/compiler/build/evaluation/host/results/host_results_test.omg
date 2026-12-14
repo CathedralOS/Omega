@@ -16,8 +16,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -431,11 +430,17 @@ public machine test_program_installation_admission_delegation_and_dispatch()
     require_true(|program_installation|::installation_uses_files(@grants_ok[..]));
     require_true(!|program_installation|::installation_uses_files(@grants_ok[1u64..2u64]));
 
-    mutable launched_buf: [u64; 4];
-    let n1: u64 = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], 0u64, 100u64);
-    let n2: u64 = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], n1, 100u64);
-    let n3: u64 = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], n2, 200u64);
-    require_true(n1 == 1u64 && n2 == 1u64 && n3 == 2u64);
+    mutable launched_buf: [u64; 2];
+    let r1: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], 0u64, 100u64);
+    require_true(r1.ok && r1.count == 1u64);
+    let r2: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r1.count, 100u64);
+    require_true(r2.ok && r2.count == 1u64);
+    let r3: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r2.count, 200u64);
+    require_true(r3.ok && r3.count == 2u64);
+    let r4_dup: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r3.count, 200u64);
+    require_true(r4_dup.ok && r4_dup.count == 2u64);
+    let r5_full: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r4_dup.count, 300u64);
+    require_true(!r5_full.ok && r5_full.count == 2u64);
 
     // 3. Delegation (`ProgramInstallation::delegate`).
     let del_reqs: [|program_installation|::DelegatePathRequest; 2] = [

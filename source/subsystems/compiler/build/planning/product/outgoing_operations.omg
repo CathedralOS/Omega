@@ -432,6 +432,11 @@ machine visited_contains_u64(
     }
 }
 
+public data ServiceClosureResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine push_parents_to_stack(
     parent_pool: @[u64],
     start: u64,
@@ -439,21 +444,21 @@ machine push_parents_to_stack(
     offset: u64,
     stack: @mutable [u64],
     sp: u64
-) -> u64
+) -> ServiceClosureResult
     requires offset <= len
     requires sp <= stack.length
-    ensures result <= stack.length
+    ensures result.count <= stack.length
     terminates by len - offset
 {
     match offset == len {
-        true -> sp,
+        true -> ServiceClosureResult { ok: true, count: sp },
         false ->
             match start <= parent_pool.length && offset < parent_pool.length - start && sp < stack.length {
                 true -> {
                     stack[sp] = parent_pool[start + offset];
                     push_parents_to_stack(parent_pool, start, len, offset + 1u64, stack, sp + 1u64)
                 },
-                false -> sp
+                false -> ServiceClosureResult { ok: false, count: sp }
             }
     }
 }
@@ -468,46 +473,69 @@ machine collect_closure_dfs(
     out: @mutable [u64],
     out_len: u64,
     budget: u64
-) -> u64
+) -> ServiceClosureResult
     requires sp <= stack.length
     requires visited_len <= visited.length
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
     terminates by budget
 {
-    match sp == 0u64 || budget == 0u64 {
-        true -> out_len,
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let current: u64 = stack[next_sp];
-            match visited_contains_u64(@visited[..], visited_len, current, 0u64) {
-                true -> collect_closure_dfs(services, parent_pool, stack, next_sp, visited, visited_len, out, out_len, budget - 1u64),
+    match sp == 0u64 {
+        true -> ServiceClosureResult { ok: true, count: out_len },
+        false ->
+            match budget == 0u64 {
+                true -> ServiceClosureResult { ok: false, count: out_len },
                 false -> {
-                    let next_visited: u64 = match visited_len < visited.length {
-                        true -> {
-                            visited[visited_len] = current;
-                            visited_len + 1u64
-                        },
-                        false -> visited_len
-                    };
-                    match current < services.length {
-                        false -> collect_closure_dfs(services, parent_pool, stack, next_sp, visited, next_visited, out, out_len, budget - 1u64),
-                        true -> {
-                            let next_out: u64 = match out_len < out.length {
+                    let next_sp: u64 = sp - 1u64;
+                    let current: u64 = stack[next_sp];
+                    match visited_contains_u64(@visited[..], visited_len, current, 0u64) {
+                        true -> collect_closure_dfs(services, parent_pool, stack, next_sp, visited, visited_len, out, out_len, budget - 1u64),
+                        false ->
+                            match visited_len < visited.length {
+                                false -> ServiceClosureResult { ok: false, count: out_len },
                                 true -> {
-                                    out[out_len] = current;
-                                    out_len + 1u64
-                                },
-                                false -> out_len
-                            };
-                            let node: ServiceParentsEntry = services[current];
-                            let pushed_sp: u64 = push_parents_to_stack(parent_pool, node.parent_start, node.parent_len, 0u64, stack, next_sp);
-                            collect_closure_dfs(services, parent_pool, stack, pushed_sp, visited, next_visited, out, next_out, budget - 1u64)
-                        }
+                                    visited[visited_len] = current;
+                                    let next_visited: u64 = visited_len + 1u64;
+                                    match current < services.length {
+                                        false -> ServiceClosureResult { ok: false, count: out_len },
+                                        true ->
+                                            match out_len < out.length {
+                                                false -> ServiceClosureResult { ok: false, count: out_len },
+                                                true -> {
+                                                    out[out_len] = current;
+                                                    let next_out: u64 = out_len + 1u64;
+                                                    let node: ServiceParentsEntry = services[current];
+                                                    let pushed: ServiceClosureResult = push_parents_to_stack(
+                                                        parent_pool,
+                                                        node.parent_start,
+                                                        node.parent_len,
+                                                        0u64,
+                                                        stack,
+                                                        next_sp
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> ServiceClosureResult { ok: false, count: next_out },
+                                                        true ->
+                                                            collect_closure_dfs(
+                                                                services,
+                                                                parent_pool,
+                                                                stack,
+                                                                pushed.count,
+                                                                visited,
+                                                                next_visited,
+                                                                out,
+                                                                next_out,
+                                                                budget - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
                     }
                 }
             }
-        }
     }
 }
 
@@ -522,64 +550,79 @@ public machine collect_service_closure_ids(
     out: @mutable [u64],
     out_len: u64,
     budget: u64
-) -> u64
+) -> ServiceClosureResult
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
 {
-    match root_id < services.length {
-        false -> out_len,
+    match root_id < services.length && out_len < out.length {
+        false -> ServiceClosureResult { ok: false, count: out_len },
         true -> {
-            let after_root: u64 = match out_len < out.length {
-                true -> {
-                    out[out_len] = root_id;
-                    out_len + 1u64
-                },
-                false -> out_len
-            };
+            out[out_len] = root_id;
+            let after_root: u64 = out_len + 1u64;
             let root: ServiceParentsEntry = services[root_id];
             match root.parent_len == 0u64 {
-                true -> after_root,
+                true -> ServiceClosureResult { ok: true, count: after_root },
                 false ->
                     match root.parent_len == 1u64 && root.parent_start < parent_pool.length {
                         true -> {
                             let p: u64 = parent_pool[root.parent_start];
                             match p == root_id {
-                                true -> after_root,
+                                true -> ServiceClosureResult { ok: true, count: after_root },
                                 false ->
                                     match p < services.length && services[p].parent_len == 0u64 {
                                         true ->
                                             match after_root < out.length {
                                                 true -> {
                                                     out[after_root] = p;
-                                                    after_root + 1u64
+                                                    ServiceClosureResult { ok: true, count: after_root + 1u64 }
                                                 },
-                                                false -> after_root
+                                                false -> ServiceClosureResult { ok: false, count: after_root }
                                             },
-                                        false -> {
-                                            let init_vis: u64 = match visited.length > 0u64 {
+                                        false ->
+                                            match visited.length > 0u64 {
+                                                false -> ServiceClosureResult { ok: false, count: after_root },
                                                 true -> {
                                                     visited[0u64] = root_id;
-                                                    1u64
-                                                },
-                                                false -> 0u64
-                                            };
-                                            let init_sp: u64 = push_parents_to_stack(parent_pool, root.parent_start, root.parent_len, 0u64, stack, 0u64);
-                                            collect_closure_dfs(services, parent_pool, stack, init_sp, visited, init_vis, out, after_root, budget)
-                                        }
+                                                    let pushed: ServiceClosureResult = push_parents_to_stack(
+                                                        parent_pool,
+                                                        root.parent_start,
+                                                        root.parent_len,
+                                                        0u64,
+                                                        stack,
+                                                        0u64
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> ServiceClosureResult { ok: false, count: after_root },
+                                                        true ->
+                                                            collect_closure_dfs(
+                                                                services,
+                                                                parent_pool,
+                                                                stack,
+                                                                pushed.count,
+                                                                visited,
+                                                                1u64,
+                                                                out,
+                                                                after_root,
+                                                                budget
+                                                            )
+                                                    }
+                                                }
+                                            }
                                     }
                             }
                         },
-                        false -> {
-                            let init_vis: u64 = match visited.length > 0u64 {
+                        false ->
+                            match visited.length > 0u64 {
+                                false -> ServiceClosureResult { ok: false, count: after_root },
                                 true -> {
                                     visited[0u64] = root_id;
-                                    1u64
-                                },
-                                false -> 0u64
-                            };
-                            let init_sp: u64 = push_parents_to_stack(parent_pool, root.parent_start, root.parent_len, 0u64, stack, 0u64);
-                            collect_closure_dfs(services, parent_pool, stack, init_sp, visited, init_vis, out, after_root, budget)
-                        }
+                                    let pushed: ServiceClosureResult = push_parents_to_stack(parent_pool, root.parent_start, root.parent_len, 0u64, stack, 0u64);
+                                    match pushed.ok {
+                                        false -> ServiceClosureResult { ok: false, count: after_root },
+                                        true -> collect_closure_dfs(services, parent_pool, stack, pushed.count, visited, 1u64, out, after_root, budget)
+                                    }
+                                }
+                            }
                     }
             }
         }
