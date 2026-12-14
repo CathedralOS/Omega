@@ -723,6 +723,17 @@ impl StaticMachineArgument {
 
     /// The identifiers of a scoped selection, including members after each application.
     pub fn selected_name(&self, syntax: &crate::SyntaxTrees) -> Option<Identifier> {
+        // A single path can share its spelling. Linked paths skip the
+        // intervening applications and need a separate joined name.
+        if self
+            .application
+            .as_ref()
+            .is_none_or(|application| !application.member.is_valid())
+            && let [first, .., last] = self.path.as_ref()
+            && first.source_span().source_id == last.source_span().source_id
+        {
+            return Some(Identifier::from_path(syntax, &self.path));
+        }
         let mut members = self.selected_members(syntax).peekable();
         let first = members.next()?;
         if members.peek().is_none() {
