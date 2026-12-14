@@ -207,12 +207,12 @@ impl<'a> Storage<'a> {
                             "reference view offset without captured geometry evidence",
                         ));
                     }
-                    terminal_semantics::reference_view_compatible(
+                    terminal_semantics::reference_formation_view_compatible(
                         self.module,
+                        self.lowered,
+                        operation,
                         self.root_type(source.place, concerns)?,
                         &source.path,
-                        result.structural_type,
-                        storage.stored_scalar,
                     )
                     .map_err(|reason| self.reference_view_refusal(concerns, reason))?
                 }
@@ -671,6 +671,7 @@ impl<'a> Storage<'a> {
     fn reference_view_refusal(&self, concerns: Construct, reason: &str) -> Refusal {
         match reason {
             "reference view source has no fixed incoming storage width"
+            | "reference view crossing requires its captured physical storage correspondence"
             | "reference view source changes its incoming storage width"
             | "writable reference view cannot preserve the source's validity"
             | "reference view requires target validity not established by its source bits"

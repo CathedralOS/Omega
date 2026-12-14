@@ -205,8 +205,9 @@ pub use references::reference_views::{
 };
 pub use references::representation_geometry::{
     all_bit_patterns_are_valid, guaranteed_module_storage_alignment, is_proof_gated_boolean_view,
-    reference_byte_window_goal, reference_byte_window_layouts, reference_view_compatible,
-    reference_view_offset_is_zero, validate_reference_view_source, validate_reference_view_target,
+    reference_byte_window_goal, reference_byte_window_layouts, reference_formation_view_compatible,
+    reference_view_compatible, reference_view_offset_is_zero, validate_reference_view_source,
+    validate_reference_view_target,
 };
 pub(crate) use scalars::proof_bearing_scalar::ProofBearingScalarSemanticRow;
 pub use scalars::proof_bearing_scalar::{

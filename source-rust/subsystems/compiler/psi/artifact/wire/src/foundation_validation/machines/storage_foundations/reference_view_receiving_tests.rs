@@ -353,6 +353,80 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             "reference establishment has incompatible source storage geometry"
         ))
     );
+    // Saving the field loan before recasting it must give the same answer
+    // as a direct view. Its u64 presentation alone cannot prove eight bytes.
+    let saved = |module: &TerminalModule, replaced: bool| {
+        let mut body = machine.clone();
+        let descriptor = PlaceId::new(3).unwrap();
+        let mut parent = formation.clone();
+        let OperationKind::EstablishReference { storage, .. } = &mut parent.kind else {
+            unreachable!()
+        };
+        *storage = None;
+        let OperationResult::Structural(result) = &mut parent.result else {
+            unreachable!()
+        };
+        result.place = descriptor;
+        result.structural_type = ty(6);
+        body.structural_places.push(StructuralPlaceDeclaration {
+            id: descriptor,
+            kind: StructuralPlaceKind::OperationResult {
+                producer: parent.id,
+                structural_type: ty(6),
+            },
+        });
+        body.blocks[0].operations.push(parent.clone());
+        if replaced {
+            // Even a valid original capture says nothing about replacement
+            // bytes. A whole descriptor store must invalidate that evidence.
+            let replacement = PlaceId::new(4).unwrap();
+            parent.id = OperationId::new(3).unwrap();
+            let OperationResult::Structural(result) = &mut parent.result else {
+                unreachable!()
+            };
+            result.place = replacement;
+            body.structural_places.push(StructuralPlaceDeclaration {
+                id: replacement,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: parent.id,
+                    structural_type: ty(6),
+                },
+            });
+            body.blocks[0].operations.push(parent);
+            body.blocks[0].operations.push(Operation {
+                id: OperationId::new(4).unwrap(),
+                kind: OperationKind::StoreStructuralField {
+                    streaming: false,
+                    destination: descriptor,
+                    path: Vec::new(),
+                    field: None,
+                    value: StructuralArgument {
+                        place: replacement,
+                        path: Vec::new(),
+                        access: StructuralAccess::Owned,
+                    },
+                    disposition: StructuralStoreDisposition::ReplaceDiscardable,
+                },
+                result: OperationResult::Unit,
+                ..formation.clone()
+            });
+        }
+        let mut child = formation.clone();
+        child.id = OperationId::new(if replaced { 5 } else { 3 }).unwrap();
+        let OperationKind::EstablishReference { source, .. } = &mut child.kind else {
+            unreachable!()
+        };
+        source.place = descriptor;
+        source.path = vec![StructuralPathSegment::Referent];
+        body.blocks[0].operations.push(child.clone());
+        validate_establish_reference(module, &body, &child)
+    };
+    assert_eq!(
+        saved(&module, false),
+        Err(CodecError::MalformedStructuralFoundation(
+            "reference establishment has incompatible source storage geometry"
+        ))
+    );
     let StructuralTypeShape::Record { fields, storage } =
         &mut module.types.structural_types[2].shape
     else {
@@ -371,6 +445,13 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         Ok(())
     );
 
+    assert_eq!(saved(&module, false), Ok(()));
+    assert_eq!(
+        saved(&module, true),
+        Err(CodecError::MalformedStructuralFoundation(
+            "reference view crossing requires its captured physical storage correspondence"
+        ))
+    );
     // The source producer marks shared references as copyable. The
     // importer must retain that permission without granting it to
     // an exclusive reference or inventing a linear claim.

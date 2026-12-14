@@ -119,6 +119,162 @@ pub fn reference_view_compatible(
     check_view_layouts(module, source, path, reference, stored, None)
 }
 
+const UNKNOWN_BACKING: &str =
+    "reference view crossing requires its captured physical storage correspondence";
+
+/// A reborrow keeps the descriptor as its immediate lender. Only the layout
+/// check follows the parent to the storage it captured. Neither a parameter
+/// nor an earlier view's presentation proves the physical scalar footprint.
+pub fn reference_formation_view_compatible(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<bool, &'static str> {
+    use terminal_psi::OperationKind::EstablishReference;
+
+    let EstablishReference {
+        source,
+        storage: Some(storage),
+    } = &operation.kind
+    else {
+        return Err("missing reference view formation");
+    };
+    let reference = operation
+        .result
+        .structural()
+        .ok_or("missing reference result")?
+        .structural_type;
+    let stored = storage.stored_scalar;
+    if path != [StructuralPathSegment::Referent] {
+        return reference_view_compatible(module, root, path, reference, stored);
+    }
+    let backing = saved_reference_source(machine, source.place, root).ok_or(UNKNOWN_BACKING)?;
+    let StructuralTypeShape::Reference { referent, access } =
+        module.structural_type(root).ok_or(UNKNOWN_BACKING)?.shape
+    else {
+        return Err(UNKNOWN_BACKING);
+    };
+    if backing.access != access
+        || !source.access.admits_referent(access)
+        || !matches!(
+            module
+                .structural_type(referent)
+                .ok_or(UNKNOWN_BACKING)?
+                .shape,
+            StructuralTypeShape::PrimitiveScalar(_)
+        )
+    {
+        return Err(UNKNOWN_BACKING);
+    }
+    let original = machine
+        .structural_place_type(backing.place)
+        .ok_or(UNKNOWN_BACKING)?;
+    validate_reference_view_source(module, machine, backing.place)?;
+    // Both the actual field (including its selected codec and alignment)
+    // and the scalar seen through the descriptor must support this view.
+    Ok(
+        reference_view_compatible(module, original, &backing.path, reference, stored)?
+            && reference_view_compatible(module, referent, &[], reference, stored)?,
+    )
+}
+
+/// A whole move into a vacant descriptor slot preserves the captured
+/// storage. Follow only single definitions. A write *through* the reference
+/// can change its contents, but a replacement or escape of the descriptor
+/// itself would require reaching-definition evidence.
+fn saved_reference_source(
+    machine: &terminal_psi::TerminalMachine,
+    mut place: semantic_vocabulary::PlaceId,
+    reference: StructuralTypeId,
+) -> Option<&terminal_psi::StructuralArgument> {
+    use crate::descriptor_results::FlatIdMap;
+    use semantic_vocabulary::PlaceId;
+    use terminal_psi::{OperationKind as Op, StructuralAccess, StructuralStorageUse};
+
+    enum Definition {
+        Fresh,
+        Moved(PlaceId),
+        Unknown,
+    }
+
+    // Index only homes of this descriptor type. Following an arbitrarily
+    // long chain of moves must not rescan the machine at every hop.
+    let mut homes: FlatIdMap<_, _> = machine
+        .structural_places
+        .iter()
+        .filter(|row| row.kind.produced_structural_type() == Some(reference))
+        .map(|row| (row.id, Definition::Fresh))
+        .collect();
+    for block in &machine.blocks {
+        for op in &block.operations {
+            match &op.kind {
+                Op::ReleaseReference { .. } => continue,
+                Op::StoreStructuralField {
+                    destination,
+                    path,
+                    field: None,
+                    value,
+                    disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                    ..
+                } if path.is_empty()
+                    && value.path.is_empty()
+                    && value.access == StructuralAccess::Owned =>
+                {
+                    if let Some(home) = homes.get_mut(destination) {
+                        *home = match home {
+                            Definition::Fresh => Definition::Moved(value.place),
+                            _ => Definition::Unknown,
+                        };
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            op.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| {
+                    if !matches!(storage, StructuralStorageUse::Projection(p)
+                        if p.path.first() == Some(&StructuralPathSegment::Referent))
+                        && let Some(root) = crate::storage::storage_use_root(storage)
+                        && let Some(home) = homes.get_mut(&root)
+                    {
+                        *home = Definition::Unknown;
+                    }
+                },
+            );
+        }
+        for projection in block.terminator.execution_storage_uses() {
+            if projection.path.first() != Some(&StructuralPathSegment::Referent)
+                && let Some(home) = homes.get_mut(&projection.root)
+            {
+                *home = Definition::Unknown;
+            }
+        }
+    }
+    loop {
+        let (producer, declared) = machine.producing_operation(place)?;
+        let result = producer.result.structural()?;
+        if result.place != place || declared != reference || result.structural_type != reference {
+            return None;
+        }
+        // Consume each definition once, so malformed move cycles fail closed.
+        let definition = std::mem::replace(homes.get_mut(&place)?, Definition::Unknown);
+        match (&producer.kind, definition) {
+            (
+                Op::EstablishReference {
+                    source,
+                    storage: None,
+                },
+                Definition::Fresh,
+            ) => return Some(source),
+            (Op::EstablishStructuralLocal {}, Definition::Moved(original)) => place = original,
+            _ => return None,
+        }
+    }
+}
+
 /// Return each distinct layout condition the same pair of byte endpoints must
 /// meet. The caller must prove them all at reference formation.
 pub fn reference_byte_window_layouts(
@@ -217,9 +373,7 @@ fn check_view_layouts(
     // A descriptor may present a wider scalar than its physical codec. Its
     // nominal referent cannot supply the backing extent for another view.
     if path.contains(&StructuralPathSegment::Referent) {
-        return Err(
-            "reference view crossing requires its captured physical storage correspondence",
-        );
+        return Err(UNKNOWN_BACKING);
     }
     let types = StructuralTypeIndex::new(&module.types.structural_types);
     let Some(StructuralTypeShape::Reference { referent, access }) =

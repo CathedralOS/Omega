@@ -278,21 +278,37 @@ impl<'a> Storage<'a> {
             {
                 Some(suffix)
             } else if matches!(asked, Asked::Contents(_)) {
-                if let (Some(written), Some(selected)) =
-                    (row.backing.single_place(), watched.single_place())
+                let pair = row.backing.single_place().zip(watched.single_place());
+                if let Some((written, selected)) = pair
                     && written.root == selected.root
-                    && (matches!(
-                        written.segments.split_last(),
-                        Some((
-                            Segment::RepresentationView {
-                                stored_scalar: Some(_),
-                                ..
-                            },
-                            prefix,
-                        )) if prefix == selected.segments.as_slice()
-                    ) || (matches!(row.stored, Stored::Value(_))
-                        && self
-                            .same_representation_view_scalar_cell(written, selected, concerns)?))
+                    && let Some((
+                        Segment::RepresentationView {
+                            structural_type,
+                            stored_scalar: Some(stored),
+                        },
+                        prefix,
+                    )) = written.segments.split_last()
+                    && prefix == selected.segments.as_slice()
+                {
+                    // A scalar view replaces the backing bytes. Only the
+                    // same carrier preserves the numeric identity of the
+                    // write: for example, -1i8 stores 255u8.
+                    if let Stored::Value(value) = &row.stored {
+                        let presented = tables
+                            .values
+                            .checked(*value, self.machine, concerns)?
+                            .scalar_type;
+                        if presented != *stored
+                            && self.declaration(*structural_type, concerns)?.shape
+                                == StructuralTypeShape::PrimitiveScalar(presented)
+                        {
+                            weakened = true;
+                        }
+                    }
+                    Some(&[][..])
+                } else if let Some((written, selected)) = pair
+                    && matches!(row.stored, Stored::Value(_))
+                    && self.same_representation_view_scalar_cell(written, selected, concerns)?
                 {
                     Some(&[][..])
                 } else if let Some(suffix) =

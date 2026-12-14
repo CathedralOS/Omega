@@ -176,6 +176,102 @@ machine entry() crashes? Trap {
 }
 
 #[test]
+fn a_saved_scalar_loan_keeps_its_physical_backing_across_a_record_recast() {
+    let source = r#"
+data Packet [copy] requires count >= 5 { count: u8; }
+machine initialize() -> u8 {
+    mutable byte: u8 = 0u8;
+    let parent: @mutable u8 = @mutable byte;
+    let view: @write Packet = parent as @write Packet;
+    $view = Packet { count: 6u8 };
+    byte
+}
+"#;
+    let run = |program: &str| {
+        let entry = r#"
+machine entry() crashes? Trap {
+    transition initialize() == 6u8 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+        assert_eq!(
+            crate::tests::stored_references::run(&format!("{program}{entry}")),
+            Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Unit
+            )),
+            "{program}"
+        );
+    };
+    run(source);
+    run(&source.replace("@write Packet", "@mutable Packet"));
+    run(&source.replace("parent as", "@write $parent as"));
+    run(&source.replace("    byte\n", "    $parent\n"));
+    run(&source.replace("let view:", "$parent = 1u8; let view:"));
+    run(&format!(
+        "data Back {{ item: u8; }}\n{}",
+        source
+            .replace("byte: u8 = 0u8", "byte: Back = Back { item: 0u8 }")
+            .replace("@mutable byte;", "@mutable byte.item;")
+            .replace("    byte\n", "    byte.item\n")
+    ));
+    run(&source
+        .replace(" requires count >= 5", "")
+        .replace("= 0u8", "= 6u8")
+        .replace("@write Packet", "@Packet")
+        .replace(
+            "    $view = Packet { count: 6u8 };\n    byte",
+            "    view.count",
+        ));
+    for write in ["byte = 1u8;", "$parent = 1u8;"] {
+        assert_eq!(
+            verdict(&source.replace("$view =", &format!("{write} $view ="))),
+            "rejected"
+        );
+    }
+    assert_eq!(verdict(&source.replace("6u8", "2u8")), "rejected");
+    refused(
+        &source
+            .replace("count: u8", "count: u16")
+            .replace("6u8", "6u16"),
+        "source and target types are not representation-compatible",
+    );
+}
+
+#[test]
+fn signed_view_writes_preserve_the_unsigned_backing_bits() {
+    let saved = r#"
+machine entry() crashes? Trap {
+    mutable byte: u8 = 0u8;
+    let parent: @mutable u8 = @mutable byte;
+    let view: @mutable i8 = parent as @mutable i8;
+    $view = -1i8;
+    transition byte == 255u8 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+    let direct = saved
+        .replace("    let parent: @mutable u8 = @mutable byte;\n", "")
+        .replace("parent as", "@mutable byte as");
+    for program in [saved, &direct] {
+        assert_eq!(
+            crate::tests::stored_references::run(program),
+            Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Unit
+            )),
+            "{program}"
+        );
+    }
+}
+
+#[test]
 fn a_record_view_of_a_scalar_field_needs_no_other_scalar_loan() {
     let source = r#"
 data Back { before: u8; item: u8; after: u8; }

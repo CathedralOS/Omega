@@ -939,6 +939,9 @@ where
             && crate::reference_storage_view_is_compatible(stored, logical)
     }
 
+    /// Realize a region after reference formation has proved its backing.
+    /// A verified reborrow addresses the scalar cell, not the descriptor.
+    /// The machine-level check independently verifies the original region.
     pub fn view_source_compatible(
         &mut self,
         source: StructuralTypeId,
@@ -949,6 +952,25 @@ where
         if matches!(path.last(), Some(StructuralPathSegment::FixedRange { .. })) {
             return self.region_source_compatible(source, path, reference, stored);
         }
+        let (source, path) = if let [StructuralPathSegment::Referent] = path {
+            let Some(StructuralTypeShape::Reference { referent, access }) =
+                crate::structural_shape(self.types.clone(), source)
+            else {
+                return false;
+            };
+            if !matches!(crate::structural_shape(self.types.clone(), reference),
+                Some(StructuralTypeShape::Reference { access: child, .. }) if child.admits_referent(*access))
+                || !matches!(
+                    crate::structural_shape(self.types.clone(), *referent),
+                    Some(StructuralTypeShape::PrimitiveScalar(_))
+                )
+            {
+                return false;
+            }
+            (*referent, &[][..])
+        } else {
+            (source, path)
+        };
         let Some(region) = self.region(source, path) else {
             return false;
         };
