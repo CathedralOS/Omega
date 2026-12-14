@@ -291,11 +291,116 @@ machine put_safety_op(
     put_u8(writer, target, 0u8);
 }
 
-machine put_machine_body(
+machine put_domain_interval_projection(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    id: u64,
+    identity: u32
+)
+    crashes? Trap
+{
+    put_id(writer, target, id);
+    put_id(writer, target, id);
+    put_bool(writer, target, false); // required_memberships
+    put_bool(writer, target, false); // complete_predicate_theory
+    put_u32(writer, target, identity);
+    put_id(writer, target, 1u64); // carrier = type:1
+    put_u32(writer, target, 3u32); // subject_identity
+    put_bool(writer, target, false); // predicate
+    put_u8(writer, target, 0u8); // byte_predicate_mask
+    put_bool(writer, target, true); // content_projection = Some(...)
+    put_id(writer, target, 2u64); // ContentDomainId(2)
+    put_u64(writer, target, 1631101860602234222u64); // projection_report_fingerprint
+    put_u8(writer, target, 1u8); // ContentAlgebraKind::IntervalSet
+    put_string(writer, target, "named(name(nominal\\(toolchain-owner\\,path\\(Nat\\)\\)))");
+    put_u8(writer, target, 1u8); // ContentProjectionExpression::IntervalSet
+    put_u32(writer, target, 1u32); // 1 interval pair
+    // start = RuntimeScalarEmbedding(["base"])
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 2u8);
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "base");
+    // end = Add(RuntimeScalarEmbedding(["base"]), RuntimeScalarEmbedding(["length"]))
+    put_u32(writer, target, 3u32);
+    put_u8(writer, target, 2u8);
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "base");
+    put_u8(writer, target, 2u8);
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "length");
+    put_u8(writer, target, 5u8);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 1u32);
+    put_bool(writer, target, false); // establishment_routes
+    put_bool(writer, target, false); // access_policy
+}
+
+machine put_domain_counted_projection(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    id: u64,
+    identity: u32
+)
+    crashes? Trap
+{
+    put_id(writer, target, id);
+    put_id(writer, target, id);
+    put_bool(writer, target, false); // required_memberships
+    put_bool(writer, target, false); // complete_predicate_theory
+    put_u32(writer, target, identity);
+    put_id(writer, target, 1u64); // carrier = type:1
+    put_u32(writer, target, 3u32); // subject_identity
+    put_bool(writer, target, false); // predicate
+    put_u8(writer, target, 0u8); // byte_predicate_mask
+    put_bool(writer, target, true); // content_projection = Some(...)
+    put_id(writer, target, 9u64); // ContentDomainId(9)
+    put_u64(writer, target, 42u64); // projection_report_fingerprint
+    put_u8(writer, target, 2u8); // ContentAlgebraKind::CountedQuantity
+    put_string(writer, target, "p\"q\\r\ns");
+    put_u8(writer, target, 2u8); // ContentProjectionExpression::CountedQuantity
+    // Subtract(Successor(SubjectField(["items"])), Natural("1"))
+    put_u32(writer, target, 4u32);
+    put_u8(writer, target, 1u8);
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "items");
+    put_u8(writer, target, 4u8);
+    put_u32(writer, target, 0u32);
+    put_u8(writer, target, 3u8);
+    put_string(writer, target, "1");
+    put_u8(writer, target, 6u8);
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 2u32);
+    put_bool(writer, target, false); // establishment_routes
+    put_bool(writer, target, false); // access_policy
+}
+
+machine put_call_op(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    op_id: u64,
+    result_value_id: u64,
+    callee_id: u64
+)
+    crashes? Trap
+{
+    put_id(writer, target, op_id);
+    put_u8(writer, target, 0u8); // static_reach_binding = None
+    put_u8(writer, target, 0u8); // required_contract = None
+    put_u8(writer, target, 1u8); // OperationResult::Scalar
+    put_id(writer, target, result_value_id);
+    put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
+    put_u8(writer, target, 33u8); // OperationKind::Call
+    put_id(writer, target, callee_id);
+    put_zero_u32_list(writer, target, 5u64); // arguments, erased_arguments, erased_proof_arguments, requirement_obligations, crash_continuations
+    put_u8(writer, target, 0u8); // suspension_crossing = None
+}
+
+machine put_machine_body_mode(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     machine_id: u64,
-    with_safety_op: bool
+    with_safety_op: bool,
+    with_direct_call_callee: u64
 )
     crashes? Trap
 {
@@ -307,12 +412,23 @@ machine put_machine_body(
     );
     put_u32(writer, target, 2u32);
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
-    match with_safety_op {
-        false ->
-            put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"),
-        true -> put_safety_op(writer, target, 2u64, 4u64, 101u64)
+    match {
+        with_safety_op -> put_safety_op(writer, target, 2u64, 4u64, 101u64),
+        with_direct_call_callee != 0u64 -> put_call_op(writer, target, 2u64, 4u64, with_direct_call_callee),
+        _ -> put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0")
     };
     put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
+}
+
+machine put_machine_body(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    machine_id: u64,
+    with_safety_op: bool
+)
+    crashes? Trap
+{
+    put_machine_body_mode(writer, target, machine_id, with_safety_op, 0u64);
 }
 
 data ReportFixture [copy] {
@@ -320,6 +436,7 @@ data ReportFixture [copy] {
     case Populated;
     case Sealed;
     case Boundary;
+    case ContentAndCalls;
 }
 
 machine put_report_declarations(
@@ -349,8 +466,16 @@ machine put_report_declarations(
 
     // Stage 5: structural_domains
     put_u32(writer, target, 2u32);
-    put_domain(writer, target, 1u64, 4u32);
-    put_domain(writer, target, 2u64, 2u32);
+    match fixture {
+        ReportFixture::ContentAndCalls -> {
+            put_domain_interval_projection(writer, target, 1u64, 4u32);
+            put_domain_counted_projection(writer, target, 2u64, 2u32);
+        },
+        _ -> {
+            put_domain(writer, target, 1u64, 4u32);
+            put_domain(writer, target, 2u64, 2u32);
+        }
+    };
 
     // Stage 6: post_domain_service_reach (service 3 inherits from service 1)
     put_u32(writer, target, 0u32);
@@ -472,7 +597,11 @@ machine build_report_semantic(
         ReportFixture::Sealed -> true,
         _ -> false
     };
-    put_machine_body(@mutable writer, target, 1u64, sealed);
+    let direct_callee: u64 = match fixture {
+        ReportFixture::ContentAndCalls -> 2u64,
+        _ -> 0u64
+    };
+    put_machine_body_mode(@mutable writer, target, 1u64, sealed, direct_callee);
     match fixture {
         ReportFixture::Boundary -> put_rich_machine_contract(@mutable writer, target, 100u64, true),
         _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true)
@@ -661,14 +790,18 @@ machine expect_segment(
 }
 
 // Verify every single emitted line of the populated module report byte-for-byte.
-machine verify_populated_report(
+machine verify_populated_report_with_header(
     actual: @[u8],
-    fingerprint: @[u8; 32]
+    fingerprint: @[u8; 32],
+    artifact: bool
 )
     crashes? Trap
 {
     mutable pos: u64 = 0u64;
-    expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    match artifact {
+        true -> expect_segment(actual, @mutable pos, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n"),
+        false -> expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n")
+    };
     expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -684,6 +817,7 @@ machine verify_populated_report(
     expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -691,6 +825,15 @@ machine verify_populated_report(
     expect_segment(actual, @mutable pos, @hex[..]);
     expect_segment(actual, @mutable pos, "\n");
     require_ok(pos == actual.length);
+}
+
+machine verify_populated_report(
+    actual: @[u8],
+    fingerprint: @[u8; 32]
+)
+    crashes? Trap
+{
+    verify_populated_report_with_header(actual, fingerprint, false);
 }
 
 public machine test_module_report_refuses_machine_only_contracts(
@@ -877,8 +1020,49 @@ public machine test_module_report_proof_sealed(
 {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Sealed);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, true);
-    let refused: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
-    require_ok(!refused.ok && refused.written == 0);
+    // Positive twin: intact proof-sealed artifact is admitted by `inspect_non_scalar`.
+    let admitted: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+        @bufs.artifact[0u64..art_len],
+        |cm|::default_load_limits(),
+        @mutable bufs.report[..]
+    );
+    let admitted_len: u64 = admitted.written;
+    require_ok(admitted.ok && admitted_len > 64u64 && admitted_len <= 4096u64);
+
+    // Negative twin: undersized output buffer fails closed on proof-sealed `inspect_non_scalar`.
+    match admitted_len > 1u64 && admitted_len <= 4096u64 {
+        true -> {
+            let short_admitted: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.report[0u64..admitted_len - 1u64]
+            );
+            require_ok(!short_admitted.ok && short_admitted.written == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: tampering the PSIOEVD seal digest at the tail of the artifact fails closed.
+    match art_len > 0u64 && art_len <= 8192u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let tail_idx: u64 = art_len - 1u64;
+            let saved_tail: u8 = bufs.artifact[tail_idx];
+            bufs.artifact[tail_idx] = saved_tail ^ 1u8;
+            let tampered: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.report[..]
+            );
+            require_ok(!tampered.ok && tampered.written == 0u64);
+            bufs.artifact[tail_idx] = saved_tail;
+        }
+    };
+
     match |mi|::read(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
@@ -889,6 +1073,21 @@ public machine test_module_report_proof_sealed(
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             require_ok(summary.seal_count == 1u64 && summary.matched_seal_count == 1u64);
+            let fp: [u8; 32] = summary.identity.program_fingerprint;
+            // Re-run `inspect_non_scalar` and verify its exact byte-for-byte output.
+            let again: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.report[..]
+            );
+            let again_len: u64 = again.written;
+            match again.ok && again_len == admitted_len && again_len <= 4096u64 {
+                true -> verify_populated_report_with_header(@bufs.report[0u64..again_len], @fp, true),
+                false -> {
+                    crash Trap;
+                }
+            };
+
             let s_start: u64 = summary.sections.semantic_start;
             let s_len: u64 = summary.sections.semantic_len;
             match s_start <= art_len && s_len <= art_len - s_start {
@@ -910,7 +1109,6 @@ public machine test_module_report_proof_sealed(
                             crash Trap;
                         },
                         true -> {
-                            let fp: [u8; 32] = summary.identity.program_fingerprint;
                             verify_populated_report(@bufs.report[0u64..written], @fp);
 
                             let short_len: u64 = written - 1u64;
@@ -1109,6 +1307,7 @@ machine verify_boundary_and_contract_report(
     expect_segment(actual, @mutable pos, "claim machine=machine:1 id=claim:7 input=place:1\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -1252,6 +1451,128 @@ public machine test_module_report_boundary_and_contract_details(
                             bufs.artifact[bm_corrupt_idx] = saved_bm_byte;
                         }
                     };
+                }
+            };
+        },
+        _ -> require_ok(false)
+    };
+}
+
+machine verify_content_projection_and_sync_report(
+    actual: @[u8],
+    fingerprint: @[u8; 32]
+)
+    crashes? Trap
+{
+    mutable pos: u64 = 0u64;
+    expect_segment(actual, @mutable pos, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
+    );
+    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=Some(StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(2), projection_report_fingerprint: 1631101860602234222 }, algebra: ContentAlgebra { kind: IntervalSet, parameter: \"named(name(nominal\\\\(toolchain-owner\\\\,path\\\\(Nat\\\\)\\\\)))\" }, expression: IntervalSet([(RuntimeScalarEmbedding([\"base\"]), Add(RuntimeScalarEmbedding([\"base\"]), RuntimeScalarEmbedding([\"length\"])))]) })\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=Some(StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(9), projection_report_fingerprint: 42 }, algebra: ContentAlgebra { kind: CountedQuantity, parameter: \"p\\\"q\\\\r\\ns\" }, expression: CountedQuantity(Subtract(Successor(SubjectField([\"items\"])), Natural(\"1\"))) })\n"
+    );
+    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0:2,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    mutable hex: [u8; 64];
+    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(enc.ok && enc.out_len == 64u64);
+    expect_segment(actual, @mutable pos, @hex[..]);
+    expect_segment(actual, @mutable pos, "\n");
+    require_ok(pos == actual.length);
+}
+
+public machine test_module_report_content_projection_and_sync_layout(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::ContentAndCalls);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+
+    match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let fp: [u8; 32] = summary.identity.program_fingerprint;
+
+            // Positive twin: `inspect_non_scalar` renders full `StructuralContentProjection`
+            // (`IntervalSet` matching `floor` `domain:2` and `CountedQuantity` with string
+            // escaping) plus `psisync-v6.1` with direct call callee `1:0:2,2:3`.
+            let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.report[..]
+            );
+            let written: u64 = inspected.written;
+            match inspected.ok && written > 64u64 && written <= 4096u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    verify_content_projection_and_sync_report(@bufs.report[0u64..written], @fp);
+
+                    // Positive boundary: exact-fit output buffer succeeds.
+                    let exact: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                        @bufs.artifact[0u64..art_len],
+                        |cm|::default_load_limits(),
+                        @mutable bufs.report[0u64..written]
+                    );
+                    require_ok(exact.ok && exact.written == written);
+
+                    // Negative twin: undersized output buffer (`written - 1`) fails closed.
+                    let short_out: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                        @bufs.artifact[0u64..art_len],
+                        |cm|::default_load_limits(),
+                        @mutable bufs.report[0u64..written - 1u64]
+                    );
+                    require_ok(!short_out.ok && short_out.written == 0u64);
+                }
+            };
+
+            // Negative twin: truncated domain row span fails closed during `content_projection` decode.
+            let s_start: u64 = summary.sections.semantic_start;
+            let s_len: u64 = summary.sections.semantic_len;
+            match s_start <= art_len && s_len <= art_len - s_start {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let s_end: u64 = s_start + s_len;
+                    let saved_dom_end: u64 = bufs.tables.structural_domains[0u64].end;
+                    bufs.tables.structural_domains[0u64].end = bufs.tables.structural_domains[0u64].start;
+                    let bad_dom: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    require_ok(!bad_dom.ok && bad_dom.written == 0u64);
+                    bufs.tables.structural_domains[0u64].end = saved_dom_end;
                 }
             };
         },

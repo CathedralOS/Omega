@@ -18,6 +18,11 @@ use {omega_interpreter}/psi_wire_codec.omg as wire;
 use {omega_package_manager}/package_key.omg as key;
 use {psi_artifact_codec}/inspection_records.omg as records;
 
+// Dynamic report buffer capacity for non-scalar `psi inspect --artifact`
+// formatting (4 MiB OS page allocation via `VirtualMemoryHost::try_allocate`,
+// keeping `Workspace` stack-light while accommodating large module reports).
+public const MODULE_REPORT_BUFFER_BYTES: u64 = 4194304u64;
+
 // The file allocation dies before the command sees its result. Only the
 // selected representation in this caller-owned workspace is initialized.
 public data Workspace {
@@ -25,7 +30,6 @@ public data Workspace {
     parameters: [|scalar|::ScalarValue; 1024];
     operations: [|scalar|::ScalarOperation; 2048];
     arguments: [u64; 1024];
-    report: [u8; 65536];
 }
 
 public data SavedInput {
@@ -57,8 +61,24 @@ public machine read(
     crashes? Abort
     reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
 {
+    mutable empty: [u8; 1];
+    blocks? read_with_report(path, argv, plan, workspace, @mutable empty[0..0])
+}
+
+public machine read_with_report(
+    path: @[u8],
+    argv: @|cli|::CliArgv,
+    plan: @|cli|::SpecCliPlan,
+    workspace: @mutable Workspace,
+    report_out: @mutable [u8]
+) -> SavedInput
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+{
     transition |observation|::no_nul(path) {
-        true -> blocks? read_path(path, argv, plan, workspace),
+        true -> blocks? read_path(path, argv, plan, workspace, report_out),
         _ -> SavedInput::Refused { reason: Refusal::InvalidPath }
     }
 }
@@ -67,7 +87,8 @@ machine read_path(
     path: @[u8],
     argv: @|cli|::CliArgv,
     plan: @|cli|::SpecCliPlan,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    report_out: @mutable [u8]
 ) -> SavedInput
     requires |observation|::no_nul(path)
     blocks?
@@ -80,7 +101,7 @@ machine read_path(
             let data: @[u8] = |run|::Run::as_slice::<u8 in |input|::FileBytes, u8>(@buffer);
             let result: SavedInput = match used <=
             data.length {
-                true -> decode(@data [0..used], argv, plan, workspace), _ -> SavedInput::Refused { reason: Refusal::ReadError }
+                true -> decode_with_report(@data [0..used], argv, plan, workspace, report_out), _ -> SavedInput::Refused { reason: Refusal::ReadError }
             }
             ;
             |input|::release(move buffer);
@@ -98,6 +119,17 @@ public machine decode(
     plan: @|cli|::SpecCliPlan,
     workspace: @mutable Workspace
 ) -> SavedInput {
+    mutable empty: [u8; 1];
+    decode_with_report(data, argv, plan, workspace, @mutable empty[0..0])
+}
+
+public machine decode_with_report(
+    data: @[u8],
+    argv: @|cli|::CliArgv,
+    plan: @|cli|::SpecCliPlan,
+    workspace: @mutable Workspace,
+    report_out: @mutable [u8]
+) -> SavedInput {
     transition plan.has_max_psi_in && data.length > plan.max_psi_input_bytes {
         true -> SavedInput::Refused { reason: Refusal::TooLarge },
         _ -> {
@@ -110,7 +142,7 @@ public machine decode(
             transition {
                 status != |cli|::EXIT_COMPLETE -> SavedInput::Refused { reason: Refusal::Verification { status: status } },
                 private_module -> decode_interpreter(data, digest, @mutable workspace.interpreter),
-                _ -> decode_portable(data, plan.cmd == |cli|::SCMD_PSI_INSPECT && plan.inspect_artifact_len > 0 && plan.profile_len == 0, workspace)
+                _ -> decode_portable(data, plan.cmd == |cli|::SCMD_PSI_INSPECT && plan.inspect_artifact_len > 0 && plan.profile_len == 0, workspace, report_out)
             }
         }
     }
@@ -133,7 +165,8 @@ machine decode_interpreter(
 machine decode_portable(
     data: @[u8],
     allow_report: bool,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    report_out: @mutable [u8]
 ) -> SavedInput {
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
     match |inspect|::read_with_arguments(data, limits, @mutable workspace.parameters[..], @mutable workspace.operations[..], @mutable workspace.arguments[..]) {
@@ -141,8 +174,8 @@ machine decode_portable(
         |inspect|::Inspection::UnsupportedShape ->
             match allow_report {
                 true -> {
-                    let result: |module_report|::ReportWriteResult = |module_report|::inspect_non_scalar(data, limits, @mutable workspace.report[..]);
-                    match result.ok && result.written > 0 && result.written <= workspace.report.length {
+                    let result: |module_report|::ReportWriteResult = |module_report|::inspect_non_scalar(data, limits, report_out);
+                    match result.ok && result.written > 0 && result.written <= report_out.length {
                         true -> SavedInput::ModuleReport { written: result.written },
                         _ -> SavedInput::Refused { reason: Refusal::UnsupportedShape }
                     }

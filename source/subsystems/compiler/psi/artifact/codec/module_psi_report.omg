@@ -24,6 +24,7 @@ use {psi_artifact_wire}/service_reach_catalog.omg as service_reach;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/provider_and_schema_catalog.omg as provider_schema;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
 use module_inspection.omg as mi;
 use closed_module.omg as closed;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -70,9 +71,10 @@ machine has_reportable_declarations(
         || counts.boundary_machine_count > 0
 }
 
-// Inspection can report non-scalar declarations without constructing a
-// runnable program. Never use this path to retry a rejected scalar body.
-// A seal matching an operand does not establish the typed proof goal.
+// Inspection can report non-scalar declarations (including proof-sealed
+// artifacts whose intact `PSIOEVD\0` seals matched unique execution sites in
+// `module_inspection::read`) without constructing a runnable program. Never
+// use this path to retry a rejected scalar body.
 public machine inspect_non_scalar(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
@@ -86,7 +88,7 @@ public machine inspect_non_scalar(
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let len: u64 = summary.sections.semantic_len;
-            match summary.seal_count == 0 && has_reportable_declarations(@summary.counts) && start <= bytes.length && len <= bytes.length - start {
+            match summary.matched_seal_count == summary.seal_count && has_reportable_declarations(@summary.counts) && start <= bytes.length && len <= bytes.length - start {
                 true -> format_summary(@bytes[start..start + len], @identities[..], @summary, @tables, true, out),
                 _ -> ReportWriteResult { ok: false, written: 0 }
             }
@@ -124,21 +126,25 @@ machine format_summary(
     let sv_count: u64 = counts.service_count;
     let sp_count: u64 = counts.service_parent_count;
     let bm_count: u64 = counts.boundary_machine_count;
+    let cd_count: u64 = counts.callable_descriptor_count;
     let mc_count: u64 = counts.machine_count;
     transition id_count <= identities.length && pc_count <= tables.provider_candidates.length && st_count <= tables.structural_types.length && sd_count <= tables.structural_domains.length
             && sv_count <= tables.services.length && sp_count <= tables.service_parents.length && bm_count <= tables.boundary_machines.length
-            && mc_count <= tables.machines.length {
+            && cd_count <= tables.callable_descriptors.length && mc_count <= tables.machines.length {
         false -> ReportWriteResult { ok: false, written: 0u64 },
         true -> {
             let live_identities: @[|prefix|::IdentitySlot] = @identities[0u64..id_count];
             let live_types: @[|structural|::StructuralRow] = @tables.structural_types[0u64..st_count];
             let live_services: @[|service_reach|::ServiceDeclarationRow] = @tables.services[0u64..sv_count];
+            let live_candidates: @[|provider_schema|::ProviderCandidateRow] = @tables.provider_candidates[0u64..pc_count];
+            let live_descriptors: @[|callable_contract|::MachineDescriptorRow] = @tables.callable_descriptors[0u64..cd_count];
+            let live_machines: @[|catalog|::MachineEntryRow] = @tables.machines[0u64..mc_count];
             transition validate_identity_slots(semantic, live_identities, 0u64) {
                 false -> ReportWriteResult { ok: false, written: 0u64 },
                 true -> {
                     mutable cursor: ReportCursor = ReportCursor { pos: 0u64, ok: true };
                     write_header(@mutable cursor, out, summary.entry, artifact);
-                    write_provider_candidates(@mutable cursor, out, semantic, live_identities, @tables.provider_candidates[0u64..pc_count], 0u64);
+                    write_provider_candidates(@mutable cursor, out, semantic, live_identities, live_candidates, 0u64);
                     write_structural_types(@mutable cursor, out, semantic, live_identities, live_types, 0u64);
                     write_structural_domains(@mutable cursor, out, semantic, live_identities, @tables.structural_domains[0u64..sd_count], 0u64);
                     write_services(@mutable cursor, out, semantic, live_identities, live_services, @tables.service_parents[0u64..sp_count], 0u64);
@@ -152,7 +158,8 @@ machine format_summary(
                         @tables.boundary_machines[0u64..bm_count],
                         0u64
                     );
-                    write_machines(@mutable cursor, out, semantic, live_identities, live_types, live_services, @tables.machines[0u64..mc_count], 0u64);
+                    write_machines(@mutable cursor, out, semantic, live_identities, live_types, live_services, live_machines, 0u64);
+                    write_synchronization_projection(@mutable cursor, out, semantic, summary, live_machines, live_candidates, live_descriptors);
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
                     write_fingerprint(@mutable cursor, out, @fp);
                     match cursor.ok {
@@ -856,6 +863,660 @@ machine write_fixed_array_shape(
 // Section 4: Structural domains
 // ============================================================================
 
+const CAP_PRINT_NODE: u8 = 0u8;
+const CAP_PRINT_COMMA_SPACE: u8 = 1u8;
+const CAP_PRINT_CLOSE_PAREN: u8 = 2u8;
+
+data CapacityScalarNode [copy] {
+    tag: u8;
+    payload_offset: u64;
+    left: u32;
+    right: u32;
+}
+
+data CapacityPrintFrame [copy] {
+    kind: u8;
+    node_index: u32;
+}
+
+machine hex_lower_digit(
+    nibble: u8
+) -> u8 {
+    match nibble < 10u8 {
+        true -> 48u8 +% nibble,
+        false -> 87u8 +% nibble
+    }
+}
+
+machine write_rust_debug_string(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    text: @[u8]
+) {
+    write_byte(cursor, out, 34u8);
+    escape_loop(cursor, out, text, 0u64);
+    write_byte(cursor, out, 34u8);
+
+    machine write_unicode_escape_byte(
+        c: @mutable ReportCursor,
+        dst: @mutable [u8],
+        value: u8
+    ) {
+        write_slice(c, dst, "\\u{");
+        match value >= 16u8 {
+            true -> {
+                write_byte(c, dst, hex_lower_digit(value / 16u8));
+                write_byte(c, dst, hex_lower_digit(value % 16u8));
+            },
+            false -> write_byte(c, dst, hex_lower_digit(value))
+        };
+        write_byte(c, dst, 125u8);
+    }
+
+    machine escape_loop(
+        c: @mutable ReportCursor,
+        dst: @mutable [u8],
+        src: @[u8],
+        idx: u64
+    )
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx == src.length || !c.ok {
+            true -> {},
+            false -> {
+                let b: u8 = src[idx];
+                match {
+                    b == 0u8 -> {
+                        write_slice(c, dst, "\\0");
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b == 9u8 -> {
+                        write_slice(c, dst, "\\t");
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b == 10u8 -> {
+                        write_slice(c, dst, "\\n");
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b == 13u8 -> {
+                        write_slice(c, dst, "\\r");
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b == 34u8 -> {
+                        write_slice(c, dst, "\\\"");
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b == 92u8 -> {
+                        write_slice(c, dst, "\\\\");
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b < 32u8 || b == 127u8 -> {
+                        write_unicode_escape_byte(c, dst, b);
+                        escape_loop(c, dst, src, idx + 1u64)
+                    },
+                    b == 194u8 && src.length >= 2u64 && idx <= src.length - 2u64 && src[idx + 1u64] >= 128u8 && src[idx + 1u64] <= 159u8 -> {
+                        write_unicode_escape_byte(c, dst, src[idx + 1u64]);
+                        escape_loop(c, dst, src, idx + 2u64)
+                    },
+                    _ -> {
+                        write_byte(c, dst, b);
+                        escape_loop(c, dst, src, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_rust_debug_span(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) {
+    match start <= bytes.length && len <= bytes.length - start {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> write_rust_debug_string(cursor, out, @bytes[start..start + len])
+    }
+}
+
+machine write_debug_string_at(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    bytes: @[u8],
+    offset: u64
+) {
+    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let sp: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable r, bytes);
+    match sp.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> write_rust_debug_span(cursor, out, bytes, sp.start, sp.len)
+    }
+}
+
+machine write_debug_string_list_at(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    bytes: @[u8],
+    offset: u64
+) {
+    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, bytes, 4u64);
+    match cnt.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            write_byte(cursor, out, 91u8);
+            write_list_loop(cursor, out, @mutable r, bytes, 0u64, cnt.value);
+            write_byte(cursor, out, 93u8);
+        }
+    }
+
+    machine write_list_loop(
+        c: @mutable ReportCursor,
+        dst: @mutable [u8],
+        rd: @mutable |wire|::WireReader,
+        src: @[u8],
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx == count || !c.ok {
+            true -> {},
+            false -> {
+                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(rd, src);
+                match sp.status == |codec|::CODEC_OK && sp.start <= src.length && sp.len <= src.length - sp.start {
+                    false -> {
+                        c.ok = false;
+                    },
+                    true -> {
+                        match idx > 0u64 {
+                            true -> write_slice(c, dst, ", "),
+                            false -> {}
+                        };
+                        write_rust_debug_string(c, dst, @src[sp.start..sp.start + sp.len]);
+                        write_list_loop(c, dst, rd, src, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_capacity_scalar_expr(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let beg: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
+    let total_rows: u64 = beg.stack.row_count as u64;
+    match beg.status == |codec|::CODEC_OK && total_rows >= 1u64 && total_rows <= 256u64 {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            mutable st: |term_table|::TermTableStack = beg.stack;
+            mutable nodes: [CapacityScalarNode; 256];
+            let dec_status: u8 = decode_nodes(@mutable st, reader, bytes, @mutable nodes, 0u64, total_rows);
+            let fin_status: u8 = match dec_status == |codec|::CODEC_OK {
+                true -> |term_table|::term_table_finish_single_root(@st),
+                false -> dec_status
+            };
+            match fin_status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    mutable stack: [CapacityPrintFrame; 512];
+                    stack[0u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: (total_rows - 1u64) as u32 };
+                    format_tree(cursor, out, bytes, @nodes, total_rows, @mutable stack, 1u64, total_rows * 4u64);
+                }
+            };
+        }
+    }
+
+    machine skip_strings(
+        r: @mutable |wire|::WireReader,
+        buf: @[u8],
+        rem: u64
+    ) -> u8
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(r, buf);
+                match sp.status != |codec|::CODEC_OK {
+                    true -> sp.status,
+                    false -> skip_strings(r, buf, rem - 1u64)
+                }
+            }
+        }
+    }
+
+    machine decode_nodes(
+        s: @mutable |term_table|::TermTableStack,
+        r: @mutable |wire|::WireReader,
+        buf: @[u8],
+        nodes: @mutable [CapacityScalarNode; 256],
+        idx: u64,
+        count: u64
+    ) -> u8
+        requires idx <= count, count <= 256u64
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(r, buf);
+                match tag.status != |codec|::CODEC_OK {
+                    true -> tag.status,
+                    false -> {
+                        let payload_off: u64 = r.offset;
+                        let body_status: u8 = match {
+                            tag.value == |term_table|::CAP_SCALAR_SUBJECT_FIELD || tag.value == |term_table|::CAP_SCALAR_RUNTIME_EMBEDDING -> {
+                                let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(r, buf, 4u64);
+                                let skip_s: u8 = match cnt.status == |codec|::CODEC_OK {
+                                    true -> skip_strings(r, buf, cnt.value),
+                                    false -> cnt.status
+                                };
+                                match skip_s == |codec|::CODEC_OK {
+                                    true -> {
+                                        nodes[idx] = CapacityScalarNode {
+                                            tag: tag.value,
+                                            payload_offset: payload_off,
+                                            left: 0u32,
+                                            right: 0u32
+                                        };
+                                        |codec|::CODEC_OK
+                                    },
+                                    false -> skip_s
+                                }
+                            },
+                            tag.value == |term_table|::CAP_SCALAR_NATURAL -> {
+                                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(r, buf);
+                                match sp.status == |codec|::CODEC_OK {
+                                    true -> {
+                                        nodes[idx] = CapacityScalarNode {
+                                            tag: tag.value,
+                                            payload_offset: payload_off,
+                                            left: 0u32,
+                                            right: 0u32
+                                        };
+                                        |codec|::CODEC_OK
+                                    },
+                                    false -> sp.status
+                                }
+                            },
+                            tag.value == |term_table|::CAP_SCALAR_SUCCESSOR -> {
+                                let ch: |term_table|::TakeOneHandleResult = |term_table|::term_table_take_one(s, r, buf);
+                                match ch.status == |codec|::CODEC_OK {
+                                    true -> {
+                                        nodes[idx] = CapacityScalarNode {
+                                            tag: tag.value,
+                                            payload_offset: 0u64,
+                                            left: ch.child,
+                                            right: 0u32
+                                        };
+                                        |codec|::CODEC_OK
+                                    },
+                                    false -> ch.status
+                                }
+                            },
+                            tag.value >= |term_table|::CAP_SCALAR_ADD && tag.value <= |term_table|::CAP_SCALAR_MULTIPLY -> {
+                                let pair: |term_table|::TakeTwoHandlesResult = |term_table|::term_table_take_two(s, r, buf);
+                                match pair.status == |codec|::CODEC_OK {
+                                    true -> {
+                                        nodes[idx] = CapacityScalarNode {
+                                            tag: tag.value,
+                                            payload_offset: 0u64,
+                                            left: pair.left,
+                                            right: pair.right
+                                        };
+                                        |codec|::CODEC_OK
+                                    },
+                                    false -> pair.status
+                                }
+                            },
+                            _ -> |codec|::CODEC_ERR_INVALID_TAG
+                        };
+                        match body_status != |codec|::CODEC_OK {
+                            true -> body_status,
+                            false -> {
+                                let push_s: u8 = |term_table|::term_table_push_row(s);
+                                match push_s != |codec|::CODEC_OK {
+                                    true -> push_s,
+                                    false -> decode_nodes(s, r, buf, nodes, idx + 1u64, count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine format_tree(
+        c: @mutable ReportCursor,
+        dst: @mutable [u8],
+        src: @[u8],
+        nodes: @[CapacityScalarNode; 256],
+        node_count: u64,
+        stack: @mutable [CapacityPrintFrame; 512],
+        stack_len: u64,
+        fuel: u64
+    )
+        requires node_count <= 256u64, stack_len <= 512u64
+        terminates by fuel
+    {
+        transition {
+            stack_len == 0u64 || !c.ok -> {},
+            fuel == 0u64 -> {
+                c.ok = false;
+            },
+            _ -> {
+                let next_len: u64 = stack_len - 1u64;
+                let frame: CapacityPrintFrame = stack[next_len];
+                match {
+                    frame.kind == CAP_PRINT_CLOSE_PAREN -> {
+                        write_byte(c, dst, 41u8);
+                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                    },
+                    frame.kind == CAP_PRINT_COMMA_SPACE -> {
+                        write_slice(c, dst, ", ");
+                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                    },
+                    frame.kind == CAP_PRINT_NODE -> {
+                        let n_idx: u64 = frame.node_index as u64;
+                        match n_idx < node_count {
+                            false -> {
+                                c.ok = false;
+                            },
+                            true -> {
+                                let node: CapacityScalarNode = nodes[n_idx];
+                                match node.tag {
+                                    |term_table|::CAP_SCALAR_SUBJECT_FIELD -> {
+                                        write_slice(c, dst, "SubjectField(");
+                                        write_debug_string_list_at(c, dst, src, node.payload_offset);
+                                        write_byte(c, dst, 41u8);
+                                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                                    },
+                                    |term_table|::CAP_SCALAR_RUNTIME_EMBEDDING -> {
+                                        write_slice(c, dst, "RuntimeScalarEmbedding(");
+                                        write_debug_string_list_at(c, dst, src, node.payload_offset);
+                                        write_byte(c, dst, 41u8);
+                                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                                    },
+                                    |term_table|::CAP_SCALAR_NATURAL -> {
+                                        write_slice(c, dst, "Natural(");
+                                        write_debug_string_at(c, dst, src, node.payload_offset);
+                                        write_byte(c, dst, 41u8);
+                                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                                    },
+                                    |term_table|::CAP_SCALAR_SUCCESSOR ->
+                                        match next_len <= 510u64 {
+                                            false -> {
+                                                c.ok = false;
+                                            },
+                                            true -> {
+                                                write_slice(c, dst, "Successor(");
+                                                stack[next_len] = CapacityPrintFrame { kind: CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
+                                                stack[next_len + 1u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.left };
+                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 2u64, fuel - 1u64)
+                                            }
+                                        },
+                                    |term_table|::CAP_SCALAR_ADD ->
+                                        match next_len <= 508u64 {
+                                            false -> {
+                                                c.ok = false;
+                                            },
+                                            true -> {
+                                                write_slice(c, dst, "Add(");
+                                                stack[next_len] = CapacityPrintFrame { kind: CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
+                                                stack[next_len + 1u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.right };
+                                                stack[next_len + 2u64] = CapacityPrintFrame { kind: CAP_PRINT_COMMA_SPACE, node_index: 0u32 };
+                                                stack[next_len + 3u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.left };
+                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
+                                            }
+                                        },
+                                    |term_table|::CAP_SCALAR_SUBTRACT ->
+                                        match next_len <= 508u64 {
+                                            false -> {
+                                                c.ok = false;
+                                            },
+                                            true -> {
+                                                write_slice(c, dst, "Subtract(");
+                                                stack[next_len] = CapacityPrintFrame { kind: CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
+                                                stack[next_len + 1u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.right };
+                                                stack[next_len + 2u64] = CapacityPrintFrame { kind: CAP_PRINT_COMMA_SPACE, node_index: 0u32 };
+                                                stack[next_len + 3u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.left };
+                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
+                                            }
+                                        },
+                                    |term_table|::CAP_SCALAR_MULTIPLY ->
+                                        match next_len <= 508u64 {
+                                            false -> {
+                                                c.ok = false;
+                                            },
+                                            true -> {
+                                                write_slice(c, dst, "Multiply(");
+                                                stack[next_len] = CapacityPrintFrame { kind: CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
+                                                stack[next_len + 1u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.right };
+                                                stack[next_len + 2u64] = CapacityPrintFrame { kind: CAP_PRINT_COMMA_SPACE, node_index: 0u32 };
+                                                stack[next_len + 3u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: node.left };
+                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
+                                            }
+                                        },
+                                    _ -> {
+                                        c.ok = false;
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        c.ok = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_content_projection_expression(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let expr_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match expr_tag.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true ->
+            match expr_tag.value {
+                |domains|::CONTENT_EXPRESSION_INTERVAL_SET -> {
+                    let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                    match cnt.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            write_slice(cursor, out, "IntervalSet([");
+                            write_interval_pairs_loop(cursor, out, reader, bytes, 0u64, cnt.value);
+                            write_slice(cursor, out, "])");
+                        }
+                    };
+                },
+                |domains|::CONTENT_EXPRESSION_COUNTED_QUANTITY -> {
+                    write_slice(cursor, out, "CountedQuantity(");
+                    write_capacity_scalar_expr(cursor, out, reader, bytes);
+                    write_byte(cursor, out, 41u8);
+                },
+                _ -> {
+                    cursor.ok = false;
+                }
+            }
+    }
+
+    machine write_interval_pairs_loop(
+        c: @mutable ReportCursor,
+        dst: @mutable [u8],
+        rd: @mutable |wire|::WireReader,
+        src: @[u8],
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx == count || !c.ok {
+            true -> {},
+            false -> {
+                match idx > 0u64 {
+                    true -> write_slice(c, dst, ", "),
+                    false -> {}
+                };
+                write_byte(c, dst, 40u8);
+                write_capacity_scalar_expr(c, dst, rd, src);
+                write_slice(c, dst, ", ");
+                write_capacity_scalar_expr(c, dst, rd, src);
+                write_byte(c, dst, 41u8);
+                write_interval_pairs_loop(c, dst, rd, src, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine write_domain_content_projection(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    semantic: @[u8],
+    row_start: u64,
+    row_end: u64
+) {
+    match row_start <= row_end && row_end <= semantic.length {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            let row_bytes: @[u8] = @semantic[row_start..row_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+            let s0: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::read_id(@mutable reader, row_bytes).status,
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> skip_optional_ids_list(@mutable reader, row_bytes, false),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, row_bytes).status,
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, row_bytes).status,
+                false -> s3
+            };
+            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                true -> |wire|::read_id(@mutable reader, row_bytes).status,
+                false -> s4
+            };
+            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, row_bytes).status,
+                false -> s5
+            };
+            let has_pred: |wire|::ReadBoolResult = match s6 == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, row_bytes),
+                false -> |wire|::ReadBoolResult { status: s6, value: false }
+            };
+            let pred_s: u8 = match {
+                has_pred.status != |codec|::CODEC_OK -> has_pred.status,
+                has_pred.value -> {
+                    let subj_s: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
+                    match subj_s == |codec|::CODEC_OK {
+                        true -> |callable_contract|::decode_proposition_stream(@mutable reader, row_bytes),
+                        false -> subj_s
+                    }
+                },
+                _ -> |codec|::CODEC_OK
+            };
+            let mask_s: u8 = match pred_s == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable reader, row_bytes).status,
+                false -> pred_s
+            };
+            let has_proj: |wire|::ReadBoolResult = match mask_s == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, row_bytes),
+                false -> |wire|::ReadBoolResult { status: mask_s, value: false }
+            };
+            match has_proj.status == |codec|::CODEC_OK && has_proj.value {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    let content_domain: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, row_bytes);
+                    let report_fp: |wire|::ReadU64Result = match content_domain.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_u64(@mutable reader, row_bytes),
+                        false -> |wire|::ReadU64Result { status: content_domain.status, value: 0u64 }
+                    };
+                    let alg_kind: |wire|::ReadU8Result = match report_fp.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_u8(@mutable reader, row_bytes),
+                        false -> |wire|::ReadU8Result { status: report_fp.status, value: 0u8 }
+                    };
+                    let param: |wire|::ReadSpanResult = match alg_kind.status == |codec|::CODEC_OK && (alg_kind.value == |domains|::CONTENT_ALGEBRA_INTERVAL_SET
+                            || alg_kind.value == |domains|::CONTENT_ALGEBRA_COUNTED_QUANTITY) {
+                        true -> |wire|::read_string_span(@mutable reader, row_bytes),
+                        false -> |wire|::ReadSpanResult {
+                                status: |codec|::CODEC_ERR_INVALID_TAG,
+                                start: 0u64,
+                                len: 0u64
+                            }
+                    };
+                    match param.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            write_slice(cursor, out, "StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(");
+                            write_u64(cursor, out, content_domain.value);
+                            write_slice(cursor, out, "), projection_report_fingerprint: ");
+                            write_u64(cursor, out, report_fp.value);
+                            write_slice(cursor, out, " }, algebra: ContentAlgebra { kind: ");
+                            match alg_kind.value == |domains|::CONTENT_ALGEBRA_INTERVAL_SET {
+                                true -> write_slice(cursor, out, "IntervalSet"),
+                                false -> write_slice(cursor, out, "CountedQuantity")
+                            };
+                            write_slice(cursor, out, ", parameter: ");
+                            write_rust_debug_span(cursor, out, row_bytes, param.start, param.len);
+                            write_slice(cursor, out, " }, expression: ");
+                            write_content_projection_expression(cursor, out, @mutable reader, row_bytes);
+                            write_slice(cursor, out, " }");
+                            match reader.offset <= row_bytes.length {
+                                true -> {},
+                                false -> {
+                                    cursor.ok = false;
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    }
+}
+
 machine write_structural_domains(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -879,7 +1540,11 @@ machine write_structural_domains(
             write_u64(cursor, out, row.carrier);
             match row.has_content_projection {
                 false -> write_slice(cursor, out, " content_projection=None\n"),
-                true -> write_slice(cursor, out, " content_projection=Some(...)\n")
+                true -> {
+                    write_slice(cursor, out, " content_projection=Some(");
+                    write_domain_content_projection(cursor, out, semantic, row.start, row.end);
+                    write_slice(cursor, out, ")\n");
+                }
             };
             write_structural_domains(cursor, out, semantic, identities, domains_table, idx + 1u64)
         }
@@ -5041,8 +5706,290 @@ machine scan_contract_report_offsets(
 }
 
 // ============================================================================
-// Section 8: Footer fingerprint
+// Section 8: Synchronization projection (`psisync-v6.1`) and footer fingerprint
 // ============================================================================
+
+machine sync_has_machine_id(
+    machines: @[|catalog|::MachineEntryRow],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition {
+        idx == machines.length -> false,
+        machines[idx].body.machine_id == target -> true,
+        _ -> sync_has_machine_id(machines, target, idx + 1u64)
+    }
+}
+
+machine sync_all_descriptors_local(
+    descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
+    idx: u64
+) -> bool
+    requires idx <= descriptors.length
+    terminates by descriptors.length - idx
+{
+    transition {
+        idx == descriptors.length -> true,
+        !sync_has_machine_id(machines, descriptors[idx].machine_id, 0u64) -> false,
+        _ -> sync_all_descriptors_local(descriptors, machines, idx + 1u64)
+    }
+}
+
+machine sync_machine_has_trailing_row(
+    contract: @|callable_contract|::MachineContractSummary
+) -> bool {
+    contract.published_may_suspend || contract.declared_must_block || contract.declared_must_suspend || contract.published_may_block
+}
+
+machine observe_global_sync_rows(
+    summary: @|mi|::ModuleSummary,
+    machines: @[|catalog|::MachineEntryRow],
+    state: @mutable |machine_body|::MachineSyncScanState,
+    out: @mutable [u8],
+    mode: u8
+) {
+    match summary.entry {
+        |prefix|::CallableEntry::Boundary { id as _ } -> |machine_body|::sync_observe_row(state, out, mode, 38u8),
+        |prefix|::CallableEntry::Machine { id } ->
+            match sync_has_machine_id(machines, id, 0u64) {
+                true -> {},
+                false -> |machine_body|::sync_observe_row(state, out, mode, 255u8)
+            },
+        |prefix|::CallableEntry::None -> |machine_body|::sync_observe_row(state, out, mode, 255u8)
+    };
+    let counts: |catalog|::ModuleSectionCounts = summary.counts;
+    match counts.task_activation_demand_count != 0u64 {
+        true -> |machine_body|::sync_observe_row(state, out, mode, 122u8),
+        false -> {}
+    };
+    match counts.suspension_call_plan_declared_count != 0u32 || counts.suspension_call_site_count != 0u64 || counts.suspension_call_plan_count != 0u64 {
+        true -> |machine_body|::sync_observe_row(state, out, mode, 121u8),
+        false -> {}
+    };
+    match counts.callback_application_count != 0u64 {
+        true -> |machine_body|::sync_observe_row(state, out, mode, 152u8),
+        false -> {}
+    };
+    match counts.installed_interrupt_count != 0u64 {
+        true -> |machine_body|::sync_observe_row(state, out, mode, 153u8),
+        false -> {}
+    };
+}
+
+machine scan_machines_sync(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    local_catalog: bool,
+    mode: u8,
+    state: @mutable |machine_body|::MachineSyncScanState,
+    out: @mutable [u8],
+    idx: u64
+)
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition idx == machines.length || !state.out_ok {
+        true -> {},
+        false -> {
+            let row: |catalog|::MachineEntryRow = machines[idx];
+            let status: u8 = |machine_body|::scan_machine_body_sync(semantic, row.body.start, row.body.blocks_end, local_catalog, mode, state, out);
+            match status != |codec|::CODEC_OK {
+                true -> {
+                    state.out_ok = false;
+                },
+                false -> {
+                    match sync_machine_has_trailing_row(@row.contract) {
+                        true -> |machine_body|::sync_observe_row(state, out, mode, 121u8),
+                        false -> {}
+                    };
+                    scan_machines_sync(semantic, machines, local_catalog, mode, state, out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_sync_layout_machines(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    local_catalog: bool,
+    layout_state: @mutable |machine_body|::MachineSyncScanState,
+    idx: u64
+)
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition idx == machines.length || !cursor.ok {
+        true -> {},
+        false -> {
+            let row: |catalog|::MachineEntryRow = machines[idx];
+            match idx == 0u64 {
+                true -> write_slice(cursor, out, " layout="),
+                false -> write_byte(cursor, out, 44u8)
+            };
+            write_u64(cursor, out, row.body.machine_id);
+            write_byte(cursor, out, 58u8);
+            write_u64(cursor, out, layout_state.rows);
+            layout_state.out_pos = cursor.pos;
+            layout_state.out_ok = cursor.ok;
+            let status: u8 = |machine_body|::scan_machine_body_sync(
+                semantic,
+                row.body.start,
+                row.body.blocks_end,
+                local_catalog,
+                |machine_body|::SYNC_SCAN_LAYOUT,
+                layout_state,
+                out
+            );
+            match status != |codec|::CODEC_OK {
+                true -> {
+                    cursor.ok = false;
+                },
+                false -> {
+                    match sync_machine_has_trailing_row(@row.contract) {
+                        true -> |machine_body|::sync_observe_row(layout_state, out, |machine_body|::SYNC_SCAN_LAYOUT, 121u8),
+                        false -> {}
+                    };
+                    cursor.pos = layout_state.out_pos;
+                    cursor.ok = layout_state.out_ok;
+                    write_sync_layout_machines(cursor, out, semantic, machines, local_catalog, layout_state, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_sync_offers_loop(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    candidates: @[|provider_schema|::ProviderCandidateRow],
+    idx: u64
+)
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
+{
+    transition idx == candidates.length || !cursor.ok {
+        true -> {},
+        false -> {
+            let row: |provider_schema|::ProviderCandidateRow = candidates[idx];
+            match idx == 0u64 {
+                true -> write_slice(cursor, out, " offers="),
+                false -> write_byte(cursor, out, 44u8)
+            };
+            write_u64(cursor, out, row.boundary);
+            write_byte(cursor, out, 58u8);
+            write_u64(cursor, out, row.candidate);
+            write_sync_offers_loop(cursor, out, candidates, idx + 1u64)
+        }
+    }
+}
+
+machine write_sync_catalog_loop(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    descriptors: @[|callable_contract|::MachineDescriptorRow],
+    idx: u64
+)
+    requires idx <= descriptors.length
+    terminates by descriptors.length - idx
+{
+    transition idx == descriptors.length || !cursor.ok {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> write_slice(cursor, out, " catalog="),
+                false -> write_byte(cursor, out, 44u8)
+            };
+            write_u64(cursor, out, descriptors[idx].machine_id);
+            write_sync_catalog_loop(cursor, out, descriptors, idx + 1u64)
+        }
+    }
+}
+
+machine write_synchronization_projection(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    machines: @[|catalog|::MachineEntryRow],
+    candidates: @[|provider_schema|::ProviderCandidateRow],
+    descriptors: @[|callable_contract|::MachineDescriptorRow]
+) {
+    match cursor.ok {
+        false -> {},
+        true -> {
+            let local_catalog: bool = descriptors.length > 0u64 && sync_all_descriptors_local(descriptors, machines, 0u64);
+            mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+            observe_global_sync_rows(summary, machines, @mutable stats, out, |machine_body|::SYNC_SCAN_STATS);
+            scan_machines_sync(semantic, machines, local_catalog, |machine_body|::SYNC_SCAN_STATS, @mutable stats, out, 0u64);
+            match stats.out_ok {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, "psisync-v6.1 report rows=");
+                    write_u64(cursor, out, stats.rows);
+                    write_slice(cursor, out, " obligations=");
+                    write_u64(cursor, out, stats.obligations);
+                    write_slice(cursor, out, " first_row=");
+                    write_u64(cursor, out, stats.first_row);
+                    write_slice(cursor, out, " first_tag=");
+                    write_u64(cursor, out, stats.first_tag as u64);
+
+                    match machines.length > 0u64 && cursor.ok {
+                        true -> {
+                            mutable layout_state: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+                            layout_state.out_pos = cursor.pos;
+                            layout_state.out_ok = cursor.ok;
+                            observe_global_sync_rows(summary, machines, @mutable layout_state, out, |machine_body|::SYNC_SCAN_LAYOUT);
+                            write_sync_layout_machines(cursor, out, semantic, machines, local_catalog, @mutable layout_state, 0u64);
+                        },
+                        false -> {}
+                    };
+
+                    match stats.has_slots && cursor.ok {
+                        true -> {
+                            mutable slot_state: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+                            slot_state.out_pos = cursor.pos;
+                            slot_state.out_ok = cursor.ok;
+                            scan_machines_sync(semantic, machines, local_catalog, |machine_body|::SYNC_SCAN_SLOTS, @mutable slot_state, out, 0u64);
+                            cursor.pos = slot_state.out_pos;
+                            cursor.ok = slot_state.out_ok;
+                            write_sync_offers_loop(cursor, out, candidates, 0u64);
+                        },
+                        false -> {}
+                    };
+
+                    match stats.computed && cursor.ok {
+                        true -> write_sync_catalog_loop(cursor, out, descriptors, 0u64),
+                        false -> {}
+                    };
+
+                    write_slice(cursor, out, " map=");
+                    match cursor.ok {
+                        true -> {
+                            mutable map_state: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+                            map_state.out_pos = cursor.pos;
+                            map_state.out_ok = cursor.ok;
+                            observe_global_sync_rows(summary, machines, @mutable map_state, out, |machine_body|::SYNC_SCAN_MAP);
+                            scan_machines_sync(semantic, machines, local_catalog, |machine_body|::SYNC_SCAN_MAP, @mutable map_state, out, 0u64);
+                            cursor.pos = map_state.out_pos;
+                            cursor.ok = map_state.out_ok;
+                            write_byte(cursor, out, 10u8);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    }
+}
 
 machine write_fingerprint(
     cursor: @mutable ReportCursor,
