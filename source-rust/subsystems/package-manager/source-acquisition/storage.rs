@@ -155,7 +155,7 @@ impl RetainedStorageLane {
 // resolver creates must not take its mode from the user's umask: under the
 // common umask 002 an ordinary `create_dir_all` would make a base the next
 // custody check refuses. Directories that already exist keep their mode.
-fn create_missing_private_directories(base: &Path) -> std::io::Result<()> {
+pub(super) fn create_missing_private_directories(base: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

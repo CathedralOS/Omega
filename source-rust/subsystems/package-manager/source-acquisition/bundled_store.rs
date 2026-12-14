@@ -119,7 +119,8 @@ impl PrivateArtifactStoreRoot {
     }
 
     fn open_omega_lane_at(base: PathBuf, segments: &[&str]) -> Result<Self, SourceResolveError> {
-        std::fs::create_dir_all(&base).map_err(|error| io_error(&base, error))?;
+        super::storage::create_missing_private_directories(&base)
+            .map_err(|error| io_error(&base, error))?;
         let mut current = base;
         let extra_len: usize = segments.iter().map(|segment| segment.len() + 1).sum();
         current.reserve(extra_len);
@@ -439,7 +440,8 @@ fn ensure_private_directory_chain(
             "bundled store path has no parent directory",
         )
     })?;
-    std::fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
+    super::storage::create_missing_private_directories(parent)
+        .map_err(|error| io_error(parent, error))?;
     let parent_dir =
         open_absolute_directory_nofollow(parent).map_err(|error| io_error(parent, error))?;
     let name = target.file_name().ok_or_else(|| {
@@ -534,6 +536,22 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn omega_lane_store_creates_missing_base_private_to_its_user() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TemporaryDirectory::create("omega-lane-private-base", false).unwrap();
+        let base = temp.path().canonicalize().unwrap().join("missing-cache");
+        let _lane = PrivateArtifactStoreRoot::open_omega_lane_at(
+            base.clone(),
+            &["CathedralOS", "Omega", "bundled-review-store", "v1"],
+        )
+        .unwrap();
+        let mode = std::fs::metadata(&base).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", base.display());
     }
 
     #[test]

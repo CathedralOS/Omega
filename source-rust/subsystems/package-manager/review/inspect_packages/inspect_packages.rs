@@ -137,6 +137,7 @@ impl PreparedPackageInspection<'_> {
 
     pub fn acquire_root(&self) -> Result<AcquiredBuildSource, PackageInspectionError> {
         let entire = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
+        let discovered;
         let selected = match self
             .build_snapshot
             .as_ref()
@@ -145,8 +146,15 @@ impl PreparedPackageInspection<'_> {
             Some(BuildSnapshotCapture::Scoped(selected)) => selected,
             Some(
                 BuildSnapshotCapture::PackageInventory | BuildSnapshotCapture::RequiredSources,
-            )
-            | None => &entire,
+            ) => &entire,
+            None => {
+                discovered = crate::dependencies::discover_package_command_source_request(
+                    self.transaction.project_root(),
+                    Path::new("build.omg"),
+                    None,
+                );
+                &discovered
+            }
         };
         let acquired = AcquiredBuildSource::capture_selected_local(
             self.transaction.project_root(),

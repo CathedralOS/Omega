@@ -28,12 +28,16 @@ pub fn stage_build_dependency_edit(
             .expect("the compiler build filename is a portable source path")
     });
     storage.verify_path_identity()?;
-    let entire;
+    let discovered;
     let capture_request = match selected {
         Some(request) => request,
         None => {
-            entire = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
-            &entire
+            discovered = super::discover_package_command_source_request(
+                root,
+                Path::new("build.omg"),
+                Some(replacement.replacement_source()),
+            );
+            &discovered
         }
     };
     let result = stage_selected_local_source_replacement_in_lane(
