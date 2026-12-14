@@ -8,12 +8,21 @@ collects observations. Adding more work budget resumes the same instance.
 
 ## Serial admission
 
-The hosted invocation loop now requires a closed serial installation.
-This applies to source and saved Psi, streaming and retained output,
-prepared images, and sliced invocations. After installing the final
-provider, [the gate](src/execution/serial.rs) checks the interpreter's
-module against the exact canonical semantic bytes and consumes the
-instance. A later quantum can use only that instance. Files written by
+Synchronization runs (any module containing atomic operations, fences,
+activation claims, suspensions, callbacks, interrupts, or global
+synchronization rows) and explicit strict-serial invocations
+(`execute_strict_serial`, `execute_sliced_strict_serial`,
+`embedding::execute_installed_strict_serial`) require a closed serial
+installation. Ordinary hosted invocations without synchronization rows
+still check exact artifact identity and record the `psisync-v6.2`
+dispatch report whenever the installed adapters fit the closed serial
+profile; when an ordinary hosted program uses host adapters outside that
+closed subset (such as platform GUI, stdio/filesystem, or sponsored
+native providers), it runs without serial admission and leaves
+`synchronization_dispatch` empty. After installing the final provider,
+[the gate](src/execution/serial.rs) checks the interpreter's module
+against the exact canonical semantic bytes and consumes the instance. A
+later quantum can use only that instance. Files written by
 `omega run --keep` have no role in admission.
 
 For a shared test image, the host verifies the selected test belongs

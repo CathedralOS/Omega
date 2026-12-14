@@ -9,6 +9,7 @@ requests only realtime (`0`) and monotonic (`1`), using a single process-wide
 `Instant` anchor so monotonic readings stay ordered.
 */
 
+#[cfg(any(unix, test))]
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 #[cfg(any(not(unix), test))]
 const WINDOWS_CLOCK_REALTIME: u32 = 0;

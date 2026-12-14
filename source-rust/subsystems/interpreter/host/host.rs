@@ -44,7 +44,7 @@ pub mod embedding {
     pub use crate::execution::{
         EstablishedEntry, HostContext, HostedTerminalProgram, bind_numeric_import_slot,
         establish_host_entry, establish_private_entry_ram, execute_installed,
-        execute_with_image_installation,
+        execute_installed_strict_serial, execute_with_image_installation,
     };
     pub use crate::linux_arguments::LinuxStaticElfArguments;
     pub use crate::owned_provider::{
@@ -84,4 +84,19 @@ pub fn execute_sliced(
     let host = execution::HostedTerminalProgram::prepare(request)?;
     let installation = host.admit_runtime_supplies(None)?;
     execution::execute_installed(host, installation, quantum)
+}
+
+pub fn execute_strict_serial(
+    request: TerminalRuntimeRequest<'_>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_sliced_strict_serial(request, std::num::NonZeroU64::MAX)
+}
+
+pub fn execute_sliced_strict_serial(
+    request: TerminalRuntimeRequest<'_>,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let host = execution::HostedTerminalProgram::prepare(request)?;
+    let installation = host.admit_runtime_supplies(None)?;
+    execution::execute_installed_strict_serial(host, installation, quantum)
 }

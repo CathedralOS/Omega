@@ -34,10 +34,24 @@ pub(super) fn isolated_local_entry(module: &TerminalModule, entry: MachineId) ->
     {
         return false;
     }
+    let callbacks_outside_live =
+        module
+            .interfaces
+            .callback_applications
+            .iter()
+            .all(|application| {
+                !live.contains(&application.registrar_machine)
+                    && module.machine(application.registrar_machine).is_some()
+            });
     let mut local = true;
     terminal_codec::visit_synchronization_rows_at(module, root, |owner, row| {
         let Some(body) = owner else {
-            local = false;
+            // An auxiliary pure-local entry (such as a package calling policy)
+            // cannot invoke boundaries or materialize callbacks; unrelated
+            // callback registrations elsewhere in the package do not reach it.
+            if !matches!(row, Row::Other(152)) || !callbacks_outside_live {
+                local = false;
+            }
             return;
         };
         if matches!(row, Row::Other(255))

@@ -25,7 +25,9 @@ fn run() -> Result<bool, String> {
     let mut argument = |name| args.next().ok_or_else(|| format!("missing {name}"));
     let project = PathBuf::from(argument("Build project")?);
     let directory = PathBuf::from(argument("observation directory")?);
-    let libraries: Vec<_> = std::env::split_paths(&argument("fixture library names")?).collect();
+    let libraries: Vec<_> = std::env::split_paths(&argument("fixture library names")?)
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
     let filesystem = match argument("fixture filesystem")?.to_str() {
         Some("scratch-directory") => TerminalFilesystemDelegation::HostDirectory(
             std::env::current_dir().map_err(|error| error.to_string())?,
@@ -37,6 +39,11 @@ fn run() -> Result<bool, String> {
         Some("true") => true,
         Some("false") => false,
         _ => return Err("invalid memset fixture grant".into()),
+    };
+    let allows_host_audio = match argument("host audio fixture grant")?.to_str() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => return Err("invalid host audio fixture grant".into()),
     };
     let retained_native_image = match argument("retained native image grant")?.to_str() {
         Some("true") => true,
@@ -118,9 +125,14 @@ fn run() -> Result<bool, String> {
     let runtime = product
         .runtime_provisions()
         .ok_or("missing runtime provisions")?;
-    let (native_services, native_provider) = if libraries.is_empty() && !allows_memset {
+    let (native_services, native_provider) = if libraries.is_empty()
+        && !allows_memset
+        && !allows_host_audio
+        && !matches!(filesystem, TerminalFilesystemDelegation::HostDirectory(_))
+    {
         (TerminalNativeServiceDelegation::Unprovided, None)
     } else {
+        let host_directory = matches!(filesystem, TerminalFilesystemDelegation::HostDirectory(_));
         let adapters = runtime.published_native_adapters().filter(|adapter| {
             let name = match adapter.locator().locator() {
                 ForeignLocatorCandidate::ElfVersioned { object, .. } => object,
@@ -134,6 +146,13 @@ fn run() -> Result<bool, String> {
                 .any(|library| name == library.as_os_str().as_encoded_bytes())
                 || (allows_memset
                     && is_system_memset(profile.target_name(), adapter.locator().locator()))
+                || (allows_host_audio
+                    && is_host_audio_symbol(profile.target_name(), adapter.locator().locator()))
+                || (host_directory
+                    && is_host_filesystem_library(
+                        profile.target_name(),
+                        adapter.locator().locator(),
+                    ))
         });
         let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
         worker.stdin(Stdio::null());
@@ -198,6 +217,56 @@ fn is_system_memset(target: &str, locator: &ForeignLocatorCandidate) -> bool {
         ) => install_name == b"/usr/lib/libSystem.B.dylib" && symbol == b"_memset",
         ("windows_x86_64", ForeignLocatorCandidate::PeByName { library, export }) => {
             library == b"api-ms-win-crt-string-l1-1-0.dll" && export == b"memset"
+        }
+        _ => false,
+    }
+}
+
+fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool {
+    match (target, locator) {
+        (
+            "macos_arm64" | "macos_x86_64",
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name,
+                symbol,
+            },
+        ) => {
+            (install_name == b"/usr/lib/libSystem.B.dylib"
+                && matches!(
+                    symbol.as_slice(),
+                    b"_dlsym" | b"_memmove" | b"_bcopy" | b"_usleep"
+                ))
+                || (install_name
+                    == b"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
+                    && matches!(
+                        symbol.as_slice(),
+                        b"_AudioQueueNewOutput"
+                            | b"_AudioQueueAllocateBuffer"
+                            | b"_AudioQueueEnqueueBuffer"
+                            | b"_AudioQueueStart"
+                            | b"_AudioQueueStop"
+                            | b"_AudioQueueDispose"
+                    ))
+        }
+        (
+            "windows_x86_64" | "windows_arm64",
+            ForeignLocatorCandidate::PeByName { library, export },
+        ) => {
+            library == b"winmm.dll"
+                && matches!(export.as_slice(), b"PlaySoundW" | b"waveOutGetNumDevs")
+        }
+        _ => false,
+    }
+}
+
+fn is_host_filesystem_library(target: &str, locator: &ForeignLocatorCandidate) -> bool {
+    match (target, locator) {
+        (
+            "macos_arm64" | "macos_x86_64",
+            ForeignLocatorCandidate::MachODylibSymbol { install_name, .. },
+        ) => install_name == b"/usr/lib/libSystem.B.dylib",
+        ("windows_x86_64" | "windows_arm64", ForeignLocatorCandidate::PeByName { library, .. }) => {
+            matches!(library.as_slice(), b"kernel32.dll" | b"ntdll.dll")
         }
         _ => false,
     }

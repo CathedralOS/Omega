@@ -131,11 +131,24 @@ fn prepare_program(
     Ok(prepared.product)
 }
 
-pub fn run_project(
+pub struct PreparedProjectRun {
+    _output_directory: RunScratchDirectory,
+    build_dir: PathBuf,
+    report: compilation::RunProduct,
+    psi_work_budget: u64,
+    run_directories: platform_custody::directory_mappings::DirectoryMappings,
+    program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
+    guest_arguments: Vec<String>,
+    keep_artifacts: bool,
+    stream_output: bool,
+    completed_tests: bool,
+}
+
+pub fn prepare_project(
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
     request: RunRequest,
     present_test: impl FnMut(&str),
-) -> Result<RunOutcome, RunError> {
+) -> Result<PreparedProjectRun, RunError> {
     let is_contained = artifact.is_some();
     let psi_work_budget = request.psi_work_budget.map_or(
         if is_contained {
@@ -159,7 +172,38 @@ pub fn run_project(
         },
         present_test,
     )?;
-    if request.test_selection.is_some() {
+    let completed_tests = request.test_selection.is_some();
+    if !completed_tests && request.keep_artifacts {
+        retained_artifacts::retain(&report, &build_dir)?;
+    }
+    Ok(PreparedProjectRun {
+        _output_directory: output_directory,
+        build_dir,
+        report,
+        psi_work_budget,
+        run_directories: request.run_directories,
+        program_launch: request.program_launch,
+        guest_arguments: request.guest_arguments,
+        keep_artifacts: request.keep_artifacts,
+        stream_output: request.stream_output,
+        completed_tests,
+    })
+}
+
+pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutcome, RunError> {
+    let PreparedProjectRun {
+        _output_directory,
+        build_dir,
+        report,
+        psi_work_budget,
+        run_directories,
+        program_launch,
+        guest_arguments,
+        keep_artifacts,
+        stream_output,
+        completed_tests,
+    } = prepared;
+    if completed_tests {
         return Ok(RunOutcome {
             build_dir,
             execution: TerminalOutcome::Completed(terminal_runtime::TerminalRuntimeObservation {
@@ -179,25 +223,20 @@ pub fn run_project(
             }),
         });
     }
-    if request.keep_artifacts {
-        retained_artifacts::retain(&report, &build_dir)?;
-    }
     let outcome = TerminalOutcome::from(psi::execute(
         &report,
         Some(Box::new(std::io::stdin())),
         psi_work_budget,
-        request.run_directories,
-        request.program_launch,
-        request.guest_arguments,
-        if request.stream_output && !request.keep_artifacts {
+        run_directories,
+        program_launch,
+        guest_arguments,
+        if stream_output && !keep_artifacts {
             psi::Output::Stream
         } else {
             psi::Output::Capture
         },
     ));
-    if request.keep_artifacts
-        && let TerminalOutcome::Completed(observation) = &outcome
-    {
+    if keep_artifacts && let TerminalOutcome::Completed(observation) = &outcome {
         retain_terminal_observation(&build_dir, observation, psi_work_budget)?;
     }
     Ok(RunOutcome {

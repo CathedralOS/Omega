@@ -25,6 +25,15 @@ machine build(builder: @mutable BuildPlan) {
         }
     );
 
+    Build::bind_native::<|audio_playback|::WindowsAudioPlaybackIo::c_wave_out_get_num_devs>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "winmm.dll",
+                export: "waveOutGetNumDevs",
+            },
+        }
+    );
+
     Build::bind_native::<|audio_playback|::LinuxAudioPlaybackIo::c_open>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::ElfVersioned {

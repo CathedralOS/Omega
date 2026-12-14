@@ -26,6 +26,8 @@ corrupting the host interpreter or replaying side effects.
 mod host_clock;
 #[path = "host_filesystem/host_filesystem.rs"]
 mod host_filesystem;
+#[cfg(any(target_os = "macos", test))]
+mod host_macos_gui;
 mod host_process;
 #[cfg(any(windows, test))]
 mod host_windows_gui;
@@ -49,6 +51,8 @@ pub use host_filesystem::DarwinFilesystem;
 #[cfg(windows)]
 pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
+#[cfg(target_os = "macos")]
+pub use host_macos_gui::macos_gui;
 pub use host_process::{linux_getpgid, linux_getpid};
 #[cfg(windows)]
 pub use host_windows_gui::windows_gui;
