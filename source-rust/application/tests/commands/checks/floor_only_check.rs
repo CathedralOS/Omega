@@ -242,7 +242,7 @@ fn wide_signed_division_rejects_only_the_overflowing_dividend() {
         "-115792089237316195423570985008687907853269984665640564039457584007913129639936i257";
     let program = |dividend| {
         format!(
-            "machine divide(x: i257) -> i257 {{ x / -1i257 }}\nmachine main() {{ _ = divide({dividend}); }}"
+            "machine divide(x: i257) -> i257 requires x == {dividend} {{ x / -1i257 }}\nmachine main() {{ _ = divide({dividend}); }}"
         )
     };
     let dir = write_project("wide-signed-division", &program(successor));

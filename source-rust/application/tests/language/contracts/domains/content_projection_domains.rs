@@ -123,7 +123,10 @@ fn an_arbitrary_helper_call_remains_outside_the_content_projection_fragment() {
         .replace("embed(subject.length)", "embed(read(subject))");
     let (output, report) = program::invoke(&source, &["psi", "inspect", "--machine", "retain"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("closed proof-natural fragment"), "{report}");
+    assert!(
+        report.contains("content projection embed requires a subject field"),
+        "{report}"
+    );
 }
 
 #[test]

@@ -323,7 +323,9 @@ machine main() {
     let (output, report) = program::invoke(by_reference_cleanup, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("incompatible value parameter"),
+        report.contains(
+            "a cleanup machine must take exactly one owned value of the selected type and return Unit"
+        ),
         "expected by-value signature refusal, got:\n{report}"
     );
 

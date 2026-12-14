@@ -141,9 +141,10 @@ machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
                 "psi\treturn\n"
             );
         } else {
+            let normalized = stderr.replace("\\\\", "/").replace('\\', "/");
             assert!(
-                stderr.contains("dep/api.omg")
-                    && stderr.contains("belongs to a different reconciled package"),
+                normalized.contains("dep/api.omg")
+                    && normalized.contains("belongs to a different reconciled package"),
                 "{stderr}"
             );
         }

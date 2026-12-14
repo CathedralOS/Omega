@@ -202,10 +202,11 @@ fn release_caller_reports_failed_producer_before_packing() {
         "release image must not be written when a producer fails"
     );
     let diagnostics = error.failure.format_diagnostics();
+    let normalized = diagnostics.replace('\\', "/");
     assert!(
-        diagnostics.contains("no visible value declaration")
-            && diagnostics.contains("in package `bootloader`")
-            && diagnostics.contains("bootloader/main.omg:1:35"),
+        normalized.contains("no visible value declaration")
+            && normalized.contains("in package `bootloader`")
+            && normalized.contains("bootloader/main.omg:1:35"),
         "failure must report the broken producer's diagnostic: {diagnostics}"
     );
     assert!(

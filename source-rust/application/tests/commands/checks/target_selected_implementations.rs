@@ -155,26 +155,36 @@ fn compile_targets(project: &Path, output: &Path, targets: &[&str], options: &[&
         .expect("build selected targets")
 }
 
-fn assert_one_source_phase(output: &Output, stage: &str) {
+fn assert_source_phase_count(output: &Output, stage: &str, expected: usize) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let work: Vec<_> = stderr
         .lines()
         .filter(|line| line.contains(" ms  Product (") && line.contains(stage))
         .collect();
     assert_eq!(work.len(), 1, "{stage}: {stderr}");
+    let marker = format!("[n={expected}]");
+    let marker_with_stats = format!("[n={expected}]  (");
     assert!(
-        work[0].ends_with("[n=1]") || work[0].contains("[n=1]  ("),
+        work[0].ends_with(&marker) || work[0].contains(&marker_with_stats),
         "{stage}: {stderr}"
     );
 }
 
-fn assert_one_source_publication(output: &Output) {
+fn assert_one_source_phase(output: &Output, stage: &str) {
+    assert_source_phase_count(output, stage, 1);
+}
+
+fn assert_source_publications(output: &Output, expected: usize) {
     for stage in [
         "Psi 06: LoweredProgram -> CheckedProgram",
         "terminal-production/publication:",
     ] {
-        assert_one_source_phase(output, stage);
+        assert_source_phase_count(output, stage, expected);
     }
+}
+
+fn assert_one_source_publication(output: &Output) {
+    assert_source_publications(output, 1);
 }
 
 #[test]
@@ -291,7 +301,9 @@ machine build(builder: @mutable BuildPlan) {
         );
         let text = printed(&result);
         assert_eq!(result.status.code(), Some(1), "{text}");
-        assert_one_source_publication(&result);
+        // `windows_x86_64` and `linux_x86_64` share one CPU-feature/address
+        // partition; `alpha_bootstrap` is a distinct partition (#13017).
+        assert_source_publications(&result, 2);
         assert!(text.contains("no source physical entry contract"), "{text}");
         assert!(text.contains("has no bound required root slot"), "{text}");
         assert!(!text.contains("target linux_x86_64 failed"), "{text}");
@@ -331,7 +343,9 @@ fn a_checked_batch_judges_source_once_and_requires_each_requested_provider_row()
         );
         let text = printed(&output);
         assert_eq!(output.status.success(), successful, "{text}");
-        assert_one_source_publication(&output);
+        // `--check` judges all five declared hosted targets across their three
+        // CPU-feature partitions (`x86_64`, `linux_arm64`, `macos_arm64`, #13017).
+        assert_source_publications(&output, 3);
         assert!(!text.contains("target linux_x86_64 failed"), "{text}");
         assert_eq!(
             text.matches("wrote_output=false").count(),

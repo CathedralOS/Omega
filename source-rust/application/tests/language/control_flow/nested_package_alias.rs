@@ -15,7 +15,9 @@ fn a_nested_callable_alias_cannot_capture_a_package_witness() {
     let (output, report) = program::invoke(&captured, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("package construction does not determine hidden type `S`"),
+        report.contains(
+            "runtime callable has no complete structural type identity: callable identity contains an unresolved type or lifetime"
+        ),
         "{report}"
     );
 }
