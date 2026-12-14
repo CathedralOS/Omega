@@ -31,8 +31,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -182,4 +181,8 @@ public machine process_exit_reach_test(
     require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 0u64, 3u32));
     require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 6u32));
     require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 99u32));
+
+    // Negative twin: callee count exceeding inline cap 4 must fail closed (true) instead of clamping.
+    buffers.machines[0u64].direct_callees_len = 5u64;
+    require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 1u32));
 }

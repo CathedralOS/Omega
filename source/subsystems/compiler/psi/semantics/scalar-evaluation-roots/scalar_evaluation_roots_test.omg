@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -138,4 +137,109 @@ public machine test_unretained_app_and_lazy_proof_walk()
     assert_true(res.status == |ser|::ERR_UNRETAINED_APP && res.proof_walks_run == 1u64);
     assert_true(|ser|::lookup_boundary_machine(@bindings[..], 5u64) == 0u64);
     assert_true(|ser|::lookup_boundary_machine(@bindings[..], 6u64) == 18446744073709551615u64);
+}
+
+public machine test_capacity_and_budget_exhaustion_fail_closed()
+    satisfies ScalarEvaluationRootsTests::run
+    crashes? Trap
+{
+    // Negative 1: pending capacity too small for 2 seeded module apps -> ERR_CAPACITY_EXHAUSTED.
+    let small_decls: [|ser|::ScalarAppDecl; 2] = [
+        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 0u64 },
+        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 }
+    ];
+    let two_apps: [u64; 2] = [0u64, 1u64];
+    let empty_deps: [|ser|::AppDependency; 0] = [];
+    let empty_bindings: [|ser|::BoundaryBinding; 0] = [];
+    let empty_roots: [u64; 0] = [];
+    let empty_mt: [|ser|::MachineTypeUse; 0] = [];
+    let empty_mr: [|ser|::MachineAppRead; 0] = [];
+    let empty_te: [|ser|::TypeEdge; 0] = [];
+    let empty_ext: [|ser|::TypeArrayExtentApp; 0] = [];
+    mutable vm2: [bool; 2] = [false, false];
+    mutable vt2: [bool; 2] = [false, false];
+    mutable twl2: [u64; 2] = [0u64, 0u64];
+    mutable disc2: [bool; 2] = [false, false];
+    mutable pend1: [u64; 1] = [0u64];
+    mutable cur1: [u64; 1] = [0u64];
+    mutable call2: [u64; 2] = [0u64, 0u64];
+    mutable eval2: [|ser|::EvalEntry; 2];
+
+    let ovf_res: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+        @small_decls[..],
+        @two_apps[..],
+        @empty_deps[..],
+        @empty_bindings[..],
+        false,
+        @empty_roots[..],
+        @empty_mt[..],
+        @empty_mr[..],
+        @empty_te[..],
+        @empty_ext[..],
+        @mutable vm2[..],
+        @mutable vt2[..],
+        @mutable twl2[..],
+        @mutable disc2[..],
+        @mutable pend1[..],
+        @mutable cur1[..],
+        @mutable call2[..],
+        @mutable eval2[..]
+    );
+    assert_true(ovf_res.status == |ser|::ERR_CAPACITY_EXHAUSTED);
+
+    // Negative 2: 17-step app dependency chain ending in APP_MISSING exhausts 16-round budget -> ERR_CAPACITY_EXHAUSTED (never ERR_OK).
+    mutable chain_decls: [|ser|::ScalarAppDecl; 18];
+    mutable chain_deps: [|ser|::AppDependency; 17];
+    init_chain(@mutable chain_decls, @mutable chain_deps, 0u64);
+    let seed0: [u64; 1] = [0u64];
+    mutable vm18: [bool; 18];
+    mutable vt18: [bool; 18];
+    mutable twl18: [u64; 18];
+    mutable disc18: [bool; 18];
+    mutable pend18: [u64; 18];
+    mutable cur18: [u64; 18];
+    mutable call18: [u64; 18];
+    mutable eval18: [|ser|::EvalEntry; 18];
+
+    let chain_res: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+        @chain_decls[..],
+        @seed0[..],
+        @chain_deps[..],
+        @empty_bindings[..],
+        false,
+        @empty_roots[..],
+        @empty_mt[..],
+        @empty_mr[..],
+        @empty_te[..],
+        @empty_ext[..],
+        @mutable vm18[..],
+        @mutable vt18[..],
+        @mutable twl18[..],
+        @mutable disc18[..],
+        @mutable pend18[..],
+        @mutable cur18[..],
+        @mutable call18[..],
+        @mutable eval18[..]
+    );
+    assert_true(chain_res.status == |ser|::ERR_CAPACITY_EXHAUSTED);
+
+    machine init_chain(
+        decls: @mutable [|ser|::ScalarAppDecl; 18],
+        deps: @mutable [|ser|::AppDependency; 17],
+        i: u64
+    )
+        requires i <= 17u64
+        terminates by 17u64 - i
+    {
+        match i < 17u64 {
+            false -> {
+                decls[17u64] = |ser|::ScalarAppDecl { kind: |ser|::APP_MISSING, target: 0u64 };
+            },
+            true -> {
+                decls[i] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: i };
+                deps[i] = |ser|::AppDependency { from_app: i, dep_app: i + 1u64 };
+                init_chain(decls, deps, i + 1u64)
+            }
+        }
+    }
 }

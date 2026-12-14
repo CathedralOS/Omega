@@ -205,6 +205,62 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @path_non_w[..]
     );
     require_true(!h_no.found);
+
+    // Negative twins (fail closed = true): out-of-bounds fields range or witness pool range must require opening.
+    let bad_types: [|pr|::TypeSpec; 1] = [|pr|::TypeSpec { id: 7u64, shape: |pr|::SHAPE_RECORD, is_copyable: true, child_type: 0u64, access: 0u8, fields_start: 10u64, fields_len: 1u64, nominal_uses_witness: 0u64 }];
+    require_true(|pr|::uses_any_witness(@bad_types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 7u64, @witness_pool[..]));
+
+    // Record with 33 non-witness structural fields (> MAX_WORK = 32) fails closed instead of dropping field 33.
+    mutable many_fields: [|pr|::FieldSpec; 33];
+    fill_many_fields(@mutable many_fields, 0u64);
+    let big_types: [|pr|::TypeSpec; 2] = [
+        types[4u64],
+        |pr|::TypeSpec {
+            id: 8u64,
+            shape: |pr|::SHAPE_RECORD,
+            is_copyable: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 0u64,
+            fields_len: 33u64,
+            nominal_uses_witness: 0u64
+        }
+    ];
+    require_true(|pr|::uses_any_witness(@big_types[..], @many_fields[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 8u64, @witness_pool[..]));
+
+    let bad_schemas: [|pr|::PackageSchemaSpec; 1] = [|pr|::PackageSchemaSpec { record_type: 4u64, witnesses_start: 5u64, witnesses_len: 1u64 }];
+    require_true(|pr|::field_needs_opening(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @bad_schemas[..],
+        @witness_pool[..],
+        4u64,
+        fields_pool[2u64]
+    ));
+
+    machine fill_many_fields(
+        dst: @mutable [|pr|::FieldSpec; 33],
+        i: u64
+    )
+        requires i <= 33u64
+        terminates by 33u64 - i
+    {
+        match i < 33u64 {
+            false -> {},
+            true -> {
+                dst[i] = |pr|::FieldSpec {
+                    field_id: 100u64 + i,
+                    identity: 1000u64 + i,
+                    kind: |pr|::FIELD_STRUCTURAL,
+                    target_id: 5u64,
+                    is_erased: false
+                };
+                fill_many_fields(dst, i + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_lender_resolution_and_sorted_referent_lookup()

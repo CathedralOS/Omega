@@ -14,6 +14,7 @@ public const APP_EVALUATE_BOUNDARY: u8 = 3u8;
 public const ERR_OK: u32 = 0u32;
 public const ERR_UNRETAINED_APP: u32 = 1u32;
 public const ERR_MISSING_PROOF_DECL: u32 = 2u32;
+public const ERR_CAPACITY_EXHAUSTED: u32 = 3u32;
 
 public data ScalarAppDecl [copy] {
     kind: u8;
@@ -60,6 +61,11 @@ public data ClosureResult [copy] {
     status: u32;
     evaluated_count: u64;
     proof_walks_run: u64;
+}
+
+data QueueLenOut [copy] {
+    ok: bool;
+    len: u64;
 }
 
 // Binary search over sorted `BoundaryBinding` pairs by `boundary_id`.
@@ -109,25 +115,24 @@ machine enqueue_app(
     discovered: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> QueueLenOut
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
 {
     match app_idx < discovered.length {
-        false -> pending_len,
+        false -> QueueLenOut { ok: false, len: pending_len },
         true ->
             match discovered[app_idx] {
-                true -> pending_len,
-                false -> {
-                    discovered[app_idx] = true;
+                true -> QueueLenOut { ok: true, len: pending_len },
+                false ->
                     match pending_len < pending.length {
                         true -> {
+                            discovered[app_idx] = true;
                             pending[pending_len] = app_idx;
-                            pending_len + 1u64
+                            QueueLenOut { ok: true, len: pending_len + 1u64 }
                         },
-                        false -> pending_len
+                        false -> QueueLenOut { ok: false, len: pending_len }
                     }
-                }
             }
     }
 }
@@ -139,21 +144,26 @@ machine enqueue_type_array_apps_loop(
     discovered: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> QueueLenOut
     requires idx <= extents.length
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by extents.length - idx
 {
     match idx < extents.length {
-        false -> pending_len,
+        false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let row: TypeArrayExtentApp = extents[idx];
-            let next_len: u64 = match row.type_idx == type_idx {
-                true -> enqueue_app(row.app_idx, discovered, pending, pending_len),
-                false -> pending_len
-            };
-            enqueue_type_array_apps_loop(extents, type_idx, idx + 1u64, discovered, pending, next_len)
+            match row.type_idx == type_idx {
+                true -> {
+                    let next: QueueLenOut = enqueue_app(row.app_idx, discovered, pending, pending_len);
+                    match next.ok {
+                        false -> next,
+                        true -> enqueue_type_array_apps_loop(extents, type_idx, idx + 1u64, discovered, pending, next.len)
+                    }
+                },
+                false -> enqueue_type_array_apps_loop(extents, type_idx, idx + 1u64, discovered, pending, pending_len)
+            }
         }
     }
 }
@@ -165,26 +175,34 @@ machine push_type_neighbors_loop(
     visited_types: @[bool],
     wl: @mutable [u64],
     wl_len: u64
-) -> u64
+) -> QueueLenOut
     requires idx <= type_edges.length
     requires wl_len <= wl.length
-    ensures result <= wl.length
+    ensures result.len <= wl.length
     terminates by type_edges.length - idx
 {
     match idx < type_edges.length {
-        false -> wl_len,
+        false -> QueueLenOut { ok: true, len: wl_len },
         true -> {
             let e: TypeEdge = type_edges[idx];
-            match e.from_type == from_type && e.to_type < visited_types.length {
+            match e.from_type == from_type {
+                false -> push_type_neighbors_loop(type_edges, from_type, idx + 1u64, visited_types, wl, wl_len),
                 true ->
-                    match !visited_types[e.to_type] && wl_len < wl.length {
-                        true -> {
-                            wl[wl_len] = e.to_type;
-                            push_type_neighbors_loop(type_edges, from_type, idx + 1u64, visited_types, wl, wl_len + 1u64)
-                        },
-                        false -> push_type_neighbors_loop(type_edges, from_type, idx + 1u64, visited_types, wl, wl_len)
-                    },
-                false -> push_type_neighbors_loop(type_edges, from_type, idx + 1u64, visited_types, wl, wl_len)
+                    match e.to_type < visited_types.length {
+                        false -> QueueLenOut { ok: false, len: wl_len },
+                        true ->
+                            match !visited_types[e.to_type] {
+                                false -> push_type_neighbors_loop(type_edges, from_type, idx + 1u64, visited_types, wl, wl_len),
+                                true ->
+                                    match wl_len < wl.length {
+                                        true -> {
+                                            wl[wl_len] = e.to_type;
+                                            push_type_neighbors_loop(type_edges, from_type, idx + 1u64, visited_types, wl, wl_len + 1u64)
+                                        },
+                                        false -> QueueLenOut { ok: false, len: wl_len }
+                                    }
+                            }
+                    }
             }
         }
     }
@@ -200,31 +218,65 @@ machine visit_storage_types_loop(
     pending: @mutable [u64],
     pending_len: u64,
     budget: u64
-) -> u64
+) -> QueueLenOut
     requires wl_len <= type_wl.length
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by budget
 {
-    match budget == 0u64 || wl_len == 0u64 {
-        true -> pending_len,
-        false -> {
-            let next_wl: u64 = wl_len - 1u64;
-            let cur: u64 = type_wl[next_wl];
-            match cur < visited_types.length {
-                false -> visit_storage_types_loop(type_edges, extents, visited_types, type_wl, next_wl, discovered, pending, pending_len, budget - 1u64),
-                true ->
-                    match visited_types[cur] {
-                        true -> visit_storage_types_loop(type_edges, extents, visited_types, type_wl, next_wl, discovered, pending, pending_len, budget - 1u64),
-                        false -> {
-                            visited_types[cur] = true;
-                            let p2: u64 = enqueue_type_array_apps_loop(extents, cur, 0u64, discovered, pending, pending_len);
-                            let wl2: u64 = push_type_neighbors_loop(type_edges, cur, 0u64, @visited_types[..], type_wl, next_wl);
-                            visit_storage_types_loop(type_edges, extents, visited_types, type_wl, wl2, discovered, pending, p2, budget - 1u64)
-                        }
+    match wl_len == 0u64 {
+        true -> QueueLenOut { ok: true, len: pending_len },
+        false ->
+            match budget == 0u64 {
+                true -> QueueLenOut { ok: false, len: pending_len },
+                false -> {
+                    let next_wl: u64 = wl_len - 1u64;
+                    let cur: u64 = type_wl[next_wl];
+                    match cur < visited_types.length {
+                        false -> QueueLenOut { ok: false, len: pending_len },
+                        true ->
+                            match visited_types[cur] {
+                                true ->
+                                    visit_storage_types_loop(
+                                        type_edges,
+                                        extents,
+                                        visited_types,
+                                        type_wl,
+                                        next_wl,
+                                        discovered,
+                                        pending,
+                                        pending_len,
+                                        budget - 1u64
+                                    ),
+                                false -> {
+                                    visited_types[cur] = true;
+                                    let p2: QueueLenOut = enqueue_type_array_apps_loop(extents, cur, 0u64, discovered, pending, pending_len);
+                                    match p2.ok {
+                                        false -> p2,
+                                        true -> {
+                                            let wl2: QueueLenOut = push_type_neighbors_loop(type_edges, cur, 0u64, @visited_types[..], type_wl, next_wl);
+                                            match wl2.ok {
+                                                false -> QueueLenOut { ok: false, len: p2.len },
+                                                true ->
+                                                    visit_storage_types_loop(
+                                                        type_edges,
+                                                        extents,
+                                                        visited_types,
+                                                        type_wl,
+                                                        wl2.len,
+                                                        discovered,
+                                                        pending,
+                                                        p2.len,
+                                                        budget - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
+                }
             }
-        }
     }
 }
 
@@ -234,22 +286,26 @@ machine collect_machine_types_loop(
     idx: u64,
     type_wl: @mutable [u64],
     wl_len: u64
-) -> u64
+) -> QueueLenOut
     requires idx <= uses.length
     requires wl_len <= type_wl.length
-    ensures result <= type_wl.length
+    ensures result.len <= type_wl.length
     terminates by uses.length - idx
 {
     match idx < uses.length {
-        false -> wl_len,
+        false -> QueueLenOut { ok: true, len: wl_len },
         true -> {
             let u: MachineTypeUse = uses[idx];
-            match u.machine_idx == machine_idx && wl_len < type_wl.length {
-                true -> {
-                    type_wl[wl_len] = u.type_idx;
-                    collect_machine_types_loop(uses, machine_idx, idx + 1u64, type_wl, wl_len + 1u64)
-                },
-                false -> collect_machine_types_loop(uses, machine_idx, idx + 1u64, type_wl, wl_len)
+            match u.machine_idx == machine_idx {
+                false -> collect_machine_types_loop(uses, machine_idx, idx + 1u64, type_wl, wl_len),
+                true ->
+                    match wl_len < type_wl.length {
+                        true -> {
+                            type_wl[wl_len] = u.type_idx;
+                            collect_machine_types_loop(uses, machine_idx, idx + 1u64, type_wl, wl_len + 1u64)
+                        },
+                        false -> QueueLenOut { ok: false, len: wl_len }
+                    }
             }
         }
     }
@@ -262,21 +318,26 @@ machine collect_machine_reads_loop(
     discovered: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> QueueLenOut
     requires idx <= reads.length
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by reads.length - idx
 {
     match idx < reads.length {
-        false -> pending_len,
+        false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let r: MachineAppRead = reads[idx];
-            let next_p: u64 = match r.machine_idx == machine_idx {
-                true -> enqueue_app(r.app_idx, discovered, pending, pending_len),
-                false -> pending_len
-            };
-            collect_machine_reads_loop(reads, machine_idx, idx + 1u64, discovered, pending, next_p)
+            match r.machine_idx == machine_idx {
+                true -> {
+                    let next_p: QueueLenOut = enqueue_app(r.app_idx, discovered, pending, pending_len);
+                    match next_p.ok {
+                        false -> next_p,
+                        true -> collect_machine_reads_loop(reads, machine_idx, idx + 1u64, discovered, pending, next_p.len)
+                    }
+                },
+                false -> collect_machine_reads_loop(reads, machine_idx, idx + 1u64, discovered, pending, pending_len)
+            }
         }
     }
 }
@@ -288,21 +349,26 @@ machine enqueue_app_deps_loop(
     discovered: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> QueueLenOut
     requires idx <= deps.length
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by deps.length - idx
 {
     match idx < deps.length {
-        false -> pending_len,
+        false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let d: AppDependency = deps[idx];
-            let next_p: u64 = match d.from_app == from_app {
-                true -> enqueue_app(d.dep_app, discovered, pending, pending_len),
-                false -> pending_len
-            };
-            enqueue_app_deps_loop(deps, from_app, idx + 1u64, discovered, pending, next_p)
+            match d.from_app == from_app {
+                true -> {
+                    let next_p: QueueLenOut = enqueue_app(d.dep_app, discovered, pending, pending_len);
+                    match next_p.ok {
+                        false -> next_p,
+                        true -> enqueue_app_deps_loop(deps, from_app, idx + 1u64, discovered, pending, next_p.len)
+                    }
+                },
+                false -> enqueue_app_deps_loop(deps, from_app, idx + 1u64, discovered, pending, pending_len)
+            }
         }
     }
 }
@@ -386,17 +452,20 @@ machine seed_module_apps_loop(
     discovered: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> QueueLenOut
     requires idx <= module_apps.length
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by module_apps.length - idx
 {
     match idx < module_apps.length {
-        false -> pending_len,
+        false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
-            let next_p: u64 = enqueue_app(module_apps[idx], discovered, pending, pending_len);
-            seed_module_apps_loop(module_apps, idx + 1u64, discovered, pending, next_p)
+            let next_p: QueueLenOut = enqueue_app(module_apps[idx], discovered, pending, pending_len);
+            match next_p.ok {
+                false -> next_p,
+                true -> seed_module_apps_loop(module_apps, idx + 1u64, discovered, pending, next_p.len)
+            }
         }
     }
 }
@@ -415,34 +484,19 @@ machine drain_callables_loop(
     discovered: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> QueueLenOut
     requires c_len <= callables.length
     requires idx <= c_len
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by c_len - idx
 {
     match idx < c_len {
-        false -> pending_len,
+        false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let m: u64 = callables[idx];
             match m < visited_machines.length {
-                false ->
-                    drain_callables_loop(
-                        callables,
-                        c_len,
-                        idx + 1u64,
-                        visited_machines,
-                        machine_types,
-                        machine_reads,
-                        type_edges,
-                        extents,
-                        visited_types,
-                        type_wl,
-                        discovered,
-                        pending,
-                        pending_len
-                    ),
+                false -> QueueLenOut { ok: false, len: pending_len },
                 true ->
                     match visited_machines[m] {
                         true ->
@@ -463,24 +517,48 @@ machine drain_callables_loop(
                             ),
                         false -> {
                             visited_machines[m] = true;
-                            let p1: u64 = collect_machine_reads_loop(machine_reads, m, 0u64, discovered, pending, pending_len);
-                            let wl_len: u64 = collect_machine_types_loop(machine_types, m, 0u64, type_wl, 0u64);
-                            let p2: u64 = visit_storage_types_loop(type_edges, extents, visited_types, type_wl, wl_len, discovered, pending, p1, 32u64);
-                            drain_callables_loop(
-                                callables,
-                                c_len,
-                                idx + 1u64,
-                                visited_machines,
-                                machine_types,
-                                machine_reads,
-                                type_edges,
-                                extents,
-                                visited_types,
-                                type_wl,
-                                discovered,
-                                pending,
-                                p2
-                            )
+                            let p1: QueueLenOut = collect_machine_reads_loop(machine_reads, m, 0u64, discovered, pending, pending_len);
+                            match p1.ok {
+                                false -> p1,
+                                true -> {
+                                    let wl: QueueLenOut = collect_machine_types_loop(machine_types, m, 0u64, type_wl, 0u64);
+                                    match wl.ok {
+                                        false -> QueueLenOut { ok: false, len: p1.len },
+                                        true -> {
+                                            let p2: QueueLenOut = visit_storage_types_loop(
+                                                type_edges,
+                                                extents,
+                                                visited_types,
+                                                type_wl,
+                                                wl.len,
+                                                discovered,
+                                                pending,
+                                                p1.len,
+                                                32u64
+                                            );
+                                            match p2.ok {
+                                                false -> p2,
+                                                true ->
+                                                    drain_callables_loop(
+                                                        callables,
+                                                        c_len,
+                                                        idx + 1u64,
+                                                        visited_machines,
+                                                        machine_types,
+                                                        machine_reads,
+                                                        type_edges,
+                                                        extents,
+                                                        visited_types,
+                                                        type_wl,
+                                                        discovered,
+                                                        pending,
+                                                        p2.len
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
             }
@@ -558,153 +636,214 @@ machine drain_current_apps_loop(
             },
         true -> {
             let app_idx: u64 = current[idx];
-            let p1: u64 = enqueue_app_deps_loop(deps, app_idx, 0u64, discovered, pending, pending_len);
-            match app_idx < decls.length {
+            let p1: QueueLenOut = enqueue_app_deps_loop(deps, app_idx, 0u64, discovered, pending, pending_len);
+            match p1.ok {
                 false ->
                     StepOut {
-                        status: ERR_UNRETAINED_APP,
-                        pending_len: p1,
+                        status: ERR_CAPACITY_EXHAUSTED,
+                        pending_len: p1.len,
                         callable_len: callable_len,
                         evaluated_len: evaluated_len,
                         proof_walks_run: proof_walks_run
                     },
-                true -> {
-                    let decl: ScalarAppDecl = decls[app_idx];
-                    match decl.kind {
-                        1u8 -> {
-                            let wl0: u64 = match type_wl.length > 0u64 {
-                                true -> {
-                                    type_wl[0u64] = decl.target;
-                                    1u64
-                                },
-                                false -> 0u64
-                            };
-                            let p2: u64 = visit_storage_types_loop(type_edges, extents, visited_types, type_wl, wl0, discovered, pending, p1, 32u64);
-                            drain_current_apps_loop(
-                                current,
-                                cur_len,
-                                idx + 1u64,
-                                decls,
-                                deps,
-                                bindings,
-                                has_invocation_conditions,
-                                type_edges,
-                                extents,
-                                visited_types,
-                                type_wl,
-                                discovered,
-                                pending,
-                                p2,
-                                next_callables,
-                                callable_len,
-                                evaluated,
-                                evaluated_len,
-                                proof_walks_run
-                            )
-                        },
-                        2u8 -> {
-                            let entry: EvalEntry = EvalEntry { is_boundary: false, id: decl.target };
-                            let already: bool = eval_entries_contains_loop(@evaluated[..], evaluated_len, entry, 0u64);
-                            let next_eval_len: u64 = match !already && evaluated_len < evaluated.length {
-                                true -> {
-                                    evaluated[evaluated_len] = entry;
-                                    insert_sorted_entry_loop(evaluated, evaluated_len);
-                                    evaluated_len + 1u64
-                                },
-                                false -> evaluated_len
-                            };
-                            let next_c_len: u64 = match !already && callable_len < next_callables.length {
-                                true -> {
-                                    next_callables[callable_len] = decl.target;
-                                    callable_len + 1u64
-                                },
-                                false -> callable_len
-                            };
-                            let next_walks: u64 = match !already && has_invocation_conditions && proof_walks_run < 1000000u64 {
-                                true -> proof_walks_run + 1u64,
-                                false -> proof_walks_run
-                            };
-                            drain_current_apps_loop(
-                                current,
-                                cur_len,
-                                idx + 1u64,
-                                decls,
-                                deps,
-                                bindings,
-                                has_invocation_conditions,
-                                type_edges,
-                                extents,
-                                visited_types,
-                                type_wl,
-                                discovered,
-                                pending,
-                                p1,
-                                next_callables,
-                                next_c_len,
-                                evaluated,
-                                next_eval_len,
-                                next_walks
-                            )
-                        },
-                        3u8 -> {
-                            let entry: EvalEntry = EvalEntry { is_boundary: true, id: decl.target };
-                            let already: bool = eval_entries_contains_loop(@evaluated[..], evaluated_len, entry, 0u64);
-                            let next_eval_len: u64 = match !already && evaluated_len < evaluated.length {
-                                true -> {
-                                    evaluated[evaluated_len] = entry;
-                                    insert_sorted_entry_loop(evaluated, evaluated_len);
-                                    evaluated_len + 1u64
-                                },
-                                false -> evaluated_len
-                            };
-                            let resolved: u64 = match !already {
-                                true -> lookup_boundary_machine(bindings, decl.target),
-                                false -> 18446744073709551615u64
-                            };
-                            let has_machine: bool = resolved != 18446744073709551615u64;
-                            let next_c_len: u64 = match !already && has_machine && callable_len < next_callables.length {
-                                true -> {
-                                    next_callables[callable_len] = resolved;
-                                    callable_len + 1u64
-                                },
-                                false -> callable_len
-                            };
-                            let next_walks: u64 = match !already && has_invocation_conditions && has_machine && proof_walks_run < 1000000u64 {
-                                true -> proof_walks_run + 1u64,
-                                false -> proof_walks_run
-                            };
-                            drain_current_apps_loop(
-                                current,
-                                cur_len,
-                                idx + 1u64,
-                                decls,
-                                deps,
-                                bindings,
-                                has_invocation_conditions,
-                                type_edges,
-                                extents,
-                                visited_types,
-                                type_wl,
-                                discovered,
-                                pending,
-                                p1,
-                                next_callables,
-                                next_c_len,
-                                evaluated,
-                                next_eval_len,
-                                next_walks
-                            )
-                        },
-                        _ ->
+                true ->
+                    match app_idx < decls.length {
+                        false ->
                             StepOut {
                                 status: ERR_UNRETAINED_APP,
-                                pending_len: p1,
+                                pending_len: p1.len,
                                 callable_len: callable_len,
                                 evaluated_len: evaluated_len,
                                 proof_walks_run: proof_walks_run
+                            },
+                        true -> {
+                            let decl: ScalarAppDecl = decls[app_idx];
+                            match decl.kind {
+                                1u8 ->
+                                    match type_wl.length > 0u64 {
+                                        false ->
+                                            StepOut {
+                                                status: ERR_CAPACITY_EXHAUSTED,
+                                                pending_len: p1.len,
+                                                callable_len: callable_len,
+                                                evaluated_len: evaluated_len,
+                                                proof_walks_run: proof_walks_run
+                                            },
+                                        true -> {
+                                            type_wl[0u64] = decl.target;
+                                            let p2: QueueLenOut = visit_storage_types_loop(
+                                                type_edges,
+                                                extents,
+                                                visited_types,
+                                                type_wl,
+                                                1u64,
+                                                discovered,
+                                                pending,
+                                                p1.len,
+                                                32u64
+                                            );
+                                            match p2.ok {
+                                                false ->
+                                                    StepOut {
+                                                        status: ERR_CAPACITY_EXHAUSTED,
+                                                        pending_len: p2.len,
+                                                        callable_len: callable_len,
+                                                        evaluated_len: evaluated_len,
+                                                        proof_walks_run: proof_walks_run
+                                                    },
+                                                true ->
+                                                    drain_current_apps_loop(
+                                                        current,
+                                                        cur_len,
+                                                        idx + 1u64,
+                                                        decls,
+                                                        deps,
+                                                        bindings,
+                                                        has_invocation_conditions,
+                                                        type_edges,
+                                                        extents,
+                                                        visited_types,
+                                                        type_wl,
+                                                        discovered,
+                                                        pending,
+                                                        p2.len,
+                                                        next_callables,
+                                                        callable_len,
+                                                        evaluated,
+                                                        evaluated_len,
+                                                        proof_walks_run
+                                                    )
+                                            }
+                                        }
+                                    },
+                                2u8 -> {
+                                    let entry: EvalEntry = EvalEntry { is_boundary: false, id: decl.target };
+                                    let already: bool = eval_entries_contains_loop(@evaluated[..], evaluated_len, entry, 0u64);
+                                    match !already && (evaluated_len >= evaluated.length || callable_len >= next_callables.length) {
+                                        true ->
+                                            StepOut {
+                                                status: ERR_CAPACITY_EXHAUSTED,
+                                                pending_len: p1.len,
+                                                callable_len: callable_len,
+                                                evaluated_len: evaluated_len,
+                                                proof_walks_run: proof_walks_run
+                                            },
+                                        false -> {
+                                            let next_eval_len: u64 = match !already {
+                                                true -> {
+                                                    evaluated[evaluated_len] = entry;
+                                                    insert_sorted_entry_loop(evaluated, evaluated_len);
+                                                    evaluated_len + 1u64
+                                                },
+                                                false -> evaluated_len
+                                            };
+                                            let next_c_len: u64 = match !already {
+                                                true -> {
+                                                    next_callables[callable_len] = decl.target;
+                                                    callable_len + 1u64
+                                                },
+                                                false -> callable_len
+                                            };
+                                            let next_walks: u64 = match !already && has_invocation_conditions && proof_walks_run < 1000000u64 {
+                                                true -> proof_walks_run + 1u64,
+                                                false -> proof_walks_run
+                                            };
+                                            drain_current_apps_loop(
+                                                current,
+                                                cur_len,
+                                                idx + 1u64,
+                                                decls,
+                                                deps,
+                                                bindings,
+                                                has_invocation_conditions,
+                                                type_edges,
+                                                extents,
+                                                visited_types,
+                                                type_wl,
+                                                discovered,
+                                                pending,
+                                                p1.len,
+                                                next_callables,
+                                                next_c_len,
+                                                evaluated,
+                                                next_eval_len,
+                                                next_walks
+                                            )
+                                        }
+                                    }
+                                },
+                                3u8 -> {
+                                    let entry: EvalEntry = EvalEntry { is_boundary: true, id: decl.target };
+                                    let already: bool = eval_entries_contains_loop(@evaluated[..], evaluated_len, entry, 0u64);
+                                    let resolved: u64 = match !already {
+                                        true -> lookup_boundary_machine(bindings, decl.target),
+                                        false -> 18446744073709551615u64
+                                    };
+                                    let has_machine: bool = resolved != 18446744073709551615u64;
+                                    match !already && (evaluated_len >= evaluated.length || (has_machine && callable_len >= next_callables.length)) {
+                                        true ->
+                                            StepOut {
+                                                status: ERR_CAPACITY_EXHAUSTED,
+                                                pending_len: p1.len,
+                                                callable_len: callable_len,
+                                                evaluated_len: evaluated_len,
+                                                proof_walks_run: proof_walks_run
+                                            },
+                                        false -> {
+                                            let next_eval_len: u64 = match !already {
+                                                true -> {
+                                                    evaluated[evaluated_len] = entry;
+                                                    insert_sorted_entry_loop(evaluated, evaluated_len);
+                                                    evaluated_len + 1u64
+                                                },
+                                                false -> evaluated_len
+                                            };
+                                            let next_c_len: u64 = match !already && has_machine {
+                                                true -> {
+                                                    next_callables[callable_len] = resolved;
+                                                    callable_len + 1u64
+                                                },
+                                                false -> callable_len
+                                            };
+                                            let next_walks: u64 = match !already && has_invocation_conditions && has_machine && proof_walks_run < 1000000u64 {
+                                                true -> proof_walks_run + 1u64,
+                                                false -> proof_walks_run
+                                            };
+                                            drain_current_apps_loop(
+                                                current,
+                                                cur_len,
+                                                idx + 1u64,
+                                                decls,
+                                                deps,
+                                                bindings,
+                                                has_invocation_conditions,
+                                                type_edges,
+                                                extents,
+                                                visited_types,
+                                                type_wl,
+                                                discovered,
+                                                pending,
+                                                p1.len,
+                                                next_callables,
+                                                next_c_len,
+                                                evaluated,
+                                                next_eval_len,
+                                                next_walks
+                                            )
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    StepOut {
+                                        status: ERR_UNRETAINED_APP,
+                                        pending_len: p1.len,
+                                        callable_len: callable_len,
+                                        evaluated_len: evaluated_len,
+                                        proof_walks_run: proof_walks_run
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -739,95 +878,112 @@ machine fixed_point_loop(
     requires evaluated_len <= evaluated.length
     terminates by budget
 {
-    match budget == 0u64 {
+    match pending_len == 0u64 && callable_len == 0u64 {
         true -> ClosureResult {
                 status: ERR_OK,
                 evaluated_count: evaluated_len,
                 proof_walks_run: proof_walks_run
             },
-        false -> {
-            let p1: u64 = match callable_len > 0u64 {
-                true ->
-                    drain_callables_loop(
-                        @callable_roots[..],
-                        callable_len,
-                        0u64,
-                        visited_machines,
-                        machine_types,
-                        machine_reads,
-                        type_edges,
-                        extents,
-                        visited_types,
-                        type_wl,
-                        discovered,
-                        pending,
-                        pending_len
-                    ),
-                false -> pending_len
-            };
-            match p1 == 0u64 {
+        false ->
+            match budget == 0u64 {
                 true -> ClosureResult {
-                        status: ERR_OK,
+                        status: ERR_CAPACITY_EXHAUSTED,
                         evaluated_count: evaluated_len,
                         proof_walks_run: proof_walks_run
                     },
                 false -> {
-                    copy_u64_loop(@pending[..], p1, current, 0u64);
-                    let step: StepOut = drain_current_apps_loop(
-                        @current[..],
-                        p1,
-                        0u64,
-                        decls,
-                        deps,
-                        bindings,
-                        has_invocation_conditions,
-                        type_edges,
-                        extents,
-                        visited_types,
-                        type_wl,
-                        discovered,
-                        pending,
-                        0u64,
-                        callable_roots,
-                        0u64,
-                        evaluated,
-                        evaluated_len,
-                        proof_walks_run
-                    );
-                    match step.status == ERR_OK {
-                        false -> ClosureResult {
-                                status: step.status,
-                                evaluated_count: step.evaluated_len,
-                                proof_walks_run: step.proof_walks_run
-                            },
+                    let p1: QueueLenOut = match callable_len > 0u64 {
                         true ->
-                            fixed_point_loop(
-                                decls,
-                                deps,
-                                bindings,
-                                has_invocation_conditions,
+                            drain_callables_loop(
+                                @callable_roots[..],
+                                callable_len,
+                                0u64,
+                                visited_machines,
                                 machine_types,
                                 machine_reads,
                                 type_edges,
                                 extents,
-                                visited_machines,
                                 visited_types,
                                 type_wl,
                                 discovered,
                                 pending,
-                                current,
-                                step.pending_len,
-                                callable_roots,
-                                step.callable_len,
-                                evaluated,
-                                step.evaluated_len,
-                                step.proof_walks_run,
-                                budget - 1u64
-                            )
+                                pending_len
+                            ),
+                        false -> QueueLenOut { ok: true, len: pending_len }
+                    };
+                    match p1.ok {
+                        false -> ClosureResult {
+                                status: ERR_CAPACITY_EXHAUSTED,
+                                evaluated_count: evaluated_len,
+                                proof_walks_run: proof_walks_run
+                            },
+                        true ->
+                            match p1.len == 0u64 {
+                                true -> ClosureResult {
+                                        status: ERR_OK,
+                                        evaluated_count: evaluated_len,
+                                        proof_walks_run: proof_walks_run
+                                    },
+                                false -> {
+                                    copy_u64_loop(@pending[..], p1.len, current, 0u64);
+                                    let step: StepOut = drain_current_apps_loop(
+                                        @current[..],
+                                        p1.len,
+                                        0u64,
+                                        decls,
+                                        deps,
+                                        bindings,
+                                        has_invocation_conditions,
+                                        type_edges,
+                                        extents,
+                                        visited_types,
+                                        type_wl,
+                                        discovered,
+                                        pending,
+                                        0u64,
+                                        callable_roots,
+                                        0u64,
+                                        evaluated,
+                                        evaluated_len,
+                                        proof_walks_run
+                                    );
+                                    match step.status == ERR_OK {
+                                        false ->
+                                            ClosureResult {
+                                                status: step.status,
+                                                evaluated_count: step.evaluated_len,
+                                                proof_walks_run: step.proof_walks_run
+                                            },
+                                        true ->
+                                            fixed_point_loop(
+                                                decls,
+                                                deps,
+                                                bindings,
+                                                has_invocation_conditions,
+                                                machine_types,
+                                                machine_reads,
+                                                type_edges,
+                                                extents,
+                                                visited_machines,
+                                                visited_types,
+                                                type_wl,
+                                                discovered,
+                                                pending,
+                                                current,
+                                                step.pending_len,
+                                                callable_roots,
+                                                step.callable_len,
+                                                evaluated,
+                                                step.evaluated_len,
+                                                step.proof_walks_run,
+                                                budget - 1u64
+                                            )
+                                    }
+                                }
+                            }
                     }
                 }
             }
-        }
     }
 }
 
@@ -857,35 +1013,44 @@ public machine collect_scalar_evaluation_roots(
     match decls.length == 0u64 {
         true -> ClosureResult { status: ERR_OK, evaluated_count: 0u64, proof_walks_run: 0u64 },
         false -> {
-            let p0: u64 = seed_module_apps_loop(module_apps, 0u64, discovered, pending, 0u64);
-            copy_u64_loop(root_machines, root_machines.length, callable_roots, 0u64);
-            let init_walks: u64 = match has_invocation_conditions && root_machines.length > 0u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            fixed_point_loop(
-                decls,
-                deps,
-                bindings,
-                has_invocation_conditions,
-                machine_types,
-                machine_reads,
-                type_edges,
-                extents,
-                visited_machines,
-                visited_types,
-                type_wl,
-                discovered,
-                pending,
-                current,
-                p0,
-                callable_roots,
-                root_machines.length,
-                evaluated,
-                0u64,
-                init_walks,
-                16u64
-            )
+            let p0: QueueLenOut = seed_module_apps_loop(module_apps, 0u64, discovered, pending, 0u64);
+            match p0.ok {
+                false -> ClosureResult {
+                        status: ERR_CAPACITY_EXHAUSTED,
+                        evaluated_count: 0u64,
+                        proof_walks_run: 0u64
+                    },
+                true -> {
+                    copy_u64_loop(root_machines, root_machines.length, callable_roots, 0u64);
+                    let init_walks: u64 = match has_invocation_conditions && root_machines.length > 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    fixed_point_loop(
+                        decls,
+                        deps,
+                        bindings,
+                        has_invocation_conditions,
+                        machine_types,
+                        machine_reads,
+                        type_edges,
+                        extents,
+                        visited_machines,
+                        visited_types,
+                        type_wl,
+                        discovered,
+                        pending,
+                        current,
+                        p0.len,
+                        callable_roots,
+                        root_machines.length,
+                        evaluated,
+                        0u64,
+                        init_walks,
+                        16u64
+                    )
+                }
+            }
         }
     }
 }

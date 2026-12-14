@@ -277,6 +277,85 @@ public machine test_run_descriptors_and_zero_initializable_dag()
         @mutable verified2[..],
         32u64
     ) == |rcc|::ERR_ZERO_CYCLE);
+
+    // Negative twin 1: fuel == 0 must fail closed (never admit unvalidated/cyclic root as ERR_OK).
+    mutable active3: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable verified3: [bool; 7] = [false, false, false, false, false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @types[..],
+        @fields[..],
+        6u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active3[..],
+        @mutable verified3[..],
+        0u64
+    ) == |rcc|::ERR_ZERO_CYCLE);
+
+    // Negative twin 2: undersized 2-slot stack on an unrestricted record with 2 structural fields
+    // (field 0 zeroable, field 1 linear) must fail closed (ERR_ZERO_CYCLE) instead of dropping field 1.
+    let pair_types: [|rcc|::RunTypeRow; 3] = [
+        types[4u64],
+        types[0u64],
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 2u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        }
+    ];
+    let pair_fields: [|rcc|::RunFieldRow; 2] = [
+        |rcc|::RunFieldRow {
+            id: 70u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_STRUCTURAL,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 71u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_STRUCTURAL,
+            child_type: 1u64
+        }
+    ];
+    mutable tiny_stack_ty: [u64; 2] = [0u64, 0u64];
+    mutable tiny_stack_exit: [bool; 2] = [false, false];
+    mutable active4: [bool; 3] = [false, false, false];
+    mutable verified4: [bool; 3] = [false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @pair_types[..],
+        @pair_fields[..],
+        2u64,
+        @mutable tiny_stack_ty[..],
+        @mutable tiny_stack_exit[..],
+        @mutable active4[..],
+        @mutable verified4[..],
+        32u64
+    ) == |rcc|::ERR_ZERO_CYCLE);
+    mutable active5: [bool; 3] = [false, false, false];
+    mutable verified5: [bool; 3] = [false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @pair_types[..],
+        @pair_fields[..],
+        2u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active5[..],
+        @mutable verified5[..],
+        32u64
+    ) == |rcc|::ERR_ZERO_RESTRICTED);
 }
 
 public machine test_exclude_failure_routes()
