@@ -2,6 +2,7 @@ use crate::boundary::errors::{TerminalInterpretError, host_address_mixed, malfor
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarBitOperation, ScalarType};
+use std::cmp::Ordering;
 use terminal_psi::{Operation, OperationKind, integer_less_or_equal_pair_pattern};
 
 pub(crate) fn integer_scalar_type(
@@ -21,7 +22,7 @@ pub(crate) fn integer_scalar_type(
 pub(crate) fn host_address_ordering(
     left: &TerminalScalarValue,
     right: &TerminalScalarValue,
-) -> Result<Option<std::cmp::Ordering>, TerminalInterpretError> {
+) -> Result<Option<Ordering>, TerminalInterpretError> {
     let host =
         |value: &TerminalScalarValue| matches!(value, TerminalScalarValue::HostAddress { .. });
     if !host(left) && !host(right) {
@@ -46,6 +47,89 @@ pub(crate) fn host_address_ordering(
     }
     // Null sorts below every host address, which is never null.
     Ok(Some(left.cmp(&right)))
+}
+
+fn compare_integer_values(
+    left: &TerminalScalarValue,
+    right: &TerminalScalarValue,
+) -> Result<Ordering, TerminalInterpretError> {
+    use TerminalScalarValue::{Integer, WideInteger};
+
+    let ordering = match (left, right) {
+        (
+            Integer {
+                scalar_type: left_type,
+                value: left,
+            },
+            Integer {
+                scalar_type: right_type,
+                value: right,
+            },
+        ) => left_type.compare_with(*left, *right_type, *right),
+        (
+            WideInteger {
+                scalar_type: left_type,
+                value: left,
+            },
+            WideInteger {
+                scalar_type: right_type,
+                value: right,
+            },
+        ) => left_type.compare_big_with(left, *right_type, right),
+        (
+            WideInteger {
+                scalar_type: wide_type,
+                value: wide,
+            },
+            Integer {
+                scalar_type: compact_type,
+                value: compact,
+            },
+        ) => compare_wide_to_compact(*wide_type, wide, *compact_type, *compact),
+        (
+            Integer {
+                scalar_type: compact_type,
+                value: compact,
+            },
+            WideInteger {
+                scalar_type: wide_type,
+                value: wide,
+            },
+        ) => compare_wide_to_compact(*wide_type, wide, *compact_type, *compact)
+            .map(Ordering::reverse),
+        _ => host_address_ordering(left, right)?,
+    };
+    match ordering {
+        Some(ordering) => Ok(ordering),
+        None => Err(malformed()),
+    }
+}
+
+fn compare_wide_to_compact(
+    wide_type: IntegerType,
+    wide: &bignum::BigInt,
+    compact_type: IntegerType,
+    compact: IntegerValue,
+) -> Option<Ordering> {
+    if !wide_type.admits_big(wide)
+        || !compact_type.admits(compact)
+        || (wide_type != compact_type && (wide_type.is_address() || compact_type.is_address()))
+    {
+        return None;
+    }
+    // If the wide value falls outside the compact operand's entire range,
+    // its sign decides the order. No temporary BigInt is needed.
+    let ordering = match compact {
+        IntegerValue::Signed(value) => wide.to_i128().map(|bits| bits.cmp(&value)),
+        IntegerValue::Unsigned(value) => wide.to_u128().map(|bits| bits.cmp(&value)),
+    };
+    Some(ordering.unwrap_or_else(|| {
+        if wide.is_negative() {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }))
 }
 
 macro_rules! saturating_integer_op {
@@ -117,14 +201,12 @@ impl TerminalExecution<'_> {
         }
     }
 
-    fn host_address_ordering(
+    fn integer_ordering(
         &self,
         left: semantic_vocabulary::ValueId,
         right: semantic_vocabulary::ValueId,
-    ) -> Result<Option<std::cmp::Ordering>, TerminalInterpretError> {
-        let left = self.scalar_value(left)?;
-        let right = self.scalar_value(right)?;
-        host_address_ordering(&left, &right)
+    ) -> Result<Ordering, TerminalInterpretError> {
+        compare_integer_values(self.scalar_value_ref(left)?, self.scalar_value_ref(right)?)
     }
 
     fn integer_operands_big(
@@ -166,30 +248,7 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IntegerEqual { left, right });
         self.require_boolean_result(operation)?;
-        if let (
-            Some(TerminalScalarValue::Integer {
-                scalar_type: left_type,
-                value: left_value,
-            }),
-            Some(TerminalScalarValue::Integer {
-                scalar_type: right_type,
-                value: right_value,
-            }),
-        ) = (self.values.get(&left), self.values.get(&right))
-        {
-            let ordering = left_type
-                .compare_with(*left_value, *right_type, *right_value)
-                .ok_or(malformed())?;
-            return self.store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()));
-        }
-        if let Some(ordering) = self.host_address_ordering(left, right)? {
-            return self.store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()));
-        }
-        let (left_type, left) = self.integer_operand_big(left)?;
-        let (right_type, right) = self.integer_operand_big(right)?;
-        let ordering = left_type
-            .compare_big_with(&left, right_type, &right)
-            .ok_or(malformed())?;
+        let ordering = self.integer_ordering(left, right)?;
         self.store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()))
     }
 
@@ -201,37 +260,7 @@ impl TerminalExecution<'_> {
             unreachable!("dispatched execute_integer_less_than")
         };
         self.require_boolean_result(operation)?;
-        if let (
-            Some(TerminalScalarValue::Integer {
-                scalar_type: left_type,
-                value: left_value,
-            }),
-            Some(TerminalScalarValue::Integer {
-                scalar_type: right_type,
-                value: right_value,
-            }),
-        ) = (self.values.get(&left), self.values.get(&right))
-        {
-            let ordering = left_type
-                .compare_with(*left_value, *right_type, *right_value)
-                .ok_or(malformed())?;
-            let result = match operation.kind {
-                OperationKind::IntegerLessThan { .. } => ordering.is_lt(),
-                OperationKind::IntegerLessOrEqual { .. } => !ordering.is_gt(),
-                _ => unreachable!(),
-            };
-            return self.store_scalar(operation, TerminalScalarValue::Boolean(result));
-        }
-        let ordering = match self.host_address_ordering(left, right)? {
-            Some(ordering) => ordering,
-            None => {
-                let (left_type, left_value) = self.integer_operand_big(left)?;
-                let (right_type, right_value) = self.integer_operand_big(right)?;
-                left_type
-                    .compare_big_with(&left_value, right_type, &right_value)
-                    .ok_or(malformed())?
-            }
-        };
+        let ordering = self.integer_ordering(left, right)?;
         let result = match operation.kind {
             OperationKind::IntegerLessThan { .. } => ordering.is_lt(),
             OperationKind::IntegerLessOrEqual { .. } => !ordering.is_gt(),
@@ -738,7 +767,7 @@ fn integer_bit_op(
 
 #[cfg(test)]
 mod tests {
-    use super::{host_address_ordering, integer_bit_op};
+    use super::{compare_integer_values, host_address_ordering, integer_bit_op};
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
     use crate::engine::execution::TerminalExecution;
@@ -863,6 +892,45 @@ mod tests {
     }
 
     #[test]
+    fn integer_comparisons_agree_with_arbitrary_precision_ordering() {
+        use bignum::BigInt;
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
+        let signed = IntegerType::new(Signed, 256).unwrap();
+        let unsigned = IntegerType::new(Unsigned, 256).unwrap();
+        let high_bit = BigInt::from_u64(1).shl_bits(127);
+        let large = BigInt::from_u64(1).shl_bits(200);
+        let cases = [
+            (IntegerType::new(Signed, 32).unwrap(), BigInt::from_i64(-1)),
+            (IntegerType::new(Signed, 32).unwrap(), BigInt::from_i64(10)),
+            (
+                IntegerType::new(Unsigned, 64).unwrap(),
+                BigInt::from_u64(10),
+            ),
+            (signed, BigInt::from_i128(i128::MIN)),
+            (signed, BigInt::from_i128(i128::MAX)),
+            (signed, high_bit.clone()),
+            (unsigned, high_bit),
+            (unsigned, BigInt::from_u128(u128::MAX)),
+            (signed, large.negate()),
+            (unsigned, large),
+        ];
+        let cases = cases.map(|(scalar_type, value)| {
+            let scalar = TerminalScalarValue::from_integer_big(scalar_type, value.clone()).unwrap();
+            (scalar, value)
+        });
+        for (left_scalar, left) in &cases {
+            for (right_scalar, right) in &cases {
+                assert_eq!(
+                    compare_integer_values(left_scalar, right_scalar),
+                    Ok(left.cmp(right)),
+                    "{left_scalar:?} compared with {right_scalar:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn host_addresses_compare_only_with_host_addresses_and_null() {
         let address = IntegerType::address(64).unwrap();
         let host = |value| TerminalScalarValue::HostAddress {
@@ -902,6 +970,22 @@ mod tests {
             scalar_type: IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).unwrap(),
             value: IntegerValue::Unsigned(0),
         };
+        assert_eq!(
+            compare_integer_values(&interpreter(0), &host(0x7000)),
+            Ok(std::cmp::Ordering::Less)
+        );
+        assert_eq!(
+            compare_integer_values(&host(0x7001), &interpreter(0x7001)),
+            Err(TerminalInterpretError::HostAddressMixed)
+        );
+        let wide = TerminalScalarValue::WideInteger {
+            scalar_type: IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 256).unwrap(),
+            value: Box::new(bignum::BigInt::from_u64(1).shl_bits(200)),
+        };
+        assert!(matches!(
+            compare_integer_values(&interpreter(0), &wide),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
         assert_eq!(
             host_address_ordering(&host(0x7000), &count),
             Err(TerminalInterpretError::HostAddressMixed)

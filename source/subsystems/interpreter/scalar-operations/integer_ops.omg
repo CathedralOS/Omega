@@ -200,81 +200,53 @@ public machine execute_integer_constant(
     }
 }
 
-// Mirrors `execute_integer_equal` (`integer.rs:163-194`).
+// Equality, strict order and inclusive order use the same operand checks.
+machine execute_integer_comparison(
+    result_is_boolean: bool,
+    accept_less: bool,
+    accept_equal: bool,
+    left: TerminalScalarCell,
+    right: TerminalScalarCell
+) -> ScalarOpOutcome {
+    transition {
+        !result_is_boolean -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        left.cell_kind == SCALAR_CELL_INTEGER && right.cell_kind == SCALAR_CELL_INTEGER -> {
+            let ordering: u8 = |types|::int_type_compare_with(left.integer_type, left.integer_value, right.integer_type, right.integer_value);
+            transition {
+                ordering == |types|::INT_CMP_LT -> scalar_outcome_ok(make_boolean_cell(accept_less)),
+                ordering == |types|::INT_CMP_EQ -> scalar_outcome_ok(make_boolean_cell(accept_equal)),
+                ordering == |types|::INT_CMP_GT -> scalar_outcome_ok(make_boolean_cell(false)),
+                _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+            }
+        },
+        _ -> {
+            let ordering: u8 = host_address_ordering_check(left, right);
+            transition {
+                ordering == HOST_ORD_LESS -> scalar_outcome_ok(make_boolean_cell(accept_less)),
+                ordering == HOST_ORD_EQUAL -> scalar_outcome_ok(make_boolean_cell(accept_equal)),
+                ordering == HOST_ORD_GREATER -> scalar_outcome_ok(make_boolean_cell(false)),
+                ordering == HOST_ORD_MIXED -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
+                _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+            }
+        }
+    }
+}
+
 public machine execute_integer_equal(
     result_is_boolean: bool,
     left: TerminalScalarCell,
     right: TerminalScalarCell
 ) -> ScalarOpOutcome {
-    match !result_is_boolean {
-        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-        false ->
-            match left.cell_kind == SCALAR_CELL_INTEGER && right.cell_kind == SCALAR_CELL_INTEGER {
-                true -> {
-                    let ordering: u8 = |types|::int_type_compare_with(left.integer_type, left.integer_value, right.integer_type, right.integer_value);
-                    match ordering == |types|::INT_CMP_INVALID {
-                        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                        false -> scalar_outcome_ok(make_boolean_cell(ordering == |types|::INT_CMP_EQ))
-                    }
-                },
-                false -> {
-                    let host_order: u8 = host_address_ordering_check(left, right);
-                    match host_order == HOST_ORD_MIXED {
-                        true -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-                        false ->
-                            match host_order == HOST_ORD_NONE || host_order == HOST_ORD_MALFORMED {
-                                true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                                false -> scalar_outcome_ok(make_boolean_cell(host_order == HOST_ORD_EQUAL))
-                            }
-                    }
-                }
-            }
-    }
+    execute_integer_comparison(result_is_boolean, false, true, left, right)
 }
 
-// Mirrors `execute_integer_less_than` for `<` (`inclusive=false`) and `<=` (`inclusive=true`) (`integer.rs:196-241`).
 public machine execute_integer_order_compare(
     result_is_boolean: bool,
     inclusive: bool,
     left: TerminalScalarCell,
     right: TerminalScalarCell
 ) -> ScalarOpOutcome {
-    match !result_is_boolean {
-        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-        false ->
-            match left.cell_kind == SCALAR_CELL_INTEGER && right.cell_kind == SCALAR_CELL_INTEGER {
-                true -> {
-                    let ordering: u8 = |types|::int_type_compare_with(left.integer_type, left.integer_value, right.integer_type, right.integer_value);
-                    match ordering == |types|::INT_CMP_INVALID {
-                        true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                        false -> {
-                            let holds: bool = match inclusive {
-                                true -> ordering != |types|::INT_CMP_GT,
-                                false -> ordering == |types|::INT_CMP_LT
-                            };
-                            scalar_outcome_ok(make_boolean_cell(holds))
-                        }
-                    }
-                },
-                false -> {
-                    let host_order: u8 = host_address_ordering_check(left, right);
-                    match host_order == HOST_ORD_MIXED {
-                        true -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-                        false ->
-                            match host_order == HOST_ORD_NONE || host_order == HOST_ORD_MALFORMED {
-                                true -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                                false -> {
-                                    let holds: bool = match inclusive {
-                                        true -> host_order != HOST_ORD_GREATER,
-                                        false -> host_order == HOST_ORD_LESS
-                                    };
-                                    scalar_outcome_ok(make_boolean_cell(holds))
-                                }
-                            }
-                    }
-                }
-            }
-    }
+    execute_integer_comparison(result_is_boolean, true, inclusive, left, right)
 }
 
 // Mirrors `execute_integer_bitwise_not` (`integer.rs:243-271`).
