@@ -976,6 +976,8 @@ public machine resolve_member_ir_ty(
             };
             transition {
                 authored != |psi|::TY_NONE -> authored,
+                // A failed explicit domain lookup cannot fall back to the bare carrier.
+                |psi|::find_in_kw_offset(src, m.type_start, m.type_len) > m.type_start -> |psi|::TY_NONE,
                 tid > 0 && tid < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, tid),
                 _ -> |psi|::TY_NONE
             }

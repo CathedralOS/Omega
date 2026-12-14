@@ -3082,6 +3082,33 @@ machine index_retries_unresolved_applied_field(
     require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
 }
 
+machine index_qualified_alias_fields(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Leaf [copy] { base:u64; width:u64; } domain Leaf::Ready; data Storage = Leaf in Leaf::Ready; data View = Storage; data Item [copy] { first:View; last:Storage; len:u64; }";
+    require_true(|index|::scan_file(source, ts, prog));
+    let first: u64 = prog.members[3].type_id as u64;
+    require_true(first > 0 && first < |arena|::MAX_TYPES && first == (prog.members[4].type_id as u64));
+    require_true(prog.members[4].byte_offset == 16 && prog.members[5].byte_offset == 32);
+    match first < |arena|::MAX_TYPES {
+        true -> {
+            let field: |tables|::TypeEntry = prog.types[first];
+            require_true(field.kind == |arena|::TYK_QUAL && field.byte_size == 16 && field.copy_kind == |arena|::COPY_COPY);
+            require_true(field.decl_id < 65536 && |psi|::type_domain_mask(prog, field.decl_id as u16) != 0 && |psi|::strip_domains(prog, field.decl_id as u16) == |psi|::TY_DATA_BASE + 1);
+        },
+        _ -> require_true(false)
+    };
+    let wrong: @[u8] = "data Leaf [linear] { value:u64; } domain Leaf::Ready; data Storage = Leaf in Leaf::Ready; data Item [copy] { part:Storage; }";
+    require_true(!|index|::scan_file(wrong, ts, prog));
+    let absent: @[u8] = "data Leaf [copy] { value:u64; } domain Leaf::Ready; data Storage = Leaf in Leaf::Ready; data View = Storage in Leaf::Missing; data Item [copy] { part:View; }";
+    require_true(!|index|::scan_file(absent, ts, prog));
+}
+
 machine index_forward_field_layout(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

@@ -1015,9 +1015,13 @@ public machine resolve_indexed_field(
     ) -> u16 {
         let indexed: u16 = |ityp|::resolve_base_tid(src, prog, start, len, max_did);
         let bty: u16 = concrete_field_type(src, prog, indexed, start, len);
-        let concrete: bool = match bty > 0 && (bty as u64) < |arena|::MAX_TYPES {
+        let carrier: u64 = match (bty as u64) < |arena|::MAX_TYPES && prog.types[bty as u64].kind == |arena|::TYK_QUAL {
+            true -> prog.types[bty as u64].elem_ty as u64,
+            _ -> bty as u64
+        };
+        let concrete: bool = match carrier > 0 && carrier < |arena|::MAX_TYPES {
             true -> {
-                let ty: |ptab|::TypeEntry = prog.types[bty as u64];
+                let ty: |ptab|::TypeEntry = prog.types[carrier];
                 match (ty.kind == |ptab|::TYK_RECORD || ty.kind == |ptab|::TYK_SUM) && ty.decl_id > 0 && ty.decl_id < |arena|::MAX_DECLS {
                     true -> prog.fixed_data_layout[ty.decl_id] && ty.byte_size == prog.decls[ty.decl_id].byte_size && ty.align == prog.decls[ty.decl_id].align,
                     _ -> ty.kind == |ptab|::TYK_PRIM
@@ -1153,113 +1157,12 @@ public machine resolve_indexed_field(
                     1 -> intern_arr(prog, cur_ty, warg),
                     2 -> intern_sl(prog, cur_ty, (warg & 255) as u8),
                     3 -> intern_br(prog, cur_ty, (warg & 255) as u8),
-                    4 -> intern_qual_te(src, prog, cur_ty, warg, max_did),
+                    4 -> |ityp|::intern_qualified_type(src, prog, cur_ty, warg >> 32, warg & 4294967295u64, max_did),
                     _ -> 0
                 };
                 unwrap_loop(src, prog, next_ty, idx, max_did, st)
             },
             _ -> cur_ty
-        }
-    }
-    machine type_entry_to_base_psi(
-        prog: @|pops|::ProgramArena,
-        ety: u16
-    ) -> u16
-        requires (ety as u64) < |arena|::MAX_TYPES
-    {
-        let et_idx: u64 = ety as u64;
-        let ete: |ptab|::TypeEntry = prog.types[et_idx];
-        let is_sf: bool = (et_idx >= 13 && et_idx <= 16) || et_idx == 25 || et_idx == 26;
-        transition ete.kind {
-            5 ->
-                match ete.decl_id > 0 && ete.decl_id < |arena|::MAX_DECLS {
-                    true -> (|psi|::TY_DATA_BASE + (ete.decl_id as u16)),
-                    _ -> |psi|::TY_NONE
-                },
-            6 ->
-                match ete.decl_id > 0 && ete.decl_id < |arena|::MAX_DECLS {
-                    true -> (|psi|::TY_DATA_BASE + (ete.decl_id as u16)),
-                    _ -> |psi|::TY_NONE
-                },
-            2 -> |psi|::TY_ARRAY,
-            3 -> |psi|::TY_SLICE,
-            19 ->
-                match ete.decl_id < 65536 {
-                    true -> ete.decl_id as u16,
-                    _ -> |psi|::TY_NONE
-                },
-            1 ->
-                match ete.elem_ty != 0 {
-                    true -> ete.elem_ty,
-                    _ ->
-                        match is_sf {
-                            true -> ety,
-                            _ ->
-                                match et_idx == (|psi|::TY_BOOL as u64) {
-                                    true -> |psi|::TY_BOOL,
-                                    _ -> |psi|::width_int_tid((ete.flags & |arena|::TYF_SIGNED) != 0, ete.bit_width)
-                                }
-                        }
-                },
-            _ -> |psi|::TY_NONE
-        }
-    }
-    machine intern_qual_te(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        ety: u16,
-        warg: u64,
-        max_did: u64
-    ) -> u16
-        requires (ety as u64) < |arena|::MAX_TYPES
-    {
-        match prog.domain_count < 3 {
-            true -> |arena|::seed_builtin_domains(prog),
-            _ -> {}
-        };
-        let dom_s: u64 = warg >> 32;
-        let dom_l: u64 = warg & 4294967295u64;
-        let afid: u64 = match max_did > 0 && max_did < |arena|::MAX_DECLS {
-            true ->
-                match prog.decls[max_did].file_id > 0 {
-                    true -> prog.decls[max_did].file_id,
-                    _ -> prog.mods.active_fid
-                },
-            _ -> prog.mods.active_fid
-        };
-        let base_psi_type: u16 = type_entry_to_base_psi(prog, ety);
-        let dm: u64 = match base_psi_type != |psi|::TY_NONE && dom_s <= 1000000000 && dom_l <= 1000000000 && dom_s <= src.length && dom_l <= src.length - dom_s {
-            true -> |psi|::resolve_domain_list_mask_in_file(src, prog, base_psi_type, dom_s, dom_s + dom_l, afid),
-            _ -> 0
-        };
-        let cln: u64 = match dm != 0 {
-            true -> |psi|::resolve_mask_cleanup(prog, base_psi_type, dm),
-            _ -> 0
-        };
-        let qualified_psi_type: u16 = match dm != 0 {
-            true -> |psi|::intern_qual_type(prog, base_psi_type, dm, cln),
-            _ -> |psi|::TY_NONE
-        };
-        let te: |ptab|::TypeEntry = prog.types[ety as u64];
-        transition qualified_psi_type != |psi|::TY_NONE {
-            true ->
-                |arena|::intern_type(
-                    prog,
-                    |ptab|::TypeEntry {
-                        kind: |arena|::TYK_QUAL,
-                        flags: te.flags,
-                        layout_flags: te.layout_flags,
-                        copy_kind: te.copy_kind,
-                        lifetime_id: 0,
-                        elem_ty: ety,
-                        decl_id: qualified_psi_type as u64,
-                        array_len: dm,
-                        bit_width: te.bit_width,
-                        byte_size: te.byte_size,
-                        align: te.align
-                    }
-                ),
-            _ -> ety
         }
     }
     machine intern_arr(
