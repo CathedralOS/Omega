@@ -609,15 +609,21 @@ public machine test_behavior_exclusions_author_to_published_conversion(
     require_true(!|be|::published_exclusion_kind_eq(@published[0u64], @published[1u64]));
     require_true(!|be|::published_exclusion_kind_eq(@published[1u64], @published[2u64]));
 
-    // Oversized service identity length and unknown authored kind fail closed in single and batch publish.
+    // Empty/oversized service identity length and unknown authored kind fail closed in single and batch publish without mutating `out`.
+    mutable empty_id_svc: |be|::AuthoredBehaviorExclusion = auth_svc;
+    empty_id_svc.service_identity_len = 0u64;
+    require_true(!|be|::publish_behavior_exclusion(@empty_id_svc).ok);
     mutable bad_len: |be|::AuthoredBehaviorExclusion = auth_svc;
     bad_len.service_identity_len = |be|::MAX_SERVICE_IDENTITY_LEN + 1u64;
     require_true(!|be|::publish_behavior_exclusion(@bad_len).ok);
     mutable bad_kind: |be|::AuthoredBehaviorExclusion = auth_crash;
     bad_kind.kind = 99u8;
     require_true(!|be|::publish_behavior_exclusion(@bad_kind).ok);
+    let sentinel: |be|::PublishedBehaviorExclusion = published[1u64];
+    published[0u64] = sentinel;
     let bad_batch_in: [|be|::AuthoredBehaviorExclusion; 2] = [auth_crash, bad_kind];
     require_true(!|be|::publish_behavior_exclusions_batch(@bad_batch_in[..], @mutable published[..]).ok);
+    require_true(|be|::published_exclusion_eq(@published[0u64], @sentinel));
 }
 
 public machine test_sponsored_and_unsponsored_work_meters(

@@ -87,7 +87,7 @@ public machine publish_behavior_exclusion(
                 }
             },
         2u8 ->
-            match authored.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
+            match authored.service_identity_len >= 1u64 && authored.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
                 true ->
                     PublishExclusionResult {
                         ok: true,
@@ -136,7 +136,7 @@ public machine published_exclusion_kind_eq(
                 0u8 -> a.tag == b.tag,
                 1u8 -> a.tag == b.tag,
                 2u8 ->
-                    match a.service_identity_len == b.service_identity_len && a.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
+                    match a.service_identity_len == b.service_identity_len && a.service_identity_len >= 1u64 && a.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
                         true -> bytes_prefix_eq(@a.service_identity[..], @b.service_identity[..], a.service_identity_len, 0u64),
                         _ -> false
                     },
@@ -171,14 +171,31 @@ public machine published_exclusion_eq(
     source_span_eq(a.source_span, b.source_span) && published_exclusion_kind_eq(a, b)
 }
 
-// Publishes a batch of authored behavior exclusions into caller-supplied storage.
+// Publishes a batch of authored behavior exclusions atomically into caller-supplied storage.
 public machine publish_behavior_exclusions_batch(
     authored: @[AuthoredBehaviorExclusion],
     out: @mutable [PublishedBehaviorExclusion]
 ) -> PublishBatchResult {
-    match authored.length > out.length {
+    match authored.length > out.length || !validate_loop(authored, 0u64) {
         true -> PublishBatchResult { ok: false, count: 0u64 },
         _ -> copy_loop(authored, out, 0u64)
+    }
+
+    machine validate_loop(
+        src: @[AuthoredBehaviorExclusion],
+        i: u64
+    ) -> bool
+        requires i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true ->
+                match publish_behavior_exclusion(@src[i]).ok {
+                    true -> validate_loop(src, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 
     machine copy_loop(
