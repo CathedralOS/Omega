@@ -26,6 +26,7 @@ public const CMP_ERR_LIMIT_CHANGED_ROWS: u8 = 6u8;
 public const CMP_ERR_LIMIT_CHANGED_BYTES: u8 = 7u8;
 public const CMP_ERR_ALLOC_OVERFLOW: u8 = 8u8;
 public const CMP_ERR_CAPACITY: u8 = 9u8;
+public const CMP_ERR_INVALID_INPUT: u8 = 10u8;
 
 public data PackagePolicyChangeLimits [copy] {
     maximum_packages: u64;
