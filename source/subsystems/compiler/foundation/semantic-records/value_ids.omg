@@ -421,16 +421,25 @@ public machine remap_table_insert(
     }
 }
 
-public machine remap_table_apply(
+public data RemapApplyResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public machine remap_table_try_apply(
     table: @ValueIdRemapTable,
     value_id: u64
-) -> u64 {
+) -> RemapApplyResult {
     match table.use_offset {
-        true -> value_id +% table.add_offset,
+        true ->
+            match table.add_offset <= 18446744073709551615u64 - value_id {
+                true -> RemapApplyResult { ok: true, value: value_id + table.add_offset },
+                false -> RemapApplyResult { ok: false, value: 0u64 }
+            },
         false ->
             match table.len > MAX_REMAP_ENTRIES {
-                true -> value_id,
-                false -> lookup(table, value_id, 0u64, table.len)
+                true -> RemapApplyResult { ok: false, value: 0u64 },
+                false -> RemapApplyResult { ok: true, value: lookup(table, value_id, 0u64, table.len) }
             }
     }
 
@@ -451,6 +460,44 @@ public machine remap_table_apply(
                     false -> lookup(table, value_id, entry_index + 1u64, limit)
                 }
         }
+    }
+}
+
+public machine remap_table_apply(
+    table: @ValueIdRemapTable,
+    value_id: u64
+) -> u64 {
+    let applied: RemapApplyResult = remap_table_try_apply(table, value_id);
+    match applied.ok {
+        true -> applied.value,
+        false ->
+            match table.use_offset {
+                true -> 18446744073709551615u64,
+                false -> value_id
+            }
+    }
+}
+
+data PropChildSpan [copy] {
+    ok: bool;
+    start: u16;
+    end: u16;
+}
+
+machine prop_child_span_valid(
+    props: @FullPropArena,
+    prop_idx: u64
+) -> PropChildSpan
+    requires prop_idx < MAX_FULL_PROP_NODES
+{
+    let start: u16 = props.nodes[prop_idx].child_start;
+    let len: u16 = props.nodes[prop_idx].child_len;
+    let start_u64: u64 = start as u64;
+    let len_u64: u64 = len as u64;
+    match props.child_len <= MAX_FULL_PROP_CHILDREN && start_u64 <= props.child_len && len_u64 <= props.child_len - start_u64 && start <= 32u16
+            && len <= 32u16 {
+        false -> PropChildSpan { ok: false, start: 0u16, end: 0u16 },
+        true -> PropChildSpan { ok: true, start: start, end: start + len }
     }
 }
 
@@ -681,31 +728,38 @@ machine run_occurrence_walk(
     {
         let cursor: u64 = item.list_cursor as u64;
         let end: u64 = item.list_end as u64;
-        match cursor < end && cursor < props.child_len && cursor < MAX_FULL_PROP_CHILDREN {
+        match cursor < end {
             false -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps),
-            true -> {
-                let after_rest: u64 = push_pending(
-                    scratch,
-                    stack_len,
-                    WalkPendingItem {
-                        kind: PENDING_PROP_LIST,
-                        node_index: 0u16,
-                        list_cursor: (cursor + 1u64) as u16,
-                        list_end: item.list_end
+            true ->
+                match cursor < props.child_len && cursor < MAX_FULL_PROP_CHILDREN {
+                    false -> {
+                        scratch.overflowed = true;
+                        finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch)
+                    },
+                    true -> {
+                        let after_rest: u64 = push_pending(
+                            scratch,
+                            stack_len,
+                            WalkPendingItem {
+                                kind: PENDING_PROP_LIST,
+                                node_index: 0u16,
+                                list_cursor: (cursor + 1u64) as u16,
+                                list_end: item.list_end
+                            }
+                        );
+                        let after_head: u64 = push_pending(
+                            scratch,
+                            after_rest,
+                            WalkPendingItem {
+                                kind: PENDING_PROP,
+                                node_index: props.children[cursor],
+                                list_cursor: 0u16,
+                                list_end: 0u16
+                            }
+                        );
+                        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_head, next_steps)
                     }
-                );
-                let after_head: u64 = push_pending(
-                    scratch,
-                    after_rest,
-                    WalkPendingItem {
-                        kind: PENDING_PROP,
-                        node_index: props.children[cursor],
-                        list_cursor: 0u16,
-                        list_end: 0u16
-                    }
-                );
-                walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_head, next_steps)
-            }
+                }
         }
     }
 
@@ -943,10 +997,26 @@ machine run_occurrence_walk(
     ) -> WalkResult
         requires prop_idx < MAX_FULL_PROP_NODES && stack_len < MAX_WALK_STACK
     {
-        let start: u16 = props.nodes[prop_idx].child_start;
-        let end: u16 = start +% props.nodes[prop_idx].child_len;
-        let next_len: u64 = push_pending(scratch, stack_len, WalkPendingItem { kind: PENDING_PROP_LIST, node_index: 0u16, list_cursor: start, list_end: end });
-        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, next_len, next_steps)
+        let span: PropChildSpan = prop_child_span_valid(props, prop_idx);
+        match span.ok {
+            false -> {
+                scratch.overflowed = true;
+                finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch)
+            },
+            true -> {
+                let next_len: u64 = push_pending(
+                    scratch,
+                    stack_len,
+                    WalkPendingItem {
+                        kind: PENDING_PROP_LIST,
+                        node_index: 0u16,
+                        list_cursor: span.start,
+                        list_end: span.end
+                    }
+                );
+                walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, next_len, next_steps)
+            }
+        }
     }
 
     machine push_unary_prop(
