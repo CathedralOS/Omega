@@ -1312,6 +1312,11 @@ public machine accept_body_token(
         kind == |lex|::TOK_ASM && machine_body && !delimiters.constant && (previous == |lex|::TOK_LBRACE || previous == |lex|::TOK_SEMI) -> {
             delimiters.assembly_header = true;
         },
+        // Each clause starts a fresh expression. A comparison in requires
+        // must not count as the first comparison in ensures.
+        delimiters.assembly_header && machine_body && previous != |lex|::TOK_DOT && previous != |lex|::TOK_COLON2 && (kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CLOBBERS) -> {
+            delimiters.comparison = 0;
+        },
         kind == |lex|::TOK_MACHINE && depth == delimiters.braces && previous != |lex|::TOK_DOT -> {
             delimiters.comparison = 0;
             delimiters.nested_header = true;
