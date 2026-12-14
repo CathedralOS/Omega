@@ -1,6 +1,9 @@
 use bound_stack_and_trait_rewrite.omg as bstr;
 use declared_types.omg as dt;
-use static_operands_fast_paths.omg as sofp;
+use static_operands_fast_paths.omg as static_operands;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
+use {syntax_trees_text}/relocation.omg;
 
 public trait DeclaredTypesTests {
     machine run()
@@ -329,45 +332,86 @@ public machine test_trait_const_param_promotion_plan()
     assert_true(actions1[2u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
 }
 
-public machine test_static_operands_call_and_pattern_prechecks()
+public machine test_static_operands_call_prechecks()
     satisfies DeclaredTypesTests::run
     crashes? Trap
 {
     let empty: [bool; 0] = [];
     assert_true(
-        match |sofp|::plan_call_static_arguments(@empty[..]) {
-            |sofp|::CallStaticArgPlan::SkipEmpty -> true,
+        match |static_operands|::plan_call_static_arguments(@empty[..]) {
+            |static_operands|::CallStaticArgPlan::SkipEmpty -> true,
             _ -> false
         }
     );
     let all_types: [bool; 2] = [true, true];
     assert_true(
-        match |sofp|::plan_call_static_arguments(@all_types[..]) {
-            |sofp|::CallStaticArgPlan::ExpandTypeRefsOnly -> true,
+        match |static_operands|::plan_call_static_arguments(@all_types[..]) {
+            |static_operands|::CallStaticArgPlan::ExpandTypeRefsOnly -> true,
             _ -> false
         }
     );
     let mixed: [bool; 2] = [true, false];
     assert_true(
-        match |sofp|::plan_call_static_arguments(@mixed[..]) {
-            |sofp|::CallStaticArgPlan::CloneAndRewriteIfChanged -> true,
+        match |static_operands|::plan_call_static_arguments(@mixed[..]) {
+            |static_operands|::CallStaticArgPlan::CloneAndRewriteIfChanged -> true,
             _ -> false
         }
     );
+}
 
-    let none_applied: [bool; 3] = [false, false, false];
-    assert_true(!|sofp|::has_applied_destructure_pattern(@none_applied[..]));
-    let one_applied: [bool; 3] = [false, true, false];
-    assert_true(|sofp|::has_applied_destructure_pattern(@one_applied[..]));
+machine applied_pattern(
+    head: u32,
+    application_type: u32
+) -> |values|::TableDestructurePattern {
+    |values|::TableDestructurePattern {
+        head: |relocation|::PageHandle { arena_index: head, generation: 3u32 },
+        application_type: |relocation|::PageHandle { arena_index: application_type, generation: 4u32 },
+        ..
+    }
+}
+
+public machine test_applied_match_patterns_follow_source_order()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    let components: [|values|::MatchPattern; 5] = [
+        |values|::MatchPattern::Destructure { pattern: |values|::TableDestructurePattern { .. } },
+        |values|::MatchPattern::Destructure { pattern: applied_pattern(2u32, 7u32) },
+        |values|::MatchPattern::Wildcard,
+        |values|::MatchPattern::Value { value: |relocation|::PageHandle { arena_index: 4u32,.. } },
+        |values|::MatchPattern::Destructure { pattern: applied_pattern(5u32, 9u32) }
+    ];
+    let first: |static_operands|::AppliedPattern = |static_operands|::next_applied_match_pattern(@components[..], 0);
+    assert_true(first.next == 2 && first.head.arena_index == 2 && first.application_type.arena_index == 7);
+    assert_true(first.head.generation == 3 && first.application_type.generation == 4);
+    let second: |static_operands|::AppliedPattern = |static_operands|::next_applied_match_pattern(@components[..], first.next);
+    assert_true(second.next == 5 && second.head.arena_index == 5 && second.application_type.arena_index == 9);
+    let exhausted: |static_operands|::AppliedPattern = |static_operands|::next_applied_match_pattern(@components[..], second.next);
+    assert_true(exhausted.application_type.arena_index == 0 && exhausted.head.arena_index == 0);
+}
+
+public machine test_applied_transition_patterns_skip_plain_rows()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    let rows: [|control_flow|::TransitionPattern; 3] = [
+        |control_flow|::TransitionPattern { .. },
+        |control_flow|::TransitionPattern { is_structural: true, pattern: applied_pattern(6u32, 8u32), .. },
+        |control_flow|::TransitionPattern { .. }
+    ];
+    let selected: |static_operands|::AppliedPattern = |static_operands|::next_applied_transition_pattern(@rows[..], 0);
+    assert_true(selected.next == 2 && selected.head.arena_index == 6 && selected.application_type.arena_index == 8);
+    let exhausted: |static_operands|::AppliedPattern = |static_operands|::next_applied_transition_pattern(@rows[..], selected.next);
+    assert_true(exhausted.application_type.arena_index == 0 && exhausted.head.arena_index == 0);
 }
 
 public machine test_static_operands_predicate_alias_gate()
     satisfies DeclaredTypesTests::run
     crashes? Trap
 {
-    assert_true(!|sofp|::predicate_alias_needs_expansion(false, 1u64, false, true));
-    assert_true(!|sofp|::predicate_alias_needs_expansion(true, 0u64, false, true));
-    assert_true(!|sofp|::predicate_alias_needs_expansion(true, 2u64, true, true));
-    assert_true(!|sofp|::predicate_alias_needs_expansion(true, 2u64, false, false));
-    assert_true(|sofp|::predicate_alias_needs_expansion(true, 2u64, false, true));
+    assert_true(!|static_operands|::predicate_alias_needs_expansion(false, 1u64, false, true));
+    assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 0u64, false, true));
+    assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 2u64, true, true));
+    assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 2u64, false, false));
+    assert_true(|static_operands|::predicate_alias_needs_expansion(true, 2u64, false, true));
 }

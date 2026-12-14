@@ -4,7 +4,7 @@
 use super::declaration_selection::ConstantSelection;
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::{ExpressionNode, TableDestructurePattern, TableStructLiteral};
+use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableStructLiteral};
 use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
@@ -90,22 +90,23 @@ pub(super) fn expanded_literal_name(
 pub(super) fn expand_pattern_head(
     syntax: &mut SyntaxTrees,
     selection: &ConstantSelection<'_>,
-    pattern: &TableDestructurePattern,
+    head: ExpressionHandle,
+    application_type: TypeReferenceHandle,
 ) {
-    if !pattern.application_type.is_valid() || !pattern.head.is_valid() {
+    if !application_type.is_valid() || !head.is_valid() {
         return;
     }
     let ExpressionNode::Name {
         members,
         application: None,
-    } = syntax.expressions.expression(pattern.head)
+    } = syntax.expressions.expression(head)
     else {
         return;
     };
     let Some(name) = constructor_path_name(syntax, *members) else {
         return;
     };
-    let Some((owner, case)) = expanded(syntax, selection, pattern.application_type, &name) else {
+    let Some((owner, case)) = expanded(syntax, selection, application_type, &name) else {
         return;
     };
     let mut members = HandleSpan::empty();
@@ -115,7 +116,7 @@ pub(super) fn expand_pattern_head(
             .append_identifier_path_member_to_span(&mut members, member);
     }
     syntax.expressions.replace_expression(
-        pattern.head,
+        head,
         ExpressionNode::Name {
             members,
             application: None,

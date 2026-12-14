@@ -1,8 +1,7 @@
-/*
-    Stage 02 static-operand expansion fast paths: type-ref-only call argument
-    pass, applied-pattern prechecks, and borrow-first alias candidacy gating
-    (`declarations/declared_types/static_operands.rs`).
-*/
+// Static operand expansion in declarations/declared_types/static_operands.rs.
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
+use {syntax_trees_text}/relocation.omg;
 
 public data CallStaticArgPlan [copy] {
     case SkipEmpty;
@@ -10,37 +9,17 @@ public data CallStaticArgPlan [copy] {
     case CloneAndRewriteIfChanged;
 }
 
-machine all_true_step(
+machine all_type_references(
     flags: @[bool],
-    idx: u64
+    index: u64
 ) -> bool
-    requires idx <= flags.length
-    terminates by flags.length - idx
+    requires index <= flags.length
+    terminates by flags.length - index
 {
-    match idx >= flags.length {
-        true -> true,
-        false ->
-            match flags[idx] {
-                false -> false,
-                true -> all_true_step(flags, idx + 1u64)
-            }
-    }
-}
-
-machine any_true_step(
-    flags: @[bool],
-    idx: u64
-) -> bool
-    requires idx <= flags.length
-    terminates by flags.length - idx
-{
-    match idx >= flags.length {
-        true -> false,
-        false ->
-            match flags[idx] {
-                true -> true,
-                false -> any_true_step(flags, idx + 1u64)
-            }
+    transition {
+        index == flags.length -> true,
+        !flags[index] -> false,
+        _ -> all_type_references(flags, index + 1)
     }
 }
 
@@ -51,26 +30,77 @@ machine any_true_step(
     `TableCallExpression` and skips `replace_expression`.
 */
 public machine plan_call_static_arguments(
-    arg_has_type_ref: @[bool]
+    has_type_reference: @[bool]
 ) -> CallStaticArgPlan {
-    match arg_has_type_ref.length == 0u64 {
-        true -> CallStaticArgPlan::SkipEmpty,
-        false ->
-            match all_true_step(arg_has_type_ref, 0u64) {
-                true -> CallStaticArgPlan::ExpandTypeRefsOnly,
-                false -> CallStaticArgPlan::CloneAndRewriteIfChanged
-            }
+    transition {
+        has_type_reference.length == 0 -> CallStaticArgPlan::SkipEmpty,
+        all_type_references(has_type_reference, 0) -> CallStaticArgPlan::ExpandTypeRefsOnly,
+        _ -> CallStaticArgPlan::CloneAndRewriteIfChanged
     }
 }
 
-/*
-    Zero-allocation precheck gating pattern-vector collection for `Transition`
-    and `Match` destructuring patterns carrying an `application_type`.
-*/
-public machine has_applied_destructure_pattern(
-    pattern_has_app_type: @[bool]
-) -> bool {
-    any_true_step(pattern_has_app_type, 0u64)
+// Read directly from the arm's pattern slice. Only the two handles need
+// to survive a type or alias expansion. The default application ends the scan.
+public data AppliedPattern [copy] {
+    head: |relocation|::PageHandle;
+    application_type: |relocation|::PageHandle;
+    next: u64;
+}
+
+public machine next_applied_match_pattern(
+    patterns: @[|values|::MatchPattern],
+    index: u64
+) -> AppliedPattern
+    requires index <= patterns.length
+    terminates by patterns.length - index
+{
+    transition {
+        index == patterns.length -> AppliedPattern { .. },
+        _ -> {
+            let selected: AppliedPattern = applied_pattern(patterns[index], index + 1);
+            transition selected.application_type.arena_index != 0 {
+                true -> selected,
+                false -> next_applied_match_pattern(patterns, index + 1)
+            }
+        }
+    }
+}
+
+public machine next_applied_transition_pattern(
+    patterns: @[|control_flow|::TransitionPattern],
+    index: u64
+) -> AppliedPattern
+    requires index <= patterns.length
+    terminates by patterns.length - index
+{
+    transition {
+        index == patterns.length -> AppliedPattern { .. },
+        _ -> {
+            let pattern: |values|::TableDestructurePattern = patterns[index].pattern;
+            transition pattern.application_type.arena_index != 0 {
+                true -> AppliedPattern {
+                        head: pattern.head,
+                        application_type: pattern.application_type,
+                        next: index + 1
+                    },
+                false -> next_applied_transition_pattern(patterns, index + 1)
+            }
+        }
+    }
+}
+
+machine applied_pattern(
+    component: |values|::MatchPattern,
+    next: u64
+) -> AppliedPattern {
+    match component {
+        |values|::MatchPattern::Destructure { pattern } -> AppliedPattern {
+                head: pattern.head,
+                application_type: pattern.application_type,
+                next: next
+            },
+        _ -> AppliedPattern { .. }
+    }
 }
 
 /*
