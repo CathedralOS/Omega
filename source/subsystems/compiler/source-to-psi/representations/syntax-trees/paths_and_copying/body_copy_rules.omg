@@ -119,19 +119,31 @@ public machine copy_dispatch_subjects(
     generation: u32,
     expression_copies: @[ExpressionCopy]
 ) -> |rel|::PageHandleSpan {
+    copy_expression_handle_list(source, destination, used, generation, expression_copies)
+}
+
+// Call arguments, array elements and dispatch subjects all refer to the same
+// expression copies. The caller supplies the page that owns the handle list.
+public machine copy_expression_handle_list(
+    source: @[|rel|::PageHandle],
+    destination: @mutable [|rel|::PageHandle],
+    used: u32,
+    generation: u32,
+    expression_copies: @[ExpressionCopy]
+) -> |rel|::PageHandleSpan {
     let span: |rel|::PageHandleSpan = destination_span(used, destination.length, source.length, generation);
     transition span.count == 0u32 {
         true -> span,
         false -> {
             let row: @mutable [|rel|::PageHandle] = @mutable destination[(used as u64)..];
-            transition write_subjects(source, row, expression_copies, 0u64) {
+            transition write_handles(source, row, expression_copies, 0u64) {
                 false -> |rel|::PageHandleSpan { .. },
                 true -> span
             }
         }
     }
 
-    machine write_subjects(
+    machine write_handles(
         source: @[|rel|::PageHandle],
         row: @mutable [|rel|::PageHandle],
         copies: @[ExpressionCopy],
@@ -143,13 +155,13 @@ public machine copy_dispatch_subjects(
         transition index < source.length {
             false -> true,
             true -> {
-                let subject: |rel|::PageHandle = source[index];
-                let copied: |rel|::PageHandle = copied_expression(copies, subject);
-                transition subject.arena_index != 0u32 && copied.arena_index == 0u32 {
+                let expression: |rel|::PageHandle = source[index];
+                let copied: |rel|::PageHandle = copied_expression(copies, expression);
+                transition expression.arena_index != 0u32 && copied.arena_index == 0u32 {
                     true -> false,
                     false -> {
                         row[index] = copied;
-                        write_subjects(source, row, copies, index + 1u64)
+                        write_handles(source, row, copies, index + 1u64)
                     }
                 }
             }

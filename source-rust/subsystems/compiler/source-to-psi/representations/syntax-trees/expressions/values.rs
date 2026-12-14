@@ -289,6 +289,14 @@ impl ExpressionTable {
         self.expression_handles.insert_many(expressions)
     }
 
+    pub(crate) fn set_expression_handle(
+        &mut self,
+        slot: Handle<ExpressionHandle>,
+        expression: ExpressionHandle,
+    ) {
+        *self.expression_handles.get_mut(slot) = expression;
+    }
+
     pub fn insert_struct_fields(
         &mut self,
         fields: impl IntoIterator<Item = TableStructLiteralField>,

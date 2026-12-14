@@ -279,6 +279,59 @@ fn match_arms_preserve_order_source_and_nonnumeric_values() {
 }
 
 #[test]
+fn copied_arguments_keep_nested_arrays_and_repeated_values_in_order() {
+    use crate::expression::{ExpressionHandle, TableCallExpression};
+    use crate::identifier::Identifier;
+
+    let mut source = crate::SyntaxTrees::default();
+    let table = &mut source.expressions;
+    let first = table.insert(ExpressionNode::Boolean(true));
+    let last = table.insert(ExpressionNode::Boolean(false));
+    let empty = table.insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let elements = table.insert_expression_handles([last, empty, first]);
+    let array = table.insert(ExpressionNode::ArrayLiteral(elements));
+    let arguments = table.insert_expression_handles([first, array, last, array]);
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        callee: ExpressionHandle::invalid(),
+        receiver: ExpressionHandle::invalid(),
+        target: Identifier::generated("combine"),
+        target_is_static: true,
+        lifetime_arguments: Box::default(),
+        machine_arguments: Box::default(),
+        arguments,
+        evidence_arguments: Box::default(),
+        operational_acknowledgement: Default::default(),
+    })));
+
+    let mut destination = crate::SyntaxTrees::new_with_generation(source.source_id, 90);
+    let copied = destination.copy_expression_from(&source, call);
+    let table = &destination.expressions;
+    let &[left, nested, right, repeated] = table.expression_handles(table.call(copied).arguments)
+    else {
+        panic!("four call arguments")
+    };
+    assert_eq!(nested, repeated);
+    assert!(matches!(
+        table.expression(left),
+        ExpressionNode::Boolean(true)
+    ));
+    assert!(matches!(
+        table.expression(right),
+        ExpressionNode::Boolean(false)
+    ));
+    let ExpressionNode::ArrayLiteral(elements) = table.expression(nested) else {
+        panic!("array argument")
+    };
+    let &[start, middle, end] = table.expression_handles(*elements) else {
+        panic!("three array elements")
+    };
+    assert_eq!((start, end), (right, left));
+    assert!(
+        matches!(table.expression(middle), ExpressionNode::ArrayLiteral(values) if values.is_empty())
+    );
+}
+
+#[test]
 fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
     use crate::expression::{ExpressionHandle, ExpressionTable, TableCallExpression};
     use crate::identifier::Identifier;
