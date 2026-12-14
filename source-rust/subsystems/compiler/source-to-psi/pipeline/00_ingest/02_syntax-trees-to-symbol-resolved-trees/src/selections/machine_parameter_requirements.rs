@@ -14,7 +14,7 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind};
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::types::TypeReference;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 
 /*
     Resolve every authored nominal machine-parameter requirement only after
@@ -91,6 +91,79 @@ pub(crate) fn normalize_nominal_machine_parameter_requirements(
     }
 
     crate::names::assign_nominal_machine_requirement_arguments(program)?;
+    Ok(())
+}
+
+/// A direct callback belongs to the declaring operation, even if no build
+/// selects a native provider for it. Check after nominal normalization so an
+/// unresolved owner left as a const type cannot reach signature lowering.
+pub(crate) fn validate_native_callback_binders(
+    program: &SymbolResolvedTrees,
+    first_trait: usize,
+) -> Result<(), Diagnostic> {
+    let signatures = program
+        .traits
+        .iter()
+        .skip(first_trait)
+        .filter(|owner| owner.is_boundary)
+        .flat_map(|owner| program.trait_machine_signatures(owner.machines));
+    for signature in signatures {
+        let callbacks = &signature.native_callback_parameters;
+        for (index, callback) in callbacks.iter().enumerate() {
+            let name = callback.name.as_str();
+            let binder = callback.binder.as_str();
+            if program
+                .state_parameters(signature.parameters)
+                .iter()
+                .any(|p| p.name.as_str() == name)
+            {
+                return Err(Diagnostic::error(format!(
+                    "native callback parameter `{name}` repeats a runtime parameter name"
+                ))
+                .with_refusal_kind(ResolutionRefusalKind::DuplicateParameter)
+                .with_source_span(callback.name.source_span()));
+            }
+            let Some(parameter) = program
+                .data_type_parameters(signature.type_parameters)
+                .iter()
+                .find(|parameter| parameter.name.as_str() == binder)
+            else {
+                return Err(Diagnostic::error(format!(
+                    "native callback parameter `{name}` names unknown machine binder `{binder}`"
+                ))
+                .with_refusal_kind(ResolutionRefusalKind::InvalidRequirementReference)
+                .with_source_span(callback.binder.source_span()));
+            };
+            if !matches!(
+                parameter.kind,
+                TypeParameterKind::Machine {
+                    contract: MachineParameterContract::Nominal { .. }
+                }
+            ) {
+                let span = match &parameter.kind {
+                    TypeParameterKind::Const {
+                        type_reference: TypeReference::Named { name, .. },
+                    } => name.source_span(),
+                    _ => parameter.name.source_span(),
+                };
+                return Err(Diagnostic::error(format!(
+                    "native callback `{name}` needs one exact trait requirement for `{binder}`"
+                ))
+                .with_refusal_kind(ResolutionRefusalKind::InvalidRequirementReference)
+                .with_source_span(span));
+            }
+            if callbacks[..index]
+                .iter()
+                .any(|prior| prior.binder.as_str() == binder)
+            {
+                return Err(Diagnostic::error(format!(
+                    "native callback binder `{binder}` is assigned to more than one parameter"
+                ))
+                .with_refusal_kind(ResolutionRefusalKind::DuplicateParameter)
+                .with_source_span(callback.binder.source_span()));
+            }
+        }
+    }
     Ok(())
 }
 
