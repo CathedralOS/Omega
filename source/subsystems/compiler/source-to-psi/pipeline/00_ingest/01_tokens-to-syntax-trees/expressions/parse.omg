@@ -18,6 +18,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 
 public data ExpressionError [copy] {
     case ExpectedExpression;
+    case InvalidOmission;
     case InclusiveRangeMissingEnd;
     case ChainedComparison;
     case GenericCall;
@@ -40,6 +41,7 @@ public machine error_message(
         ExpressionError::ConstantPolicy { .. } -> "` is not available in a constant expression yet; use it in executable machine code",
         ExpressionError::InclusiveRangeMissingEnd -> "inclusive range `..=` requires an end expression",
         ExpressionError::ExpectedExpression -> "expected expression",
+        ExpressionError::InvalidOmission -> "field omission marker must be final and has no operand",
         ExpressionError::InvalidFloat -> "invalid float literal",
         ExpressionError::RetiredReal -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
         ExpressionError::UnknownFloatSuffix -> "unknown float literal suffix",
@@ -73,11 +75,14 @@ data IndexSite [copy] {
 // Each nested list saves its base in pending. Completed expression nodes
 // belong to the syntax tree, only unfinished operands live on this stack.
 data ExpressionStack {
+    pending_fields: [|values|::TableStructLiteralField; 128];
+    field_lists: ExpressionLists;
     frames: [Frame; 128];
     pending: [|rel|::PageHandle; 128];
     lists: ExpressionLists;
 }
 data Frame [copy] {
+    case StructLiteral(literal_frame: StructLiteralFrame);
     case Group;
     case ArrayLiteral(byte_start: u64, value_base: u64);
     case IndexStart(site: IndexSite);
@@ -99,6 +104,7 @@ public machine parse_expression_handle(
     table: @mutable |values|::ExpressionTable
 ) -> ExpressionResult {
     mutable stack: ExpressionStack;
+    stack.field_lists = ExpressionLists { page_used: table.field_count, .. };
     stack.lists = ExpressionLists { .. };
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
     let first: Step = Step::Operand { cursor: cursor, depth: 0 };
@@ -132,6 +138,7 @@ machine run(
                 Step::Operand { cursor, depth } -> {
                     let code: u8 = |input|::cursor_code(stream, cursor);
                     let next: Step = match {
+                        code == |tokens|::KIND_IDENTIFIER || code == |paths|::PIPE -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
                         code == |input|::PUNCT_LEFT_PAREN -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
                         code == |input|::PUNCT_LEFT_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
                         _ -> Step::Value {
@@ -149,7 +156,7 @@ machine run(
                                 code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
                                 code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT ->
                                     Step::Value { result: member(stream, table, handle, rest), depth: depth },
-                                _ -> chain_operand(stream, generation, table, stack, depth, handle, rest)
+                                _ -> chain_operand(source, stream, generation, table, stack, depth, handle, rest)
                             };
                             run(source, stream, generation, table, stack, next, remaining - 1)
                         },
@@ -200,6 +207,7 @@ machine refuse(
 }
 
 machine chain_operand(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
@@ -219,6 +227,14 @@ machine chain_operand(
                 true -> push_operator(stack, depth, right, rest, next),
                 false -> {
                     transition frame {
+                        Frame::StructLiteral { literal_frame } -> {
+                            transition {
+                                code == |input|::PUNCT_LEFT_PAREN || code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
+                                !finish_struct_field(literal_frame, stack.field_lists, @mutable stack.pending_fields[..], right) ->
+                                    Step::Stop { result: ExpressionResult::Incomplete },
+                                _ -> constructor_fields(source, stream, after_comma(stream, rest), generation, table, stack, depth - 1, literal_frame)
+                            }
+                        },
                         Frame::ArrayLiteral { byte_start, value_base } -> {
                             transition push_value(@mutable stack.lists, @mutable stack.pending[..], right) {
                                 false -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -520,16 +536,6 @@ machine primary(
                 |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE },
                 |input|::cursor_advance(stream, cursor)
             ),
-        code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") ->
-            utf16_literal(stream, |input|::cursor_advance(stream, cursor), location.span.start, generation, table),
-        code == |tokens|::KIND_IDENTIFIER || code == |paths|::PIPE -> {
-            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
-                |paths|::PathResult::Full -> ExpressionResult::Incomplete,
-                |paths|::PathResult::Expected { expected, site } -> ExpressionResult::Expected { code: expected, site: site },
-                |paths|::PathResult::Parsed { name, members, rest } ->
-                    insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members }, rest)
-            }
-        },
         _ -> ExpressionResult::Incomplete
     }
 }
@@ -790,5 +796,131 @@ public machine struct_literal_fields(
             StructLiteralStep::Closed { literal: literal, closing: closing }
         },
         _ -> StructLiteralStep::PageFull
+    }
+}
+// expressions/parse.rs::primary_path_head. A constructor consumes the
+// path directly. Only an ordinary name gets a separate expression node.
+machine primary_path_head(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64
+) -> Step {
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    transition |input|::cursor_code(stream, after) == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") {
+        true -> Step::Value {
+                result: utf16_literal(stream, after, span.start as u64, generation, table),
+                depth: depth
+            },
+        false -> {
+            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
+                |paths|::PathResult::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                |paths|::PathResult::Expected { expected, site } -> Step::Stop {
+                        result: ExpressionResult::Expected { code: expected, site: site }
+                    },
+                |paths|::PathResult::Parsed { name, members, rest } -> {
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
+                        false ->
+                            Step::Value {
+                                result: insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members }, rest),
+                                depth: depth
+                            },
+                        true -> {
+                            let frame: StructLiteralFrame = StructLiteralFrame {
+                                constructor_name: name,
+                                field_base: stack.field_lists.pending_count,
+                                ..
+                            };
+                            constructor_fields(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, depth, frame)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine after_comma(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |input|::ParserCursor {
+    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    }
+}
+
+// Field names are reserved before descent. Closing a child drains only
+// that child's suffix of pending_fields, leaving the parent slot on top.
+machine constructor_fields(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: StructLiteralFrame
+) -> Step {
+    transition cursor.pos <= cursor.end && cursor.end <= stream.kinds.length && frame.field_base <= stack.field_lists.pending_count && stack.field_lists.pending_count <= stack.pending_fields.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            let step: StructLiteralStep = struct_literal_fields(
+                frame,
+                @stream.kinds[cursor.pos..cursor.end],
+                @mutable stack.field_lists,
+                @stack.pending_fields[..],
+                @mutable table.fields[..],
+                generation
+            );
+            transition step {
+                StructLiteralStep::Closed { literal, closing } -> {
+                    transition closing < cursor.end - cursor.pos {
+                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                        true -> {
+                            mutable end: |input|::ParserCursor = cursor;
+                            end.pos = cursor.pos + closing;
+                            mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
+                            location.span.end = |tokens|::stream_span(stream, end.pos).end as u64;
+                            table.field_count = stack.field_lists.page_used;
+                            let node: |values|::ExpressionNode = |values|::ExpressionNode::StructLiteral { value: literal };
+                            Step::Value {
+                                result: insert(table, generation, location, node, |input|::cursor_advance(stream, end)),
+                                depth: depth
+                            }
+                        }
+                    }
+                },
+                StructLiteralStep::InvalidOmission -> refuse(ExpressionError::InvalidOmission, after_comma(stream, |input|::cursor_advance(stream, cursor))),
+                StructLiteralStep::ExpectedField -> Step::Stop {
+                        result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor }
+                    },
+                StructLiteralStep::Field -> {
+                    transition |paths|::field_name(source, stream, cursor, generation, @mutable table.path_text) {
+                        |paths|::FieldName::ExpectedIdentifier { site } ->
+                            Step::Stop {
+                                result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site }
+                            },
+                        |paths|::FieldName::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                        |paths|::FieldName::Parsed { qualifier, name, rest } -> {
+                            let colon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+                            transition {
+                                |input|::cursor_code(stream, rest) != colon -> Step::Stop {
+                                        result: ExpressionResult::Expected { code: colon, site: rest }
+                                    },
+                                !begin_struct_field(frame, @mutable stack.field_lists, @mutable stack.pending_fields[..], qualifier, name) ->
+                                    Step::Stop { result: ExpressionResult::Incomplete },
+                                _ -> descend(stack, depth, Frame::StructLiteral { literal_frame: frame }, |input|::cursor_advance(stream, rest))
+                            }
+                        }
+                    }
+                },
+                _ -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
+        }
     }
 }
