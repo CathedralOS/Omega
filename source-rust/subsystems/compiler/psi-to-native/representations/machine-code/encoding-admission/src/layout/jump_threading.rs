@@ -212,6 +212,18 @@ pub fn validate(
                     }
                     continue;
                 };
+                // A baseline fallthrough must keep its original edge and empty encoding.
+                if let ResolvedBranchEvidence::Jump(jump) = previous
+                    && source.bytes.is_empty()
+                {
+                    if source != row
+                        || jump.target_offset != source.offset
+                        || jump.byte_displacement != 0
+                    {
+                        return Err(Error::ArtifactMismatch);
+                    }
+                    continue;
+                }
                 let form = forms
                     .get(source.instruction)
                     .and_then(|forms| forms.matching(source.alternative, source.bytes.len()))

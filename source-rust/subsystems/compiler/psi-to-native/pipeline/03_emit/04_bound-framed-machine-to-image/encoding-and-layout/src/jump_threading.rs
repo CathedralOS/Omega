@@ -176,6 +176,8 @@ pub(super) fn thread(
                 budget.rule_evaluations(),
                 Axis::RuleEvaluations,
             )?;
+            let elided_jump =
+                row.bytes.is_empty() && matches!(branch, ResolvedBranchEvidence::Jump(_));
             let (target, offset, displacement) = match branch {
                 ResolvedBranchEvidence::Jump(j) => (
                     &mut j.target_block,
@@ -190,6 +192,14 @@ pub(super) fn thread(
             };
             let index =
                 lookup_block_index(&indices, *target).ok_or(Error::MissingTargetBlock(*target))?;
+            // Baseline layout may have elided a jump into a relay. Threading
+            // preserves widths, so this edge has no displacement to patch.
+            if elided_jump {
+                if *offset != row.offset || *displacement != 0 {
+                    return Err(Error::MalformedBranch(row.instruction));
+                }
+                continue;
+            }
             let Destination::End(end, end_offset) = exits[index] else {
                 continue;
             };

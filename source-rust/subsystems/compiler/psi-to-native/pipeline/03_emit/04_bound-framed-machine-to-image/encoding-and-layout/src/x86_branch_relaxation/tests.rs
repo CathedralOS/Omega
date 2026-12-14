@@ -1305,6 +1305,35 @@ fn jump_threading_redirects_taken_edges_and_rejects_forged_branch_bytes() {
 }
 
 #[test]
+fn jump_threading_preserves_elided_entry_to_a_relay() {
+    let mut before = threading_fixture(false, false);
+    let function = &mut before.functions[0];
+    let relay = function.blocks.pop().unwrap();
+    function.blocks.insert(1, relay);
+    function.blocks[0].instructions[0].bytes.clear();
+    reflow_production_functions(std::slice::from_mut(function), physical()).unwrap();
+    let forms =
+        [
+            machine_code::EncodedControlIndex::new(&control_rows(&before.functions, physical()))
+                .unwrap(),
+        ];
+    let mut result = before.clone();
+    let budget = sweep_budget();
+    let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
+    // The conditional can bypass the relay. The zero-width entry must still fall into it.
+    assert_eq!(usage.commits, 1);
+    assert_eq!(before.functions[0].blocks[0], result.functions[0].blocks[0]);
+    let check = |layout: &machine_code::ResolvedMachineLayout| {
+        encoding_admission::layout::jump_threading::validate(&before, layout, &forms, budget, usage)
+    };
+    check(&result).unwrap();
+    result.functions[0].blocks[0].instructions[0]
+        .bytes
+        .push(0x90);
+    assert!(check(&result).is_err());
+}
+
+#[test]
 fn jump_threading_preserves_blocks_with_a_move_and_branches_entering_cycles() {
     for (has_move, cycle) in [(true, false), (false, true)] {
         let before = threading_fixture(has_move, cycle);
