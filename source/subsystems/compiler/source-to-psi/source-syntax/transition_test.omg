@@ -1,3 +1,4 @@
+use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/expressions/values.omg;
@@ -304,4 +305,49 @@ public machine test_named_transition_duplicates_roll_back()
     check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.count == 0);
     check(|syntax|::parse_text("machine f() { transition x { T { a, b as a } if a -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.statements.dispatches.used.patterns == 0);
+}
+
+public machine test_transition_rows_fill_across_machine_bodies()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 4608];
+    // The first dispatch fills pending arms past 128. The rest share its
+    // published pages across the machine boundary.
+    let start: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { transition 1 {");
+    let first: u64 = repeat_text(@mutable source[..], start, " 0 -> 0,", 129);
+    let second: u64 = |src|::append_bytes(@mutable source[..], first, " } } machine g() {");
+    let end: u64 = repeat_text(@mutable source[..], second, " transition 1 { 0 -> 0 }", 127);
+    let full: u64 = |src|::append_bytes(@mutable source[..], end, " }");
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra() { transition 1 { 0 -> 0 } }");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.count == 0 && file.roots.tables.statements.dispatches.used.arms == 0);
+    check(file.roots.tables.statements.target_count == 0 && file.roots.tables.expressions.subject_count == 0);
+    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.tables.statements.dispatches.used.count == 128);
+    check(file.roots.tables.statements.dispatches.used.arms == 256 && file.roots.tables.statements.dispatches.used.patterns == 256);
+    check(file.roots.tables.statements.dispatches.items[0].arms.count == 129);
+    check(file.roots.tables.statements.dispatches.items[127].arms.start.arena_index == 256);
+    check(file.roots.tables.statements.dispatches.arms[255].patterns.start.arena_index == 256);
+    check(file.roots.tables.statements.dispatches.arms[255].target.arena_index == 256);
+
+    machine repeat_text(
+        output: @mutable [u8],
+        start: u64,
+        part: @[u8],
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let next: u64 = |src|::append_bytes(output, start, part);
+                repeat_text(output, next, part, remaining - 1)
+            }
+        }
+    }
 }

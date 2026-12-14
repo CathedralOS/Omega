@@ -32,7 +32,7 @@ public data Issue [copy] {
 // A suspended dispatch owns a suffix of the statement cursor's pending
 // arms. Only complete dispatches occupy the final, contiguous arm page.
 public data Pending {
-    arms: [|flow|::DispatchArm; 128];
+    arms: [|flow|::DispatchArm; |flow|::DISPATCH_CAPACITY];
     count: u32;
 }
 

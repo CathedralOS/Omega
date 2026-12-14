@@ -138,10 +138,12 @@ public data ExpressionQualifier [copy] {
 // one file-wide handle list. Their parent nodes also need source spans.
 public const EXPRESSION_HANDLE_CAPACITY: u64 = 1536u64;
 const EXPRESSION_CAPACITY: u64 = 2048u64;
+// Matches and transition dispatches share the file's subject captures.
+public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
 public const STRUCT_FIELD_CAPACITY: u64 = 512u64;
 
 public data ExpressionTable {
-    subjects: [MatchSubjectCapture; 128];
+    subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
     patterns: [MatchPattern; 128];
     match_fields: [TableMatchField; 128];
     arms: [TableMatchArm; 128];
