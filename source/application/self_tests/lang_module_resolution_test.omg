@@ -2736,7 +2736,7 @@ machine dependency_build_windows(
         start: u64,
         left: u64
     ) -> u64
-        terminates by left
+        terminates?
     {
         transition {
             left == 0 -> start,
