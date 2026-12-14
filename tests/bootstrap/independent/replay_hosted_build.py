@@ -1,5 +1,6 @@
 """Compare the production Build handoff from a Git tree and its frozen hosted deployment."""
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -106,7 +107,9 @@ def check_deployment(plan, packet, manifest):
                    for owner, target, lo, hi in manifest['edges'])
     observed_edges = sorted(row for row in plan if row[0] == 'edge')
     if observed_edges != edges:
-        raise ValueError(f'evaluated Product edges differ from the packet: {set(edges) ^ set(observed_edges)}')
+        missing = sorted((Counter(observed_edges) - Counter(edges)).elements())
+        extra = sorted((Counter(edges) - Counter(observed_edges)).elements())
+        raise ValueError(f'evaluated Product edges differ from the packet: missing={missing}, extra={extra}')
     # Core supplies the language implicitly. The installed system package is
     # an ordinary resolved dependency with a stable logical installation path.
     expected = sorted(('package', row['name'], 'installed/system' if row['role'] == 2 else row['root'])
@@ -213,6 +216,7 @@ def main():
     library = work / 'installed/source/library'
     runner = args.plan_runner.resolve(strict=True)
     reference_plan = observe(runner, reference, work, library)
+    check_deployment(reference_plan, packet, manifest)
     imported = selected_imports(reference_plan, args.revision, manifest['packages'])
     declared = deployment_origins.hosted_imports(construct.ROOT, args.revision)
     verify_load_inputs(imported, declared, runner, frozen, work, library)
@@ -221,7 +225,6 @@ def main():
                                   for path in sorted(paths)))
     if imported != declared:
         raise ValueError(f'captured nested Product imports differ from evaluated selections; see {observed}')
-    check_deployment(reference_plan, packet, manifest)
     frozen_plan = observe(runner, frozen, work, library)
     if reference_plan != frozen_plan:
         raise ValueError(f'Build handoffs differ; compare {work / "reference.tsv"} and {work / "frozen.tsv"}')
