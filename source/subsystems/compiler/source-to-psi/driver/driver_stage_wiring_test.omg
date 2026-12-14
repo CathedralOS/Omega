@@ -10,7 +10,7 @@ use {compiler_driver_declaration_usage_and_native_exports}/declaration_usage.omg
 use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg as pkg_7;
 use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as pkg_8;
 use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as pkg_9;
-use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as pkg_10;
+use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as layout_scopes;
 use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as pkg_11;
 use {compiler_driver_native_export_data}/layout_byte_encoder.omg as pkg_12;
 use {compiler_driver_opaque_representations_and_root_grants}/opaque_representations.omg as pkg_13;
@@ -60,7 +60,9 @@ public machine test_stage_packages_wired()
     require_ok(|pkg_7|::ROOTS_MODE_DIRECT == |pkg_7|::ROOTS_MODE_DIRECT);
     require_ok(|pkg_8|::ENTRY_SLOT_NONE == |pkg_8|::ENTRY_SLOT_NONE);
     require_ok(|pkg_9|::WITNESS_ACTION_ACCEPT == |pkg_9|::WITNESS_ACTION_ACCEPT);
-    require_ok(|pkg_10|::EMPTY_UNIT_BUCKET == |pkg_10|::EMPTY_UNIT_BUCKET);
+    mutable profiles: [u64; 1];
+    require_ok(|layout_scopes|::include_unique_id(@mutable profiles[..], 0, 7) == 1);
+    require_ok(profiles[0] == 7);
     require_ok(|pkg_11|::NATIVE_OK == |pkg_11|::NATIVE_OK);
     require_ok(|pkg_12|::ENCODE_OK == |pkg_12|::ENCODE_OK);
     require_ok(|pkg_13|::MULTIPLICITY_UNRESTRICTED == |pkg_13|::MULTIPLICITY_UNRESTRICTED);
