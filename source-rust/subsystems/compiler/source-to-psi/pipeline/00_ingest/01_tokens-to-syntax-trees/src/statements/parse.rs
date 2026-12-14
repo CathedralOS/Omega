@@ -24,11 +24,11 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
-    match input.current_word_spelling() {
+    let leading_word = match input.current_word_spelling() {
         Some("transition") => return parse_transition_block_handles(syntax_trees, input),
         Some("asm") => return parse_asm_block_statement_handles(syntax_trees, input),
-        _ => {}
-    }
+        word => word,
+    };
     if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
         Ok(parsed)
     } else if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
@@ -38,7 +38,7 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
         let handle = syntax_trees.items.append_statement_handle(statement);
         Ok((HandleSpan::from_parts(handle, 1), rest))
     } else {
-        let (statement, rest) = parse_statement_handle(syntax_trees, input)?;
+        let (statement, rest) = parse_statement_handle(syntax_trees, input, leading_word)?;
         let handle = syntax_trees.items.append_statement_handle(statement);
         Ok((HandleSpan::from_parts(handle, 1), rest))
     }
@@ -56,21 +56,23 @@ fn finish_semicolon_statement<'tokens, 'source>(
 fn parse_statement_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
+    leading_word: Option<&str>,
 ) -> ParseResult<'tokens, 'source, StatementHandle> {
-    match input.current_word_spelling() {
+    match leading_word {
         Some("if") => return parse_if_transition_statement_handle(syntax_trees, input),
         Some("relax") => {
             return Err(input.error_here(
                 "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit",
             ));
         }
-        Some("spawn") => {
-            let after_spawn = input.take_contextual("spawn")?;
-            if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
-                return Err(input.error_here(
-                    "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`",
-                ));
-            }
+        Some("spawn")
+            if input
+                .restarted_after_first()
+                .at_punctuation(PunctuationKind::LeftBrace) =>
+        {
+            return Err(input.error_here(
+                "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`",
+            ));
         }
         Some("_") => {
             let after_underscore = input.take_contextual("_")?;
@@ -242,5 +244,22 @@ fn parse_statement_handle<'tokens, 'source>(
                 .insert(StatementNode::Expression(expression)),
             input,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tests::{parse_error, parse_source};
+
+    #[test]
+    fn statement_words_depend_on_the_next_nontrivia_token() {
+        parse_source("machine run() { spawn /* comment */ (); _(); _ // comment\n = spawn(); }");
+        let retired = parse_error("machine run() { spawn // comment\n { work(); } }");
+        assert!(retired.message.contains("spawn { ... }"), "{retired:?}");
+        let discard = parse_error("machine run() { _ /* comment */ = 1; }");
+        assert!(
+            discard.message.contains("only a call can follow"),
+            "{discard:?}"
+        );
     }
 }

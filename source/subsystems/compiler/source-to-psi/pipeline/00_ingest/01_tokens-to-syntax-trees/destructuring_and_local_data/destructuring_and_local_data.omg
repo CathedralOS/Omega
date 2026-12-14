@@ -142,23 +142,7 @@ machine is_binding_mutability(
             let span: |cm|::TokenSpan = |cm|::stream_span(stream, index);
             let start: u64 = span.start as u64;
             let end: u64 = span.end as u64;
-            start <= end && end <= source.length && spells_mutable(@source[start..end], "mutable", 0u64)
-        }
-    }
-
-    machine spells_mutable(
-        bytes: @[u8],
-        word: @[u8],
-        index: u64
-    ) -> bool
-        requires index <= word.length
-        terminates by word.length - index
-    {
-        transition {
-            bytes.length != word.length -> false,
-            index == word.length -> true,
-            bytes[index] != word[index] -> false,
-            _ -> spells_mutable(bytes, word, index + 1u64)
+            start <= end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], "mutable")
         }
     }
 }
