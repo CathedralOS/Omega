@@ -2182,3 +2182,463 @@ public machine test_stage03_slice_b_negative_twins(
     ws.prog.decls[7].mono_origin_decl = 14u64;
     expect_collect_refused(ws, @src[..]);
 }
+
+public machine test_stage03_slice_c_machine_reaches_effects_and_process_exit(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 156] = root_reach_source();
+    setup_root_reach_program(ws);
+
+    // Entry `main` (decl 16) declares reaches ProcessExit + Derived (parent-closes to Base),
+    // suspends + blocks, and terminates with OP_PROCESS_EXIT(7i32).
+    ws.prog.effects.decl_reaches[16] = |arena|::REACH_BIT_PROCESS_EXIT | |arena|::bit_u64(9u8);
+    ws.prog.effects.decl_op_flags[16] = |arena|::EFF_HAS_REACHES | |arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS;
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 16u64;
+    ws.ir.ret_type = |psi|::TY_UNIT;
+    let v_code: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_I32, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_I32,
+            dst: v_code,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 7u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_PROCESS_EXIT,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: v_code,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 2u64, term_inst: 2u64 }, 0u64);
+    ws.ir.ok = true;
+
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    ws.prov.ok = true;
+    ws.cs.ok = true;
+    ws.cs.open_sync_inst = 0u64;
+    ws.cs.replay_root = 0u64;
+    ws.cs.ceil_reaches = |arena|::REACH_BIT_PROCESS_EXIT | |arena|::bit_u64(9u8);
+    ws.cs.derived_reaches = |arena|::REACH_BIT_PROCESS_EXIT;
+    ws.cs.derived_op_flags = |arena|::EFF_SUSPENDS;
+    |evidence|::bind_order(@ws.prog.deadlock, @mutable ws.cs.order_evidence);
+    require_true(|evidence|::bind_providers(@ws.prov, @mutable ws.cs.progress_providers));
+    require_true(|evidence|::bind_local(@ws.prog, @ws.ir, @mutable ws.cs.local_progress));
+    require_true(|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let art_len: u64 = pub_res.written;
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+    match art_len <= 16384u64 {
+        true -> {
+            let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
+            require_true(env_res.status == |env|::ENV_OK);
+            let sem_start: u64 = env_res.slices.semantic_start;
+            let sem_len: u64 = env_res.slices.semantic_len;
+            require_true(sem_start <= art_len && sem_len <= art_len - sem_start);
+            match sem_start <= art_len && sem_len <= art_len - sem_start {
+                true -> {
+                    let semantic: @[u8] = @ws.artifact[sem_start..sem_start + sem_len];
+                    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        semantic,
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(decoded.status == 0u8 && decoded.failed_section == |catalog|::SECTION_NONE && decoded.next == sem_len);
+                    // 4 user boundary methods + lazily emitted `{omega}::ProcessExit::exit_process`.
+                    require_true(decoded.counts.boundary_machine_count == 5u64);
+                    // Parent-closed machine reach: ProcessExit + Base + Derived = 3.
+                    require_true(ws.tables.machines[0].contract.has_declared_service_reach && ws.tables.machines[0].contract.declared_service_reach_count == 3u64);
+                    require_true(ws.tables.machines[0].contract.published_service_ceiling_count == 3u64);
+                    require_true(ws.tables.machines[0].contract.published_may_suspend && ws.tables.machines[0].contract.published_may_block);
+                    require_true(ws.tables.machine_envelopes[0].present && ws.tables.machine_envelopes[0].envelope.service_reach_count == 3u64);
+                    require_true(ws.tables.machine_envelopes[0].envelope.suspends && ws.tables.machine_envelopes[0].envelope.blocks);
+                    require_true(ws.tables.machines[0].body.call_formation_count == 1u64);
+                    require_true(ws.tables.unoptimized_behavior[0].operation_count == 1u64);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+
+    // Negative twin 1: unmapped machine reaches bit fails closed during append_checked.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    ws.cs.ceil_reaches = |arena|::REACH_BIT_PROCESS_EXIT | |arena|::bit_u64(50u8);
+    ws.cs.derived_reaches = 0u64;
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    // Negative twin 2: non-zero decl_must_flags fails closed during append_checked.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    ws.cs.ceil_reaches = |arena|::REACH_BIT_PROCESS_EXIT;
+    ws.prog.effects.decl_must_flags[16] = 1u8;
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+    ws.prog.effects.decl_must_flags[16] = 0u8;
+
+    // Negative twin 3: OP_PROCESS_EXIT without REACH_BIT_PROCESS_EXIT fails closed.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    ws.cs.ceil_reaches = |arena|::bit_u64(9u8);
+    ws.cs.derived_reaches = 0u64;
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    // Negative twin 4: OP_PROCESS_EXIT with non-i32 operand fails closed.
+    match v_code < |psi|::MAX_VALS {
+        true -> {
+            ws.ir.vals[v_code].type_id = |psi|::TY_U64;
+        },
+        _ -> require_true(false)
+    };
+    ws.ir.insts[1].type_id = |psi|::TY_U64;
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    ws.cs.ceil_reaches = |arena|::REACH_BIT_PROCESS_EXIT;
+    require_true(|evidence|::bind_local(@ws.prog, @ws.ir, @mutable ws.cs.local_progress));
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+}
+
+public machine test_stage03_slice_c_ranked_scc_cyclic_machine(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 156] = root_reach_source();
+    setup_root_reach_program(ws);
+    ws.prog.decls[16].param_count = 1u64;
+    ws.prog.term.has_terminates[16] = 0u8;
+
+    // 4-block terminating cyclic machine:
+    //   b1: jump b2
+    //   b2 (cyclic header): v2 = read p1; OP_RANK_CAPTURE(v2, 0); v3 = 0u32; v4 = v3 < v2; branch v4 ? b3 : b4
+    //   b3 (cyclic body):   v5 = read p1; OP_RANK_CAPTURE(v5, 0); v6 = 1u32; v7 = v5 -% v6; store p1, v7; OP_RANK_CHECK([v7]); jump b2
+    //   b4 (exit):          v8 = read p1; return v8
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 16u64;
+    ws.ir.ret_type = |psi|::TY_U32;
+    ws.ir.places[1] = |psi|::Place {
+        kind: |psi|::PLACE_PARAM,
+        mutable_flag: 1u8,
+        copy_kind: |arena|::COPY_COPY,
+        type_id: |psi|::TY_U32,
+        ..
+    };
+    ws.ir.place_count = 1u64;
+
+    // b1: inst 1 (jump b2)
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_JUMP,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 2u64,
+            arg1: 0u64,
+            imm: |psi|::JUMP_NORMAL,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 1u64, term_inst: 1u64 }, 0u64);
+
+    // b2: insts 2..6
+    let v2: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 2u64, src_tok: 0u64 }, 0u64);
+    let v3: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U32, def_inst: 4u64, src_tok: 0u64 }, 0u64);
+    let v4: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 5u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_READ,
+            type_id: |psi|::TY_U32,
+            dst: v2,
+            arg0: 1u64,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    ws.ir.erased_mode = |psi|::INST_ERASED;
+    let b2_cap_inst: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RANK_CAPTURE,
+            type_id: |psi|::TY_U32,
+            dst: 0u64,
+            arg0: v2,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    ws.ir.erased_mode = 0u8;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_U32,
+            dst: v3,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CMP_LT,
+            type_id: |psi|::TY_BOOL,
+            dst: v4,
+            arg0: v3,
+            arg1: v2,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_BRANCH,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: v4,
+            arg1: 3u64,
+            imm: 4u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 2u64, inst_count: 5u64, term_inst: 6u64 }, 0u64);
+
+    // b3: insts 7..13
+    let v5: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 7u64, src_tok: 0u64 }, 0u64);
+    let v6: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U32, def_inst: 9u64, src_tok: 0u64 }, 0u64);
+    let v7: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 10u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_READ,
+            type_id: |psi|::TY_U32,
+            dst: v5,
+            arg0: 1u64,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    ws.ir.erased_mode = |psi|::INST_ERASED;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RANK_CAPTURE,
+            type_id: |psi|::TY_U32,
+            dst: 0u64,
+            arg0: v5,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    ws.ir.erased_mode = 0u8;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_U32,
+            dst: v6,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 1u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_SUB_WRAP,
+            type_id: |psi|::TY_U32,
+            dst: v7,
+            arg0: v5,
+            arg1: v6,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_STORE,
+            type_id: |psi|::TY_UNIT,
+            dst: 1u64,
+            arg0: v7,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    ws.ir.call_args[1] = v7;
+    ws.ir.call_arg_count = 1u64;
+    ws.ir.erased_mode = |psi|::INST_ERASED;
+    let b3_chk_inst: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RANK_CHECK,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 16u64,
+            arg1: 1u64,
+            imm: (1u64 << 8u64) | 1u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    ws.ir.erased_mode = 0u8;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_JUMP,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 2u64,
+            arg1: 0u64,
+            imm: |psi|::JUMP_NORMAL,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 7u64, inst_count: 7u64, term_inst: 13u64 }, 0u64);
+
+    // b4: insts 14..15
+    let v8: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 14u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_READ,
+            type_id: |psi|::TY_U32,
+            dst: v8,
+            arg0: 1u64,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_U32,
+            dst: 0u64,
+            arg0: v8,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 14u64, inst_count: 2u64, term_inst: 15u64 }, 0u64);
+    ws.ir.ok = true;
+    require_true(b2_cap_inst == 3u64 && b3_chk_inst == 12u64);
+
+    // Positive twin: lowers ranked_scc tag 3 and decodes cleanly through envelope + semantic module + machine_body_prefix.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    append_main_checked(ws, @src[..], 16u64);
+
+    let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        16u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let art_len: u64 = pub_res.written;
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+    match art_len <= 16384u64 {
+        true -> {
+            let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
+            require_true(env_res.status == |env|::ENV_OK);
+            let sem_start: u64 = env_res.slices.semantic_start;
+            let sem_len: u64 = env_res.slices.semantic_len;
+            require_true(sem_start <= art_len && sem_len <= art_len - sem_start);
+            match sem_start <= art_len && sem_len <= art_len - sem_start {
+                true -> {
+                    let semantic: @[u8] = @ws.artifact[sem_start..sem_start + sem_len];
+                    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        semantic,
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(decoded.status == 0u8 && decoded.failed_section == |catalog|::SECTION_NONE && decoded.next == sem_len);
+                    require_true(ws.tables.machines[0].contract.termination == 1u8 && ws.tables.machine_envelopes[0].envelope.terminates);
+                    require_true(ws.tables.machines[0].body.block_count == 4u64);
+                    let m_start: u64 = ws.tables.machines[0].start;
+                    match semantic.length > 10u64 && m_start < semantic.length - 10u64 {
+                        true -> {
+                            require_true(semantic[m_start + 10u64] == 3u8);
+                        },
+                        _ -> require_true(false)
+                    };
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+
+    // Negative twin 1: cyclic terminating machine with captures but no OP_RANK_CHECK fails closed.
+    ws.ir.insts[12].op = |psi|::OP_NOP;
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    require_true(|evidence|::bind_local(@ws.prog, @ws.ir, @mutable ws.cs.local_progress));
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+    ws.ir.insts[12].op = |psi|::OP_RANK_CHECK;
+
+    // Negative twin 2: cyclic terminating machine missing OP_RANK_CAPTURE on a cyclic block fails closed.
+    ws.ir.insts[3].op = |psi|::OP_NOP;
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 16u64) == 1u64);
+    require_true(|evidence|::bind_local(@ws.prog, @ws.ir, @mutable ws.cs.local_progress));
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+}

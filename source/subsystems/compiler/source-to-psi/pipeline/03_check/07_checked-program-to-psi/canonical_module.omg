@@ -33,6 +33,7 @@ public data CanonicalStage03Module {
     domain_bit_to_id: [u64; 64];
     decl_type_count: u64;
     declarations_collected: bool;
+    process_exit_boundary_id: u64;
     // Registration assigns forward-call identities. Assembly consumes the
     // same sequence exactly once under one progress and provider snapshot.
     assembled: u64;
@@ -55,9 +56,21 @@ data BlockInputs {
 data ScalarFlow {
     reached: [bool; 512];
     planned: [bool; 512];
+    cyclic: bool;
+    in_cycle: [bool; 512];
     inputs: [BlockInputs; 512];
     terminators: [|psi|::Inst; 512];
     kinds: [u8; 1024];
+}
+
+data BlockRankState [copy] {
+    capture_count: u64;
+    capture_vals: [u64; 8];
+    capture_specs: [|canon|::PublishedScalarSpec; 8];
+    has_check: bool;
+    check_count: u64;
+    check_vals: [u64; 8];
+    check_specs: [|canon|::PublishedScalarSpec; 8];
 }
 
 data ScalarFrame {
@@ -125,6 +138,7 @@ public machine canonical_stage03_init(
     clear_domain_map(@mutable module.domain_bit_to_id, 0u64);
     module.decl_type_count = 0u64;
     module.declarations_collected = false;
+    module.process_exit_boundary_id = 0u64;
     module.assembled = 0;
     module.last_decl_id = 0;
     module.progress_root = 0;
@@ -226,6 +240,82 @@ machine resolve_inst_type(
         ins.type_id != 0u16 -> ins.type_id,
         ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS -> ir.vals[ins.dst].type_id,
         _ -> 0u16
+    }
+}
+
+machine scalar_type_to_rank_spec(
+    st: |scalar|::ScalarType
+) -> |canon|::PublishedScalarSpec {
+    match {
+        st.tag == 0u8 || st.tag == 255u8 || |scalar|::is_boolean(st) -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_NONE, width: 0u16 },
+        st.signed -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: st.width },
+        _ -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: st.width }
+    }
+}
+
+machine expand_collected_service_parents_top(
+    module: @CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    mask: u64,
+    remaining: u64
+) -> u64
+    requires prog.decl_count < |arena|::MAX_DECLS
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> mask,
+        _ -> {
+            let next: u64 = scan_expand(module, prog, 1u64, mask);
+            transition next == mask {
+                true -> mask,
+                _ -> expand_collected_service_parents_top(module, prog, next, remaining - 1u64)
+            }
+        }
+    }
+
+    machine scan_expand(
+        module: @CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        acc: u64
+    ) -> u64
+        requires did <= |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - did
+    {
+        transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+            true -> acc,
+            _ -> {
+                let svc: u64 = module.decl_to_service_id[did];
+                let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
+                let next_acc: u64 = match svc != 0u64 && bmask != 0u64 && (acc & bmask) != 0u64 {
+                    true -> acc | prog.effects.boundary_parent_mask[did],
+                    _ -> acc
+                };
+                scan_expand(module, prog, did + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+machine find_service_id_by_mask(
+    module: @CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    want_bit_mask: u64,
+    did: u64
+) -> u64
+    requires did <= |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+    terminates by |arena|::MAX_DECLS - did
+{
+    transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+        true -> 0u64,
+        _ -> {
+            let svc: u64 = module.decl_to_service_id[did];
+            let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
+            transition svc != 0u64 && bmask == want_bit_mask {
+                true -> svc,
+                _ -> find_service_id_by_mask(module, prog, want_bit_mask, did + 1u64)
+            }
+        }
     }
 }
 
@@ -2908,6 +2998,78 @@ public machine canonical_stage03_append_checked(
         }
     }
 
+    machine lower_machine_service_reach(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        reach_mask: u64,
+        spec: @mutable |canon|::PublishedMachineSpec
+    ) -> bool {
+        let first_reach: u64 = module.input.machine_service_id_count;
+        match reach_mask == 0u64 {
+            true -> {
+                spec.first_service_reach = first_reach;
+                spec.service_reach_count = 0u64;
+                true
+            },
+            false ->
+                match prog.decl_count >= |arena|::MAX_DECLS || (reach_mask & 9223372036854775808u64) != 0u64 {
+                    true -> false,
+                    false -> {
+                        let want_mask: u64 = expand_collected_service_parents_top(module, prog, reach_mask, 64u64);
+                        match (want_mask & 9223372036854775808u64) != 0u64 {
+                            true -> false,
+                            false -> {
+                                let step: ServiceParentStep = append_machine_service_ids(module, prog, want_mask, 1u64, 0u64, 0u64);
+                                let end_reach: u64 = module.input.machine_service_id_count;
+                                match step.ok && step.covered_mask == want_mask && end_reach >= first_reach {
+                                    true -> {
+                                        spec.first_service_reach = first_reach;
+                                        spec.service_reach_count = end_reach - first_reach;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+
+        machine append_machine_service_ids(
+            module: @mutable CanonicalStage03Module,
+            prog: @|pops|::ProgramArena,
+            want_mask: u64,
+            s_did: u64,
+            prev_svc: u64,
+            covered_mask: u64
+        ) -> ServiceParentStep
+            requires s_did <= |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+            terminates by |arena|::MAX_DECLS - s_did
+        {
+            transition s_did > prog.decl_count || s_did >= |arena|::MAX_DECLS {
+                true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
+                _ -> {
+                    let s_svc: u64 = module.decl_to_service_id[s_did];
+                    let s_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[s_did]);
+                    transition s_svc == 0u64 || s_mask == 0u64 || (want_mask & s_mask) == 0u64 {
+                        true -> append_machine_service_ids(module, prog, want_mask, s_did + 1u64, prev_svc, covered_mask),
+                        _ -> {
+                            let midx: u64 = module.input.machine_service_id_count;
+                            transition (covered_mask & s_mask) == 0u64 && s_svc > prev_svc && midx < |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS {
+                                true -> {
+                                    module.input.machine_service_ids[midx] = s_svc;
+                                    module.input.machine_service_id_count = midx + 1u64;
+                                    append_machine_service_ids(module, prog, want_mask, s_did + 1u64, s_svc, covered_mask | s_mask)
+                                },
+                                _ -> ServiceParentStep { ok: false, covered_mask: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine lower_graph(
         module: @mutable CanonicalStage03Module,
         src: @[u8],
@@ -2937,7 +3099,10 @@ public machine canonical_stage03_append_checked(
             ..
         };
         let flags: u8 = prog.effects.decl_op_flags[decl_id];
+        let op_flags: u8 = flags | cs.derived_op_flags;
+        let must_flags: u8 = prog.effects.decl_must_flags[decl_id];
         let crash_mask: u8 = cs.ceil_crashes | cs.derived_crashes;
+        let reach_mask: u64 = cs.ceil_reaches | cs.derived_reaches;
         spec.promises = |canon|::ScalarPromises {
             // A machine promises termination unless its header opts out.
             termination: (prog.term.has_terminates[decl_id] & |arena|::TERM_OPT_OUT) == 0,
@@ -2945,23 +3110,25 @@ public machine canonical_stage03_append_checked(
             authored_invokes: (flags & |arena|::EFF_HAS_INVOKES) != 0,
             crash_mask: crash_mask
         };
+        spec.may_suspend = (op_flags & |arena|::EFF_SUSPENDS) != 0u8;
+        spec.may_block = (op_flags & |arena|::EFF_BLOCKS) != 0u8;
         spec.first_param = module.input.param_count;
         spec.first_block = module.input.blocks.count;
         spec.result.scalar_type = map_scalar_type(prog, ir.ret_type);
         mutable frame: ScalarFrame;
         mutable flow: ScalarFlow;
+        flow.cyclic = false;
         clear_reached(@mutable flow, 1);
         let next: u64 = collect_params(module, prog, ir, @mutable frame.places, 1, 1);
         transition {
             package >= prog.mods.package_key_count || package >= prog.mods.package_keys.length -> false,
-            // This profile encodes empty proposition and service lists. Never
-            // sign those lists for a richer checked contract.
+            // This profile encodes empty proposition and invokes lists, and no must_* effects.
             decl.req_count != 0 || decl.contract_count != 0 -> false,
-            cs.ceil_reaches != 0 || cs.ceil_invokes != 0 || (crash_mask & 252u8) != 0u8 -> false,
-            cs.derived_reaches != 0 || cs.derived_invokes != 0 -> false,
-            ((flags | cs.derived_op_flags) & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) != 0 -> false,
+            must_flags != 0u8 || cs.ceil_invokes != 0 || cs.derived_invokes != 0 || (crash_mask & 252u8) != 0u8 -> false,
+            (reach_mask & 9223372036854775808u64) != 0u64 -> false,
             next == 0 || next >= |psi|::MAX_VALS || module.input.param_count < spec.first_param -> false,
-            spec.result.scalar_type.tag == 0 || spec.name_len == 0 || !plan(prog, ir, cs, @mutable flow, spec.promises.termination) -> false,
+            spec.result.scalar_type.tag == 0 || spec.name_len == 0 || !lower_machine_service_reach(module, prog, reach_mask, @mutable spec) -> false,
+            !plan(prog, ir, cs, @mutable flow, spec.promises.termination) -> false,
             _ -> {
                 spec.param_count = module.input.param_count - spec.first_param;
                 // The signature declares its own result. Each return provides a
@@ -2977,9 +3144,16 @@ public machine canonical_stage03_append_checked(
                 };
                 frame.next_op = 1;
                 frame.next_edge = 1;
-                let ok: bool = lower_blocks(module, prog, ir, @flow, @mutable frame, 1);
+                let track_ranks: bool = spec.promises.termination && flow.cyclic;
+                let first_rblk: u64 = module.input.ranked_block_count;
+                let first_redge: u64 = module.input.ranked_edge_count;
+                let ok: bool = lower_blocks(module, prog, ir, @flow, @mutable frame, reach_mask, track_ranks, 1);
                 let end: u64 = module.input.blocks.count;
-                transition ok && end > spec.first_block {
+                let ranks_ok: bool = match ok && track_ranks {
+                    true -> finalize_ranked_component(module, prog, ir, @flow, first_rblk, first_redge, @mutable spec),
+                    false -> ok
+                };
+                transition ranks_ok && end > spec.first_block {
                     true -> {
                         spec.block_count = end - spec.first_block;
                         spec.package_key = prog.mods.package_keys[package];
@@ -3003,6 +3177,7 @@ public machine canonical_stage03_append_checked(
             true -> {
                 flow.reached[id] = id == 1;
                 flow.planned[id] = false;
+                flow.in_cycle[id] = false;
                 clear_reached(flow, id + 1)
             },
             _ -> {}
@@ -3019,10 +3194,11 @@ public machine canonical_stage03_append_checked(
         transition {
             ir.block_count >= |psi|::MAX_BLOCKS -> false,
             !plan_fixpoint(ir, cs, flow, ir.block_count) -> false,
-            // Terminating machines with control cycles require ranked_scc,
-            // which this scalar profile does not yet emit. Fail closed.
-            requires_termination && has_control_cycle(ir, flow) -> false,
-            _ -> analyze_fixpoint(prog, ir, flow, ir.block_count + 1)
+            _ -> {
+                let is_cyclic: bool = mark_control_cycles(ir, flow);
+                flow.cyclic = is_cyclic;
+                analyze_fixpoint(prog, ir, flow, requires_termination && is_cyclic, ir.block_count + 1)
+            }
         }
     }
 
@@ -3070,6 +3246,7 @@ public machine canonical_stage03_append_checked(
                         let supported: bool = match {
                             term.op == |psi|::OP_RETURN -> true,
                             term.op == |psi|::OP_CRASH && (term.arg0 == 1 || term.arg0 == 2) && term.arg1 == 0 -> true,
+                            term.op == |psi|::OP_PROCESS_EXIT && term.arg0 > 0u64 && term.arg0 < |psi|::MAX_VALS -> true,
                             term.op == |psi|::OP_JUMP && term.imm == |psi|::JUMP_NORMAL -> mark(flow, term.arg0, ir.block_count),
                             term.op == |psi|::OP_BRANCH -> {
                                 let dead: u8 = cs.cfg.foldable_branch_edges[id];
@@ -3115,15 +3292,17 @@ public machine canonical_stage03_append_checked(
         }
     }
 
-    machine has_control_cycle(
+    machine mark_control_cycles(
         ir: @|psi|::TerminalMachine,
-        flow: @ScalarFlow
+        flow: @mutable ScalarFlow
     ) -> bool {
         mutable indegree: [u16; 512];
         mutable peeled: [bool; 512];
+        mutable rpeeled: [bool; 512];
         count_indegrees(ir, flow, @mutable indegree, 1);
         peel_rounds(ir, flow, @mutable indegree, @mutable peeled, ir.block_count);
-        any_unpeeled(ir, flow, @peeled, 1)
+        rpeel_rounds(ir, flow, @peeled, @mutable rpeeled, ir.block_count);
+        record_in_cycle(ir, flow, @peeled, @rpeeled, 1, false)
 
         // Count and remove the same edges, including both arms when
         // a branch has a single destination.
@@ -3226,19 +3405,87 @@ public machine canonical_stage03_append_checked(
             }
         }
 
-        machine any_unpeeled(
+        machine succ_is_dead(
+            flow: @ScalarFlow,
+            peeled: @[bool; 512],
+            rpeeled: @[bool; 512],
+            target: u64
+        ) -> bool {
+            match target < |psi|::MAX_BLOCKS {
+                true -> !flow.reached[target] || peeled[target] || rpeeled[target],
+                false -> true
+            }
+        }
+
+        machine all_succs_dead(
+            flow: @ScalarFlow,
+            peeled: @[bool; 512],
+            rpeeled: @[bool; 512],
+            term: |psi|::Inst
+        ) -> bool {
+            match term.op {
+                |psi|::OP_JUMP -> succ_is_dead(flow, peeled, rpeeled, term.arg0),
+                |psi|::OP_BRANCH -> succ_is_dead(flow, peeled, rpeeled, term.arg1) && succ_is_dead(flow, peeled, rpeeled, term.imm),
+                _ -> true
+            }
+        }
+
+        machine rpeel_rounds(
             ir: @|psi|::TerminalMachine,
             flow: @ScalarFlow,
             peeled: @[bool; 512],
-            id: u64
+            rpeeled: @mutable [bool; 512],
+            remaining: u64
+        )
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> {},
+                rpeel_once(ir, flow, peeled, rpeeled, 1, false) -> rpeel_rounds(ir, flow, peeled, rpeeled, remaining - 1),
+                _ -> {}
+            }
+        }
+
+        machine rpeel_once(
+            ir: @|psi|::TerminalMachine,
+            flow: @ScalarFlow,
+            peeled: @[bool; 512],
+            rpeeled: @mutable [bool; 512],
+            id: u64,
+            changed: bool
         ) -> bool
             requires id <= |psi|::MAX_BLOCKS
             terminates by |psi|::MAX_BLOCKS - id
         {
             transition {
-                id > ir.block_count || id >= |psi|::MAX_BLOCKS -> false,
-                flow.reached[id] && !peeled[id] -> true,
-                _ -> any_unpeeled(ir, flow, peeled, id + 1)
+                id > ir.block_count || id >= |psi|::MAX_BLOCKS -> changed,
+                !flow.reached[id] || peeled[id] || rpeeled[id] || !all_succs_dead(flow, peeled, rpeeled, flow.terminators[id]) ->
+                    rpeel_once(ir, flow, peeled, rpeeled, id + 1, changed),
+                _ -> {
+                    rpeeled[id] = true;
+                    rpeel_once(ir, flow, peeled, rpeeled, id + 1, true)
+                }
+            }
+        }
+
+        machine record_in_cycle(
+            ir: @|psi|::TerminalMachine,
+            flow: @mutable ScalarFlow,
+            peeled: @[bool; 512],
+            rpeeled: @[bool; 512],
+            id: u64,
+            found: bool
+        ) -> bool
+            requires id <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - id
+        {
+            transition {
+                id > ir.block_count || id >= |psi|::MAX_BLOCKS -> found,
+                _ -> {
+                    let cyc: bool = flow.reached[id] && !peeled[id] && !rpeeled[id];
+                    flow.in_cycle[id] = cyc;
+                    record_in_cycle(ir, flow, peeled, rpeeled, id + 1, found || cyc)
+                }
             }
         }
     }
@@ -3247,16 +3494,17 @@ public machine canonical_stage03_append_checked(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @mutable ScalarFlow,
+        track_ranks: bool,
         remaining: u64
     ) -> bool
         terminates by remaining
     {
-        let step: FlowStep = analyze(prog, ir, flow, ir.block_count, false);
+        let step: FlowStep = analyze(prog, ir, flow, track_ranks, ir.block_count, false);
         transition {
             !step.ok -> false,
             !step.changed -> true,
             remaining == 0 -> false,
-            _ -> analyze_fixpoint(prog, ir, flow, remaining - 1)
+            _ -> analyze_fixpoint(prog, ir, flow, track_ranks, remaining - 1)
         }
     }
 
@@ -3264,6 +3512,7 @@ public machine canonical_stage03_append_checked(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @mutable ScalarFlow,
+        track_ranks: bool,
         id: u64,
         changed: bool
     ) -> FlowStep
@@ -3272,7 +3521,7 @@ public machine canonical_stage03_append_checked(
         transition {
             id == 0 -> FlowStep { ok: true, changed: changed },
             id >= |psi|::MAX_BLOCKS -> FlowStep { ok: false, changed: false },
-            !flow.reached[id] -> analyze(prog, ir, flow, id - 1, changed),
+            !flow.reached[id] -> analyze(prog, ir, flow, track_ranks, id - 1, changed),
             _ -> {
                 let block: |psi|::Block = ir.blocks[id];
                 let term: |psi|::Inst = flow.terminators[id];
@@ -3291,10 +3540,11 @@ public machine canonical_stage03_append_checked(
                     true -> true,
                     _ -> need_value(@mutable next_inputs, term.arg0)
                 };
-                transition ok && demand(prog, ir, @mutable next_inputs, @mutable flow.kinds, block.first_inst, block.term_inst) {
+                let demand_ranks: bool = track_ranks && flow.in_cycle[id];
+                transition ok && demand(prog, ir, @mutable next_inputs, @mutable flow.kinds, demand_ranks, block.first_inst, block.term_inst) {
                     true -> {
                         let diff: bool = replace_inputs(@mutable flow.inputs[id], @next_inputs, 0, false);
-                        analyze(prog, ir, flow, id - 1, changed || diff)
+                        analyze(prog, ir, flow, track_ranks, id - 1, changed || diff)
                     },
                     _ -> FlowStep { ok: false, changed: false }
                 }
@@ -3402,6 +3652,7 @@ public machine canonical_stage03_append_checked(
         ir: @|psi|::TerminalMachine,
         inputs: @mutable BlockInputs,
         kinds: @mutable [u8; 1024],
+        demand_ranks: bool,
         start: u64,
         end: u64
     ) -> bool
@@ -3414,6 +3665,11 @@ public machine canonical_stage03_append_checked(
                 let at: u64 = end - 1;
                 let ins: |psi|::Inst = ir.insts[at];
                 let ok: bool = match {
+                    demand_ranks && ins.op == |psi|::OP_RANK_CAPTURE -> need_value(inputs, ins.arg0),
+                    demand_ranks && ins.op == |psi|::OP_RANK_CHECK -> {
+                        let arity: u64 = ins.imm & 255u64;
+                        arity > 0u64 && arity <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && demand_arguments(ir, inputs, ins.arg1, arity)
+                    },
                     ins.op == |psi|::OP_NOP || (ir.inst_flags[at] & |psi|::INST_ERASED) != 0 -> true,
                     ins.op == |psi|::OP_STORE -> ins.dst > 0 && ins.dst < |psi|::MAX_PLACES && set_input(inputs, ins.dst, false) && need_value(inputs, ins.arg0),
                     ins.op == |psi|::OP_CALL && ins.type_id == |psi|::TY_UNIT -> {
@@ -3435,7 +3691,7 @@ public machine canonical_stage03_append_checked(
                     }
                 };
                 transition ok {
-                    true -> demand(prog, ir, inputs, kinds, start, at),
+                    true -> demand(prog, ir, inputs, kinds, demand_ranks, start, at),
                     _ -> false
                 }
             }
@@ -3496,12 +3752,451 @@ public machine canonical_stage03_append_checked(
         }
     }
 
+    machine ensure_process_exit_boundary(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena
+    ) -> u64 {
+        match module.process_exit_boundary_id != 0u64 {
+            true -> module.process_exit_boundary_id,
+            false ->
+                match prog.decl_count >= |arena|::MAX_DECLS {
+                    true -> 0u64,
+                    false -> {
+                        let pe_svc_id: u64 = find_service_id_by_mask(module, prog, |arena|::REACH_BIT_PROCESS_EXIT, 1u64);
+                        let bm_count: u64 = module.input.boundary_machine_count;
+                        let fpo: u64 = module.input.boundary_param_order_count;
+                        let fsc: u64 = module.input.boundary_scalar_param_count;
+                        let fsv: u64 = module.input.boundary_service_id_count;
+                        match pe_svc_id >= 1u64 && pe_svc_id <= module.input.service_count && pe_svc_id <= |canon|::CANONICAL_MAX_SERVICES && bm_count < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+                                && fpo < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER && fsv < |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS {
+                            false -> 0u64,
+                            true -> {
+                                let pe_svc: |canon|::PublishedServiceSpec = module.input.services[pe_svc_id - 1u64];
+                                let pe_name: @[u8] = "{omega}::ProcessExit::exit_process";
+                                let ns: u64 = |canon|::push_name_bytes(@mutable module.input, pe_name);
+                                let pushed_sc: bool = |canon|::push_boundary_scalar_spec_param(
+                                    @mutable module.input,
+                                    |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32u16 }
+                                );
+                                let prev_id: u64 = match bm_count == 0u64 {
+                                    true -> 0u64,
+                                    false -> module.input.boundary_machines[bm_count - 1u64].id
+                                };
+                                match ns < |canon|::CANONICAL_MAX_NAMES && pushed_sc && pe_svc.name_len > 0u64 && prev_id < 18446744073709551615u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        let new_bm_id: u64 = prev_id + 1u64;
+                                        module.input.boundary_param_order[fpo] = |acall|::PARAMETER_KIND_SCALAR;
+                                        module.input.boundary_param_order_count = fpo + 1u64;
+                                        module.input.boundary_service_ids[fsv] = pe_svc_id;
+                                        module.input.boundary_service_id_count = fsv + 1u64;
+                                        mutable unit_res: |acall|::BoundaryCallResultWire;
+                                        unit_res.tag = CALL_RESULT_UNIT;
+                                        module.input.boundary_machines[bm_count] = |canon|::PublishedBoundaryMachineSpec {
+                                            id: new_bm_id,
+                                            name_start: ns,
+                                            name_len: pe_name.length,
+                                            owner_start: pe_svc.name_start,
+                                            owner_len: pe_svc.name_len,
+                                            role: |acall|::BOUNDARY_ROLE_CALLABLE,
+                                            kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+                                            completion: |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+                                            unconditional_termination: true,
+                                            has_attachment: false,
+                                            attachment: 0u64,
+                                            first_param_order: fpo,
+                                            param_order_count: 1u64,
+                                            first_scalar_param: fsc,
+                                            scalar_param_count: 1u64,
+                                            first_struct_param: 0u64,
+                                            struct_param_count: 0u64,
+                                            result: unit_res,
+                                            first_require: 0u64,
+                                            require_count: 0u64,
+                                            first_fixed_reach: fsv,
+                                            fixed_reach_count: 1u64,
+                                            service_reach_is_installation_bound: false,
+                                            has_owning_service: true,
+                                            owning_service: pe_svc_id,
+                                            first_service_ceiling: fsv,
+                                            service_ceiling_count: 1u64,
+                                            first_sync_entry: 0u64,
+                                            sync_entry_count: 0u64
+                                        };
+                                        module.input.boundary_machine_count = bm_count + 1u64;
+                                        module.process_exit_boundary_id = new_bm_id;
+                                        new_bm_id
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine append_rank_tuple(
+        module: @mutable CanonicalStage03Module,
+        vals: @[u64; 8],
+        specs: @[|canon|::PublishedScalarSpec; 8],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= count, count <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> true,
+            _ -> {
+                let rv_idx: u64 = module.input.rank_value_count;
+                transition rv_idx < |canon|::CANONICAL_MAX_RANK_VALUES && vals[idx] != 0u64 && |canon|::is_valid_rank_scalar_spec(specs[idx]) {
+                    true -> {
+                        module.input.rank_values[rv_idx] = |canon|::PublishedRankValue { spec: specs[idx], value_id: vals[idx] };
+                        module.input.rank_value_count = rv_idx + 1u64;
+                        append_rank_tuple(module, vals, specs, count, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_cyclic_edge_rank(
+        module: @mutable CanonicalStage03Module,
+        flow: @ScalarFlow,
+        src_block: u64,
+        succ: |scalar|::ScalarSuccessor,
+        blk_rank: @BlockRankState,
+        blk_first_val: u64
+    ) -> bool {
+        match succ.target < |psi|::MAX_BLOCKS && flow.in_cycle[succ.target] {
+            false -> true,
+            true -> {
+                let eidx: u64 = module.input.ranked_edge_count;
+                match eidx < |canon|::CANONICAL_MAX_RANKED_EDGES && succ.edge != 0u64 {
+                    false -> false,
+                    true ->
+                        match blk_rank.has_check {
+                            false -> {
+                                module.input.ranked_edges[eidx] = |canon|::PublishedRankedEdge {
+                                    edge_id: succ.edge,
+                                    source_block: src_block,
+                                    target_block: succ.target,
+                                    first_value: blk_first_val,
+                                    value_count: blk_rank.capture_count,
+                                    comparison: |canon|::RANK_CMP_PRESERVING
+                                };
+                                module.input.ranked_edge_count = eidx + 1u64;
+                                true
+                            },
+                            true -> {
+                                let chk_first: u64 = module.input.rank_value_count;
+                                match blk_rank.check_count == blk_rank.capture_count && blk_rank.check_count <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH
+                                        && append_rank_tuple(module, @blk_rank.check_vals, @blk_rank.check_specs, blk_rank.check_count, 0u64) {
+                                    false -> false,
+                                    true -> {
+                                        module.input.ranked_edges[eidx] = |canon|::PublishedRankedEdge {
+                                            edge_id: succ.edge,
+                                            source_block: src_block,
+                                            target_block: succ.target,
+                                            first_value: chk_first,
+                                            value_count: blk_rank.check_count,
+                                            comparison: |canon|::RANK_CMP_STRICT
+                                        };
+                                        module.input.ranked_edge_count = eidx + 1u64;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_block_ranks(
+        module: @mutable CanonicalStage03Module,
+        flow: @ScalarFlow,
+        block_id: u64,
+        blk_rank: @BlockRankState,
+        exit: |scalar|::ScalarExit
+    ) -> bool {
+        let bidx: u64 = module.input.ranked_block_count;
+        let first_val: u64 = module.input.rank_value_count;
+        match blk_rank.capture_count > 0u64 && blk_rank.capture_count <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && bidx < |canon|::CANONICAL_MAX_RANKED_BLOCKS
+                && append_rank_tuple(module, @blk_rank.capture_vals, @blk_rank.capture_specs, blk_rank.capture_count, 0u64) {
+            false -> false,
+            true -> {
+                module.input.ranked_blocks[bidx] = |canon|::PublishedRankedBlock {
+                    block_id: block_id,
+                    first_value: first_val,
+                    value_count: blk_rank.capture_count
+                };
+                module.input.ranked_block_count = bidx + 1u64;
+                match exit {
+                    |scalar|::ScalarExit::Jump { successor } -> emit_cyclic_edge_rank(module, flow, block_id, successor, blk_rank, first_val),
+                    |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
+                        emit_cyclic_edge_rank(module, flow, block_id, when_true, blk_rank, first_val) && emit_cyclic_edge_rank(
+                            module,
+                            flow,
+                            block_id,
+                            when_false,
+                            blk_rank,
+                            first_val
+                        ),
+                    _ -> true
+                }
+            }
+        }
+    }
+
+    machine finalize_ranked_component(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        flow: @ScalarFlow,
+        first_rblk: u64,
+        first_redge: u64,
+        spec: @mutable |canon|::PublishedMachineSpec
+    ) -> bool {
+        let end_rblk: u64 = module.input.ranked_block_count;
+        let end_redge: u64 = module.input.ranked_edge_count;
+        let comp_idx: u64 = module.input.ranked_component_count;
+        match first_rblk < end_rblk && end_rblk <= |canon|::CANONICAL_MAX_RANKED_BLOCKS && first_redge <= end_redge && end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+                && comp_idx < |canon|::CANONICAL_MAX_RANKED_COMPONENTS {
+            false -> false,
+            true -> {
+                let width: u64 = module.input.ranked_blocks[first_rblk].value_count;
+                let widths_ok: bool = width > 0u64 && width <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && check_blk_widths(module, first_rblk, end_rblk, width)
+                    && check_edge_widths(module, first_redge, end_redge, width);
+                let cut_ok: bool = widths_ok && strict_edges_cut_flow_cycles(module, ir, flow, first_redge, end_redge);
+                match cut_ok {
+                    false -> false,
+                    true -> {
+                        module.input.ranked_components[comp_idx] = |canon|::PublishedRankedComponent {
+                            first_block_rank: first_rblk,
+                            block_rank_count: end_rblk - first_rblk,
+                            first_edge: first_redge,
+                            edge_count: end_redge - first_redge
+                        };
+                        module.input.ranked_component_count = comp_idx + 1u64;
+                        spec.first_ranked_component = comp_idx;
+                        spec.ranked_component_count = 1u64;
+                        true
+                    }
+                }
+            }
+        }
+
+        machine check_blk_widths(
+            module: @CanonicalStage03Module,
+            idx: u64,
+            end: u64,
+            width: u64
+        ) -> bool
+            requires idx <= end, end <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
+            terminates by end - idx
+        {
+            transition {
+                idx == end -> true,
+                module.input.ranked_blocks[idx].value_count != width -> false,
+                _ -> check_blk_widths(module, idx + 1u64, end, width)
+            }
+        }
+
+        machine check_edge_widths(
+            module: @CanonicalStage03Module,
+            idx: u64,
+            end: u64,
+            width: u64
+        ) -> bool
+            requires idx <= end, end <= |canon|::CANONICAL_MAX_RANKED_EDGES
+            terminates by end - idx
+        {
+            transition {
+                idx == end -> true,
+                module.input.ranked_edges[idx].value_count != width -> false,
+                _ -> check_edge_widths(module, idx + 1u64, end, width)
+            }
+        }
+
+        machine has_strict_edge(
+            module: @CanonicalStage03Module,
+            idx: u64,
+            end: u64,
+            src: u64,
+            dst: u64
+        ) -> bool
+            requires idx <= end, end <= |canon|::CANONICAL_MAX_RANKED_EDGES
+            terminates by end - idx
+        {
+            transition {
+                idx == end -> false,
+                module.input.ranked_edges[idx].comparison == |canon|::RANK_CMP_STRICT && module.input.ranked_edges[idx].source_block == src && module.input.ranked_edges[idx].target_block == dst ->
+                    true,
+                _ -> has_strict_edge(module, idx + 1u64, end, src, dst)
+            }
+        }
+
+        machine strict_edges_cut_flow_cycles(
+            module: @CanonicalStage03Module,
+            ir: @|psi|::TerminalMachine,
+            flow: @ScalarFlow,
+            first_redge: u64,
+            end_redge: u64
+        ) -> bool
+            requires first_redge <= end_redge, end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+        {
+            mutable indegree: [u16; 512];
+            mutable peeled: [bool; 512];
+            count_non_strict_indegrees(module, ir, flow, first_redge, end_redge, @mutable indegree, 1u64);
+            peel_non_strict_rounds(module, ir, flow, first_redge, end_redge, @mutable indegree, @mutable peeled, ir.block_count);
+            !any_reached_unpeeled(ir, flow, @peeled, 1u64)
+
+            machine upd_edge(
+                module: @CanonicalStage03Module,
+                first_redge: u64,
+                end_redge: u64,
+                indegree: @mutable [u16; 512],
+                src: u64,
+                dst: u64,
+                remove: bool
+            )
+                requires first_redge <= end_redge, end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+            {
+                match dst < |psi|::MAX_BLOCKS && !has_strict_edge(module, first_redge, end_redge, src, dst) {
+                    false -> {},
+                    true -> {
+                        let c: u16 = indegree[dst];
+                        match {
+                            !remove -> {
+                                indegree[dst] = c +% 1u16;
+                            },
+                            c > 0u16 -> {
+                                indegree[dst] = c - 1u16;
+                            },
+                            _ -> {}
+                        }
+                    }
+                }
+            }
+
+            machine upd_succs(
+                module: @CanonicalStage03Module,
+                first_redge: u64,
+                end_redge: u64,
+                src: u64,
+                term: |psi|::Inst,
+                indegree: @mutable [u16; 512],
+                remove: bool
+            )
+                requires first_redge <= end_redge, end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+            {
+                match term.op {
+                    |psi|::OP_JUMP -> upd_edge(module, first_redge, end_redge, indegree, src, term.arg0, remove),
+                    |psi|::OP_BRANCH -> {
+                        upd_edge(module, first_redge, end_redge, indegree, src, term.arg1, remove);
+                        upd_edge(module, first_redge, end_redge, indegree, src, term.imm, remove);
+                    },
+                    _ -> {}
+                }
+            }
+
+            machine count_non_strict_indegrees(
+                module: @CanonicalStage03Module,
+                ir: @|psi|::TerminalMachine,
+                flow: @ScalarFlow,
+                first_redge: u64,
+                end_redge: u64,
+                indegree: @mutable [u16; 512],
+                id: u64
+            )
+                requires id <= |psi|::MAX_BLOCKS, first_redge <= end_redge, end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+                terminates by |psi|::MAX_BLOCKS - id
+            {
+                transition {
+                    id > ir.block_count || id >= |psi|::MAX_BLOCKS -> {},
+                    !flow.reached[id] -> count_non_strict_indegrees(module, ir, flow, first_redge, end_redge, indegree, id + 1u64),
+                    _ -> {
+                        upd_succs(module, first_redge, end_redge, id, flow.terminators[id], indegree, false);
+                        count_non_strict_indegrees(module, ir, flow, first_redge, end_redge, indegree, id + 1u64)
+                    }
+                }
+            }
+
+            machine peel_non_strict_rounds(
+                module: @CanonicalStage03Module,
+                ir: @|psi|::TerminalMachine,
+                flow: @ScalarFlow,
+                first_redge: u64,
+                end_redge: u64,
+                indegree: @mutable [u16; 512],
+                peeled: @mutable [bool; 512],
+                remaining: u64
+            )
+                requires first_redge <= end_redge, end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+                terminates by remaining
+            {
+                transition {
+                    remaining == 0u64 -> {},
+                    peel_non_strict_once(module, ir, flow, first_redge, end_redge, indegree, peeled, 1u64, false) ->
+                        peel_non_strict_rounds(module, ir, flow, first_redge, end_redge, indegree, peeled, remaining - 1u64),
+                    _ -> {}
+                }
+            }
+
+            machine peel_non_strict_once(
+                module: @CanonicalStage03Module,
+                ir: @|psi|::TerminalMachine,
+                flow: @ScalarFlow,
+                first_redge: u64,
+                end_redge: u64,
+                indegree: @mutable [u16; 512],
+                peeled: @mutable [bool; 512],
+                id: u64,
+                changed: bool
+            ) -> bool
+                requires id <= |psi|::MAX_BLOCKS, first_redge <= end_redge, end_redge <= |canon|::CANONICAL_MAX_RANKED_EDGES
+                terminates by |psi|::MAX_BLOCKS - id
+            {
+                transition {
+                    id > ir.block_count || id >= |psi|::MAX_BLOCKS -> changed,
+                    !flow.reached[id] || peeled[id] || indegree[id] != 0u16 ->
+                        peel_non_strict_once(module, ir, flow, first_redge, end_redge, indegree, peeled, id + 1u64, changed),
+                    _ -> {
+                        peeled[id] = true;
+                        upd_succs(module, first_redge, end_redge, id, flow.terminators[id], indegree, true);
+                        peel_non_strict_once(module, ir, flow, first_redge, end_redge, indegree, peeled, id + 1u64, true)
+                    }
+                }
+            }
+
+            machine any_reached_unpeeled(
+                ir: @|psi|::TerminalMachine,
+                flow: @ScalarFlow,
+                peeled: @[bool; 512],
+                id: u64
+            ) -> bool
+                requires id <= |psi|::MAX_BLOCKS
+                terminates by |psi|::MAX_BLOCKS - id
+            {
+                transition {
+                    id > ir.block_count || id >= |psi|::MAX_BLOCKS -> false,
+                    flow.reached[id] && !peeled[id] -> true,
+                    _ -> any_reached_unpeeled(ir, flow, peeled, id + 1u64)
+                }
+            }
+        }
+    }
+
     machine lower_blocks(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
+        reach_mask: u64,
+        track_ranks: bool,
         id: u64
     ) -> bool
         requires id <= |psi|::MAX_BLOCKS
@@ -3511,7 +4206,7 @@ public machine canonical_stage03_append_checked(
         transition {
             id > ir.block_count -> true,
             id >= |psi|::MAX_BLOCKS -> false,
-            !flow.reached[id] -> lower_blocks(module, prog, ir, flow, frame, id + 1),
+            !flow.reached[id] -> lower_blocks(module, prog, ir, flow, frame, reach_mask, track_ranks, id + 1),
             index >= |scalar|::MAX_BLOCKS -> false,
             _ -> {
                 let block: |psi|::Block = ir.blocks[id];
@@ -3527,25 +4222,33 @@ public machine canonical_stage03_append_checked(
                     true -> clear_frame(frame),
                     _ -> {}
                 };
+                let want_rank: bool = track_ranks && flow.in_cycle[id];
+                mutable blk_rank: BlockRankState;
                 let ok: bool = (id == 1 || transfer(module, prog, ir, @flow.inputs[id], frame, true, 0)) && block.first_inst <= |psi|::MAX_INSTS
-                    && lower_insts(module, prog, ir, flow, frame, block.first_inst, block.term_inst) && lower_exit(
+                    && lower_insts(module, prog, ir, flow, frame, @mutable blk_rank, want_rank, block.first_inst, block.term_inst) && lower_exit(
                     module,
                     prog,
                     ir,
                     flow,
                     frame,
+                    reach_mask,
+                    index,
                     flow.terminators[id],
                     @mutable row
                 );
+                let rank_ok: bool = match ok && want_rank {
+                    true -> emit_block_ranks(module, flow, id, @blk_rank, row.exit),
+                    false -> ok
+                };
                 let params: u64 = module.input.blocks.param_count;
                 let ops: u64 = module.input.op_count;
-                transition ok && params >= row.first_param && ops >= row.first_op {
+                transition rank_ok && params >= row.first_param && ops >= row.first_op {
                     true -> {
                         row.param_count = params - row.first_param;
                         row.op_count = ops - row.first_op;
                         module.input.blocks.rows[index] = row;
                         module.input.blocks.count = index + 1;
-                        lower_blocks(module, prog, ir, flow, frame, id + 1)
+                        lower_blocks(module, prog, ir, flow, frame, reach_mask, track_ranks, id + 1)
                     },
                     _ -> false
                 }
@@ -3663,6 +4366,8 @@ public machine canonical_stage03_append_checked(
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
+        reach_mask: u64,
+        block_slot: u64,
         term: |psi|::Inst,
         row: @mutable |scalar|::ScalarBlock
     ) -> bool {
@@ -3702,6 +4407,34 @@ public machine canonical_stage03_append_checked(
                 row.exit = |scalar|::ScalarExit::Crash { edge: edge, cause: term.arg0 as u8 };
                 true
             },
+            term.op == |psi|::OP_PROCESS_EXIT && term.arg0 > 0u64 && term.arg0 < |psi|::MAX_VALS -> {
+                let arg_val: u64 = frame.values[term.arg0];
+                let ty_ok: bool = |scalar|::same_type(operand_type(prog, ir, term.arg0), |scalar|::signed_type(32u16));
+                let reach_ok: bool = (reach_mask & |arena|::REACH_BIT_PROCESS_EXIT) != 0u64;
+                let eidx: u64 = module.input.external_exit_count;
+                match arg_val != 0u64 && ty_ok && reach_ok && eidx < |canon|::CANONICAL_MAX_EXTERNAL_EXITS {
+                    false -> false,
+                    true -> {
+                        let pe_bm_id: u64 = ensure_process_exit_boundary(module, prog);
+                        match pe_bm_id != 0u64 {
+                            false -> false,
+                            true -> {
+                                row.exit = |scalar|::ScalarExit::ReturnUnit { edge: edge };
+                                module.input.external_exits[eidx] = |canon|::PublishedExternalExit {
+                                    block_slot: block_slot,
+                                    edge_id: edge,
+                                    boundary_id: pe_bm_id,
+                                    kind: |canon|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+                                    arg_val: arg_val
+                                };
+                                module.input.external_exit_count = eidx + 1u64;
+                                frame.next_edge = edge + 1u64;
+                                true
+                            }
+                        }
+                    }
+                }
+            },
             _ -> false
         }
     }
@@ -3729,12 +4462,50 @@ public machine canonical_stage03_append_checked(
         }
     }
 
+    machine record_rank_check_args(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        frame: @ScalarFrame,
+        blk_rank: @mutable BlockRankState,
+        first_ca: u64,
+        arity: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= arity, arity <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH
+        requires first_ca <= |psi|::MAX_CALL_ARGS, arity <= |psi|::MAX_CALL_ARGS - first_ca
+        terminates by arity - idx
+    {
+        transition idx == arity {
+            true -> true,
+            _ -> {
+                let sv: u64 = ir.call_args[first_ca + idx];
+                transition sv > 0u64 && sv < |psi|::MAX_VALS {
+                    false -> false,
+                    _ -> {
+                        let lv: u64 = frame.values[sv];
+                        let sp: |canon|::PublishedScalarSpec = scalar_type_to_rank_spec(operand_type(prog, ir, sv));
+                        transition lv != 0u64 && |canon|::is_valid_rank_scalar_spec(sp) {
+                            true -> {
+                                blk_rank.check_vals[idx] = lv;
+                                blk_rank.check_specs[idx] = sp;
+                                record_rank_check_args(prog, ir, frame, blk_rank, first_ca, arity, idx + 1u64)
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine lower_insts(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
+        blk_rank: @mutable BlockRankState,
+        want_rank: bool,
         at: u64,
         end: u64
     ) -> bool
@@ -3747,6 +4518,39 @@ public machine canonical_stage03_append_checked(
             _ -> {
                 let ins: |psi|::Inst = ir.insts[at];
                 let ok: bool = match {
+                    want_rank && ins.op == |psi|::OP_RANK_CAPTURE -> {
+                        let k: u64 = ins.arg1;
+                        let sv: u64 = ins.arg0;
+                        match k == blk_rank.capture_count && k < |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && sv > 0u64 && sv < |psi|::MAX_VALS {
+                            false -> false,
+                            true -> {
+                                let lv: u64 = frame.values[sv];
+                                let sp: |canon|::PublishedScalarSpec = scalar_type_to_rank_spec(operand_type(prog, ir, sv));
+                                match lv != 0u64 && |canon|::is_valid_rank_scalar_spec(sp) {
+                                    true -> {
+                                        blk_rank.capture_vals[k] = lv;
+                                        blk_rank.capture_specs[k] = sp;
+                                        blk_rank.capture_count = k + 1u64;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            }
+                        }
+                    },
+                    want_rank && ins.op == |psi|::OP_RANK_CHECK -> {
+                        let arity: u64 = ins.imm & 255u64;
+                        let first_ca: u64 = ins.arg1;
+                        match arity > 0u64 && arity <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && first_ca <= |psi|::MAX_CALL_ARGS && arity <= |psi|::MAX_CALL_ARGS - first_ca
+                                && record_rank_check_args(prog, ir, frame, blk_rank, first_ca, arity, 0u64) {
+                            true -> {
+                                blk_rank.has_check = true;
+                                blk_rank.check_count = arity;
+                                true
+                            },
+                            false -> false
+                        }
+                    },
                     ins.op == |psi|::OP_NOP || (ir.inst_flags[at] & |psi|::INST_ERASED) != 0 -> true,
                     ins.op == |psi|::OP_READ && ins.arg0 < |psi|::MAX_PLACES && ins.dst < |psi|::MAX_VALS -> {
                         frame.values[ins.dst] = frame.places[ins.arg0];
@@ -3759,7 +4563,7 @@ public machine canonical_stage03_append_checked(
                     _ -> lower_op(module, prog, ir, frame, ins, flow.kinds[at])
                 };
                 transition ok {
-                    true -> lower_insts(module, prog, ir, flow, frame, at + 1, end),
+                    true -> lower_insts(module, prog, ir, flow, frame, blk_rank, want_rank, at + 1, end),
                     _ -> false
                 }
             }
