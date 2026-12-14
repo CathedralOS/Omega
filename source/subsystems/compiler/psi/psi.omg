@@ -1391,7 +1391,7 @@ public const OP_MAKE_CASE: u8 = 44; // dst = sum PlaceId, arg0 = first_call_arg,
 public const OP_GET_TAG: u8 = 45; // dst = ValId (u8), arg0 = sum/borrow PlaceId, imm = is_deref
 public const OP_CASE_PAYLOAD: u8 = 46; // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
 public const OP_UNREACHABLE: u8 = 47; // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
-public const OP_ASSUME: u8 = 48; // Erased: assume bool ValId arg0 == 1
+public const OP_ASSUME: u8 = 48; // Erased: assume bool ValId arg0 == 1. For a named domain clause arg1 is its predicate DeclId and imm is its domain bit.
 public const OP_ASSERT_REQ: u8 = 49; // Erased: prove bool ValId arg0 == 1; imm selects the obligation or establishment probe
 public const ASSERT_REQ_FATAL: u64 = 0;
 public const EST_PROBE_BEGIN: u64 = 1;
