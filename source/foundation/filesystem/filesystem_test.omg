@@ -129,6 +129,19 @@ public machine test_remount_attenuation_and_shadowing()
     let hit_last: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m15/f", false);
     require_true(hit_last.status == |dm|::MAP_OK && hit_last.backing_id == 16u64);
     require_true(|dm|::mappings_resolve_file(@full, "/m99/f", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
+
+    // Failed remount (invalid destination, descendant pool overflow, or invalid src.count) must leave dst untouched.
+    mutable preserved: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_insert(@mutable preserved, "/keep", 42u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_remount(@child, "/", "relative", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable preserved) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(preserved.count == 1u64 && |dm|::mappings_resolve_file(@preserved, "/keep/x", false).backing_id == 42u64);
+    let long_dest: [u8; 180] = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    require_true(|dm|::mappings_remount(@child, "/", @long_dest[..], |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable preserved) == |dm|::MAP_ERR_CAPACITY);
+    require_true(preserved.count == 1u64 && |dm|::mappings_resolve_file(@preserved, "/keep/x", false).backing_id == 42u64);
+    mutable bad_src: |dm|::DirectoryMappings = child;
+    bad_src.count = |dm|::MAX_MOUNTS + 1u64;
+    require_true(|dm|::mappings_remount(@bad_src, "/", "/ok", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable preserved) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(preserved.count == 1u64 && |dm|::mappings_resolve_file(@preserved, "/keep/x", false).backing_id == 42u64);
 }
 
 public machine test_record_file_and_publication_custody()
