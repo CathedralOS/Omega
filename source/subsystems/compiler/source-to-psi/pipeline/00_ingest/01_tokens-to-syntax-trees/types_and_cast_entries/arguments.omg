@@ -1,0 +1,137 @@
+// types/references.rs::GenericArg and DomainArg. A nested application
+// completes before its parent. Keep unfinished lists on a stack so each
+// completed range is contiguous in the syntax tables.
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/types.omg;
+
+public data Target [copy] {
+    case Generic(lifetimes: |spans|::PageHandleSpan);
+    case Domain(base: |spans|::PageHandle, first: u64);
+}
+
+public data Application [copy] {
+    name: |types|::StaticName;
+    target: Target;
+    allows_some: bool;
+    start: u64;
+}
+
+public data Entry [copy] {
+    case Argument(handle: |spans|::PageHandle);
+    case Constraint(domain: |types|::DomainConstraint);
+}
+
+public data Pending {
+    // At most one suspended entry per argument or domain on the page.
+    items: [Entry; 256];
+    used: u64;
+}
+
+public machine span(
+    start: u64,
+    count: u64,
+    generation: u32
+) -> |spans|::PageHandleSpan
+    requires start <= 128, count <= 128
+{
+    transition count == 0 {
+        true -> |spans|::PageHandleSpan { .. },
+        false -> |spans|::PageHandleSpan {
+                start: |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation },
+                count: count as u32
+            }
+    }
+}
+
+public machine push(
+    pending: @mutable Pending,
+    value: Entry
+) -> bool {
+    let slot: u64 = pending.used;
+    transition slot < pending.items.length {
+        false -> false,
+        true -> {
+            pending.items[slot] = value;
+            pending.used = slot + 1;
+            true
+        }
+    }
+}
+
+public data Published [copy] {
+    case Full;
+    case Complete(range: |spans|::PageHandleSpan);
+}
+
+public machine finish(
+    pending: @mutable Pending,
+    start: u64,
+    table: @mutable |types|::TypeReferenceTable,
+    generation: u32
+) -> Published {
+    let end: u64 = pending.used;
+    transition {
+        start >= end || end > pending.items.length -> Published::Full,
+        _ -> {
+            let arguments: bool = pending.items[start] in Entry::Argument;
+            let first: u64 = match arguments {
+                true -> table.argument_count,
+                false -> table.constraint_count
+            };
+            transition {
+                first > 128 || end - start > 128 - first -> Published::Full,
+                !append(@pending.items[start..end], table, arguments, first, 0) -> Published::Full,
+                _ -> {
+                    let limit: u64 = first + (end - start);
+                    match arguments {
+                        true -> {
+                            table.argument_count = limit;
+                        },
+                        false -> {
+                            table.constraint_count = limit;
+                        }
+                    };
+                    pending.used = start;
+                    Published::Complete { range: span(first, end - start, generation) }
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    items: @[Entry],
+    table: @mutable |types|::TypeReferenceTable,
+    arguments: bool,
+    first: u64,
+    index: u64
+) -> bool
+    requires index <= items.length, first <= 128, items.length <= 128 - first
+    terminates by items.length - index
+{
+    transition index == items.length {
+        true -> true,
+        false -> {
+            transition items[index] {
+                Entry::Argument { handle } -> {
+                    transition arguments && first + index < table.arguments.length {
+                        false -> false,
+                        true -> {
+                            table.arguments[first + index] = handle;
+                            append(items, table, arguments, first, index + 1)
+                        }
+                    }
+                },
+                Entry::Constraint { domain } -> {
+                    transition !arguments && first + index < table.constraints.length {
+                        false -> false,
+                        true -> {
+                            table.constraints[first + index] = domain;
+                            append(items, table, arguments, first, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

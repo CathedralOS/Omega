@@ -76,6 +76,7 @@ data IndexSite [copy] {
 // Each nested list saves its base in pending. Completed expression nodes
 // belong to the syntax tree, only unfinished operands live on this stack.
 data ExpressionStack {
+    goal: Goal;
     pending_fields: [|values|::TableStructLiteralField; 128];
     field_lists: ExpressionLists;
     frames: [Frame; 128];
@@ -97,16 +98,23 @@ data Step [copy] {
     case Stop(result: ExpressionResult);
 }
 
+public data Goal [copy] {
+    case Expression;
+    case ConstInteger;
+}
+
 public machine parse_expression_handle(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    goal: Goal,
     table: @mutable |values|::ExpressionTable
 ) -> ExpressionResult {
     mutable stack: ExpressionStack;
     stack.field_lists = ExpressionLists { page_used: table.field_count, .. };
     stack.lists = ExpressionLists { .. };
+    stack.goal = goal;
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
     let first: Step = Step::Operand { cursor: cursor, depth: 0 };
     let result: ExpressionResult = run(source, stream, generation, table, @mutable stack, first, 3 * |tokens|::COMPACT_MAX_TOKENS + 2);
@@ -207,6 +215,22 @@ machine refuse(
     }
 }
 
+// Only the outer arithmetic chain is delimited by the argument list.
+// A group, index or array starts its own expression. Pending binary
+// frames are bounded by the number of precedence levels.
+machine outer_chain(
+    stack: @ExpressionStack,
+    depth: u64
+) -> bool
+    terminates by depth
+{
+    transition {
+        depth == 0 -> true,
+        depth <= stack.frames.length && (stack.frames[depth - 1] in Frame::Binary) -> outer_chain(stack, depth - 1),
+        _ -> false
+    }
+}
+
 machine chain_operand(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -217,7 +241,12 @@ machine chain_operand(
     right: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> Step {
-    let next: |operators|::Operator = |operators|::next_operator(stream, rest);
+    let found: |operators|::Operator = |operators|::next_operator(stream, rest);
+    let stop: bool = (stack.goal in Goal::ConstInteger) && |operators|::ends_static_argument(found.infix) && outer_chain(stack, depth);
+    let next: |operators|::Operator = match stop {
+        true -> |operators|::Operator { rest: rest, .. },
+        false -> found
+    };
     let code: u8 = |input|::cursor_code(stream, rest);
     transition depth > 0 && depth <= stack.frames.length {
         true -> {
@@ -295,7 +324,8 @@ machine chain_operand(
         false -> {
             let index: u64 = right.arena_index as u64;
             let extra_member: bool = |postfix|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
-            transition depth == 0 && (delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL || extra_member) {
+            transition depth == 0 && (stop || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
+                    || extra_member) {
                 true -> Step::Stop {
                         result: ExpressionResult::Parsed { handle: right, rest: rest }
                     },

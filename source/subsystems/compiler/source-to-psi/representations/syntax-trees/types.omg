@@ -25,6 +25,8 @@ public data TypeReferenceNode [copy] {
     case Unit;
     case Constrained(base_type: |spans|::PageHandle, constraints: |spans|::PageHandleSpan);
     case Named(name: StaticName);
+    case SomeOpening(name: |ids|::Identifier);
+    case Generic(base_name: StaticName, lifetime_arguments: |spans|::PageHandleSpan, arguments: |spans|::PageHandleSpan);
     case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
     case Slice(element_type: |spans|::PageHandle);
     case ConstExpression(expression: |spans|::PageHandle);
@@ -38,4 +40,8 @@ public data TypeReferenceTable {
     used: u64;
     constraints: [DomainConstraint; 128];
     constraint_count: u64;
+    arguments: [|spans|::PageHandle; 128];
+    argument_count: u64;
+    lifetimes: [|ids|::Identifier; 128];
+    lifetime_count: u64;
 }

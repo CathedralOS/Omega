@@ -26,4 +26,6 @@ public machine clear(
     tables.type_references.count = 0;
     tables.type_references.used = 0;
     tables.type_references.constraint_count = 0;
+    tables.type_references.argument_count = 0;
+    tables.type_references.lifetime_count = 0;
 }
