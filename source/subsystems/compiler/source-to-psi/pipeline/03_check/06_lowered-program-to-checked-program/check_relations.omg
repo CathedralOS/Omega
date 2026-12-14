@@ -2738,6 +2738,14 @@ machine slice_parameter(
     pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].type_id == |psi|::TY_SLICE
 }
 
+public machine val_reads_place(
+    ir: @|psi|::TerminalMachine,
+    vid: u64,
+    pid: u64
+) -> bool {
+    invalidated_operand(ir, vid, RelationWrite { place: pid, one_field: false, field: 0, keeps_length: false })
+}
+
 machine invalidated_operand(
     ir: @|psi|::TerminalMachine,
     vid: u64,
