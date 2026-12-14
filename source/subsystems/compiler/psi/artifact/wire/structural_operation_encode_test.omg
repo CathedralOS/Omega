@@ -41,6 +41,26 @@ machine require_ok(
     require_true(status == |codec|::CODEC_OK);
 }
 
+machine require_delta_and_tag(
+    buf: @[u8],
+    start: u64,
+    end: u64,
+    expected_len: u64,
+    expected_tag: u8
+)
+    crashes? Trap
+{
+    match start < buf.length && end >= start {
+        true -> {
+            require_true(end - start == expected_len);
+            require_true(buf[start] == expected_tag);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 machine fill_bytes(
     buf: @mutable [u8],
     value: u8,
@@ -618,8 +638,8 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 
 // ============================================================================
 // Positive Test 3: Core Structural Aggregate, Field, Reference & Element-View Ops
-// (38/47, 46/75, 68, 42/83, 77, 84/85, 40, 117, 62/89, 43/90/116, 70/108,
-//  79/98, 97, 113/114)
+// (38/47, 46/75, 68, 42/83, 77/124, 84/85, 40, 94/103/117, 62/89, 43/90/116,
+//  70/108, 79/98, 97, 113/114)
 // ============================================================================
 
 public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
@@ -629,7 +649,7 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     mutable buf: [u8; 4096];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 13u64, 1u64, 29u32);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 13u64, 1u64, 33u32);
 
     mutable canon_path: [|fields|::CanonicalStructuralSegment; 4];
     canon_path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 31u64 };
@@ -842,8 +862,47 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     require_ok(|enc|::encode_subslice(@mutable writer, @mutable buf[..], true, @shared_arg, 201u64, 202u64, 216u64, 410u64));
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
+    // Op 30: EstablishZeroedStructural (tag 94)
+    write_op_prefix_structural(@mutable writer, @mutable buf[..], 30u64, 67u64, 89u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    let zeroed_start: u64 = writer.offset;
+    require_ok(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..]));
+    require_delta_and_tag(@buf[..], zeroed_start, writer.offset, 1u64, |enc|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
+    // Op 31: EstablishStructuralLocal (tag 103)
+    write_op_prefix_structural(@mutable writer, @mutable buf[..], 31u64, 68u64, 90u64, |tags|::MULTIPLICITY_AFFINE);
+    let local_start: u64 = writer.offset;
+    require_ok(|enc|::encode_establish_structural_local(@mutable writer, @mutable buf[..]));
+    require_delta_and_tag(@buf[..], local_start, writer.offset, 1u64, |enc|::OP_ESTABLISH_STRUCTURAL_LOCAL);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
+    // Ops 32..33: MoveStructuralValue (tag 124) with root and projected structural argument
+    mutable owned_root_arg: |operands|::StructuralArgument;
+    owned_root_arg.place = 67u64;
+    owned_root_arg.access = |tags|::ACCESS_OWNED;
+    owned_root_arg.path = empty_path;
+
+    mutable owned_proj_arg: |operands|::StructuralArgument;
+    owned_proj_arg.place = 68u64;
+    owned_proj_arg.access = |tags|::ACCESS_OWNED;
+    owned_proj_arg.path = proj_path;
+
+    write_op_prefix_structural(@mutable writer, @mutable buf[..], 32u64, 69u64, 89u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    let mv_root_start: u64 = writer.offset;
+    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @owned_root_arg));
+    // tag(1) + place(8) + access(1) + empty path count(4) = 14 bytes
+    require_delta_and_tag(@buf[..], mv_root_start, writer.offset, 14u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
+    write_op_prefix_structural(@mutable writer, @mutable buf[..], 33u64, 70u64, 90u64, |tags|::MULTIPLICITY_AFFINE);
+    let mv_proj_start: u64 = writer.offset;
+    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @owned_proj_arg));
+    // tag(1) + place(8) + access(1) + path count(4) + field seg(5) + runtime index seg(17) = 36 bytes
+    require_delta_and_tag(@buf[..], mv_proj_start, writer.offset, 36u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
     let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 102u64);
-    verify_decoded_machine_body(@buf[..], body_end, 13u64, 1u64, 29u64);
+    verify_decoded_machine_body(@buf[..], body_end, 13u64, 1u64, 33u64);
 }
 
 // ============================================================================
@@ -1032,6 +1091,33 @@ public machine test_encoder_refusals_zero_partial_writes()
     require_true(|enc|::encode_element_view_write(@mutable writer, @mutable buf[..], @valid_arg, @disallowed_path, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(|enc|::encode_subslice(@mutable writer, @mutable buf[..], true, @valid_arg, 1u64, 2u64, 3u64, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_subslice(@mutable writer, @mutable buf[..40], false, @valid_arg, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_structural_local(@mutable writer, @mutable buf[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_structural_local(@mutable writer, @mutable buf[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    mutable zero_place_arg: |operands|::StructuralArgument;
+    zero_place_arg.place = 0u64;
+    zero_place_arg.access = |tags|::ACCESS_OWNED;
+
+    mutable bad_path_arg: |operands|::StructuralArgument;
+    bad_path_arg.place = 2u64;
+    bad_path_arg.access = |tags|::ACCESS_OWNED;
+    bad_path_arg.path = disallowed_path;
+
+    mutable overlong_path_arg: |operands|::StructuralArgument;
+    overlong_path_arg.place = 2u64;
+    overlong_path_arg.access = |tags|::ACCESS_OWNED;
+    overlong_path_arg.path = overlong_path;
+
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @zero_place_arg) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @bad_access_args[0]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @bad_path_arg) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @overlong_path_arg) == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    // Exact size of MoveStructuralValue with empty path is 14 bytes -> slice of length 3 + 13 = 16 refuses.
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..16], @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..3], @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     // Every single refusal must have left writer.offset untouched and written ZERO bytes!
     require_true(writer.offset == 3u64);
@@ -1271,4 +1357,29 @@ public machine test_decoder_refusals_malformed_machine_bodies()
     verify_decoded_machine_body(@buf[..], end_10, 30u64, 1u64, 1u64);
     patch_byte_at(@mutable buf[..], flt_offset, 1u64, 3u8);
     assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+
+    // 11. MoveStructuralValue (124): every truncated prefix fails + invalid access tag & zero place ID fail closed
+    mutable mv_src: |operands|::StructuralArgument;
+    mv_src.place = 7u64;
+    mv_src.access = |tags|::ACCESS_OWNED;
+    writer = |wire|::writer_new();
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 31u64, 1u64, 1u32);
+    write_op_prefix_structural(@mutable writer, @mutable buf[..], 1u64, 60u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
+    let mv_offset: u64 = writer.offset;
+    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @mv_src));
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    let end_11: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 20u64);
+    verify_decoded_machine_body(@buf[..], end_11, 31u64, 1u64, 1u64);
+    match end_11 <= 512u64 {
+        true -> assert_all_truncations_fail(@buf[..], end_11),
+        false -> {
+            crash Trap;
+        }
+    };
+    // Layout: tag(1) + place(8) = 9 -> access tag at +9, place low byte at +1
+    patch_byte_at(@mutable buf[..], mv_offset, 9u64, 5u8);
+    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    patch_byte_at(@mutable buf[..], mv_offset, 9u64, |tags|::ACCESS_OWNED);
+    patch_byte_at(@mutable buf[..], mv_offset, 1u64, 0u8);
+    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 }

@@ -64,13 +64,16 @@ public const OP_STRUCTURAL_LEAF_COPY: u8 = 84u8;
 public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
 public const OP_PRIMITIVE_SCALAR_READ_PROJECTED: u8 = 89u8;
 public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
+public const OP_ESTABLISH_ZEROED_STRUCTURAL: u8 = 94u8;
 public const OP_ELEMENT_VIEW_WRITE: u8 = 97u8;
 public const OP_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 98u8;
+public const OP_ESTABLISH_STRUCTURAL_LOCAL: u8 = 103u8;
 public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
 public const OP_BYTE_SEQUENCE_SUBSLICE: u8 = 113u8;
 public const OP_ELEMENT_VIEW_SUBSLICE: u8 = 114u8;
 public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
+public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
 
 // `IeeeFloatComparisonOperation` tags for operation 65 (`wire_fields.rs`).
 public const FLOAT_CMP_EQUAL: u8 = 0u8;
@@ -1839,6 +1842,38 @@ public machine encode_move_structural_field(
     }
 }
 
+// Encodes `OperationKind::MoveStructuralValue` (tag 124): `source`.
+public machine encode_move_structural_value(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: @|operands|::StructuralArgument
+) -> u8 {
+    let sz_source: SizeCheck = validate_structural_arg_size(source);
+    let total: SizeCheck = match sz_source.status == |codec|::CODEC_OK {
+        true -> add_size(1u64, sz_source.size),
+        false -> sz_source
+    };
+    match {
+        total.status != |codec|::CODEC_OK -> total.status,
+        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_MOVE_STRUCTURAL_VALUE);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |operands|::encode_structural_argument(@mutable cursor, buf, source),
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s1
+            }
+        }
+    }
+}
+
 // Encodes `OperationKind::StructuralLeafCopy` (tag 84): `source + structural_path`.
 public machine encode_structural_leaf_copy(
     writer: @mutable |wire|::WireWriter,
@@ -2015,6 +2050,28 @@ public machine encode_establish_primitive_local(
                 false -> s2
             }
         }
+    }
+}
+
+// Encodes `OperationKind::EstablishZeroedStructural` (tag 94): zero operand bytes.
+public machine encode_establish_zeroed_structural(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8]
+) -> u8 {
+    match !has_capacity(writer.offset, buf.length, 1u64) {
+        true -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        false -> |wire|::write_u8(writer, buf, OP_ESTABLISH_ZEROED_STRUCTURAL)
+    }
+}
+
+// Encodes `OperationKind::EstablishStructuralLocal` (tag 103): zero operand bytes.
+public machine encode_establish_structural_local(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8]
+) -> u8 {
+    match !has_capacity(writer.offset, buf.length, 1u64) {
+        true -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        false -> |wire|::write_u8(writer, buf, OP_ESTABLISH_STRUCTURAL_LOCAL)
     }
 }
 
