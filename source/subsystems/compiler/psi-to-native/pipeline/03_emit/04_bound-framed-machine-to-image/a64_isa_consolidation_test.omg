@@ -1,0 +1,267 @@
+// Focused positive and negative tests for Stage 1 AArch64 ISA encoding
+// consolidation (`a64_enc.omg` and `emit_arm64.omg` backed by `{backend_isa_aarch64}`).
+
+use {compiler_psi}/psi.omg;
+use {backend_isa_aarch64}/immediate_offset.omg as a64_io;
+use {backend_isa_aarch64}/selected_form_encoding.omg as a64_sfe;
+use {backend_isa_aarch64}/scalar_float_and_system_forms.omg as a64_sfs;
+use {backend_isa_aarch64}/calls_jumps_and_memory_forms.omg as a64_cjm;
+use {backend_isa_aarch64}/packed_neon.omg as a64_neon;
+use representations/output_buffer.omg as obuf;
+use pipeline/03_emit/04_bound-framed-machine-to-image/a64_enc.omg as enc;
+use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64.omg as a64;
+
+public data A64IsaConsolidationBufs {
+    out: |obuf|::OutputBuffer;
+    ref_bytes: [u8; 64];
+}
+
+public data A64IsaConsolidationTestFn = machine(bufs: @mutable A64IsaConsolidationBufs) crashes? Trap;
+
+public machine with_a64_isa_consolidation_bufs<const Test: A64IsaConsolidationTestFn>()
+    crashes? Trap
+{
+    mutable bufs: A64IsaConsolidationBufs;
+    Test(@mutable bufs);
+}
+
+public trait A64IsaConsolidationTests {
+    machine run(
+        bufs: @mutable A64IsaConsolidationBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine slices_match(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index
+{
+    transition index < left.length {
+        false -> true,
+        true ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> slices_match(left, right, index + 1u64)
+            }
+    }
+}
+
+machine check_materialization_parity(
+    bufs: @mutable A64IsaConsolidationBufs,
+    rd: u8,
+    value: u64
+)
+    requires rd < 32u8
+    crashes? Trap
+{
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    let stage1_ok: bool = |enc|::emit_mov_imm64(@mutable bufs.out, rd as u32, value);
+    let canon: |a64_io|::AppendBytesResult = |a64_sfs|::append_canonical_materialization(@mutable bufs.ref_bytes[..], 0u64, rd, value);
+    require_ok(stage1_ok && bufs.out.ok && canon.ok);
+    require_ok(bufs.out.len == canon.next_len && bufs.out.len > 0u64 && bufs.out.len <= 16u64);
+    require_ok(slices_match(@bufs.out.bytes[0u64..bufs.out.len], @bufs.ref_bytes[0u64..canon.next_len], 0u64));
+}
+
+machine check_sp_offset_parity(
+    bufs: @mutable A64IsaConsolidationBufs,
+    rd: u8,
+    off: u32
+)
+    requires rd < 32u8 && off <= 16777215u32
+    crashes? Trap
+{
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    let stage1_ok: bool = |enc|::a64_add_sp_off(rd as u32, off, @mutable bufs.out);
+    let canon: |a64_io|::AppendBytesResult = |a64_io|::append_address_bytes(@mutable bufs.ref_bytes[..], 0u64, rd, 31u8, off as u64);
+    require_ok(stage1_ok && bufs.out.ok && canon.ok);
+    require_ok(bufs.out.len == canon.next_len && bufs.out.len > 0u64 && bufs.out.len <= 8u64);
+    require_ok(slices_match(@bufs.out.bytes[0u64..bufs.out.len], @bufs.ref_bytes[0u64..canon.next_len], 0u64));
+}
+
+machine test_word_encoding_parity_alu_branch_and_fp(
+    bufs: @mutable A64IsaConsolidationBufs
+)
+    satisfies A64IsaConsolidationTests::run
+    crashes? Trap
+{
+    // Integer ALU, immediate arithmetic, compare, bitfield, and move encoders.
+    require_ok(|enc|::enc_add_reg(0, 1, 2) == 0x8B020020u32);
+    require_ok(|enc|::enc_add_imm(0, 31, 48) == 0x9100C3E0u32 && |a64|::enc_add_imm(0, 31, 48) == 0x9100C3E0u32);
+    require_ok(|enc|::enc_add_imm_lsl12(16, 31, 3) == 0x91400FF0u32);
+    require_ok(|enc|::enc_sub_reg(3, 4, 5) == 0xCB050083u32 && |a64|::enc_sub_reg(3, 4, 5) == 0xCB050083u32);
+    require_ok(|enc|::enc_sub_ext_uxtx(31, 31, 16) == 0xCB3063FFu32);
+    require_ok(|enc|::enc_sub_imm(31, 31, 64) == 0xD10103FFu32);
+    require_ok(|enc|::enc_sub_imm_lsl12(31, 31, 2) == 0xD1400BFFu32);
+    require_ok(|enc|::enc_mul(0, 1, 2) == 0x9B027C20u32);
+    require_ok(|enc|::enc_madd(0, 1, 2, 3) == 0x9B020C20u32);
+    require_ok(|enc|::enc_msub(0, 1, 2, 3) == 0x9B028C20u32);
+    require_ok(|enc|::enc_sdiv(0, 1, 2) == 0x9AC20C20u32);
+    require_ok(|enc|::enc_udiv(0, 1, 2) == 0x9AC20820u32);
+    require_ok(|enc|::enc_and(0, 1, 2) == 0x8A020020u32);
+    require_ok(|enc|::enc_orr(0, 1, 2) == 0xAA020020u32);
+    require_ok(|enc|::enc_eor(0, 1, 2) == 0xCA020020u32);
+    require_ok(|enc|::enc_lsl(0, 1, 2) == 0x9AC22020u32);
+    require_ok(|enc|::enc_lsr(0, 1, 2) == 0x9AC22420u32);
+    require_ok(|enc|::enc_asr(0, 1, 2) == 0x9AC22820u32);
+    require_ok(|enc|::enc_neg(0, 1) == 0xCB0103E0u32);
+    require_ok(|enc|::enc_mvn(0, 1) == 0xAA2103E0u32);
+    require_ok(|enc|::enc_cmp(1, 2) == 0xEB02003Fu32);
+    require_ok(|enc|::enc_cmp_imm(1, 7) == 0xF1001C3Fu32);
+    require_ok(|enc|::enc_cmp_w(8, 7) == 0x6B07011Fu32);
+    require_ok(|enc|::enc_mov_reg(0, 1) == 0xAA0103E0u32);
+    require_ok(|enc|::enc_csel(0, 1, 2, |enc|::COND_EQ) == 0x9A820020u32);
+    require_ok(|enc|::enc_cset(0, |enc|::COND_EQ) == 0x9A9F17E0u32);
+    require_ok(|enc|::enc_uxtb(0, 1) == 0x53001C20u32);
+    require_ok(|enc|::enc_uxth(0, 1) == 0x53003C20u32);
+    require_ok(|enc|::enc_ubfx(0, 1, 8, 16) == 0xD3485C20u32);
+    require_ok(|enc|::enc_sbfm(0, 1, 4, 63) == 0x9344FC20u32);
+    require_ok(|enc|::enc_movz(8, 94, 0) == 0xD2800BC8u32);
+    require_ok(|enc|::enc_movn(1, 0, 0) == 0x92800001u32);
+    require_ok(|enc|::enc_movk(1, 0x1234, 2) == 0xF2C24681u32);
+
+    // Control flow encoders (positive and negative two's-complement displacements) agree with canonical encoders.
+    require_ok(|enc|::enc_b(4) == 0x14000004u32);
+    require_ok(|enc|::enc_b(67108862) == 0x17FFFFFEu32);
+    require_ok(|enc|::enc_bl(5) == 0x94000005u32);
+    require_ok(|enc|::enc_b_cond(|enc|::COND_NE, 524286) == 0x54FFFFC1u32);
+    require_ok(|enc|::enc_cbz(0, 524285) == 0xB4FFFFA0u32);
+    require_ok(|enc|::enc_cbnz(1, 12) == 0xB5000181u32);
+    require_ok(|enc|::enc_br(16) == 0xD61F0200u32);
+    require_ok(|enc|::enc_blr(16) == 0xD63F0200u32);
+    require_ok(|enc|::enc_ret() == 0xD65F03C0u32 && |enc|::enc_ret() == |a64_sfs|::ORDINARY_RETURN_WORD);
+
+    let jump_ok: |a64_io|::AppendBytesResult = |a64_cjm|::encode_selected_jump_form(16i64, @mutable bufs.ref_bytes[..]);
+    require_ok(jump_ok.ok && jump_ok.next_len == 4u64 && |obuf|::read_u32_le(@bufs.ref_bytes[..], 0u64) == |enc|::enc_b(4));
+    let br_ok: |a64_io|::AppendBytesResult = |a64_sfe|::encode_conditional_branch(
+        @mutable bufs.ref_bytes[..],
+        0u64,
+        |a64_sfe|::COND_NE,
+        |a64_sfe|::BRANCH_CANONICAL_WORD_V1,
+        -8i64
+    );
+    require_ok(br_ok.ok && br_ok.next_len == 4u64 && |obuf|::read_u32_le(@bufs.ref_bytes[..], 0u64) == |enc|::enc_b_cond(|enc|::COND_NE, 524286));
+
+    // Negative twins: misaligned and out-of-range branch/jump displacements fail closed.
+    require_ok(!|a64_cjm|::encode_selected_jump_form(3i64, @mutable bufs.ref_bytes[..]).ok);
+    require_ok(!|a64_cjm|::encode_selected_jump_form(134217728i64, @mutable bufs.ref_bytes[..]).ok);
+    require_ok(!|a64_sfe|::encode_conditional_branch(@mutable bufs.ref_bytes[..], 0u64, |a64_sfe|::COND_EQ, |a64_sfe|::BRANCH_CANONICAL_WORD_V1, 2i64).ok);
+    require_ok(!|a64_sfe|::encode_conditional_branch(@mutable bufs.ref_bytes[..], 0u64, |a64_sfe|::COND_EQ, |a64_sfe|::BRANCH_CANONICAL_WORD_V1, 1048576i64).ok);
+
+    // Memory, atomic, barrier, scalar FP, and NEON encoders.
+    require_ok(|enc|::enc_ldr_uimm(16, 16, 88) == 0xF9402E10u32);
+    require_ok(|enc|::enc_str_uimm(0, 31, 24) == 0xF9000FE0u32);
+    require_ok(|enc|::enc_ldr_uimm_typed(0, 1, 16, |psi|::TY_U32) == 0xB9401020u32);
+    require_ok(|enc|::enc_str_uimm_typed(0, 1, 16, |psi|::TY_U16) == 0x79002020u32);
+    require_ok(|enc|::enc_ldr_q(7, 31, 32) == 0x3DC00BE7u32);
+    require_ok(|enc|::enc_str_q(7, 31, 32) == 0x3D800BE7u32);
+    require_ok(|enc|::enc_ldr_d_uimm(0, 31, 16) == 0xFD400BE0u32);
+    require_ok(|enc|::enc_str_d_uimm(0, 31, 16) == 0xFD000BE0u32);
+    require_ok(|enc|::enc_ldar(3, 17, 16) == 0xC8DFFE11u32);
+    require_ok(|enc|::enc_stlr(3, 17, 16) == 0xC89FFE11u32);
+    require_ok(|enc|::enc_ldaxr(3, 8, 16) == 0xC85FFE08u32);
+    require_ok(|enc|::enc_stlxr(3, 17, 6, 16) == 0xC811FE06u32);
+    require_ok(|enc|::enc_clrex() == 0xD5033F5Fu32 && |enc|::enc_dmb_sy() == 0xD5033FBFu32 && |enc|::enc_dmb_ish() == 0xD5033BBFu32);
+    require_ok(|enc|::enc_svc(0) == 0xD4000001u32 && |enc|::enc_brk(0) == 0xD4200000u32);
+
+    require_ok(|enc|::enc_fadd_s(0, 1, 2) == 0x1E222820u32 && |enc|::enc_fadd_d(0, 1, 2) == 0x1E622820u32);
+    require_ok(|enc|::enc_fsub_s(0, 1, 2) == 0x1E223820u32 && |enc|::enc_fsub_d(0, 1, 2) == 0x1E623820u32);
+    require_ok(|enc|::enc_fmul_s(0, 1, 2) == 0x1E220820u32 && |enc|::enc_fmul_d(0, 1, 2) == 0x1E620820u32);
+    require_ok(|enc|::enc_fdiv_s(0, 1, 2) == 0x1E221820u32 && |enc|::enc_fdiv_d(0, 1, 2) == 0x1E621820u32);
+    require_ok(|enc|::enc_fsqrt(0, 1, false) == 0x1E21C020u32 && |enc|::enc_fsqrt(0, 1, true) == 0x1E61C020u32);
+    require_ok(|enc|::enc_fneg_s(0, 1) == 0x1E214020u32 && |enc|::enc_fneg_d(0, 1) == 0x1E614020u32);
+    require_ok(|enc|::enc_fmadd_s(0, 1, 2, 3) == 0x1F020C20u32 && |enc|::enc_fmadd_d(0, 1, 2, 3) == 0x1F420C20u32);
+    require_ok(|enc|::enc_fcmp_s(1, 2) == 0x1E222020u32 && |enc|::enc_fcmp_d(1, 2) == 0x1E622020u32);
+    require_ok(|enc|::enc_fmov_s(0, 1) == 0x1E204020u32 && |enc|::enc_fmov_d(0, 1) == 0x1E604020u32);
+    require_ok(|enc|::enc_fcsel_s(0, 1, 2, |enc|::COND_EQ) == 0x1E220C20u32 && |enc|::enc_fcsel_d(0, 1, 2, |enc|::COND_NE) == 0x1E621C20u32);
+    require_ok(|enc|::enc_fmov_x_to_d(0, 1) == 0x9E670020u32 && |enc|::enc_fmov_d_to_x(0, 1) == 0x9E660020u32);
+    require_ok(|enc|::enc_fcvt_s_to_d(0, 1) == 0x1E22C020u32 && |enc|::enc_fcvt_d_to_s(0, 1) == 0x1E624020u32);
+    require_ok(|enc|::enc_scvtf_x_to_d(0, 1) == 0x9E620020u32 && |enc|::enc_fcvtzs_d_to_x(0, 1) == 0x9E780020u32);
+    require_ok(|enc|::enc_dup_v4s(0, 1) == |a64_neon|::word_neon_rr(0x4E040C00u32, 0u8, 1u8));
+    require_ok(|enc|::enc_fadd_v4s(0, 1, 2) == |a64_neon|::word_neon_rrr(0x4E20D400u32, 0u8, 1u8, 2u8));
+    require_ok(|enc|::enc_fdiv_v2d(0, 1, 2) == |a64_neon|::word_neon_rrr(0x6E60FC00u32, 0u8, 1u8, 2u8));
+
+    // Scalar float immediate positive/negative twins: +0.0 & 1.0 accepted, -0.0 / NaN / Inf refused.
+    require_ok(|enc|::a64_scalar_float_imm_enc(true, 0u64) == |enc|::A64_FIMM_ZERO);
+    require_ok(|enc|::a64_scalar_float_imm_enc(true, 0x3FF0000000000000u64) == (|enc|::A64_FIMM_IMM8_BASE | 0x70u32));
+    require_ok(|enc|::a64_scalar_float_imm_enc(true, 0x8000000000000000u64) == |enc|::A64_FIMM_NONE);
+    require_ok(|enc|::a64_scalar_float_imm_enc(true, 0x7FF0000000000000u64) == |enc|::A64_FIMM_NONE);
+    require_ok(|enc|::a64_scalar_float_imm_enc(true, 0x7FF8000000000000u64) == |enc|::A64_FIMM_NONE);
+}
+
+machine test_materialization_offsets_and_fail_closed_limits(
+    bufs: @mutable A64IsaConsolidationBufs
+)
+    satisfies A64IsaConsolidationTests::run
+    crashes? Trap
+{
+    // Canonical 64-bit constant materialization byte-for-byte parity across all paths.
+    check_materialization_parity(bufs, 1u8, 0u64);
+    check_materialization_parity(bufs, 1u8, 42u64);
+    check_materialization_parity(bufs, 1u8, 0xFFFFFFFFFFFFFFFEu64);
+    check_materialization_parity(bufs, 1u8, 0xFFFFFFFF00000000u64);
+    check_materialization_parity(bufs, 1u8, 0x5555555555555555u64);
+    check_materialization_parity(bufs, 1u8, 0xFFFF1234u64);
+    check_materialization_parity(bufs, 1u8, 0x5555123455559ABCu64);
+    check_materialization_parity(bufs, 1u8, 0x0123456789ABCDEFu64);
+    check_materialization_parity(bufs, 31u8, 0x55555555u64);
+
+    // SP offset address generation byte-for-byte parity across 0, imm12, exact page, split, and max 16 MiB - 1.
+    check_sp_offset_parity(bufs, 16u8, 0u32);
+    check_sp_offset_parity(bufs, 16u8, 64u32);
+    check_sp_offset_parity(bufs, 16u8, 4095u32);
+    check_sp_offset_parity(bufs, 16u8, 4096u32);
+    check_sp_offset_parity(bufs, 16u8, 4097u32);
+    check_sp_offset_parity(bufs, 16u8, 16777215u32);
+
+    // Negative twin: SP offset above 16 MiB fails closed without silently truncating.
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    let sp_oob: bool = |enc|::a64_add_sp_off(|enc|::REG_X16, 16777216u32, @mutable bufs.out);
+    require_ok(!sp_oob && !bufs.out.ok && bufs.out.len == 0u64);
+
+    // Negative twin: `a64_add_reg_off` refuses SP > 16 MiB, while accepting non-SP GPR > 16 MiB.
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(!|enc|::a64_add_reg_off(|enc|::REG_X16, |enc|::REG_SP, 16777216u64, @mutable bufs.out) && bufs.out.len == 0u64);
+    require_ok(|enc|::a64_add_reg_off(|enc|::REG_X16, |enc|::REG_X9, 16777216u64, @mutable bufs.out) && bufs.out.len == 8u64);
+
+    // Negative twin: unaligned pair stack offsets fail closed.
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(!|enc|::a64_ldr_pair_sp(|enc|::REG_X0, |enc|::REG_X1, 4u32, @mutable bufs.out) && bufs.out.len == 0u64);
+    require_ok(!|enc|::a64_str_pair_sp(|enc|::REG_X16, |enc|::REG_X17, 40000u32, @mutable bufs.out) && bufs.out.len == 0u64);
+
+    // Negative twin: OutputBuffer capacity overflow fails closed atomically on emit_word, emit_mov_imm64, and a64_add_sp_off.
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    bufs.out.len = 65534u64;
+    require_ok(!|enc|::emit_word(@mutable bufs.out, |enc|::enc_ret()) && !bufs.out.ok && bufs.out.len == 65534u64);
+
+    bufs.out.ok = true;
+    bufs.out.len = 65528u64;
+    require_ok(!|enc|::emit_mov_imm64(@mutable bufs.out, |enc|::REG_X1, 0x0123456789ABCDEFu64) && !bufs.out.ok && bufs.out.len == 65528u64);
+
+    bufs.out.ok = true;
+    bufs.out.len = 65532u64;
+    require_ok(!|enc|::a64_add_sp_off(|enc|::REG_X16, 4097u32, @mutable bufs.out) && !bufs.out.ok && bufs.out.len == 65532u64);
+}
