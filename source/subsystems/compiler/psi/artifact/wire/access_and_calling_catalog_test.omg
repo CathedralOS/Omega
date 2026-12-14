@@ -1423,3 +1423,275 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
     write_byte_checked(@mutable policy_buffer[..], policy_decl_flag_offset, saved_policy_flag);
 }
+
+// ---------------------------------------------------------------------------
+// Test 8: Minimal `encode_boundary_machine_minimal` round-trip & refusals
+// ---------------------------------------------------------------------------
+
+public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    let scalar_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    let scalar_bool: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 0u64
+    };
+
+    let param_order_0: [u8; 2] = [
+        |catalog|::PARAMETER_KIND_SCALAR,
+        |catalog|::PARAMETER_KIND_STRUCTURAL
+    ];
+    let scalar_params_0: [|places|::ScalarTypeWire; 1] = [scalar_u32];
+    let struct_params_0: [|catalog|::BoundaryStructuralParamWire; 1] = [|catalog|::BoundaryStructuralParamWire { place_id: 41u64, position: 0u32, structural_type: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, access: |tags|::ACCESS_SHARED_BORROW }];
+    let reqs_0: [|catalog|::BoundaryDomainReqWire; 1] = [|catalog|::BoundaryDomainReqWire { argument_index: 0u32, domain: 7u64 }];
+    let reach_0: [u64; 2] = [1u64, 5u64];
+    let sync_0: [u64; 1] = [5u64];
+    let empty_u8: @[u8] = @param_order_0[0u64..0u64];
+    let empty_scalars: @[|places|::ScalarTypeWire] = @scalar_params_0[0u64..0u64];
+    let empty_structs: @[|catalog|::BoundaryStructuralParamWire] = @struct_params_0[0u64..0u64];
+    let empty_reqs: @[|catalog|::BoundaryDomainReqWire] = @reqs_0[0u64..0u64];
+    let empty_u64: @[u64] = @reach_0[0u64..0u64];
+
+    // Row 0: Machine boundary with attachment, scalar+structural params, domain req, structural result, fixed reach, sync entries.
+    let hdr_0: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+        boundary_id: 10u64,
+        identity: 15u32,
+        owner: 16u32,
+        role: |catalog|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |catalog|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: true,
+        has_attachment: true,
+        attachment: 2u64,
+        result: |catalog|::BoundaryCallResultWire {
+            tag: |tags|::CALL_RESULT_STRUCTURAL,
+            scalar_type: scalar_bool,
+            structural_type: 3u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        service_reach_is_installation_bound: false,
+        has_owning_service: false,
+        owning_service: 0u64
+    };
+
+    // Row 1: Trait boundary, installation-bound, owning service, service ceiling, scalar result.
+    let hdr_1: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+        boundary_id: 20u64,
+        identity: 17u32,
+        owner: 18u32,
+        role: |catalog|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |catalog|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: false,
+        has_attachment: false,
+        attachment: 0u64,
+        result: |catalog|::BoundaryCallResultWire {
+            tag: |tags|::CALL_RESULT_SCALAR,
+            scalar_type: scalar_bool,
+            structural_type: 0u64,
+            multiplicity: 0u8
+        },
+        service_reach_is_installation_bound: true,
+        has_owning_service: true,
+        owning_service: 5u64
+    };
+
+    // Row 2: Operator boundary with unit result and ContractEvidence role.
+    let hdr_2: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+        boundary_id: 30u64,
+        identity: 19u32,
+        owner: 20u32,
+        role: |catalog|::BOUNDARY_ROLE_CONTRACT_EVIDENCE,
+        requirement_kind: |catalog|::BOUNDARY_REQUIREMENT_OPERATOR,
+        completion: |catalog|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        has_attachment: false,
+        attachment: 0u64,
+        result: |catalog|::BoundaryCallResultWire {
+            tag: |tags|::CALL_RESULT_UNIT,
+            scalar_type: scalar_bool,
+            structural_type: 0u64,
+            multiplicity: 0u8
+        },
+        service_reach_is_installation_bound: false,
+        has_owning_service: false,
+        owning_service: 0u64
+    };
+
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @hdr_0,
+        @param_order_0[..],
+        @scalar_params_0[..],
+        @struct_params_0[..],
+        @reqs_0[..],
+        @reach_0[..],
+        @reach_0[..],
+        @sync_0[..]
+    ));
+    require_ok(|catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @hdr_1,
+        empty_u8,
+        empty_scalars,
+        empty_structs,
+        empty_reqs,
+        empty_u64,
+        @reach_0[..],
+        empty_u64
+    ));
+    require_ok(|catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @hdr_2,
+        empty_u8,
+        empty_scalars,
+        empty_structs,
+        empty_reqs,
+        empty_u64,
+        empty_u64,
+        empty_u64
+    ));
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes > 4u64 && total_bytes <= 1024u64);
+
+    mutable rows: [|catalog|::BoundaryMachineRow; 3];
+    let decoded: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0u64..total_bytes], 0u64, @mutable rows[..]);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.row_count == 3u64 && decoded.next == total_bytes);
+    require_true(rows[0].boundary_id == 10u64 && rows[0].identity == 15u32 && rows[0].owner == 16u32 && rows[0].has_attachment && rows[0].attachment == 2u64);
+    require_true(rows[0].parameter_count == 2u64 && rows[0].scalar_parameter_count == 1u64 && rows[0].structural_parameter_count == 1u64 && rows[0].result_tag == |tags|::CALL_RESULT_STRUCTURAL
+        && !rows[0].service_reach_is_installation_bound && !rows[0].has_owning_service);
+    require_true(rows[1].boundary_id == 20u64 && rows[1].requirement_kind == |catalog|::BOUNDARY_REQUIREMENT_TRAIT && rows[1].result_tag == |tags|::CALL_RESULT_SCALAR
+        && rows[1].service_reach_is_installation_bound && rows[1].has_owning_service && rows[1].owning_service == 5u64);
+    require_true(rows[2].boundary_id == 30u64 && rows[2].role == |catalog|::BOUNDARY_ROLE_CONTRACT_EVIDENCE && rows[2].requirement_kind == |catalog|::BOUNDARY_REQUIREMENT_OPERATOR
+        && rows[2].completion == |catalog|::BOUNDARY_COMPLETION_PROCESS_EXIT && rows[2].result_tag == |tags|::CALL_RESULT_UNIT);
+
+    // Negative twin 1: zero boundary_id refuses with CODEC_ERR_ZERO_IDENTITY and rolls back writer.offset.
+    mutable bad_hdr: |catalog|::BoundaryMachineMinimalWire = hdr_2;
+    bad_hdr.boundary_id = 0u64;
+    let s_zero_id: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @bad_hdr,
+        empty_u8,
+        empty_scalars,
+        empty_structs,
+        empty_reqs,
+        empty_u64,
+        empty_u64,
+        empty_u64
+    );
+    require_true(s_zero_id == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == total_bytes);
+
+    // Negative twin 2: invalid role tag refuses with CODEC_ERR_INVALID_TAG and rolls back writer.offset.
+    bad_hdr = hdr_2;
+    bad_hdr.role = 2u8;
+    let s_bad_role: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @bad_hdr,
+        empty_u8,
+        empty_scalars,
+        empty_structs,
+        empty_reqs,
+        empty_u64,
+        empty_u64,
+        empty_u64
+    );
+    require_true(s_bad_role == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
+
+    // Negative twin 3: invalid parameter_order tag refuses with CODEC_ERR_INVALID_TAG and rolls back writer.offset.
+    let bad_order: [u8; 1] = [2u8];
+    let s_bad_order: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @hdr_2,
+        @bad_order[..],
+        empty_scalars,
+        empty_structs,
+        empty_reqs,
+        empty_u64,
+        empty_u64,
+        empty_u64
+    );
+    require_true(s_bad_order == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
+
+    // Negative twin 4: non-dense structural parameter position refuses with CODEC_ERR_NON_CANONICAL_ORDER and rolls back offset.
+    let bad_pos_params: [|catalog|::BoundaryStructuralParamWire; 1] = [|catalog|::BoundaryStructuralParamWire { place_id: 41u64, position: 1u32, structural_type: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, access: |tags|::ACCESS_SHARED_BORROW }];
+    let s_bad_pos: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @hdr_2,
+        empty_u8,
+        empty_scalars,
+        @bad_pos_params[..],
+        empty_reqs,
+        empty_u64,
+        empty_u64,
+        empty_u64
+    );
+    require_true(s_bad_pos == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && writer.offset == total_bytes);
+
+    // Negative twin 5: zero domain ID in requires refuses with CODEC_ERR_ZERO_IDENTITY and rolls back writer.offset.
+    let zero_req: [|catalog|::BoundaryDomainReqWire; 1] = [|catalog|::BoundaryDomainReqWire { argument_index: 0u32, domain: 0u64 }];
+    let s_zero_req: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @hdr_2,
+        empty_u8,
+        empty_scalars,
+        empty_structs,
+        @zero_req[..],
+        empty_u64,
+        empty_u64,
+        empty_u64
+    );
+    require_true(s_zero_req == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == total_bytes);
+
+    // Negative twin 6: invalid result tag refuses with CODEC_ERR_INVALID_TAG and rolls back writer.offset.
+    bad_hdr = hdr_2;
+    bad_hdr.result.tag = 3u8;
+    let s_bad_res: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @bad_hdr,
+        empty_u8,
+        empty_scalars,
+        empty_structs,
+        empty_reqs,
+        empty_u64,
+        empty_u64,
+        empty_u64
+    );
+    require_true(s_bad_res == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
+
+    // Negative twin 7: short buffer refuses with CODEC_ERR_UNEXPECTED_END and rolls back offset to 0.
+    mutable short_buf: [u8; 32];
+    mutable short_writer: |wire|::WireWriter = |wire|::writer_new();
+    let s_short: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable short_writer,
+        @mutable short_buf[..],
+        @hdr_0,
+        @param_order_0[..],
+        @scalar_params_0[..],
+        @struct_params_0[..],
+        @reqs_0[..],
+        @reach_0[..],
+        @reach_0[..],
+        @sync_0[..]
+    );
+    require_true(s_short == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
+}

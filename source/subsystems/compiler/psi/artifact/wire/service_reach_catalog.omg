@@ -168,10 +168,49 @@ public machine encode_root_service_reach_concrete(
     buffer: @mutable [u8],
     concrete: @[u64]
 ) -> u8 {
+    encode_root_service_reach_with_deps(writer, buffer, concrete, 0u64)
+}
+
+// Encode the concrete service IDs and `installation_dependencies` count header
+// of `RootServiceReach` (`concrete: List<u64>`, `dependency_count: u32`),
+// leaving the caller to emit `dependency_count` rows via
+// `encode_reach_dependency`. Rejects any zero concrete service ID or
+// overflowing count and restores `writer.offset` on any error.
+public machine encode_root_service_reach_with_deps(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    concrete: @[u64],
+    dependency_count: u64
+) -> u8 {
     let start_offset: u64 = writer.offset;
     let s0: u8 = |wire|::write_ids(writer, buffer, concrete);
     let s1: u8 = match s0 == |codec|::CODEC_OK {
-        true -> |wire|::write_u32(writer, buffer, 0u32),
+        true -> |wire|::write_len(writer, buffer, dependency_count),
+        false -> s0
+    };
+    match s1 == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            s1
+        }
+    }
+}
+
+// Encode one `InstallationReachDependency` row (`requirement_identity: u32`,
+// `upper_bound: List<u64>`) into `buffer`. Rejects any zero service ID in
+// `upper_bound` (`CODEC_ERR_ZERO_IDENTITY`) and restores `writer.offset` on
+// any error.
+public machine encode_reach_dependency(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    requirement_identity: u32,
+    upper_bound: @[u64]
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let s0: u8 = |wire|::write_u32(writer, buffer, requirement_identity);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> |wire|::write_ids(writer, buffer, upper_bound),
         false -> s0
     };
     match s1 == |codec|::CODEC_OK {

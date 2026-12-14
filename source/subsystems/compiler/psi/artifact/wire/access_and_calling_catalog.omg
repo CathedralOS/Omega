@@ -192,6 +192,42 @@ public data BoundaryMachineRow [copy] {
     owning_service: u64;
 }
 
+public data BoundaryStructuralParamWire [copy] {
+    place_id: u64;
+    position: u32;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+}
+
+public data BoundaryDomainReqWire [copy] {
+    argument_index: u32;
+    domain: u64;
+}
+
+public data BoundaryCallResultWire [copy] {
+    tag: u8;
+    scalar_type: |places|::ScalarTypeWire;
+    structural_type: u64;
+    multiplicity: u8;
+}
+
+public data BoundaryMachineMinimalWire [copy] {
+    boundary_id: u64;
+    identity: u32;
+    owner: u32;
+    role: u8;
+    requirement_kind: u8;
+    completion: u8;
+    unconditional_termination: bool;
+    has_attachment: bool;
+    attachment: u64;
+    result: BoundaryCallResultWire;
+    service_reach_is_installation_bound: bool;
+    has_owning_service: bool;
+    owning_service: u64;
+}
+
 public data CallingSignatureRow [copy] {
     start: u64;
     end: u64;
@@ -5105,6 +5141,419 @@ machine skip_structural_path_segments(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal wire encoder for Section 5 (`boundary_machines`)
+// ---------------------------------------------------------------------------
+
+// Encode one minimal `BoundaryMachineDeclaration` row matching all 32 fields
+// of `structural_signature_wire.rs` (`declaration: None`,
+// `numeric_intrinsic: None`, empty crash routes, empty result regions,
+// `result_lifetimes: None`, empty contract lists after `requires`).
+// Validates wire tags, non-zero identities, and dense structural parameter
+// positions; restores `writer.offset` on any error.
+public machine encode_boundary_machine_minimal(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire,
+    parameter_order: @[u8],
+    scalar_parameters: @[|places|::ScalarTypeWire],
+    structural_parameters: @[BoundaryStructuralParamWire],
+    requires: @[BoundaryDomainReqWire],
+    fixed_service_reach: @[u64],
+    published_service_ceiling: @[u64],
+    published_synchronous_entries: @[u64]
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let s0: u8 = encode_boundary_header(writer, buffer, header);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> encode_boundary_signature(writer, buffer, parameter_order, scalar_parameters, structural_parameters, header.result),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true ->
+            encode_boundary_contracts_and_reach(writer, buffer, requires, fixed_service_reach, header, published_service_ceiling, published_synchronous_entries),
+        false -> s1
+    };
+    match s2 == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            s2
+        }
+    }
+}
+
+machine encode_boundary_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire
+) -> u8 {
+    transition {
+        header.role > BOUNDARY_ROLE_CONTRACT_EVIDENCE -> |codec|::CODEC_ERR_INVALID_TAG,
+        header.requirement_kind > BOUNDARY_REQUIREMENT_OPERATOR -> |codec|::CODEC_ERR_INVALID_TAG,
+        header.completion > BOUNDARY_COMPLETION_PROCESS_EXIT -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let s0: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, buffer, false),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, buffer, false),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, buffer, header.identity),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, buffer, header.owner),
+                false -> s3
+            };
+            match s4 == |codec|::CODEC_OK {
+                true -> encode_boundary_header_tail(writer, buffer, header),
+                false -> s4
+            }
+        }
+    }
+}
+
+machine encode_boundary_header_tail(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire
+) -> u8 {
+    let s0: u8 = |wire|::write_u8(writer, buffer, header.role);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> |wire|::write_u8(writer, buffer, header.requirement_kind),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |wire|::write_u8(writer, buffer, header.completion),
+        false -> s1
+    };
+    let s3: u8 = match s2 == |codec|::CODEC_OK {
+        true -> |wire|::write_bool(writer, buffer, header.unconditional_termination),
+        false -> s2
+    };
+    match s3 == |codec|::CODEC_OK {
+        true -> |wire|::write_optional_id(writer, buffer, header.has_attachment, header.attachment),
+        false -> s3
+    }
+}
+
+machine encode_boundary_signature(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    parameter_order: @[u8],
+    scalar_parameters: @[|places|::ScalarTypeWire],
+    structural_parameters: @[BoundaryStructuralParamWire],
+    result: BoundaryCallResultWire
+) -> u8 {
+    let s0: u8 = write_parameter_kinds(writer, buffer, parameter_order);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> write_scalar_type_list(writer, buffer, scalar_parameters),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, buffer, 0u32),
+        false -> s1
+    };
+    let s3: u8 = match s2 == |codec|::CODEC_OK {
+        true -> write_structural_param_list(writer, buffer, structural_parameters),
+        false -> s2
+    };
+    let s4: u8 = match s3 == |codec|::CODEC_OK {
+        true -> write_call_result_wire(writer, buffer, result),
+        false -> s3
+    };
+    let s5: u8 = match s4 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, buffer, 0u32),
+        false -> s4
+    };
+    match s5 == |codec|::CODEC_OK {
+        true -> |wire|::write_bool(writer, buffer, false),
+        false -> s5
+    }
+}
+
+machine encode_boundary_contracts_and_reach(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    requires: @[BoundaryDomainReqWire],
+    fixed_service_reach: @[u64],
+    header: @BoundaryMachineMinimalWire,
+    published_service_ceiling: @[u64],
+    published_synchronous_entries: @[u64]
+) -> u8 {
+    let s0: u8 = write_domain_req_list(writer, buffer, requires);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> write_zero_u32_count(writer, buffer, 9u64),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |wire|::write_ids(writer, buffer, fixed_service_reach),
+        false -> s1
+    };
+    let s3: u8 = match s2 == |codec|::CODEC_OK {
+        true -> |wire|::write_bool(writer, buffer, header.service_reach_is_installation_bound),
+        false -> s2
+    };
+    let s4: u8 = match s3 == |codec|::CODEC_OK {
+        true -> |wire|::write_optional_id(writer, buffer, header.has_owning_service, header.owning_service),
+        false -> s3
+    };
+    let s5: u8 = match s4 == |codec|::CODEC_OK {
+        true -> |wire|::write_ids(writer, buffer, published_service_ceiling),
+        false -> s4
+    };
+    match s5 == |codec|::CODEC_OK {
+        true -> |wire|::write_ids(writer, buffer, published_synchronous_entries),
+        false -> s5
+    }
+}
+
+machine write_zero_u32_count(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let st: u8 = |wire|::write_u32(writer, buffer, 0u32);
+            match st == |codec|::CODEC_OK {
+                true -> write_zero_u32_count(writer, buffer, remaining - 1u64),
+                false -> st
+            }
+        }
+    }
+}
+
+machine write_parameter_kinds(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    kinds: @[u8]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(writer, buffer, kinds.length);
+    match s0 == |codec|::CODEC_OK {
+        true -> loop_kinds(writer, buffer, kinds, 0u64),
+        false -> s0
+    }
+
+    machine loop_kinds(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        kinds: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= kinds.length
+        terminates by kinds.length - idx
+    {
+        transition {
+            idx == kinds.length -> |codec|::CODEC_OK,
+            kinds[idx] > PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
+            _ -> {
+                let st: u8 = |wire|::write_u8(writer, buffer, kinds[idx]);
+                match st == |codec|::CODEC_OK {
+                    true -> loop_kinds(writer, buffer, kinds, idx + 1u64),
+                    false -> st
+                }
+            }
+        }
+    }
+}
+
+machine write_scalar_type_list(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    scalars: @[|places|::ScalarTypeWire]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(writer, buffer, scalars.length);
+    match s0 == |codec|::CODEC_OK {
+        true -> loop_scalars(writer, buffer, scalars, 0u64),
+        false -> s0
+    }
+
+    machine loop_scalars(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        scalars: @[|places|::ScalarTypeWire],
+        idx: u64
+    ) -> u8
+        requires idx <= scalars.length
+        terminates by scalars.length - idx
+    {
+        match idx == scalars.length {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let st: u8 = |places|::encode_scalar_type_wire(writer, buffer, scalars[idx]);
+                match st == |codec|::CODEC_OK {
+                    true -> loop_scalars(writer, buffer, scalars, idx + 1u64),
+                    false -> st
+                }
+            }
+        }
+    }
+}
+
+machine write_structural_param_list(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    params: @[BoundaryStructuralParamWire]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(writer, buffer, params.length);
+    match s0 == |codec|::CODEC_OK {
+        true -> loop_params(writer, buffer, params, 0u64),
+        false -> s0
+    }
+
+    machine loop_params(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        params: @[BoundaryStructuralParamWire],
+        idx: u64
+    ) -> u8
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx == params.length {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let st: u8 = write_one_structural_param(writer, buffer, params[idx], idx);
+                match st == |codec|::CODEC_OK {
+                    true -> loop_params(writer, buffer, params, idx + 1u64),
+                    false -> st
+                }
+            }
+        }
+    }
+
+    machine write_one_structural_param(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        param: BoundaryStructuralParamWire,
+        expected_pos: u64
+    ) -> u8 {
+        transition {
+            (param.position as u64) != expected_pos -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+            |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_INVALID_TAG,
+            |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_INVALID_TAG,
+            _ -> {
+                let s0: u8 = |wire|::write_id(writer, buffer, param.place_id);
+                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u32(writer, buffer, param.position),
+                    false -> s0
+                };
+                let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    true -> |wire|::write_id(writer, buffer, param.structural_type),
+                    false -> s1
+                };
+                let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u8(writer, buffer, param.multiplicity),
+                    false -> s2
+                };
+                let s4: u8 = match s3 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u8(writer, buffer, param.access),
+                    false -> s3
+                };
+                match s4 == |codec|::CODEC_OK {
+                    true -> write_zero_u32_count(writer, buffer, 3u64),
+                    false -> s4
+                }
+            }
+        }
+    }
+}
+
+machine write_call_result_wire(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    result: BoundaryCallResultWire
+) -> u8 {
+    transition {
+        result.tag == |tags|::CALL_RESULT_UNIT -> |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_UNIT),
+        result.tag == |tags|::CALL_RESULT_SCALAR -> {
+            let s0: u8 = |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_SCALAR);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |places|::encode_scalar_type_wire(writer, buffer, result.scalar_type),
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_u64(writer, buffer, 0u64),
+                false -> s1
+            }
+        },
+        result.tag == |tags|::CALL_RESULT_STRUCTURAL -> {
+            transition |tags|::decode_multiplicity_tag(result.multiplicity).status != |codec|::CODEC_OK {
+                true -> |codec|::CODEC_ERR_INVALID_TAG,
+                false -> {
+                    let s0: u8 = |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_STRUCTURAL);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(writer, buffer, result.structural_type),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(writer, buffer, result.multiplicity),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> write_zero_u32_count(writer, buffer, 2u64),
+                        false -> s2
+                    }
+                }
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine write_domain_req_list(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    requires: @[BoundaryDomainReqWire]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(writer, buffer, requires.length);
+    match s0 == |codec|::CODEC_OK {
+        true -> loop_reqs(writer, buffer, requires, 0u64),
+        false -> s0
+    }
+
+    machine loop_reqs(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        requires: @[BoundaryDomainReqWire],
+        idx: u64
+    ) -> u8
+        requires idx <=
+        requires.length
+        terminates by
+        requires.length - idx
+    {
+        match idx == requires.length {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let req: BoundaryDomainReqWire = requires [idx];
+                let s0: u8 = |wire|::write_u32(writer, buffer, req.argument_index);
+                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u32(writer, buffer, 0u32),
+                    false -> s0
+                };
+                let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    true -> |wire|::write_id(writer, buffer, req.domain),
+                    false -> s1
+                };
+                match s2 == |codec|::CODEC_OK {
+                    true -> loop_reqs(writer, buffer, requires, idx + 1u64),
+                    false -> s2
                 }
             }
         }
