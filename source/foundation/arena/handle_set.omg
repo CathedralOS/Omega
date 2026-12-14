@@ -21,6 +21,11 @@ public data HandleInsertResult [copy] {
     inserted: bool;
 }
 
+public data HandleCountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 public machine hset_clear(
     set: @mutable HandleSet
 ) {
@@ -28,8 +33,7 @@ public machine hset_clear(
     set.len = 0u64;
     match set.spilled && had_items {
         true -> zero_buckets(set, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine zero_buckets(
@@ -44,8 +48,7 @@ public machine hset_clear(
                 set.buckets[bucket_index] = 0u32;
                 zero_buckets(set, bucket_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -69,8 +72,7 @@ public machine hset_reset(
                 set.buckets[bucket_index] = 0u32;
                 zero_all(set, bucket_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -79,18 +81,14 @@ public machine hset_contains(
     set: @HandleSet,
     handle: |h|::Handle
 ) -> bool {
-    let item_count: u64 = match set.len <= HSET_MAX_ITEMS {
-        true -> set.len,
-        _ -> HSET_MAX_ITEMS
-    };
-    match item_count == 0u64 {
+    match set.len == 0u64 || set.len > HSET_MAX_ITEMS {
         true -> false,
         _ ->
             match !set.spilled {
-                true -> scan_inline(set, handle, 0u64, item_count),
+                true -> scan_inline(set, handle, 0u64, set.len),
                 _ -> {
                     let start_slot: u64 = |h|::handle_hash(handle) & HSET_BUCKET_MASK;
-                    probe_contains(set, handle, start_slot, 0u64, item_count)
+                    probe_contains(set, handle, start_slot, 0u64, set.len)
                 }
             }
     }
@@ -176,14 +174,22 @@ machine insert_bucket(
 
 machine spill_set(
     set: @mutable HandleSet
-) {
-    zero_buckets(set, 0u64);
-    let item_count: u64 = match set.len <= HSET_MAX_ITEMS {
-        true -> set.len,
-        _ -> HSET_MAX_ITEMS
-    };
-    rehash_all(set, 0u64, item_count);
-    set.spilled = true;
+) -> bool {
+    match set.len <= HSET_MAX_ITEMS {
+        false -> false,
+        true -> {
+            let item_count: u64 = set.len;
+            zero_buckets(set, 0u64);
+            let ok: bool = rehash_all(set, 0u64, item_count);
+            match ok {
+                true -> {
+                    set.spilled = true;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
 
     machine zero_buckets(
         set: @mutable HandleSet,
@@ -197,8 +203,7 @@ machine spill_set(
                 set.buckets[bucket_index] = 0u32;
                 zero_buckets(set, bucket_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -206,18 +211,19 @@ machine spill_set(
         set: @mutable HandleSet,
         item_index: u64,
         item_count: u64
-    )
+    ) -> bool
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
         terminates by item_count - item_index
     {
         transition item_index < item_count {
             true -> {
                 let item: |h|::Handle = set.items[item_index];
-                _ = insert_bucket(set, item, (item_index + 1u64) as u32);
-                rehash_all(set, item_index + 1u64, item_count)
+                match insert_bucket(set, item, (item_index + 1u64) as u32) {
+                    true -> rehash_all(set, item_index + 1u64, item_count),
+                    _ -> false
+                }
             },
-            _ -> {
-            }
+            _ -> true
         }
     }
 }
@@ -226,29 +232,43 @@ public machine hset_insert(
     set: @mutable HandleSet,
     handle: |h|::Handle
 ) -> HandleInsertResult {
-    match hset_contains(set, handle) {
-        true -> HandleInsertResult { ok: true, inserted: false },
+    match set.len > HSET_MAX_ITEMS {
+        true -> HandleInsertResult { ok: false, inserted: false },
         _ ->
-            match set.len >= HSET_MAX_ITEMS {
-                true -> HandleInsertResult { ok: false, inserted: false },
-                _ -> {
-                    match !set.spilled && set.len >= HSET_INLINE_LIMIT {
-                        true -> spill_set(set),
+            match hset_contains(set, handle) {
+                true -> HandleInsertResult { ok: true, inserted: false },
+                _ ->
+                    match set.len >= HSET_MAX_ITEMS {
+                        true -> HandleInsertResult { ok: false, inserted: false },
                         _ -> {
+                            let spill_ok: bool = match !set.spilled && set.len >= HSET_INLINE_LIMIT {
+                                true -> spill_set(set),
+                                _ -> true
+                            };
+                            match !spill_ok || set.len >= HSET_MAX_ITEMS {
+                                true -> HandleInsertResult { ok: false, inserted: false },
+                                _ -> {
+                                    let item_index: u64 = set.len;
+                                    match set.spilled {
+                                        true ->
+                                            match insert_bucket(set, handle, (item_index + 1u64) as u32) {
+                                                true -> {
+                                                    set.items[item_index] = handle;
+                                                    set.len = item_index + 1u64;
+                                                    HandleInsertResult { ok: true, inserted: true }
+                                                },
+                                                _ -> HandleInsertResult { ok: false, inserted: false }
+                                            },
+                                        _ -> {
+                                            set.items[item_index] = handle;
+                                            set.len = item_index + 1u64;
+                                            HandleInsertResult { ok: true, inserted: true }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    };
-                    let item_index: u64 = set.len;
-                    set.items[item_index] = handle;
-                    set.len = item_index + 1u64;
-                    match set.spilled {
-                        true -> {
-                            _ = insert_bucket(set, handle, (item_index + 1u64) as u32);
-                        },
-                        _ -> {
-                        }
-                    };
-                    HandleInsertResult { ok: true, inserted: true }
-                }
+                    }
             }
     }
 }
@@ -310,17 +330,17 @@ public machine hset_eq(
 }
 
 // Writes handles present in `left` and absent from `right` into `out` in insertion order.
+// Fails closed if either set has invalid length or if `out` cannot hold the full difference.
 // Mirrors `HandleSet::difference`.
 public machine hset_difference(
     left: @HandleSet,
     right: @HandleSet,
     out: @mutable [|h|::Handle]
-) -> u64 {
-    let left_count: u64 = match left.len <= HSET_MAX_ITEMS {
-        true -> left.len,
-        _ -> HSET_MAX_ITEMS
-    };
-    scan(left, right, out, 0u64, left_count, 0u64)
+) -> HandleCountResult {
+    match left.len <= HSET_MAX_ITEMS && right.len <= HSET_MAX_ITEMS {
+        false -> HandleCountResult { ok: false, count: 0u64 },
+        true -> scan(left, right, out, 0u64, left.len, 0u64)
+    }
 
     machine scan(
         left: @HandleSet,
@@ -329,22 +349,26 @@ public machine hset_difference(
         item_index: u64,
         item_count: u64,
         written: u64
-    ) -> u64
+    ) -> HandleCountResult
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
         terminates by item_count - item_index
     {
         transition item_index < item_count {
             true -> {
                 let candidate: |h|::Handle = left.items[item_index];
-                match !hset_contains(right, candidate) && written < out.length {
-                    true -> {
-                        out[written] = candidate;
-                        scan(left, right, out, item_index + 1u64, item_count, written + 1u64)
-                    },
+                match !hset_contains(right, candidate) {
+                    true ->
+                        match written < out.length {
+                            true -> {
+                                out[written] = candidate;
+                                scan(left, right, out, item_index + 1u64, item_count, written + 1u64)
+                            },
+                            _ -> HandleCountResult { ok: false, count: 0u64 }
+                        },
                     _ -> scan(left, right, out, item_index + 1u64, item_count, written)
                 }
             },
-            _ -> written
+            _ -> HandleCountResult { ok: true, count: written }
         }
     }
 }
@@ -354,19 +378,23 @@ public machine hset_difference(
 public machine hset_retain_max_index(
     set: @mutable HandleSet,
     max_arena_index: u32
-) -> u64 {
-    let original_count: u64 = match set.len <= HSET_MAX_ITEMS {
-        true -> set.len,
-        _ -> HSET_MAX_ITEMS
-    };
-    let kept: u64 = compact(set, max_arena_index, 0u64, original_count, 0u64);
-    set.len = kept;
-    match set.spilled && kept != original_count {
-        true -> spill_set(set),
-        _ -> {
+) -> HandleCountResult {
+    match set.len <= HSET_MAX_ITEMS {
+        false -> HandleCountResult { ok: false, count: 0u64 },
+        true -> {
+            let original_count: u64 = set.len;
+            let kept: u64 = compact(set, max_arena_index, 0u64, original_count, 0u64);
+            set.len = kept;
+            let rebuild_ok: bool = match set.spilled && kept != original_count {
+                true -> spill_set(set),
+                _ -> true
+            };
+            match rebuild_ok {
+                true -> HandleCountResult { ok: true, count: kept },
+                _ -> HandleCountResult { ok: false, count: 0u64 }
+            }
         }
-    };
-    kept
+    }
 
     machine compact(
         set: @mutable HandleSet,
@@ -400,13 +428,13 @@ public machine hset_retain_max_index(
 public machine hset_is_sorted_canonical(
     set: @HandleSet
 ) -> bool {
-    let item_count: u64 = match set.len <= HSET_MAX_ITEMS {
-        true -> set.len,
-        _ -> HSET_MAX_ITEMS
-    };
-    match item_count <= 1u64 {
-        true -> true,
-        _ -> check_sorted(set, 1u64, item_count)
+    match set.len <= HSET_MAX_ITEMS {
+        false -> false,
+        true ->
+            match set.len <= 1u64 {
+                true -> true,
+                _ -> check_sorted(set, 1u64, set.len)
+            }
     }
 
     machine canonical_key(
@@ -435,75 +463,88 @@ public machine hset_is_sorted_canonical(
 }
 
 // Bulk-inserts `incoming`, pre-spilling once upfront when `len + incoming.length > HSET_INLINE_LIMIT`.
-// Mirrors `HandleSet::extend`.
+// Fails closed on capacity overflow or corrupted set length. Mirrors `HandleSet::extend`.
 public machine hset_extend_slice(
     set: @mutable HandleSet,
     incoming: @[|h|::Handle]
-) -> u64 {
-    match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
-        true -> spill_set(set),
+) -> HandleCountResult {
+    match set.len > HSET_MAX_ITEMS {
+        true -> HandleCountResult { ok: false, count: 0u64 },
         _ -> {
+            let spill_ok: bool = match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
+                true -> spill_set(set),
+                _ -> true
+            };
+            match spill_ok {
+                true -> feed_all(set, incoming, 0u64, 0u64),
+                _ -> HandleCountResult { ok: false, count: 0u64 }
+            }
         }
-    };
-    feed_all(set, incoming, 0u64, 0u64)
+    }
 
     machine feed_all(
         set: @mutable HandleSet,
         handles: @[|h|::Handle],
         handle_index: u64,
         inserted_count: u64
-    ) -> u64
+    ) -> HandleCountResult
         requires handle_index <= handles.length && inserted_count <= handle_index
         terminates by handles.length - handle_index
     {
         transition handle_index < handles.length {
             true -> {
                 let res: HandleInsertResult = hset_insert(set, handles[handle_index]);
-                let next_count: u64 = match res.ok && res.inserted {
-                    true -> inserted_count + 1u64,
-                    _ -> inserted_count
-                };
-                feed_all(set, handles, handle_index + 1u64, next_count)
+                match res.ok {
+                    false -> HandleCountResult { ok: false, count: 0u64 },
+                    true -> {
+                        let next_count: u64 = match res.inserted {
+                            true -> inserted_count + 1u64,
+                            _ -> inserted_count
+                        };
+                        feed_all(set, handles, handle_index + 1u64, next_count)
+                    }
+                }
             },
-            _ -> inserted_count
+            _ -> HandleCountResult { ok: true, count: inserted_count }
         }
     }
 }
 
 // Deduplicates `handles` in O(n) preserving exact (arena_index, generation)
-// equality and first-appearance order.
+// equality and first-appearance order. Fails closed if unique count exceeds
+// `HSET_MAX_ITEMS` or `out.length`.
 public machine unique_handles_in_order(
     scratch: @mutable HandleSet,
     handles: @[|h|::Handle],
     out: @mutable [|h|::Handle]
-) -> u64 {
+) -> HandleCountResult {
     hset_reset(scratch);
-    feed(scratch, handles, 0u64);
-    let unique_count: u64 = match scratch.len <= HSET_MAX_ITEMS && scratch.len <= out.length {
-        true -> scratch.len,
-        _ ->
-            match out.length <= HSET_MAX_ITEMS {
-                true -> out.length,
-                _ -> HSET_MAX_ITEMS
+    match feed(scratch, handles, 0u64) {
+        false -> HandleCountResult { ok: false, count: 0u64 },
+        true -> {
+            let unique_count: u64 = scratch.len;
+            match unique_count <= HSET_MAX_ITEMS && unique_count <= out.length {
+                true -> HandleCountResult { ok: true, count: copy_out(scratch, out, 0u64, unique_count) },
+                _ -> HandleCountResult { ok: false, count: 0u64 }
             }
-    };
-    copy_out(scratch, out, 0u64, unique_count)
+        }
+    }
 
     machine feed(
         set: @mutable HandleSet,
         handles: @[|h|::Handle],
         handle_index: u64
-    )
+    ) -> bool
         requires handle_index <= handles.length
         terminates by handles.length - handle_index
     {
         transition handle_index < handles.length {
-            true -> {
-                _ = hset_insert(set, handles[handle_index]);
-                feed(set, handles, handle_index + 1u64)
-            },
-            _ -> {
-            }
+            true ->
+                match hset_insert(set, handles[handle_index]).ok {
+                    true -> feed(set, handles, handle_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 

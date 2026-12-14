@@ -169,15 +169,17 @@ public machine test_handle_set_inline_spill_and_unique_order(
     require_true(|hs|::hset_eq(@bufs.hset_a, @bufs.hset_b));
 
     // Retain <= 5 on spilled set compacts items & rebuilds buckets cleanly.
-    let kept: u64 = |hs|::hset_retain_max_index(@mutable bufs.hset_a, 5u32);
-    require_true(kept == 5u64 && bufs.hset_a.len == 5u64);
+    let kept: |hs|::HandleCountResult = |hs|::hset_retain_max_index(@mutable bufs.hset_a, 5u32);
+    require_true(kept.ok && kept.count == 5u64 && bufs.hset_a.len == 5u64);
     require_true(|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(5u32, 1u32)));
     require_true(!|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(6u32, 1u32)));
-    // Difference of b (1..=20) minus a (1..=5) yields 15 handles (20 down to 6).
-    let diff_count: u64 = |hs|::hset_difference(@bufs.hset_b, @bufs.hset_a, @mutable bufs.unique_out[..]);
-    require_true(diff_count == 15u64);
+    // Difference of b (1..=20) minus a (1..=5) yields 15 handles (20 down to 6), and fails closed if output is too small.
+    let diff_res: |hs|::HandleCountResult = |hs|::hset_difference(@bufs.hset_b, @bufs.hset_a, @mutable bufs.unique_out[..]);
+    require_true(diff_res.ok && diff_res.count == 15u64);
     require_true(|h|::handle_eq(bufs.unique_out[0u64], |h|::handle_from_parts(20u32, 1u32)));
     require_true(|h|::handle_eq(bufs.unique_out[14u64], |h|::handle_from_parts(6u32, 1u32)));
+    mutable tiny_diff_out: [|h|::Handle; 2];
+    require_true(!|hs|::hset_difference(@bufs.hset_b, @bufs.hset_a, @mutable tiny_diff_out[..]).ok);
 
     // Canonical sorted order check and pre-spilling bulk extend (`hset_extend_slice`).
     require_true(|hs|::hset_is_sorted_canonical(@bufs.hset_a));
@@ -204,11 +206,11 @@ public machine test_handle_set_inline_spill_and_unique_order(
         |h|::handle_from_parts(17u32, 1u32),
         |h|::handle_from_parts(17u32, 1u32)
     ];
-    let added: u64 = |hs|::hset_extend_slice(@mutable bufs.hset_b, @batch[..]);
-    require_true(added == 17u64 && bufs.hset_b.spilled && bufs.hset_b.len == 17u64);
+    let added: |hs|::HandleCountResult = |hs|::hset_extend_slice(@mutable bufs.hset_b, @batch[..]);
+    require_true(added.ok && added.count == 17u64 && bufs.hset_b.spilled && bufs.hset_b.len == 17u64);
     require_true(|hs|::hset_is_sorted_canonical(@bufs.hset_b));
 
-    // unique_handles_in_order preserves first-appearance order and generations.
+    // unique_handles_in_order preserves first-appearance order and generations, and fails closed on small output.
     let seq: [|h|::Handle; 6] = [
         |h|::handle_from_parts(8u32, 1u32),
         |h|::handle_from_parts(7u32, 2u32),
@@ -217,12 +219,13 @@ public machine test_handle_set_inline_spill_and_unique_order(
         |h|::handle_invalid(),
         |h|::handle_from_parts(7u32, 2u32)
     ];
-    let n: u64 = |hs|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable bufs.unique_out[..]);
-    require_true(n == 4u64);
+    let n: |hs|::HandleCountResult = |hs|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable bufs.unique_out[..]);
+    require_true(n.ok && n.count == 4u64);
     require_true(|h|::handle_eq(bufs.unique_out[0u64], |h|::handle_from_parts(8u32, 1u32)));
     require_true(|h|::handle_eq(bufs.unique_out[1u64], |h|::handle_from_parts(7u32, 2u32)));
     require_true(|h|::handle_eq(bufs.unique_out[2u64], |h|::handle_from_parts(7u32, 1u32)));
     require_true(|h|::handle_eq(bufs.unique_out[3u64], |h|::handle_invalid()));
+    require_true(!|hs|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable tiny_diff_out[..]).ok);
 
     machine insert_range(
         set: @mutable |hs|::HandleSet,
@@ -406,10 +409,14 @@ public machine test_id_table_id_set_and_index_hasher(
     |idt|::idset_clear(@mutable bufs.idset_b);
     require_true(|idt|::idset_is_empty(@bufs.idset_a) && |idt|::idset_len(@bufs.idset_a) == 0u64);
     require_true(|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 2u64));
-    require_true(!|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_b, 65u64));
+    let ins0: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
+    let ins2: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 2u64);
+    let ins0_dup: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
+    let ins_oob: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, |idt|::IDSET_MAX_ID);
+    let ins65: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, 65u64);
+    require_true(ins0.ok && ins0.inserted && ins2.ok && ins2.inserted);
+    require_true(ins0_dup.ok && !ins0_dup.inserted && !ins_oob.ok && !ins_oob.inserted);
+    require_true(ins65.ok && ins65.inserted);
     require_true(!|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
     |idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b);
     require_true(|idt|::idset_len(@bufs.idset_a) == 3u64 && !|idt|::idset_is_empty(@bufs.idset_a));
@@ -1013,12 +1020,14 @@ public machine test_paged_arena_and_text_interner(
 
     // IdSet binary-halving CTZ across bit 0, 31, 32, 63, 64, and 1023 boundaries.
     |idt|::idset_clear(@mutable bufs.idset_a);
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 31u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 32u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 63u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 64u64));
-    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 1023u64));
+    let c0: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
+    let c31: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 31u64);
+    let c32: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 32u64);
+    let c63: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 63u64);
+    let c64: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 64u64);
+    let c1023: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 1023u64);
+    require_true(c0.ok && c0.inserted && c31.ok && c31.inserted && c32.ok && c32.inserted);
+    require_true(c63.ok && c63.inserted && c64.ok && c64.inserted && c1023.ok && c1023.inserted);
     require_true(|idt|::idset_len(@bufs.idset_a) == 6u64);
     let n0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
     let n1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 1u64);

@@ -558,6 +558,10 @@ public machine test_host_capability_open_read_write_stat_and_dir_enum()
     // Negative confinement checks fail closed before touching the OS.
     let escaped_parent: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "../escape.txt");
     require_true(escaped_parent.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    let escaped_backslash: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "..\\escape.txt");
+    require_true(escaped_backslash.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    let escaped_drive: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "C:secret.txt");
+    require_true(escaped_drive.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
     let escaped_abs: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "/etc/passwd");
     require_true(escaped_abs.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
     let empty_path: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "");

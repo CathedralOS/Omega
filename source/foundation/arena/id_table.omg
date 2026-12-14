@@ -286,10 +286,15 @@ public machine idset_contains(
     }
 }
 
+public data IdSetInsertResult [copy] {
+    ok: bool;
+    inserted: bool;
+}
+
 public machine idset_insert(
     set: @mutable IdSet,
     id: u64
-) -> bool {
+) -> IdSetInsertResult {
     match id < IDSET_MAX_ID {
         true -> {
             let word_index: u64 = id >> 6u64;
@@ -297,9 +302,9 @@ public machine idset_insert(
             let current: u64 = set.words[word_index];
             let absent: bool = (current & mask) == 0u64;
             set.words[word_index] = current | mask;
-            absent
+            IdSetInsertResult { ok: true, inserted: absent }
         },
-        _ -> false
+        _ -> IdSetInsertResult { ok: false, inserted: false }
     }
 }
 

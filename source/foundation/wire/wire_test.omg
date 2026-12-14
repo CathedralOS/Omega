@@ -947,11 +947,19 @@ machine test_tagged_vocabulary_validation_and_lookup(
     require_true(table_hit.found && table_hit.ordinal == 2u16 && table_hit.wire_tag == 42u8);
     let table_miss: |tv|::TagLookupResult = |tv|::vocabulary_from_tag_table(@all_tags[..], 5u8);
     require_true(!table_miss.found && table_miss.unknown_tag == 5u8);
+    mutable oversized_tags: [u8; 257];
+    oversized_tags[0u64] = 1u8;
+    require_true(!|tv|::vocabulary_from_tag_table(@oversized_tags[..], 1u8).found);
 
-    // Ordinal -> tag projection
+    // Ordinal -> tag projection (including mismatched-ordinal rejection)
     let tag_at_2: |tv|::ReadTagResult = |tv|::vocabulary_tag_at(@variants[..], 2u64);
     require_true(tag_at_2.ok && tag_at_2.wire_tag == 42u8);
     require_true(!|tv|::vocabulary_tag_at(@variants[..], 3u64).ok);
+    let reordered_variants: [|tv|::TaggedVariant; 2] = [
+        |tv|::tagged_variant_unnamed(1u8, 1u16),
+        |tv|::tagged_variant_unnamed(2u8, 0u16)
+    ];
+    require_true(!|tv|::vocabulary_tag_at(@reordered_variants[..], 0u64).ok);
 
     // Label copy & reverse lookup
     let copy_beta: |tv|::CopyNameResult = |tv|::vocabulary_copy_name(@variants[..], @label_pool[..], 7u8, @mutable bufs.scratch[..]);
