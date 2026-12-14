@@ -29,7 +29,7 @@ The image driver plans reachable private callables and emits callback thunks. Ru
 | Code | Owner |
 | --- | --- |
 | Transformation of an issued program form | The numbered stage under [pipeline/](pipeline/). |
-| Coordination of several transformations | The [program driver](driver/driver.rs) coordinates input admission, body compilation and the requested image or runtime product. |
+| Coordination of several transformations | The [program driver](driver/driver.rs) coordinates input admission, body compilation and the requested image or runtime product. The [body driver](driver/compile_body.rs) passes the body issued by instruction selection to `optimize_selected_instructions` before register allocation. |
 | Program records exchanged by stages | The corresponding form under [representations/](representations/). |
 | Target descriptions, calling conventions and registers | [targets/](targets/) |
 | Independent checks of provider, installation or emitted object evidence | [verification/](verification/) |
@@ -44,6 +44,11 @@ Rust keeps stage tests with the crate that implements the transformation. The
 registers the matching test groups. Tests import local stage modules from that
 package, so a test can exercise several stages without adding a dependency on
 the backend itself. Pass the full group path to `--group` from the repository root.
+
+The [Omega body driver](../../../../source/subsystems/compiler/psi-to-native/driver/compile_body.omg)
+runs strength reduction before selected rewrites in the parity tests. This path
+uses a mutable Psi body. The [Omega emission driver](../../../../source/subsystems/compiler/psi-to-native/driver/driver.omg)
+still passes the original read-only body to allocation.
 
 ```sh
 omega build --compare-tests --group driver::select_parity::SelectParityTests::run source/subsystems/compiler/psi-to-native/build.omg
