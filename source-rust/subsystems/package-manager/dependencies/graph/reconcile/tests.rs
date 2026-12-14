@@ -94,6 +94,27 @@ fn suspended_requests_retain_scope_order_and_shared_custody() {
 }
 
 #[test]
+fn wide_closure_reaches_the_canonical_subject_with_default_limits() {
+    use crate::resolution::graph::CanonicalSourceClosureSubject;
+
+    let names: Vec<_> = (0..1024).map(|i| format!("leaf_{i}")).collect();
+    let paths: Vec<_> = names.iter().map(String::as_str).collect();
+    let mut step = begin(source("root", &paths, &[]), Default::default()).unwrap();
+    for name in paths {
+        step = request(step)
+            .complete::<String>(source(name, &[], &[]))
+            .unwrap();
+    }
+    let SourceClosureStep::Complete(closure) = step else {
+        panic!("wide closure did not join");
+    };
+    let target = closure.for_exact_target(target::TargetProfile::LinuxX64);
+    let subject =
+        CanonicalSourceClosureSubject::from_resolved(&target, Default::default()).unwrap();
+    assert_eq!(subject.packages().len(), names.len() + 1);
+}
+
+#[test]
 fn request_limits_are_checked_before_issuing_work() {
     let limits = PackageSourceClosureLimits {
         max_packages: 0,

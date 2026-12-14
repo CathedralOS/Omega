@@ -2,7 +2,7 @@
 // build-source acquisition custody, descent limits, retention conflict detection,
 // Git selection matching, and Build declaration admission policies.
 
-public const MAX_CLOSURE_PACKAGES: u64 = 1024u64;
+public const MAX_CLOSURE_PACKAGES: u64 = 2048u64;
 public const MAX_CLOSURE_DEPENDENCY_REQUESTS: u64 = 16384u64;
 public const MAX_CLOSURE_DEPTH: u64 = 128u64;
 
@@ -149,73 +149,7 @@ public machine verify_reused_capture(
     }
 }
 
-machine check_retain_against_existing_loop(
-    existing: @[SourceCoordinate],
-    acquired: SourceCoordinate,
-    index: u64,
-    total_retained: u64
-) -> RetentionStatus
-    requires index <= existing.length
-    terminates by existing.length - index
-{
-    match index < existing.length {
-        false ->
-            match total_retained >= MAX_CLOSURE_PACKAGES {
-                true -> RetentionStatus::PackageLimitExceeded,
-                false -> RetentionStatus::RetainedNew
-            },
-        true -> {
-            let entry: SourceCoordinate = existing[index];
-            match same_source(entry, acquired) {
-                true ->
-                    match entry.resolution_id == acquired.resolution_id && entry.capture_id == acquired.capture_id {
-                        true -> RetentionStatus::ReusedMatching,
-                        false -> RetentionStatus::ConflictingContent
-                    },
-                false -> check_retain_against_existing_loop(existing, acquired, index + 1u64, total_retained)
-            }
-        }
-    }
-}
-
-public machine evaluate_retain_source(
-    existing: @[SourceCoordinate],
-    acquired: SourceCoordinate,
-    total_retained: u64
-) -> RetentionStatus {
-    check_retain_against_existing_loop(existing, acquired, 0u64, total_retained)
-}
-
-public machine evaluate_retain_root(
-    root_request_matches: bool,
-    existing: @[SourceCoordinate],
-    acquired: SourceCoordinate,
-    total_retained: u64
-) -> RetentionStatus {
-    match root_request_matches {
-        false -> RetentionStatus::ForeignProjectRoot,
-        true -> evaluate_retain_source(existing, acquired, total_retained)
-    }
-}
-
-machine has_requester_custody_loop(
-    sources: @[SourceCoordinate],
-    requester: SourceCoordinate,
-    index: u64
-) -> bool
-    requires index <= sources.length
-    terminates by sources.length - index
-{
-    match index < sources.length {
-        false -> false,
-        true ->
-            match exact_custody_match(sources[index], requester) {
-                true -> true,
-                false -> has_requester_custody_loop(sources, requester, index + 1u64)
-            }
-    }
-}
-
+// Only the populated, ordered prefix of the retained table is visible to a requester.
 public machine evaluate_issued_request(
     is_forwarded: bool,
     sources: @[SourceCoordinate],
@@ -223,11 +157,13 @@ public machine evaluate_issued_request(
     authored_request_count: u64,
     purpose_request_count: u64,
     ordinal: u64
-) -> IssuedRequestStatus {
+) -> IssuedRequestStatus
+    requires sources.length <= MAX_CLOSURE_PACKAGES
+{
     match is_forwarded {
         true -> IssuedRequestStatus::ForwardedBindingRequiresSettled,
         false ->
-            match has_requester_custody_loop(sources, requester, 0u64) {
+            match has_exact_custody(sources, sources.length, requester) {
                 false -> IssuedRequestStatus::RequesterLacksCustody,
                 true ->
                     match authored_request_count > MAX_CLOSURE_DEPENDENCY_REQUESTS {
@@ -337,7 +273,6 @@ public machine select_registration_name_origin(
 // ordered lexicographically by `(lineage_id, navigation_id)` with an O(1)
 // ascending-tail fast path before binary search.
 
-public const RETAINED_TABLE_CAPACITY: u64 = 16u64;
 public const SOURCE_KEY_LESS: u8 = 0u8;
 public const SOURCE_KEY_EQUAL: u8 = 1u8;
 public const SOURCE_KEY_GREATER: u8 = 2u8;
@@ -376,13 +311,13 @@ machine compare_source_key(
 }
 
 machine binary_search_retained_sources_loop(
-    entries: @[SourceCoordinate; 16],
+    entries: @[SourceCoordinate],
     target: SourceCoordinate,
     low: u64,
     span: u64
 ) -> RetainedSourceLookup
-    requires low <= RETAINED_TABLE_CAPACITY
-    requires span <= RETAINED_TABLE_CAPACITY
+    requires low <= MAX_CLOSURE_PACKAGES
+    requires span <= MAX_CLOSURE_PACKAGES
     terminates by span
 {
     match span == 0u64 {
@@ -391,7 +326,7 @@ machine binary_search_retained_sources_loop(
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             let mid: u64 = low + half;
-            match half <= span_minus_one && mid < RETAINED_TABLE_CAPACITY {
+            match half <= span_minus_one && mid < MAX_CLOSURE_PACKAGES && mid < entries.length {
                 false -> RetainedSourceLookup { found: false, slot_index: low },
                 true -> {
                     let cmp: u8 = compare_source_key(entries[mid], target);
@@ -409,12 +344,12 @@ machine binary_search_retained_sources_loop(
     }
 }
 
-public machine lookup_retained_source_sorted(
-    entries: @[SourceCoordinate; 16],
+public machine lookup_source(
+    entries: @[SourceCoordinate],
     count: u64,
     target: SourceCoordinate
 ) -> RetainedSourceLookup
-    requires count <= RETAINED_TABLE_CAPACITY
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
 {
     match count == 0u64 {
         true -> RetainedSourceLookup { found: false, slot_index: 0u64 },
@@ -426,7 +361,15 @@ public machine lookup_retained_source_sorted(
                 false ->
                     match last_cmp == SOURCE_KEY_EQUAL {
                         true -> RetainedSourceLookup { found: true, slot_index: last_slot },
-                        false -> binary_search_retained_sources_loop(entries, target, 0u64, last_slot)
+                        false -> {
+                            let first_cmp: u8 = compare_source_key(entries[0], target);
+                            transition {
+                                first_cmp == SOURCE_KEY_GREATER -> RetainedSourceLookup { found: false, slot_index: 0 },
+                                first_cmp == SOURCE_KEY_EQUAL -> RetainedSourceLookup { found: true, slot_index: 0 },
+                                last_slot > 0 -> binary_search_retained_sources_loop(entries, target, 1, last_slot - 1),
+                                _ -> RetainedSourceLookup { found: false, slot_index: 0 }
+                            }
+                        }
                     }
             }
         }
@@ -434,16 +377,15 @@ public machine lookup_retained_source_sorted(
 }
 
 machine shift_retained_sources_right_loop(
-    entries: @mutable [SourceCoordinate; 16],
+    entries: @mutable [SourceCoordinate],
     insert_at: u64,
     cursor: u64
 )
-    requires insert_at <= cursor && cursor < RETAINED_TABLE_CAPACITY
+    requires insert_at <= cursor && cursor < entries.length
     terminates by cursor - insert_at
 {
     transition (cursor <= insert_at) {
-        true -> {
-        },
+        true -> {},
         false -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_retained_sources_right_loop(entries, insert_at, cursor - 1u64)
@@ -451,20 +393,38 @@ machine shift_retained_sources_right_loop(
     }
 }
 
-public machine retain_source_sorted(
-    entries: @mutable [SourceCoordinate; 16],
+public machine retain_root(
+    root_request_matches: bool,
+    entries: @mutable [SourceCoordinate],
     count: u64,
-    acquired: SourceCoordinate,
-    total_retained: u64
+    acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
-    requires count <= RETAINED_TABLE_CAPACITY
-    ensures result.new_count <= RETAINED_TABLE_CAPACITY
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
 {
-    let lookup: RetainedSourceLookup = lookup_retained_source_sorted(entries, count, acquired);
+    transition root_request_matches {
+        false -> RetainedInsertOutcome {
+                status: RetentionStatus::ForeignProjectRoot,
+                new_count: count,
+                slot_index: count
+            },
+        true -> retain_source(entries, count, acquired)
+    }
+}
+
+public machine retain_source(
+    entries: @mutable [SourceCoordinate],
+    count: u64,
+    acquired: SourceCoordinate
+) -> RetainedInsertOutcome
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+{
+    let lookup: RetainedSourceLookup = lookup_source(entries, count, acquired);
     match lookup.found && lookup.slot_index < count {
         true -> {
             let existing: SourceCoordinate = entries[lookup.slot_index];
-            match existing.resolution_id == acquired.resolution_id && existing.capture_id == acquired.capture_id {
+            match exact_custody_match(existing, acquired) {
                 true -> RetainedInsertOutcome {
                         status: RetentionStatus::ReusedMatching,
                         new_count: count,
@@ -478,7 +438,7 @@ public machine retain_source_sorted(
             }
         },
         false ->
-            match total_retained >= MAX_CLOSURE_PACKAGES || count >= RETAINED_TABLE_CAPACITY || lookup.slot_index > count {
+            match count >= MAX_CLOSURE_PACKAGES || count >= entries.length || lookup.slot_index > count {
                 true -> RetainedInsertOutcome {
                         status: RetentionStatus::PackageLimitExceeded,
                         new_count: count,
@@ -497,14 +457,14 @@ public machine retain_source_sorted(
     }
 }
 
-public machine has_exact_custody_sorted(
-    entries: @[SourceCoordinate; 16],
+public machine has_exact_custody(
+    entries: @[SourceCoordinate],
     count: u64,
     requester: SourceCoordinate
 ) -> bool
-    requires count <= RETAINED_TABLE_CAPACITY
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
 {
-    let lookup: RetainedSourceLookup = lookup_retained_source_sorted(entries, count, requester);
+    let lookup: RetainedSourceLookup = lookup_source(entries, count, requester);
     match lookup.found && lookup.slot_index < count {
         true -> exact_custody_match(entries[lookup.slot_index], requester),
         false -> false

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -50,15 +49,13 @@ public machine test_descent_retention_and_custody()
     let active: [|bsa|::SourceCoordinate; 2] = [root, dep_a];
 
     match |bsa|::admit_build_descent(@active[..], dep_a) {
-        |bsa|::BuildDescentStatus::CyclicDependency -> {
-        },
+        |bsa|::BuildDescentStatus::CyclicDependency -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::admit_build_descent(@active[..], dep_b) {
-        |bsa|::BuildDescentStatus::Admitted -> {
-        },
+        |bsa|::BuildDescentStatus::Admitted -> {},
         _ -> {
             crash Trap;
         }
@@ -68,94 +65,59 @@ public machine test_descent_retention_and_custody()
     assert_true(!|bsa|::admit_successor(true));
 
     match |bsa|::verify_reused_capture(dep_a, dep_a) {
-        |bsa|::ReusedCaptureStatus::Admitted -> {
-        },
+        |bsa|::ReusedCaptureStatus::Admitted -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::verify_reused_capture(dep_a, dep_a_conflict) {
-        |bsa|::ReusedCaptureStatus::CaptureChanged -> {
-        },
+        |bsa|::ReusedCaptureStatus::CaptureChanged -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::verify_reused_capture(dep_a, dep_b) {
-        |bsa|::ReusedCaptureStatus::DifferentSource -> {
-        },
+        |bsa|::ReusedCaptureStatus::DifferentSource -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    match |bsa|::evaluate_retain_root(false, @active[..], root, 2u64) {
-        |bsa|::RetentionStatus::ForeignProjectRoot -> {
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |bsa|::evaluate_retain_source(@active[..], dep_a, 2u64) {
-        |bsa|::RetentionStatus::ReusedMatching -> {
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |bsa|::evaluate_retain_source(@active[..], dep_a_conflict, 2u64) {
-        |bsa|::RetentionStatus::ConflictingContent -> {
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |bsa|::evaluate_retain_source(@active[..], dep_b, |bsa|::MAX_CLOSURE_PACKAGES) {
-        |bsa|::RetentionStatus::PackageLimitExceeded -> {
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |bsa|::evaluate_retain_source(@active[..], dep_b, 2u64) {
-        |bsa|::RetentionStatus::RetainedNew -> {
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    mutable retained: [|bsa|::SourceCoordinate; 2];
+    let foreign: |bsa|::RetainedInsertOutcome = |bsa|::retain_root(false, @mutable retained[..], 0, root);
+    assert_true(foreign.status in |bsa|::RetentionStatus::ForeignProjectRoot && foreign.new_count == 0);
+    let admitted: |bsa|::RetainedInsertOutcome = |bsa|::retain_root(true, @mutable retained[..], 0, root);
+    assert_true(admitted.status in |bsa|::RetentionStatus::RetainedNew && admitted.new_count == 1);
+    let inserted: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable retained[..], admitted.new_count, dep_a);
+    assert_true(inserted.status in |bsa|::RetentionStatus::RetainedNew && inserted.new_count == 2);
+    assert_true(|bsa|::evaluate_issued_request(false, @retained[..], dep_a_conflict, 1, 1, 0) in |bsa|::IssuedRequestStatus::RequesterLacksCustody);
 
-    match |bsa|::evaluate_issued_request(true, @active[..], root, 1u64, 1u64, 0u64) {
-        |bsa|::IssuedRequestStatus::ForwardedBindingRequiresSettled -> {
-        },
+    match |bsa|::evaluate_issued_request(true, @retained[..], root, 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::ForwardedBindingRequiresSettled -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |bsa|::evaluate_issued_request(false, @active[..], dep_b, 1u64, 1u64, 0u64) {
-        |bsa|::IssuedRequestStatus::RequesterLacksCustody -> {
-        },
+    match |bsa|::evaluate_issued_request(false, @retained[..], dep_b, 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::RequesterLacksCustody -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |bsa|::evaluate_issued_request(false, @active[..], root, |bsa|::MAX_CLOSURE_DEPENDENCY_REQUESTS + 1u64, 1u64, 0u64) {
-        |bsa|::IssuedRequestStatus::RequestLimitExceeded -> {
-        },
+    match |bsa|::evaluate_issued_request(false, @retained[..], root, |bsa|::MAX_CLOSURE_DEPENDENCY_REQUESTS + 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::RequestLimitExceeded -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |bsa|::evaluate_issued_request(false, @active[..], root, 1u64, 1u64, 1u64) {
-        |bsa|::IssuedRequestStatus::OccurrenceNotIssued -> {
-        },
+    match |bsa|::evaluate_issued_request(false, @retained[..], root, 1u64, 1u64, 1u64) {
+        |bsa|::IssuedRequestStatus::OccurrenceNotIssued -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |bsa|::evaluate_issued_request(false, @active[..], root, 1u64, 1u64, 0u64) {
-        |bsa|::IssuedRequestStatus::Admitted -> {
-        },
+    match |bsa|::evaluate_issued_request(false, @retained[..], root, 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::Admitted -> {},
         _ -> {
             crash Trap;
         }
@@ -167,109 +129,94 @@ public machine test_git_capture_declaration_and_entry_policies()
     crashes? Trap
 {
     match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::Root, true, true, true, true, true, true) {
-        |bsa|::GitCaptureStatus::SelectionMismatch -> {
-        },
+        |bsa|::GitCaptureStatus::SelectionMismatch -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::NamedMember, true, true, false, true, true, true) {
-        |bsa|::GitCaptureStatus::RootMetadataMismatch -> {
-        },
+        |bsa|::GitCaptureStatus::RootMetadataMismatch -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::NamedMember, true, true, true, true, true, false) {
-        |bsa|::GitCaptureStatus::SnapshotContentDrift -> {
-        },
+        |bsa|::GitCaptureStatus::SnapshotContentDrift -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::NamedMember, true, true, true, true, true, true) {
-        |bsa|::GitCaptureStatus::AdmittedMember -> {
-        },
+        |bsa|::GitCaptureStatus::AdmittedMember -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::Root, false, true, true, true, true, true) {
-        |bsa|::GitCaptureStatus::AdmittedRoot -> {
-        },
+        |bsa|::GitCaptureStatus::AdmittedRoot -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Missing, false, false, false, false) {
-        |bsa|::DeclareAdmissionStatus::MissingDeclaration -> {
-        },
+        |bsa|::DeclareAdmissionStatus::MissingDeclaration -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Workspace, false, false, false, false) {
-        |bsa|::DeclareAdmissionStatus::WorkspaceCannotOwnProduct -> {
-        },
+        |bsa|::DeclareAdmissionStatus::WorkspaceCannotOwnProduct -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Application, true, true, false, false) {
-        |bsa|::DeclareAdmissionStatus::BundledNameOrRoleMismatch -> {
-        },
+        |bsa|::DeclareAdmissionStatus::BundledNameOrRoleMismatch -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Package, false, false, true, false) {
-        |bsa|::DeclareAdmissionStatus::WorkspaceSelectionNameMismatch -> {
-        },
+        |bsa|::DeclareAdmissionStatus::WorkspaceSelectionNameMismatch -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Package, true, true, false, false) {
-        |bsa|::DeclareAdmissionStatus::Admitted -> {
-        },
+        |bsa|::DeclareAdmissionStatus::Admitted -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |bsa|::select_entry_file(true) {
-        |bsa|::EntryFileKind::BuildOmg -> {
-        },
+        |bsa|::EntryFileKind::BuildOmg -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::select_entry_file(false) {
-        |bsa|::EntryFileKind::MainOmg -> {
-        },
+        |bsa|::EntryFileKind::MainOmg -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |bsa|::select_registration_name_origin(true, false, false, false) {
-        |bsa|::RegistrationNameOrigin::ExplicitAlias -> {
-        },
+        |bsa|::RegistrationNameOrigin::ExplicitAlias -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::select_registration_name_origin(false, false, false, true) {
-        |bsa|::RegistrationNameOrigin::GitLocatorRevisionMember -> {
-        },
+        |bsa|::RegistrationNameOrigin::GitLocatorRevisionMember -> {},
         _ -> {
             crash Trap;
         }
     };
     match |bsa|::select_registration_name_origin(false, false, false, false) {
-        |bsa|::RegistrationNameOrigin::GitLocatorRevision -> {
-        },
+        |bsa|::RegistrationNameOrigin::GitLocatorRevision -> {},
         _ -> {
             crash Trap;
         }
@@ -315,10 +262,9 @@ public machine test_sorted_retained_source_table_fast_path_and_custody()
     };
 
     // Ascending inserts hit O(1) tail fast path.
-    let r0: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_1_0, count);
+    let r0: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_1_0);
     match r0.status {
-        |bsa|::RetentionStatus::RetainedNew -> {
-        },
+        |bsa|::RetentionStatus::RetainedNew -> {},
         _ -> {
             crash Trap;
         }
@@ -326,10 +272,9 @@ public machine test_sorted_retained_source_table_fast_path_and_custody()
     assert_true(r0.slot_index == 0u64);
     count = r0.new_count;
 
-    let r1: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_1, count);
+    let r1: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_1);
     match r1.status {
-        |bsa|::RetentionStatus::RetainedNew -> {
-        },
+        |bsa|::RetentionStatus::RetainedNew -> {},
         _ -> {
             crash Trap;
         }
@@ -338,10 +283,9 @@ public machine test_sorted_retained_source_table_fast_path_and_custody()
     count = r1.new_count;
 
     // Out-of-order insert (lineage=2, nav=0) shifts (2, 1) right and lands at slot 1.
-    let r2: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_0, count);
+    let r2: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_0);
     match r2.status {
-        |bsa|::RetentionStatus::RetainedNew -> {
-        },
+        |bsa|::RetentionStatus::RetainedNew -> {},
         _ -> {
             crash Trap;
         }
@@ -350,40 +294,73 @@ public machine test_sorted_retained_source_table_fast_path_and_custody()
     count = r2.new_count;
 
     // Matching reuse and conflicting content detection.
-    let reuse: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_0, count);
+    let reuse: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_0);
     match reuse.status {
-        |bsa|::RetentionStatus::ReusedMatching -> {
-        },
+        |bsa|::RetentionStatus::ReusedMatching -> {},
         _ -> {
             crash Trap;
         }
     };
     assert_true(reuse.slot_index == 1u64 && reuse.new_count == 3u64);
 
-    let conflict: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_0_conflict, count);
+    let conflict: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_0_conflict);
     match conflict.status {
-        |bsa|::RetentionStatus::ConflictingContent -> {
-        },
+        |bsa|::RetentionStatus::ConflictingContent -> {},
         _ -> {
             crash Trap;
         }
     };
     assert_true(conflict.slot_index == 1u64);
 
-    // Package limit rejected before insertion.
-    let limited: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_3_0, |bsa|::MAX_CLOSURE_PACKAGES);
+    // A full slice refuses insertion even with spare package budget.
+    let limited: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..3], 3, s_3_0);
     match limited.status {
-        |bsa|::RetentionStatus::PackageLimitExceeded -> {
-        },
+        |bsa|::RetentionStatus::PackageLimitExceeded -> {},
         _ -> {
             crash Trap;
         }
     };
 
     // Exact custody check matches resolution+capture via sorted lookup.
-    assert_true(|bsa|::has_exact_custody_sorted(@entries, count, s_1_0));
-    assert_true(|bsa|::has_exact_custody_sorted(@entries, count, s_2_0));
-    assert_true(|bsa|::has_exact_custody_sorted(@entries, count, s_2_1));
-    assert_true(!|bsa|::has_exact_custody_sorted(@entries, count, s_2_0_conflict));
-    assert_true(!|bsa|::has_exact_custody_sorted(@entries, count, s_3_0));
+    assert_true(|bsa|::has_exact_custody(@entries[..], count, s_1_0));
+    assert_true(|bsa|::has_exact_custody(@entries[..], count, s_2_0));
+    assert_true(|bsa|::has_exact_custody(@entries[..], count, s_2_1));
+    assert_true(!|bsa|::has_exact_custody(@entries[..], count, s_2_0_conflict));
+    assert_true(!|bsa|::has_exact_custody(@entries[..], count, s_3_0));
+}
+
+machine fill_sources(
+    entries: @mutable [|bsa|::SourceCoordinate],
+    next: u64
+)
+    requires next <= entries.length
+    terminates by entries.length - next
+{
+    transition next < entries.length {
+        true -> {
+            entries[next] = |bsa|::SourceCoordinate { lineage_id: next, .. };
+            fill_sources(entries, next + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine test_retained_source_table_crosses_old_closure_limit()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    mutable entries: [|bsa|::SourceCoordinate; 2049];
+    fill_sources(@mutable entries[..], 0);
+    let extra: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate { lineage_id: 3000, .. };
+    let short: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..1024], 1024, extra);
+    assert_true(short.status in |bsa|::RetentionStatus::PackageLimitExceeded && short.new_count == 1024);
+    let last: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], 2047, extra);
+    assert_true(last.status in |bsa|::RetentionStatus::RetainedNew && last.new_count == 2048);
+    let middle: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate { lineage_id: 1750, .. };
+    let reuse: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], 2048, middle);
+    assert_true(reuse.status in |bsa|::RetentionStatus::ReusedMatching && reuse.slot_index == 1750);
+    let beyond: |bsa|::SourceCoordinate = entries[2048];
+    let refused: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], 2048, beyond);
+    assert_true(refused.status in |bsa|::RetentionStatus::PackageLimitExceeded && refused.new_count == 2048);
+    assert_true(|bsa|::has_exact_custody(@entries[..], 2048, extra));
 }

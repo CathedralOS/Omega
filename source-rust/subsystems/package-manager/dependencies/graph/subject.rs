@@ -321,7 +321,7 @@ impl Default for CanonicalSourceClosureSubjectLimits {
     fn default() -> Self {
         Self {
             maximum_record_bytes: ABSOLUTE_RECORD_BYTE_LIMIT,
-            maximum_packages: 1024,
+            maximum_packages: 2048,
             maximum_dependency_requests: 16 * 1024,
             maximum_identity_bytes: 64 * 1024,
             maximum_request_bytes: 64 * 1024,

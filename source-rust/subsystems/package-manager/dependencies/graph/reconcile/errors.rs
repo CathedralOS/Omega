@@ -3,7 +3,9 @@ use super::DependencyRequestPath;
 use crate::declarations::dependencies::read::DependencySourceRequest;
 use crate::declarations::dependencies::read::{DependencyAliasError, DependencyPurpose};
 use crate::declarations::{BuildDeclarationKind, PackageKey};
-use crate::resolution::graph::PackageClosureValidationError;
+use crate::resolution::graph::{
+    CanonicalSourceClosureSubjectLimits, PackageClosureValidationError,
+};
 use crate::resolution::source::PackageSourceCustody;
 use std::fmt;
 
@@ -28,9 +30,11 @@ pub(crate) struct PackageSourceClosureLimits {
 
 impl Default for PackageSourceClosureLimits {
     fn default() -> Self {
+        // A closure admitted during acquisition must fit the canonical subject.
+        let subject = CanonicalSourceClosureSubjectLimits::default();
         Self {
-            max_packages: 1024,
-            max_dependency_requests: 16 * 1024,
+            max_packages: subject.maximum_packages,
+            max_dependency_requests: subject.maximum_dependency_requests,
             max_depth: 128,
         }
     }

@@ -163,6 +163,7 @@ public machine test_graph_subject_limits_text_and_value_recovery()
     satisfies PackageManagerFacadeTests::run
     crashes? Trap
 {
+    assert_true(|gsf|::subject_limits_default().maximum_packages == 2048u64);
     let unbounded: |gsf|::CanonicalSourceClosureSubjectLimits = |gsf|::CanonicalSourceClosureSubjectLimits {
         maximum_record_bytes: 999999999u64,
         maximum_packages: 999999u64,
