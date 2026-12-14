@@ -1,0 +1,91 @@
+// End-to-end Stage 00 -> Stage 01 -> Stage 02 integration tests.
+// Exercises `source_to_psi_envelope::parse_and_resolve_text` on real Omega source.
+
+use source_to_psi_envelope.omg as envelope;
+
+public trait ResolvePipelineTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_parse_and_resolve_full_program()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Point { x: u64; y: u64; } data Coord = u64; const ORIGIN: u64 = 0u64; public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = ORIGIN; transition { _ -> finish(total) } machine finish(value: u64) -> u64 { value } }";
+    mutable workspace: |envelope|::Stage02Workspace;
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+
+    let point_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Point", |envelope|::STAGE02_NS_TYPE);
+    let coord_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Coord", |envelope|::STAGE02_NS_TYPE);
+    let origin_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ORIGIN", |envelope|::STAGE02_NS_VALUE);
+    let sum_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "sum_point", |envelope|::STAGE02_NS_VALUE);
+    let finish_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, sum_sym, "finish", |envelope|::STAGE02_NS_VALUE);
+
+    require_ok(point_sym != |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(coord_sym != |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(origin_sym != |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(sum_sym != |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(finish_sym != |envelope|::STAGE02_SYMBOL_NONE);
+}
+
+public machine test_parse_and_resolve_generics_and_match_bindings()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Option<T> { case Some(value: T); case None; } machine unwrap_or(input: Option<u64>, fallback: u64) -> u64 { match input { Option::Some { value } -> value, Option::None -> fallback } }";
+    mutable workspace: |envelope|::Stage02Workspace;
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+
+    let option_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Option", |envelope|::STAGE02_NS_TYPE);
+    let some_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, option_sym, "Some", |envelope|::STAGE02_NS_VALUE);
+    require_ok(option_sym != |envelope|::STAGE02_SYMBOL_NONE && some_sym != |envelope|::STAGE02_SYMBOL_NONE);
+}
+
+public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+
+    // Negative 1: duplicate top-level data declaration.
+    let dup_src: @[u8] = "data Dup { value: u64; } data Dup { other: u64; }";
+    match |envelope|::parse_and_resolve_text(dup_src, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_DECLARATION),
+        _ -> require_ok(false)
+    };
+
+    // Negative 2: undeclared parameter type.
+    let bad_type_src: @[u8] = "machine bad(item: MissingType) -> u64 { 0u64 }";
+    match |envelope|::parse_and_resolve_text(bad_type_src, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
+        _ -> require_ok(false)
+    };
+
+    // Negative 3: undeclared identifier in machine body.
+    let bad_ident_src: @[u8] = "machine bad(item: u64) -> u64 { unknown_name }";
+    match |envelope|::parse_and_resolve_text(bad_ident_src, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
+        _ -> require_ok(false)
+    };
+
+    // Negative 4: non-recursive local binding (`let value = value`).
+    let self_let_src: @[u8] = "machine bad() -> u64 { let value: u64 = value; value }";
+    match |envelope|::parse_and_resolve_text(self_let_src, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
+        _ -> require_ok(false)
+    };
+}
