@@ -868,6 +868,8 @@ public machine target_body_rows(
                     _ -> false
                 }
             },
+            ir.insts[i].op == |psi|::OP_HAVOC_INT && |psi|::valid_erased_havoc(ir, i, ir.insts[i]) ->
+                ordinary(prog, ir, x64, i - 1, false, 0),
             executable(prog, ir, ir.insts[i]) -> ordinary(prog, ir, x64, i - 1, false, 0),
             _ -> false
         }

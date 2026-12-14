@@ -156,6 +156,7 @@ machine preserves_synchronization(
         let inst: |psi|::Inst = ir.insts[i];
         let source: u8 = match inst.op {
             |psi|::OP_CALL -> 13,
+            |psi|::OP_HAVOC_INT -> match |psi|::valid_erased_havoc(ir, i, inst) { true -> 0, _ -> 255 },
             _ -> |sync_report|::source_effect(inst.op, inst.imm)
         };
         let saved: u8 = match m.op_tag[j] {
