@@ -4,11 +4,14 @@ instruction opcodes (scalar, `memory64`, `0xFD` SIMD, `0xFE` Atomics), and
 canonical section 1..=12 + `"name"` assembly into growable `arena_slab::OutputView`.
 
 Delegates LEB128 encoding, module header, limits, table/global types, constant
-expressions, section framing, and custom section encoding to canonical `{backend_wasm}`.
+expressions, section framing, custom sections, and `0xFC`/`0xFD`/`0xFE` prefixed
+instruction opcodes & encoders to canonical `{backend_wasm}`.
 */
 
+use {backend_wasm}/atomics_and_memory64.omg as am;
 use {backend_wasm}/leb128.omg as leb;
 use {backend_wasm}/module_codec.omg as mc;
+use {backend_wasm}/simd_v128.omg as simd;
 use {compiler_foundation}/arena_slab.omg as slab;
 use representations/target_program.omg as tp;
 
@@ -27,13 +30,13 @@ public const SEC_CODE: u8 = |mc|::SECTION_ID_CODE;
 public const SEC_DATA: u8 = |mc|::SECTION_ID_DATA;
 public const SEC_DATACOUNT: u8 = |mc|::SECTION_ID_DATA_COUNT;
 
-public const BLOCK_EMPTY: u8 = 64; // 0x40
+public const BLOCK_EMPTY: u8 = |am|::BLOCK_EMPTY;
 public const VAL_FUNCREF: u8 = |mc|::VALTYPE_FUNCREF;
 
 // Standard linear memory globals:
-public const GLOBAL_STACK_POINTER: u32 = 0;
-public const GLOBAL_HEAP_CURSOR: u32 = 1;
-public const GLOBAL_INIT_ONCE: u32 = 2;
+public const GLOBAL_STACK_POINTER: u32 = |am|::GLOBAL_STACK_POINTER;
+public const GLOBAL_HEAP_CURSOR: u32 = |am|::GLOBAL_HEAP_CURSOR;
+public const GLOBAL_INIT_ONCE: u32 = |am|::GLOBAL_INIT_ONCE;
 
 // Core control & variable instructions:
 public const OP_UNREACHABLE: u8 = 0; // 0x00
@@ -219,9 +222,9 @@ public const OP_I64_EXTEND8_S: u8 = 194; // 0xC2
 public const OP_I64_EXTEND16_S: u8 = 195; // 0xC3
 public const OP_I64_EXTEND32_S: u8 = 196; // 0xC4
 
-public const PFX_MISC: u8 = 252; // 0xFC
-public const PFX_SIMD: u8 = 253; // 0xFD
-public const PFX_ATOMIC: u8 = 254; // 0xFE
+public const PFX_MISC: u8 = |am|::PREFIX_MISC_FC;
+public const PFX_SIMD: u8 = |simd|::PREFIX_SIMD_FD;
+public const PFX_ATOMIC: u8 = |am|::PREFIX_ATOMICS_FE;
 
 // 0xFC saturating/bulk-memory sub-opcodes:
 public const MISC_I32_TRUNC_SAT_F32_S: u32 = 0;
@@ -232,29 +235,29 @@ public const MISC_I64_TRUNC_SAT_F32_S: u32 = 4;
 public const MISC_I64_TRUNC_SAT_F32_U: u32 = 5;
 public const MISC_I64_TRUNC_SAT_F64_S: u32 = 6;
 public const MISC_I64_TRUNC_SAT_F64_U: u32 = 7;
-public const MISC_MEMORY_INIT: u32 = 8;
-public const MISC_DATA_DROP: u32 = 9;
+public const MISC_MEMORY_INIT: u32 = |am|::SUBOP_MEMORY_INIT;
+public const MISC_DATA_DROP: u32 = |am|::SUBOP_DATA_DROP;
 public const MISC_MEMORY_COPY: u32 = 10;
 public const MISC_MEMORY_FILL: u32 = 11;
 
 // 0xFD SIMD sub-opcodes (subset covering lowered Omega SIMD ops):
-public const SIMD_V128_LOAD: u32 = 0;
-public const SIMD_V128_STORE: u32 = 11;
-public const SIMD_V128_CONST: u32 = 12;
-public const SIMD_I8X16_SHUFFLE: u32 = 13;
-public const SIMD_I8X16_SWIZZLE: u32 = 14;
-public const SIMD_I8X16_SPLAT: u32 = 15;
-public const SIMD_I16X8_SPLAT: u32 = 16;
-public const SIMD_I32X4_SPLAT: u32 = 17;
-public const SIMD_I64X2_SPLAT: u32 = 18;
-public const SIMD_F32X4_SPLAT: u32 = 19;
-public const SIMD_F64X2_SPLAT: u32 = 20;
-public const SIMD_I8X16_EXTRACT_U: u32 = 22;
-public const SIMD_I8X16_REPLACE: u32 = 23;
-public const SIMD_I16X8_EXTRACT_U: u32 = 25;
-public const SIMD_I16X8_REPLACE: u32 = 26;
-public const SIMD_I32X4_EXTRACT: u32 = 27;
-public const SIMD_I32X4_REPLACE: u32 = 28;
+public const SIMD_V128_LOAD: u32 = |simd|::SUBOP_V128_LOAD;
+public const SIMD_V128_STORE: u32 = |simd|::SUBOP_V128_STORE;
+public const SIMD_V128_CONST: u32 = |simd|::SUBOP_V128_CONST;
+public const SIMD_I8X16_SHUFFLE: u32 = |simd|::SUBOP_I8X16_SHUFFLE;
+public const SIMD_I8X16_SWIZZLE: u32 = |simd|::SUBOP_I8X16_SWIZZLE;
+public const SIMD_I8X16_SPLAT: u32 = |simd|::SUBOP_I8X16_SPLAT;
+public const SIMD_I16X8_SPLAT: u32 = |simd|::SUBOP_I16X8_SPLAT;
+public const SIMD_I32X4_SPLAT: u32 = |simd|::SUBOP_I32X4_SPLAT;
+public const SIMD_I64X2_SPLAT: u32 = |simd|::SUBOP_I64X2_SPLAT;
+public const SIMD_F32X4_SPLAT: u32 = |simd|::SUBOP_F32X4_SPLAT;
+public const SIMD_F64X2_SPLAT: u32 = |simd|::SUBOP_F64X2_SPLAT;
+public const SIMD_I8X16_EXTRACT_U: u32 = |simd|::SUBOP_I8X16_EXTRACT_LANE_U;
+public const SIMD_I8X16_REPLACE: u32 = |simd|::SUBOP_I8X16_REPLACE_LANE;
+public const SIMD_I16X8_EXTRACT_U: u32 = |simd|::SUBOP_I16X8_EXTRACT_LANE_U;
+public const SIMD_I16X8_REPLACE: u32 = |simd|::SUBOP_I16X8_REPLACE_LANE;
+public const SIMD_I32X4_EXTRACT: u32 = |simd|::SUBOP_I32X4_EXTRACT_LANE;
+public const SIMD_I32X4_REPLACE: u32 = |simd|::SUBOP_I32X4_REPLACE_LANE;
 public const SIMD_I8X16_EQ: u32 = 35;
 public const SIMD_I8X16_GT_S: u32 = 39;
 public const SIMD_I16X8_EQ: u32 = 45;
@@ -267,15 +270,15 @@ public const SIMD_F32X4_LE: u32 = 69;
 public const SIMD_F64X2_EQ: u32 = 71;
 public const SIMD_F64X2_LT: u32 = 73;
 public const SIMD_F64X2_LE: u32 = 75;
-public const SIMD_V128_AND: u32 = 78;
-public const SIMD_V128_ANDNOT: u32 = 79;
-public const SIMD_V128_OR: u32 = 80;
-public const SIMD_V128_XOR: u32 = 81;
-public const SIMD_V128_BITSELECT: u32 = 82;
+public const SIMD_V128_AND: u32 = |simd|::SUBOP_V128_AND;
+public const SIMD_V128_ANDNOT: u32 = |simd|::SUBOP_V128_ANDNOT;
+public const SIMD_V128_OR: u32 = |simd|::SUBOP_V128_OR;
+public const SIMD_V128_XOR: u32 = |simd|::SUBOP_V128_XOR;
+public const SIMD_V128_BITSELECT: u32 = |simd|::SUBOP_V128_BITSELECT;
 public const SIMD_I8X16_ABS: u32 = 96;
 public const SIMD_I8X16_BITMASK: u32 = 100;
 public const SIMD_I8X16_NARROW_I16X8_U: u32 = 102;
-public const SIMD_I8X16_ADD: u32 = 110;
+public const SIMD_I8X16_ADD: u32 = |simd|::SUBOP_I8X16_ADD;
 public const SIMD_I8X16_ADD_SAT_S: u32 = 111;
 public const SIMD_I8X16_ADD_SAT_U: u32 = 112;
 public const SIMD_I8X16_SUB: u32 = 113;
@@ -293,7 +296,7 @@ public const SIMD_I16X8_NARROW_I32X4_S: u32 = 133;
 public const SIMD_I16X8_SHL: u32 = 139;
 public const SIMD_I16X8_SHR_S: u32 = 140;
 public const SIMD_I16X8_SHR_U: u32 = 141;
-public const SIMD_I16X8_ADD: u32 = 142;
+public const SIMD_I16X8_ADD: u32 = |simd|::SUBOP_I16X8_ADD;
 public const SIMD_I16X8_ADD_SAT_S: u32 = 143;
 public const SIMD_I16X8_ADD_SAT_U: u32 = 144;
 public const SIMD_I16X8_SUB: u32 = 145;
@@ -312,7 +315,7 @@ public const SIMD_I32X4_EXTEND_HIGH_I16X8_S: u32 = 168;
 public const SIMD_I32X4_SHL: u32 = 171;
 public const SIMD_I32X4_SHR_S: u32 = 172;
 public const SIMD_I32X4_SHR_U: u32 = 173;
-public const SIMD_I32X4_ADD: u32 = 174;
+public const SIMD_I32X4_ADD: u32 = |simd|::SUBOP_I32X4_ADD;
 public const SIMD_I32X4_SUB: u32 = 177;
 public const SIMD_I32X4_MUL: u32 = 181;
 public const SIMD_I32X4_MIN_S: u32 = 182;
@@ -323,20 +326,20 @@ public const SIMD_I32X4_DOT_I16X8_S: u32 = 186;
 public const SIMD_I64X2_BITMASK: u32 = 196;
 public const SIMD_I64X2_SHL: u32 = 203;
 public const SIMD_I64X2_SHR_U: u32 = 205;
-public const SIMD_I64X2_ADD: u32 = 206;
+public const SIMD_I64X2_ADD: u32 = |simd|::SUBOP_I64X2_ADD;
 public const SIMD_I64X2_SUB: u32 = 209;
 public const SIMD_I64X2_EQ: u32 = 214;
 public const SIMD_I64X2_GT_S: u32 = 218;
 public const SIMD_F32X4_NEG: u32 = 225;
 public const SIMD_F32X4_SQRT: u32 = 227;
-public const SIMD_F32X4_ADD: u32 = 228;
+public const SIMD_F32X4_ADD: u32 = |simd|::SUBOP_F32X4_ADD;
 public const SIMD_F32X4_SUB: u32 = 229;
 public const SIMD_F32X4_MUL: u32 = 230;
 public const SIMD_F32X4_DIV: u32 = 231;
 public const SIMD_F32X4_MIN: u32 = 232;
 public const SIMD_F32X4_MAX: u32 = 233;
 public const SIMD_F64X2_SQRT: u32 = 239;
-public const SIMD_F64X2_ADD: u32 = 240;
+public const SIMD_F64X2_ADD: u32 = |simd|::SUBOP_F64X2_ADD;
 public const SIMD_F64X2_SUB: u32 = 241;
 public const SIMD_F64X2_MUL: u32 = 242;
 public const SIMD_F64X2_DIV: u32 = 243;
@@ -346,42 +349,42 @@ public const SIMD_I32X4_TRUNC_SAT_F32X4_S: u32 = 248;
 public const SIMD_F32X4_CONVERT_I32X4_S: u32 = 250;
 
 // 0xFE Atomic sub-opcodes:
-public const ATOMIC_NOTIFY: u32 = 0;
-public const ATOMIC_WAIT32: u32 = 1;
-public const ATOMIC_WAIT64: u32 = 2;
-public const ATOMIC_FENCE: u32 = 3;
-public const ATOMIC_I32_LOAD: u32 = 16;
-public const ATOMIC_I64_LOAD: u32 = 17;
-public const ATOMIC_I32_LOAD8_U: u32 = 18;
-public const ATOMIC_I32_LOAD16_U: u32 = 19;
-public const ATOMIC_I64_LOAD8_U: u32 = 20;
-public const ATOMIC_I64_LOAD16_U: u32 = 21;
-public const ATOMIC_I64_LOAD32_U: u32 = 22;
-public const ATOMIC_I32_STORE: u32 = 23;
-public const ATOMIC_I64_STORE: u32 = 24;
-public const ATOMIC_I32_STORE8: u32 = 25;
-public const ATOMIC_I32_STORE16: u32 = 26;
-public const ATOMIC_I64_STORE8: u32 = 27;
-public const ATOMIC_I64_STORE16: u32 = 28;
-public const ATOMIC_I64_STORE32: u32 = 29;
-public const ATOMIC_I32_RMW_ADD: u32 = 30;
-public const ATOMIC_I64_RMW_ADD: u32 = 31;
-public const ATOMIC_I32_RMW_SUB: u32 = 37;
-public const ATOMIC_I64_RMW_SUB: u32 = 38;
-public const ATOMIC_I32_RMW_AND: u32 = 44;
-public const ATOMIC_I64_RMW_AND: u32 = 45;
-public const ATOMIC_I32_RMW_OR: u32 = 51;
-public const ATOMIC_I64_RMW_OR: u32 = 52;
-public const ATOMIC_I32_RMW_XOR: u32 = 58;
-public const ATOMIC_I64_RMW_XOR: u32 = 59;
-public const ATOMIC_I32_RMW_XCHG: u32 = 65;
-public const ATOMIC_I64_RMW_XCHG: u32 = 66;
-public const ATOMIC_I32_RMW_CMPXCHG: u32 = 72;
-public const ATOMIC_I64_RMW_CMPXCHG: u32 = 73;
+public const ATOMIC_NOTIFY: u32 = |am|::SUBOP_MEMORY_ATOMIC_NOTIFY;
+public const ATOMIC_WAIT32: u32 = |am|::SUBOP_MEMORY_ATOMIC_WAIT32;
+public const ATOMIC_WAIT64: u32 = |am|::SUBOP_MEMORY_ATOMIC_WAIT64;
+public const ATOMIC_FENCE: u32 = |am|::SUBOP_ATOMIC_FENCE;
+public const ATOMIC_I32_LOAD: u32 = |am|::SUBOP_I32_ATOMIC_LOAD;
+public const ATOMIC_I64_LOAD: u32 = |am|::SUBOP_I64_ATOMIC_LOAD;
+public const ATOMIC_I32_LOAD8_U: u32 = |am|::SUBOP_I32_ATOMIC_LOAD8_U;
+public const ATOMIC_I32_LOAD16_U: u32 = |am|::SUBOP_I32_ATOMIC_LOAD16_U;
+public const ATOMIC_I64_LOAD8_U: u32 = |am|::SUBOP_I64_ATOMIC_LOAD8_U;
+public const ATOMIC_I64_LOAD16_U: u32 = |am|::SUBOP_I64_ATOMIC_LOAD16_U;
+public const ATOMIC_I64_LOAD32_U: u32 = |am|::SUBOP_I64_ATOMIC_LOAD32_U;
+public const ATOMIC_I32_STORE: u32 = |am|::SUBOP_I32_ATOMIC_STORE;
+public const ATOMIC_I64_STORE: u32 = |am|::SUBOP_I64_ATOMIC_STORE;
+public const ATOMIC_I32_STORE8: u32 = |am|::SUBOP_I32_ATOMIC_STORE8;
+public const ATOMIC_I32_STORE16: u32 = |am|::SUBOP_I32_ATOMIC_STORE16;
+public const ATOMIC_I64_STORE8: u32 = |am|::SUBOP_I64_ATOMIC_STORE8;
+public const ATOMIC_I64_STORE16: u32 = |am|::SUBOP_I64_ATOMIC_STORE16;
+public const ATOMIC_I64_STORE32: u32 = |am|::SUBOP_I64_ATOMIC_STORE32;
+public const ATOMIC_I32_RMW_ADD: u32 = |am|::SUBOP_I32_ATOMIC_RMW_ADD;
+public const ATOMIC_I64_RMW_ADD: u32 = |am|::SUBOP_I64_ATOMIC_RMW_ADD;
+public const ATOMIC_I32_RMW_SUB: u32 = |am|::SUBOP_I32_ATOMIC_RMW_SUB;
+public const ATOMIC_I64_RMW_SUB: u32 = |am|::SUBOP_I64_ATOMIC_RMW_SUB;
+public const ATOMIC_I32_RMW_AND: u32 = |am|::SUBOP_I32_ATOMIC_RMW_AND;
+public const ATOMIC_I64_RMW_AND: u32 = |am|::SUBOP_I64_ATOMIC_RMW_AND;
+public const ATOMIC_I32_RMW_OR: u32 = |am|::SUBOP_I32_ATOMIC_RMW_OR;
+public const ATOMIC_I64_RMW_OR: u32 = |am|::SUBOP_I64_ATOMIC_RMW_OR;
+public const ATOMIC_I32_RMW_XOR: u32 = |am|::SUBOP_I32_ATOMIC_RMW_XOR;
+public const ATOMIC_I64_RMW_XOR: u32 = |am|::SUBOP_I64_ATOMIC_RMW_XOR;
+public const ATOMIC_I32_RMW_XCHG: u32 = |am|::SUBOP_I32_ATOMIC_RMW_XCHG;
+public const ATOMIC_I64_RMW_XCHG: u32 = |am|::SUBOP_I64_ATOMIC_RMW_XCHG;
+public const ATOMIC_I32_RMW_CMPXCHG: u32 = |am|::SUBOP_I32_ATOMIC_RMW_CMPXCHG;
+public const ATOMIC_I64_RMW_CMPXCHG: u32 = |am|::SUBOP_I64_ATOMIC_RMW_CMPXCHG;
 
 // --- OutputView <-> `{backend_wasm}` adapters ---
 
-machine min_u64(
+public machine min_u64(
     a: u64,
     b: u64
 ) -> u64
@@ -393,7 +396,7 @@ machine min_u64(
     }
 }
 
-machine view_fail(
+public machine view_fail(
     v: @mutable |slab|::OutputView
 ) -> bool {
     v.ok = false;
@@ -401,7 +404,7 @@ machine view_fail(
     false
 }
 
-machine commit_enc(
+public machine commit_enc(
     v: @mutable |slab|::OutputView,
     res: |leb|::EncodeResult,
     lim: u64
@@ -505,7 +508,7 @@ machine encode_const_int_at(
     |mc|::encode_wasm_const_expr(b, pos, @ops[..], 1u64)
 }
 
-machine push_sb_u8(
+public machine push_sb_u8(
     sb: @mutable [u8],
     r: |leb|::EncodeResult,
     byte_v: u8
@@ -522,7 +525,7 @@ machine push_sb_u8(
     }
 }
 
-machine push_sb_u32(
+public machine push_sb_u32(
     sb: @mutable [u8],
     r: |leb|::EncodeResult,
     val: u32
@@ -533,7 +536,7 @@ machine push_sb_u32(
     }
 }
 
-machine push_sb_pool_name(
+public machine push_sb_pool_name(
     sb: @mutable [u8],
     r: |leb|::EncodeResult,
     pool: @[u8],
@@ -552,7 +555,7 @@ machine push_sb_pool_name(
     }
 }
 
-machine emit_sec_res(
+public machine emit_sec_res(
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8],
     sec_id: u8,
@@ -563,12 +566,43 @@ machine emit_sec_res(
     let pos: u64 = ov.len;
     let slen: u64 = r.next_cursor;
     match r.status == |leb|::CODEC_OK && slen <= sb.length && slen <= 0xFFFFFFFFu64 {
-        false -> false,
+        false -> view_fail(ov),
         _ ->
             match ov.ok && pos <= lim {
                 true -> commit_enc(ov, |leb|::encode_section(@mutable ob[0u64..lim], pos, sec_id, @sb[0u64..slen]), lim),
                 _ -> view_fail(ov)
             }
+    }
+}
+
+machine view_write_prefixed(
+    v: @mutable |slab|::OutputView,
+    b: @mutable [u8],
+    op: |simd|::WasmPrefixedOp
+) -> bool {
+    let lim: u64 = min_u64(v.cap, b.length);
+    let pos: u64 = v.len;
+    match v.ok && pos <= lim {
+        true -> commit_enc(v, |simd|::encode_prefixed_op(@mutable b[0u64..lim], pos, op), lim),
+        _ -> view_fail(v)
+    }
+}
+
+machine prefixed_op(
+    prefix: u8,
+    sub: u32,
+    has_memarg: bool,
+    align_pow2: u32,
+    offset: u64,
+    imm: |simd|::PrefixedImm
+) -> |simd|::WasmPrefixedOp {
+    |simd|::WasmPrefixedOp {
+        prefix: prefix,
+        subopcode: sub,
+        has_memarg: has_memarg,
+        mem_align_log2: align_pow2,
+        mem_offset: offset,
+        imm: imm
     }
 }
 
@@ -672,21 +706,26 @@ public machine emit_misc_op(
     b: @mutable [u8],
     sub: u32
 ) -> bool {
-    |slab|::out_view_push_u8(v, b, PFX_MISC) && view_write_uleb32(v, b, sub)
+    view_write_prefixed(v, b, prefixed_op(PFX_MISC, sub, false, 0u32, 0u64, |simd|::prefixed_imm_none()))
 }
 
 public machine emit_memory_copy(
     v: @mutable |slab|::OutputView,
     b: @mutable [u8]
 ) -> bool {
-    emit_misc_op(v, b, MISC_MEMORY_COPY) && |slab|::out_view_push_u8(v, b, 0u8) && |slab|::out_view_push_u8(v, b, 0u8)
+    let lim: u64 = min_u64(v.cap, b.length);
+    let pos: u64 = v.len;
+    match v.ok && pos <= lim {
+        true -> commit_enc(v, |mc|::encode_wasm_op(@mutable b[0u64..lim], pos, |am|::wasm_op_memory_copy(0u8, 0u8)), lim),
+        _ -> view_fail(v)
+    }
 }
 
 public machine emit_memory_fill(
     v: @mutable |slab|::OutputView,
     b: @mutable [u8]
 ) -> bool {
-    emit_misc_op(v, b, MISC_MEMORY_FILL) && |slab|::out_view_push_u8(v, b, 0u8)
+    view_write_prefixed(v, b, prefixed_op(PFX_MISC, MISC_MEMORY_FILL, false, 0u32, 0u64, |simd|::prefixed_imm_byte(0u8)))
 }
 
 public machine emit_memory_init(
@@ -694,7 +733,12 @@ public machine emit_memory_init(
     b: @mutable [u8],
     seg_idx: u32
 ) -> bool {
-    emit_misc_op(v, b, MISC_MEMORY_INIT) && view_write_uleb32(v, b, seg_idx) && |slab|::out_view_push_u8(v, b, 0u8)
+    let lim: u64 = min_u64(v.cap, b.length);
+    let pos: u64 = v.len;
+    match v.ok && pos <= lim {
+        true -> commit_enc(v, |simd|::encode_memory_init_op(@mutable b[0u64..lim], pos, seg_idx), lim),
+        _ -> view_fail(v)
+    }
 }
 
 public machine emit_data_drop(
@@ -702,7 +746,12 @@ public machine emit_data_drop(
     b: @mutable [u8],
     seg_idx: u32
 ) -> bool {
-    emit_misc_op(v, b, MISC_DATA_DROP) && view_write_uleb32(v, b, seg_idx)
+    let lim: u64 = min_u64(v.cap, b.length);
+    let pos: u64 = v.len;
+    match v.ok && pos <= lim {
+        true -> commit_enc(v, |simd|::encode_data_drop_op(@mutable b[0u64..lim], pos, seg_idx), lim),
+        _ -> view_fail(v)
+    }
 }
 
 public machine emit_simd_op(
@@ -710,7 +759,7 @@ public machine emit_simd_op(
     b: @mutable [u8],
     sub: u32
 ) -> bool {
-    |slab|::out_view_push_u8(v, b, PFX_SIMD) && view_write_uleb32(v, b, sub)
+    view_write_prefixed(v, b, |simd|::simd_op(sub))
 }
 
 public machine emit_simd_mem(
@@ -720,7 +769,7 @@ public machine emit_simd_mem(
     align_pow2: u32,
     offset: u64
 ) -> bool {
-    emit_simd_op(v, b, sub) && view_write_memarg(v, b, align_pow2, offset)
+    view_write_prefixed(v, b, |simd|::simd_instruction(sub, true, align_pow2, offset, |simd|::prefixed_imm_none()))
 }
 
 public machine emit_simd_lane(
@@ -729,7 +778,7 @@ public machine emit_simd_lane(
     sub: u32,
     lane: u8
 ) -> bool {
-    emit_simd_op(v, b, sub) && |slab|::out_view_push_u8(v, b, lane)
+    view_write_prefixed(v, b, |simd|::simd_lane_op(sub, lane))
 }
 
 public machine emit_simd_const(
@@ -745,7 +794,7 @@ public machine emit_atomic_fence(
     v: @mutable |slab|::OutputView,
     b: @mutable [u8]
 ) -> bool {
-    |slab|::out_view_push_u8(v, b, PFX_ATOMIC) && view_write_uleb32(v, b, ATOMIC_FENCE) && |slab|::out_view_push_u8(v, b, 0u8)
+    view_write_prefixed(v, b, |simd|::atomic_fence_prefixed())
 }
 
 public machine emit_atomic_mem(
@@ -755,7 +804,7 @@ public machine emit_atomic_mem(
     align_pow2: u32,
     offset: u64
 ) -> bool {
-    |slab|::out_view_push_u8(v, b, PFX_ATOMIC) && view_write_uleb32(v, b, sub) && view_write_memarg(v, b, align_pow2, offset)
+    view_write_prefixed(v, b, prefixed_op(PFX_ATOMIC, sub, true, align_pow2, offset, |simd|::prefixed_imm_none()))
 }
 
 // Emit compressed Wasm function local declarations into `v` (up to 5 type groups).
