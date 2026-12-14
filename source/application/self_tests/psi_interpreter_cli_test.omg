@@ -21,6 +21,9 @@ are allocated only inside their own leaf group machines so frames never nest sim
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg;
+use cli/standalone.omg as cli;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/driver/driver.omg as frontend;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -1435,6 +1438,50 @@ machine m27_g10_defer_only_private_callees(
     |fix|::require_true(|arena|::push_call_edge(program, 1, 2, 55) > 0);
     |registered_tests|::compute_deferred_test_decls(@pool, source, program, @mutable deferred);
     |fix|::require_true(root && called && shadow && other && deferred[1] && deferred[2] && !deferred[3] && !deferred[4]);
+}
+
+machine direct_dependency_bodies(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Index the dependency first. Reaching a helper through its public
+    // wrapper must still check the helper even if its file was seen earlier.
+    let unused: @[u8] = "libapi.omgmain.omgpublic machine good() -> u64 { 1 } public machine fail() -> u64 { middle(0) } machine middle(x:u64) -> u64 { unsafe_step(x) } machine unsafe_step(x:u64) -> u64 { x + 1 }use {lib}/api.omg; machine main() { let result:u64 = |api|::good(); }";
+    let reached: @[u8] = "libapi.omgmain.omgpublic machine good() -> u64 { 1 } public machine fail() -> u64 { middle(0) } machine middle(x:u64) -> u64 { unsafe_step(x) } machine unsafe_step(x:u64) -> u64 { x + 1 }use {lib}/api.omg; machine main() { let result:u64 = |api|::fail(); }";
+    |fix|::require_true(check_product(unused, tokens, program, ir, state));
+    |fix|::require_true(!check_product(reached, tokens, program, ir, state) && state.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let root: @[u8] = "machine main() {} machine unused(x:u64) -> u64 { x + 1 }";
+    mutable providers: |ptab|::ProviderTable;
+    mutable facts: |core_cli|::ExclFacts;
+    |arena|::reset_providers(@mutable providers, 1);
+    |fix|::require_true(|index|::scan_file(root, tokens, program) && !|cli|::cli_check_loaded_prog_prov_excl_entry(
+        root, 1, 0, 0, tokens, program, @providers, @mutable facts, ir, state
+    ) && state.err_kind == |cst|::CHK_ADD_OVERFLOW);
+
+    machine check_product(
+        source: @[u8],
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        state: @mutable |cst|::CheckState
+    ) -> bool
+        terminates?
+    {
+        |arena|::reset_program(program);
+        mutable providers: |ptab|::ProviderTable;
+        mutable facts: |core_cli|::ExclFacts;
+        |arena|::reset_providers(@mutable providers, 1);
+        |arena|::register_pkg_dep(program, |arena|::PKG_ROOT, 1, 0, 3, 0)
+            && |index|::scan_file_in_pkg(source, 1, 0, 3, 7, 18, 169, tokens, program)
+            && |index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 10, 8, 187, 69, tokens, program)
+            && |cli|::cli_check_loaded_prog_prov_excl_entry(source, 2, 0, 0, tokens, program, @providers, @mutable facts, ir, state)
+    }
 }
 
 machine m27_g10_runtime_recursion_must_be_tail(
