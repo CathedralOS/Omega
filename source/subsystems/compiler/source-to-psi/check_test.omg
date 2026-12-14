@@ -5961,6 +5961,27 @@ machine check_slice_parameter_length_after_call(
     require_true(!compile_and_check_mono(after_unproved, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_result_slice_projections(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct: @[u8] = "data Res<'b> { case Ok(value: @'b mutable [u8]); case Err(out: @'b mutable [u8]); } machine emit<'b>(out: @'b mutable [u8]) -> Res<'b> requires out.length >= 3u64 ensures (result in Res::Ok) && result.value.length >= 3u64 { Res::Ok { value: out } }";
+    require_true(compile_and_check_mono(direct, tokens, program, mono, ir, state) && state.ok);
+    let stronger: @[u8] = "data Res<'b> { case Ok(value: @'b mutable [u8]); case Err(out: @'b mutable [u8]); } machine emit<'b>(out: @'b mutable [u8]) -> Res<'b> requires out.length >= 3u64 ensures (result in Res::Ok) && result.value.length > 3u64 { Res::Ok { value: out } }";
+    require_true(!compile_and_check_mono(stronger, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let nested: @[u8] = "data Frame<'b> { out: @'b mutable [u8]; } data Res<'b> { case Ok(value: Frame<'b>); case Err(out: @'b mutable [u8]); } machine emit<'b>(out: @'b mutable [u8]) -> Res<'b> requires out.length >= 3u64 ensures (result in Res::Ok) && result.value.out.length >= 3u64 { Res::Ok { value: Frame { out: out } } }";
+    require_true(compile_and_check_mono(nested, tokens, program, mono, ir, state) && state.ok);
+    let nested_stronger: @[u8] = "data Frame<'b> { out: @'b mutable [u8]; } data Res<'b> { case Ok(value: Frame<'b>); case Err(out: @'b mutable [u8]); } machine emit<'b>(out: @'b mutable [u8]) -> Res<'b> requires out.length >= 3u64 ensures (result in Res::Ok) && result.value.out.length > 3u64 { Res::Ok { value: Frame { out: out } } }";
+    require_true(!compile_and_check_mono(nested_stronger, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_slice_field_lengths(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
