@@ -152,31 +152,33 @@ machine map_file_kind_to_capability_type(
 machine stat_outcome_from_metadata(
     meta: @|sys_fs|::Metadata
 ) -> HostStatOutcome {
-    let size_bytes: u64 = match meta.length > 0i64 {
-        true -> meta.length as u64,
-        false -> 0u64
-    };
-    let identity: |cap|::ObjectIdentity = match meta.posix {
-        |sys_fs|::PosixMetadataResult::Ok { details } -> |cap|::ObjectIdentity {
-                has_identity: true,
-                volume_id: details.dev,
-                object_id: details.ino
-            },
-        |sys_fs|::PosixMetadataResult::Error { kind } -> {
-            let _unused_kind: |sys_fs|::ErrorKind = kind;
-            |cap|::ObjectIdentity { has_identity: false, volume_id: 0u64, object_id: 0u64 }
+    match meta.length < 0i64 {
+        true -> failed_stat_outcome(HOST_ERR_OS_IO, |sys_fs|::ErrorKind::InvalidInput),
+        false -> {
+            let size_bytes: u64 = meta.length as u64;
+            let identity: |cap|::ObjectIdentity = match meta.posix {
+                |sys_fs|::PosixMetadataResult::Ok { details } -> |cap|::ObjectIdentity {
+                        has_identity: true,
+                        volume_id: details.dev,
+                        object_id: details.ino
+                    },
+                |sys_fs|::PosixMetadataResult::Error { kind } -> {
+                    let _unused_kind: |sys_fs|::ErrorKind = kind;
+                    |cap|::ObjectIdentity { has_identity: false, volume_id: 0u64, object_id: 0u64 }
+                }
+            };
+            HostStatOutcome {
+                status: HOST_OK,
+                os_error: |sys_fs|::ErrorKind::Other,
+                file_type: map_file_kind_to_capability_type(meta.kind),
+                size_bytes: size_bytes,
+                readonly: |sys_fs|::metadata_readonly(meta),
+                nlink: meta.nlink,
+                modified_seconds: meta.modified_secs,
+                has_identity: identity.has_identity,
+                identity: identity
+            }
         }
-    };
-    HostStatOutcome {
-        status: HOST_OK,
-        os_error: |sys_fs|::ErrorKind::Other,
-        file_type: map_file_kind_to_capability_type(meta.kind),
-        size_bytes: size_bytes,
-        readonly: |sys_fs|::metadata_readonly(meta),
-        nlink: meta.nlink,
-        modified_seconds: meta.modified_secs,
-        has_identity: identity.has_identity,
-        identity: identity
     }
 }
 
@@ -304,28 +306,51 @@ public machine capability_root_create_and_open(
 
 // Validate `relative_path` through `capability_and_custody::plan_capability_relative_path`
 // and join it onto `root`, failing closed on empty, interior NUL, leading `/`,
-// or `..` traversal components.
+// `..` traversal components, `\` separators, or Windows drive-prefix `:`.
 public machine resolve_confined_path(
     root: @CapabilityRoot,
     relative_path: @[u8]
 ) -> ResolvedHostPath {
     match !root.valid || root.path_length == 0u64 || root.path_length > HOST_CAP_MAX_PATH {
         true -> failed_resolved_path(HOST_ERR_INVALID_ROOT),
-        false -> {
-            let plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path(relative_path);
-            match plan.status {
-                0u8 -> {
-                    mutable resolved_dot: ResolvedHostPath;
-                    copy_bytes_into_path_buffer(@root.path_bytes[0u64..root.path_length], @mutable resolved_dot.bytes, 0u64, 0u64);
-                    resolved_dot.status = HOST_OK;
-                    resolved_dot.length = root.path_length;
-                    resolved_dot.is_dot = true;
-                    resolved_dot
-                },
-                1u8 -> join_relative_to_root(root, relative_path),
-                3u8 -> failed_resolved_path(HOST_ERR_ESCAPES_ROOT),
-                _ -> failed_resolved_path(HOST_ERR_INVALID_PATH)
+        false ->
+            match has_windows_escape_byte(relative_path, 0u64) {
+                true -> failed_resolved_path(HOST_ERR_ESCAPES_ROOT),
+                false -> {
+                    let plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path(relative_path);
+                    match plan.status {
+                        0u8 -> {
+                            mutable resolved_dot: ResolvedHostPath;
+                            copy_bytes_into_path_buffer(@root.path_bytes[0u64..root.path_length], @mutable resolved_dot.bytes, 0u64, 0u64);
+                            resolved_dot.status = HOST_OK;
+                            resolved_dot.length = root.path_length;
+                            resolved_dot.is_dot = true;
+                            resolved_dot
+                        },
+                        1u8 -> join_relative_to_root(root, relative_path),
+                        3u8 -> failed_resolved_path(HOST_ERR_ESCAPES_ROOT),
+                        _ -> failed_resolved_path(HOST_ERR_INVALID_PATH)
+                    }
+                }
             }
+    }
+
+    machine has_windows_escape_byte(
+        path_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= path_bytes.length
+        terminates by path_bytes.length - byte_index
+    {
+        transition byte_index < path_bytes.length {
+            true -> {
+                let b: u8 = path_bytes[byte_index];
+                match b == 92u8 || b == 58u8 {
+                    true -> true,
+                    false -> has_windows_escape_byte(path_bytes, byte_index + 1u64)
+                }
+            },
+            false -> false
         }
     }
 
@@ -705,32 +730,57 @@ public machine read_regular_file_bytes(
                             },
                         false -> {
                             let handle_stat: HostStatOutcome = blocks? stat_open_file(opened.file);
-                            match handle_stat.status != HOST_OK || handle_stat.file_type != |cap|::FILE_TYPE_REGULAR {
+                            match handle_stat.status != HOST_OK {
                                 true -> {
                                     let _closed: HostUnitOutcome = blocks? close_file(opened.file);
                                     HostIoOutcome {
-                                        status: HOST_ERR_NOT_REGULAR,
-                                        os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                        status: handle_stat.status,
+                                        os_error: handle_stat.os_error,
                                         byte_count: 0u64
                                     }
                                 },
-                                false -> {
-                                    let read_result: HostIoOutcome = blocks? drain_file_into_buffer(opened.file, buffer, 0u64);
-                                    let close_result: HostUnitOutcome = blocks? close_file(opened.file);
-                                    match read_result.status != HOST_OK {
-                                        true -> read_result,
+                                false ->
+                                    match handle_stat.file_type != |cap|::FILE_TYPE_REGULAR {
+                                        true -> {
+                                            let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                            HostIoOutcome {
+                                                status: HOST_ERR_NOT_REGULAR,
+                                                os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                                byte_count: 0u64
+                                            }
+                                        },
                                         false ->
-                                            match close_result.status != HOST_OK {
-                                                true ->
+                                            match pre_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
+                                                    @pre_stat.identity,
+                                                    @handle_stat.identity
+                                                ) {
+                                                true -> {
+                                                    let _closed: HostUnitOutcome = blocks? close_file(opened.file);
                                                     HostIoOutcome {
-                                                        status: close_result.status,
-                                                        os_error: close_result.os_error,
-                                                        byte_count: read_result.byte_count
-                                                    },
-                                                false -> read_result
+                                                        status: HOST_ERR_SYMLINK,
+                                                        os_error: |sys_fs|::ErrorKind::InvalidInput,
+                                                        byte_count: 0u64
+                                                    }
+                                                },
+                                                false -> {
+                                                    let read_result: HostIoOutcome = blocks? drain_file_into_buffer(opened.file, buffer, 0u64);
+                                                    let close_result: HostUnitOutcome = blocks? close_file(opened.file);
+                                                    match read_result.status != HOST_OK {
+                                                        true -> read_result,
+                                                        false ->
+                                                            match close_result.status != HOST_OK {
+                                                                true ->
+                                                                    HostIoOutcome {
+                                                                        status: close_result.status,
+                                                                        os_error: close_result.os_error,
+                                                                        byte_count: read_result.byte_count
+                                                                    },
+                                                                false -> read_result
+                                                            }
+                                                    }
+                                                }
                                             }
                                     }
-                                }
                             }
                         }
                     }
@@ -1168,17 +1218,28 @@ public machine summarize_directory(
                     file_count: file_count,
                     directory_count: directory_count
                 },
-            |sys_fs|::DirEntryResult::Ok { entry } -> {
-                let next_files: u64 = match entry.is_file {
-                    true -> file_count +% 1u64,
-                    false -> file_count
-                };
-                let next_dirs: u64 = match entry.is_dir {
-                    true -> directory_count +% 1u64,
-                    false -> directory_count
-                };
-                blocks? drain_entries(cursor, entry_count +% 1u64, next_files, next_dirs)
-            },
+            |sys_fs|::DirEntryResult::Ok { entry } ->
+                match entry_count < 18446744073709551615u64 && file_count < 18446744073709551615u64 && directory_count < 18446744073709551615u64 {
+                    false ->
+                        HostDirSummary {
+                            status: HOST_ERR_CAPACITY,
+                            os_error: |sys_fs|::ErrorKind::Other,
+                            entry_count: entry_count,
+                            file_count: file_count,
+                            directory_count: directory_count
+                        },
+                    true -> {
+                        let next_files: u64 = match entry.is_file {
+                            true -> file_count + 1u64,
+                            false -> file_count
+                        };
+                        let next_dirs: u64 = match entry.is_dir {
+                            true -> directory_count + 1u64,
+                            false -> directory_count
+                        };
+                        blocks? drain_entries(cursor, entry_count + 1u64, next_files, next_dirs)
+                    }
+                },
             |sys_fs|::DirEntryResult::Error { kind } ->
                 HostDirSummary {
                     status: HOST_ERR_OS_IO,

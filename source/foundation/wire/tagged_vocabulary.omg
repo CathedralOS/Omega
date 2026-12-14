@@ -182,14 +182,22 @@ public machine vocabulary_from_tag_table(
     all_tags: @[u8],
     wire_tag: u8
 ) -> TagLookupResult {
-    scan_tags(all_tags, wire_tag, 0u64)
+    match all_tags.length <= 256u64 {
+        true -> scan_tags(all_tags, wire_tag, 0u64),
+        _ -> TagLookupResult {
+                found: false,
+                ordinal: 0u16,
+                wire_tag: 0u8,
+                unknown_tag: wire_tag
+            }
+    }
 
     machine scan_tags(
         tag_table: @[u8],
         target_tag: u8,
         tag_index: u64
     ) -> TagLookupResult
-        requires tag_index <= tag_table.length
+        requires tag_table.length <= 256u64 && tag_index <= tag_table.length
         terminates by tag_table.length - tag_index
     {
         transition tag_index < tag_table.length {
@@ -197,7 +205,7 @@ public machine vocabulary_from_tag_table(
                 match tag_table[tag_index] == target_tag {
                     true -> TagLookupResult {
                             found: true,
-                            ordinal: (tag_index & 0xFFFFu64) as u16,
+                            ordinal: tag_index as u16,
                             wire_tag: target_tag,
                             unknown_tag: 0u8
                         },
@@ -218,7 +226,11 @@ public machine vocabulary_tag_at(
     ordinal: u64
 ) -> ReadTagResult {
     match ordinal < variants.length {
-        true -> ReadTagResult { ok: true, wire_tag: variants[ordinal].wire_tag },
+        true ->
+            match (variants[ordinal].ordinal as u64) == ordinal {
+                true -> ReadTagResult { ok: true, wire_tag: variants[ordinal].wire_tag },
+                _ -> ReadTagResult { ok: false, wire_tag: 0u8 }
+            },
         _ -> ReadTagResult { ok: false, wire_tag: 0u8 }
     }
 }
