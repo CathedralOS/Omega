@@ -1,6 +1,7 @@
 // statements/sequence.rs and statements/parse.rs. Stop at the body delimiter
 // and leave nested machine declarations to the declaration parser.
 use statements.omg as dispatch;
+use proof_outputs.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
 use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/types.omg;
@@ -55,6 +56,8 @@ public machine parse_statements(
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
     let expressions_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
     let target: u32 = table.statements.target_count;
+    let selectors: u32 = table.statements.selector_count;
+    let generated: u64 = table.statements.generated_names.owned_len;
     let parsed: Result = sequence(source, stream, cursor, generation, table, first, first);
     match parsed {
         Result::Parsed { .. } -> {},
@@ -63,6 +66,8 @@ public machine parse_statements(
             |values|::rewind(@mutable table.expressions, expressions_before);
             |types|::rewind(@mutable table.type_references, types_before);
             table.statements.target_count = target;
+            table.statements.selector_count = selectors;
+            table.statements.generated_names.owned_len = generated;
         }
     };
     parsed
@@ -225,6 +230,15 @@ machine local_or_expression(
                 |locals|::LET_FORM_NONE -> expression_statement(source, stream, cursor, generation, table),
                 |locals|::LET_FORM_RETIRED_PROOF_PACKAGE -> refused(Issue::RetiredProofPackage, cursor),
                 |locals|::LET_FORM_RETIRED_LET_MUTABLE -> refused(Issue::RetiredLetMutable, name),
+                |locals|::LET_FORM_PROOF_OUTPUT_BINDING -> {
+                    transition |proof_outputs|::try_parse_proof_output_binding(source, stream, name, generation, table) {
+                        |proof_outputs|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+                        // Rust falls back to a named local at the opening parenthesis.
+                        |proof_outputs|::Result::NoMatch -> refused(Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, name),
+                        |proof_outputs|::Result::Parsed { value, rest } ->
+                            terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::ProofOutputBindingStatement { value: value })
+                    }
+                },
                 |locals|::LET_FORM_ORDINARY_LOCAL ->
                     parse_local_data(source, stream, name, generation, table, |input|::cursor_code(stream, cursor) != |locals|::KW_LET),
                 _ -> ExpressionStep::Stop { result: Result::Incomplete }

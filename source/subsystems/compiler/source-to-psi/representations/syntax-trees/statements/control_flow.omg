@@ -55,8 +55,19 @@ public data TableLocalData [copy] {
     pattern_fields: |rel|::PageHandleSpan;
 }
 
+public data TableProofOutputSelector [copy] {
+    output_field: |ids|::Identifier;
+    binding: |ids|::Identifier;
+}
+
+public data TableProofOutputBindingStatement [copy] {
+    bindings: |rel|::PageHandleSpan;
+    call: |rel|::PageHandle;
+}
+
 public data StatementNode [copy] {
     case LocalData(value: TableLocalData);
+    case ProofOutputBindingStatement(value: TableProofOutputBindingStatement);
     case Transition(value: TableTransition);
     case Assignment(value: TableAssignment);
     case Call(value: TableCall);
@@ -68,6 +79,9 @@ public data StatementTable {
     targets: [TransitionTargetNode; 128];
     count: u32;
     target_count: u32;
+    selectors: [TableProofOutputSelector; 128];
+    selector_count: u32;
+    generated_names: |ids|::IdentifierTextArena;
 }
 
 public data TableAssignment [copy] {
