@@ -18,7 +18,7 @@ public const ABI_SYSTEM_V: u8 = 1u8;
 public const ABI_MICROSOFT: u8 = 2u8;
 
 // Pinned key counts (`operation_keys.rs` & `calling/*.rs`).
-public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 414u64;
+public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 445u64;
 public const SYSV_REG_CALL_KEY_COUNT: u64 = 7u64;
 public const MS_REG_CALL_KEY_COUNT: u64 = 5u64;
 public const SYSV_UNIT_CALL_KEY_COUNT: u64 = 7u64;
@@ -101,8 +101,8 @@ public const INSN_HOSTED_EXIT_PROCESS: u32 = 715u32;
 public const INSN_LOAD_PACKED: u32 = 734u32;
 public const INSN_STORE_PACKED: u32 = 735u32;
 public const INSN_CRASH: u32 = 780u32;
-public const INSN_ATOMIC_FENCE: u32 = 800u32;
-public const INSN_MEMORY_FENCE: u32 = 801u32;
+public const INSN_ATOMIC_FENCE: u32 = 801u32;
+public const INSN_MEMORY_FENCE: u32 = 809u32;
 public const INSN_ACCESSOR_READ: u32 = 900u32;
 public const INSN_ACCESSOR_WRITE: u32 = 901u32;
 public const INSN_FLAGS_SNAPSHOT: u32 = 902u32;
@@ -778,19 +778,12 @@ public machine derive_call_row_with_result_defs(
         op_len: op_start,
         unit_len: clob_start
     };
-    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && src_op_start <= src_op_end && src_op_start <= 1000000000u64 && src_op_end <= op_pool.length
-            && src_clob_start <= src_clob_end && src_clob_end <= unit_pool.length && op_start <= 1000000000u64 && clob_start <= 1000000000u64 {
+    transition cur.ok && extra_count <= 2u8 && row_i < rows.length && row_i <= 65535u64 && src_op_start <= src_op_end && src_op_start <= 1000000000u64
+            && src_op_end <= op_pool.length && src_clob_start <= src_clob_end && src_clob_end <= unit_pool.length && op_start <= 1000000000u64
+            && clob_start <= 1000000000u64 {
         true -> {
             let src_ops: u64 = src_op_end - src_op_start;
-            let ec: u64 = match extra_count >= 2u8 {
-                true -> 2u64,
-                _ -> {
-                    match extra_count == 1u8 {
-                        true -> 1u64,
-                        _ -> 0u64
-                    }
-                }
-            };
+            let ec: u64 = extra_count as u64;
             let src_clobs: u64 = src_clob_end - src_clob_start;
             transition src_ops <= 64u64 && src_clobs <= 128u64 {
                 true ->
