@@ -19,20 +19,27 @@ machine require_true(
     }
 }
 
+machine span(
+    start: u64,
+    end: u64
+) -> |settlement|::RequirementSpan {
+    |settlement|::RequirementSpan { start: start, end: end }
+}
+
 machine selection(
     selection_id: u64,
     target_id: u64,
     slot: u64,
-    transitive: u64
+    body_start: u64,
+    body_end: u64
 ) -> |settlement|::ProviderSelectionDescriptor {
     |settlement|::ProviderSelectionDescriptor {
         selection_id: selection_id,
         target_id: target_id,
-        subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+        subject_kind: |settlement|::SUBJECT_BOUNDARY_REQUIREMENT,
         primary_slot_id: slot,
         provider_symbol_id: selection_id,
-        demands_requirement_id: slot,
-        transitive_requirement_id: transitive,
+        body: span(body_start, body_end),
         ..
     }
 }
@@ -45,8 +52,7 @@ machine family(
     |settlement|::ProviderSelectionDescriptor {
         selection_id: selection_id,
         subject_kind: |settlement|::SUBJECT_OPERATOR_FAMILY,
-        coordinate_start: start,
-        coordinate_end: end,
+        members: span(start, end),
         provider_symbol_id: selection_id,
         ..
     }
@@ -56,18 +62,19 @@ public machine test_outranked_contested_and_transitive_default_prediction()
     satisfies CompilerDriverProviderSettlementTests::run
     crashes? Trap
 {
-    let build: [|settlement|::ProviderSelectionDescriptor; 1] = [selection(1, 7, 10, 0)];
+    let build: [|settlement|::ProviderSelectionDescriptor; 1] = [selection(1, 7, 10, 0, 0)];
     let native: [|settlement|::NativeSupplySlot; 1] = [|settlement|::NativeSupplySlot { target_id: 7, subject_slot_id: 20 }];
     // Build and native own 10 and 20. Two defaults compete for 50. The
     // 30 -> 40 -> 30 cycle is discovered in reverse declaration order.
     let defaults: [|settlement|::ProviderSelectionDescriptor; 6] = [
-        selection(100, 0, 10, 0),
-        selection(101, 7, 20, 0),
-        selection(103, 0, 40, 30),
-        selection(102, 7, 30, 40),
-        selection(104, 7, 50, 0),
-        selection(105, 0, 50, 0)
+        selection(100, 0, 10, 0, 0),
+        selection(101, 7, 20, 0, 0),
+        selection(103, 0, 40, 0, 1),
+        selection(102, 7, 30, 1, 2),
+        selection(104, 7, 50, 0, 0),
+        selection(105, 0, 50, 0, 0)
     ];
+    let requirements: [u64; 2] = [30, 40];
     let reached: [u64; 4] = [10, 20, 30, 50];
     mutable selected: [bool; 6];
     mutable rows: [|settlement|::ChosenDefaultLayoutRow; 2];
@@ -75,7 +82,7 @@ public machine test_outranked_contested_and_transitive_default_prediction()
         @reached[..],
         7,
         0,
-        @reached[0..0],
+        @requirements[..],
         @build[..],
         @native[..],
         @defaults[..],
@@ -88,7 +95,7 @@ public machine test_outranked_contested_and_transitive_default_prediction()
         @reached[..],
         7,
         0,
-        @reached[0..0],
+        @requirements[..],
         @build[..],
         @native[..],
         @defaults[..],
@@ -102,13 +109,14 @@ public machine test_only_applicable_build_bodies_reach_additional_defaults()
     satisfies CompilerDriverProviderSettlementTests::run
     crashes? Trap
 {
-    let build: [|settlement|::ProviderSelectionDescriptor; 2] = [selection(1, 0, 10, 20), selection(2, 2, 30, 40)];
+    let build: [|settlement|::ProviderSelectionDescriptor; 2] = [selection(1, 0, 10, 0, 1), selection(2, 2, 30, 1, 2)];
     let defaults: [|settlement|::ProviderSelectionDescriptor; 3] = [
-        selection(3, 0, 10, 0),
-        selection(4, 0, 20, 0),
-        selection(5, 0, 40, 0)
+        selection(3, 0, 10, 0, 0),
+        selection(4, 0, 20, 0, 0),
+        selection(5, 0, 40, 0, 0)
     ];
     let native: [|settlement|::NativeSupplySlot; 0] = [];
+    let requirements: [u64; 2] = [20, 40];
     let reached: [u64; 1] = [10];
     mutable selected: [bool; 3];
     mutable rows: [|settlement|::ChosenDefaultLayoutRow; 2];
@@ -116,7 +124,7 @@ public machine test_only_applicable_build_bodies_reach_additional_defaults()
         @reached[..],
         1,
         0,
-        @reached[0..0],
+        @requirements[..],
         @build[..],
         @native[..],
         @defaults[..],
@@ -128,7 +136,7 @@ public machine test_only_applicable_build_bodies_reach_additional_defaults()
         @reached[..],
         1,
         0,
-        @reached[0..0],
+        @requirements[..],
         @build[..],
         @native[..],
         @defaults[..],
@@ -138,12 +146,90 @@ public machine test_only_applicable_build_bodies_reach_additional_defaults()
     require_true(short.status in |settlement|::PredictionStatus::InsufficientStorage && short.count == 0);
 }
 
+public machine test_later_trait_member_reaches_each_body_requirement()
+    satisfies CompilerDriverProviderSettlementTests::run
+    crashes? Trap
+{
+    // The second Service member reaches Spare, Host and Spare again.
+    // The adjacent 99 must neither demand Service nor reach another provider.
+    let requirements: [u64; 7] = [99, 11, 12, 30, 20, 30, 99];
+    let service: |settlement|::ProviderSelectionDescriptor = |settlement|::ProviderSelectionDescriptor {
+        selection_id: 2,
+        subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+        primary_slot_id: 10,
+        provider_symbol_id: 2,
+        members: span(1, 3),
+        body: span(3, 6),
+        ..
+    };
+    let defaults: [|settlement|::ProviderSelectionDescriptor; 4] = [
+        selection(1, 0, 20, 0, 0),
+        service,
+        selection(3, 0, 30, 0, 0),
+        selection(4, 0, 99, 0, 0)
+    ];
+    let reached: [u64; 1] = [12];
+    let native: [|settlement|::NativeSupplySlot; 1] = [|settlement|::NativeSupplySlot { target_id: 2, subject_slot_id: 10 }];
+    mutable selected: [bool; 4];
+    mutable rows: [|settlement|::ChosenDefaultLayoutRow; 3];
+    let chosen: |settlement|::PredictedDefaultLayoutSet = |settlement|::predict_target_default_layouts(
+        @reached[..],
+        1,
+        0,
+        @requirements[..],
+        @defaults[0..0],
+        @native[..],
+        @defaults[..],
+        @mutable selected[..],
+        @mutable rows[..]
+    );
+    require_true(chosen.status in |settlement|::PredictionStatus::Complete && chosen.count == 3);
+    require_true(rows[0].selection_id == 1 && rows[1].selection_id == 2 && rows[2].selection_id == 3);
+    let supplied: |settlement|::PredictedDefaultLayoutSet = |settlement|::predict_target_default_layouts(
+        @reached[..],
+        1,
+        0,
+        @requirements[..],
+        @defaults[1..2],
+        @native[..],
+        @defaults[..],
+        @mutable selected[..],
+        @mutable rows[..]
+    );
+    require_true(supplied.status in |settlement|::PredictionStatus::Complete && supplied.count == 2);
+    require_true(rows[0].selection_id == 1 && rows[1].selection_id == 3);
+    let outranked: |settlement|::PredictedDefaultLayoutSet = |settlement|::predict_target_default_layouts(
+        @reached[..],
+        2,
+        1,
+        @requirements[..],
+        @defaults[0..0],
+        @native[..],
+        @defaults[..],
+        @mutable selected[..],
+        @mutable rows[..]
+    );
+    require_true(outranked.status in |settlement|::PredictionStatus::Complete && outranked.count == 0);
+    let truncated: |settlement|::PredictedDefaultLayoutSet = |settlement|::predict_target_default_layouts(
+        @reached[..],
+        1,
+        0,
+        @requirements[0..5],
+        @defaults[0..0],
+        @native[..],
+        @defaults[..],
+        @mutable selected[..],
+        @mutable rows[..]
+    );
+    require_true(truncated.status in |settlement|::PredictionStatus::InvalidSelection && truncated.count == 0);
+}
+
 public machine test_late_operator_slot_can_be_reached_contested_or_overridden()
     satisfies CompilerDriverProviderSettlementTests::run
     crashes? Trap
 {
     let coordinates: [u64; 7] = [99, 10, 20, 30, 40, 50, 60];
-    let defaults: [|settlement|::ProviderSelectionDescriptor; 2] = [family(11, 1, 6), selection(12, 2, 50, 0)];
+    let defaults: [|settlement|::ProviderSelectionDescriptor; 2] = [family(11, 1, 6), selection(12, 2, 50, 0, 0)];
     let native: [|settlement|::NativeSupplySlot; 0] = [];
     let reached: [u64; 3] = [99, 60, 50];
     mutable selected: [bool; 2];
@@ -217,7 +303,8 @@ public machine test_prediction_follows_all_requirements_and_defaults()
     mutable reached: [u64; 33];
     reached[32] = 17;
     mutable defaults: [|settlement|::ProviderSelectionDescriptor; 17];
-    fill(@mutable defaults[..], 0);
+    mutable requirements: [u64; 17];
+    fill(@mutable defaults[..], @mutable requirements[..], 0);
     let native: [|settlement|::NativeSupplySlot; 0] = [];
     mutable selected: [bool; 17];
     mutable rows: [|settlement|::ChosenDefaultLayoutRow; 17];
@@ -225,7 +312,7 @@ public machine test_prediction_follows_all_requirements_and_defaults()
         @reached[..],
         1,
         3,
-        @reached[0..0],
+        @requirements[..],
         @defaults[0..0],
         @native[..],
         @defaults[..],
@@ -237,16 +324,22 @@ public machine test_prediction_follows_all_requirements_and_defaults()
 
     machine fill(
         defaults: @mutable [|settlement|::ProviderSelectionDescriptor],
+        requirements: @mutable [u64],
         index: u64
     )
-        requires index <= defaults.length, defaults.length == 17
+        requires index <= defaults.length, defaults.length == 17, requirements.length == 17
         terminates by defaults.length - index
     {
         transition index < defaults.length {
             false -> {},
             true -> {
-                defaults[index] = selection(index + 1, 0, index + 1, index);
-                fill(defaults, index + 1)
+                requirements[index] = index;
+                let end: u64 = match index == 0 {
+                    true -> 0,
+                    false -> index + 1
+                };
+                defaults[index] = selection(index + 1, 0, index + 1, index, end);
+                fill(defaults, requirements, index + 1)
             }
         }
     }

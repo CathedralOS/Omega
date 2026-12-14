@@ -36,18 +36,17 @@ pub struct Supply {
 
 impl Supply {
     /// A supply names one requirement or every declared member of a trait.
-    pub fn requirements(
+    pub fn requirements<'trees>(
         &self,
-        typed: &crate::source_state::TypedTrees,
-    ) -> Vec<symbols::SymbolHandle> {
-        match typed.trait_definition_by_symbol(self.slot) {
-            Some(owner) => typed
-                .trait_machine_signatures(owner)
-                .iter()
-                .map(|member| member.symbol)
-                .collect(),
-            None => vec![self.slot],
-        }
+        typed: &'trees TypedTrees,
+    ) -> impl Iterator<Item = symbols::SymbolHandle> + 'trees {
+        let (single, members) = match typed.trait_definition_by_symbol(self.slot) {
+            Some(owner) => (None, typed.trait_machine_signatures(owner)),
+            None => (Some(self.slot), arena::RootRows::default()),
+        };
+        single
+            .into_iter()
+            .chain(members.iter().map(|member| member.symbol))
     }
 
     /// Resolve only within the actual provider's nominal conformance rows.
