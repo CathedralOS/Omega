@@ -125,7 +125,7 @@ public machine seq_payloads_equal(
     depth: u32,
     inserted_binders: u32
 ) -> bool {
-    match ln.tag != rn.tag {
+    match ln.tag != rn.tag || ln.tag > |tw|::TERM_CONSTANT {
         true -> false,
         _ ->
             match ln.tag == |tw|::TERM_DUMMY {
@@ -139,23 +139,27 @@ public machine seq_payloads_equal(
                             },
                         _ ->
                             match ln.tag == |tw|::TERM_SORT {
-                                true -> {
-                                    let ls: |lv|::Sort = |lv|::Sort {
-                                        kind: match ln.payload == 0u32 {
-                                            true -> |lv|::SORT_TYPE,
-                                            _ -> |lv|::SORT_STRICT
-                                        },
-                                        level: ln.c0
-                                    };
-                                    let rs: |lv|::Sort = |lv|::Sort {
-                                        kind: match rn.payload == 0u32 {
-                                            true -> |lv|::SORT_TYPE,
-                                            _ -> |lv|::SORT_STRICT
-                                        },
-                                        level: rn.c0
-                                    };
-                                    |lv|::sorts_equal(levels, level_len, ls, rs)
-                                },
+                                true ->
+                                    match ln.payload > 1u32 || rn.payload > 1u32 {
+                                        true -> false,
+                                        _ -> {
+                                            let ls: |lv|::Sort = |lv|::Sort {
+                                                kind: match ln.payload == 0u32 {
+                                                    true -> |lv|::SORT_TYPE,
+                                                    _ -> |lv|::SORT_STRICT
+                                                },
+                                                level: ln.c0
+                                            };
+                                            let rs: |lv|::Sort = |lv|::Sort {
+                                                kind: match rn.payload == 0u32 {
+                                                    true -> |lv|::SORT_TYPE,
+                                                    _ -> |lv|::SORT_STRICT
+                                                },
+                                                level: rn.c0
+                                            };
+                                            |lv|::sorts_equal(levels, level_len, ls, rs)
+                                        }
+                                    },
                                 _ ->
                                     match ln.tag == |tw|::TERM_CONSTANT {
                                         true -> ln.payload == rn.payload && ln.c0 == rn.c0 && ln.c1 == rn.c1,

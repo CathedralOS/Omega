@@ -26,6 +26,7 @@ public const ERR_CYCLIC_VALUE: u8 = 7u8;
 public const ERR_TARGET_MISMATCH: u8 = 8u8;
 public const ERR_EMPTY_SURVIVING: u8 = 9u8;
 public const ERR_BOUND_MISMATCH: u8 = 10u8;
+public const ERR_CHAIN_TOO_LONG: u8 = 11u8;
 
 public const REL_EQ: u8 = 0u8;
 public const REL_LT: u8 = 1u8;
@@ -227,6 +228,14 @@ public machine can_widen_to(
     }
 }
 
+machine is_exact_cast_carrier(
+    c: CastCarrier
+) -> bool
+    reaches none
+{
+    c.kind == CARRIER_PARAM_WIDTH || cast_chain_interval(c).valid
+}
+
 public machine can_exact_cast_to(
     src: CastCarrier,
     dst: CastCarrier
@@ -235,11 +244,7 @@ public machine can_exact_cast_to(
 {
     match carrier_eq(src, dst) {
         true -> false,
-        _ ->
-            match src.kind == 3u8 || dst.kind == 3u8 {
-                true -> false,
-                _ -> true
-            }
+        _ -> is_exact_cast_carrier(src) && is_exact_cast_carrier(dst)
     }
 }
 
@@ -374,90 +379,89 @@ machine check_cast_steps_loop(
                                         _ ->
                                             match st.next_val_id == root_id || seen_contains_loop(seen, seen_len, st.next_val_id, 0u32) {
                                                 true -> fail_cast_chain(ERR_CYCLIC_VALUE),
-                                                _ -> {
-                                                    let next_seen_len: u32 = match seen_len < 16u32 {
-                                                        true -> {
-                                                            seen[seen_len as u64] = st.next_val_id;
-                                                            seen_len + 1u32
-                                                        },
-                                                        _ -> seen_len
-                                                    };
-                                                    match parameter_width_target(st.source_carrier, st.target_carrier) {
-                                                        true ->
-                                                            match !st.is_exact_cast {
-                                                                true -> fail_cast_chain(ERR_INVALID_WIDEN_EDGE),
-                                                                _ ->
-                                                                    check_cast_steps_loop(
-                                                                        steps,
-                                                                        idx + 1u64,
-                                                                        st.axiom_idx,
-                                                                        true,
-                                                                        st.next_val_id,
-                                                                        st.target_carrier,
-                                                                        root_id,
-                                                                        root_carrier,
-                                                                        target_id,
-                                                                        has_min,
-                                                                        cur_min,
-                                                                        has_max,
-                                                                        cur_max,
-                                                                        seen,
-                                                                        next_seen_len
-                                                                    )
-                                                            },
+                                                _ ->
+                                                    match seen_len >= 16u32 {
+                                                        true -> fail_cast_chain(ERR_CHAIN_TOO_LONG),
                                                         _ -> {
-                                                            let ti: IntervalBound = cast_chain_interval(st.target_carrier);
-                                                            match ti.valid {
-                                                                false -> fail_cast_chain(ERR_UNSUPPORTED_CARRIER),
+                                                            seen[seen_len as u64] = st.next_val_id;
+                                                            let next_seen_len: u32 = seen_len + 1u32;
+                                                            match parameter_width_target(st.source_carrier, st.target_carrier) {
+                                                                true ->
+                                                                    match !st.is_exact_cast {
+                                                                        true -> fail_cast_chain(ERR_INVALID_WIDEN_EDGE),
+                                                                        _ ->
+                                                                            check_cast_steps_loop(
+                                                                                steps,
+                                                                                idx + 1u64,
+                                                                                st.axiom_idx,
+                                                                                true,
+                                                                                st.next_val_id,
+                                                                                st.target_carrier,
+                                                                                root_id,
+                                                                                root_carrier,
+                                                                                target_id,
+                                                                                has_min,
+                                                                                cur_min,
+                                                                                has_max,
+                                                                                cur_max,
+                                                                                seen,
+                                                                                next_seen_len
+                                                                            )
+                                                                    },
                                                                 _ -> {
-                                                                    let nh_min: bool = has_min || ti.has_min;
-                                                                    let n_min: i64 = match has_min && ti.has_min {
-                                                                        true ->
-                                                                            match cur_min >= ti.min_val {
-                                                                                true -> cur_min,
-                                                                                _ -> ti.min_val
-                                                                            },
-                                                                        _ ->
-                                                                            match has_min {
-                                                                                true -> cur_min,
-                                                                                _ -> ti.min_val
-                                                                            }
-                                                                    };
-                                                                    let nh_max: bool = has_max || ti.has_max;
-                                                                    let n_max: i64 = match has_max && ti.has_max {
-                                                                        true ->
-                                                                            match cur_max <= ti.max_val {
-                                                                                true -> cur_max,
-                                                                                _ -> ti.max_val
-                                                                            },
-                                                                        _ ->
-                                                                            match has_max {
-                                                                                true -> cur_max,
-                                                                                _ -> ti.max_val
-                                                                            }
-                                                                    };
-                                                                    check_cast_steps_loop(
-                                                                        steps,
-                                                                        idx + 1u64,
-                                                                        st.axiom_idx,
-                                                                        true,
-                                                                        st.next_val_id,
-                                                                        st.target_carrier,
-                                                                        root_id,
-                                                                        root_carrier,
-                                                                        target_id,
-                                                                        nh_min,
-                                                                        n_min,
-                                                                        nh_max,
-                                                                        n_max,
-                                                                        seen,
-                                                                        next_seen_len
-                                                                    )
+                                                                    let ti: IntervalBound = cast_chain_interval(st.target_carrier);
+                                                                    match ti.valid {
+                                                                        false -> fail_cast_chain(ERR_UNSUPPORTED_CARRIER),
+                                                                        _ -> {
+                                                                            let nh_min: bool = has_min || ti.has_min;
+                                                                            let n_min: i64 = match has_min && ti.has_min {
+                                                                                true ->
+                                                                                    match cur_min >= ti.min_val {
+                                                                                        true -> cur_min,
+                                                                                        _ -> ti.min_val
+                                                                                    },
+                                                                                _ ->
+                                                                                    match has_min {
+                                                                                        true -> cur_min,
+                                                                                        _ -> ti.min_val
+                                                                                    }
+                                                                            };
+                                                                            let nh_max: bool = has_max || ti.has_max;
+                                                                            let n_max: i64 = match has_max && ti.has_max {
+                                                                                true ->
+                                                                                    match cur_max <= ti.max_val {
+                                                                                        true -> cur_max,
+                                                                                        _ -> ti.max_val
+                                                                                    },
+                                                                                _ ->
+                                                                                    match has_max {
+                                                                                        true -> cur_max,
+                                                                                        _ -> ti.max_val
+                                                                                    }
+                                                                            };
+                                                                            check_cast_steps_loop(
+                                                                                steps,
+                                                                                idx + 1u64,
+                                                                                st.axiom_idx,
+                                                                                true,
+                                                                                st.next_val_id,
+                                                                                st.target_carrier,
+                                                                                root_id,
+                                                                                root_carrier,
+                                                                                target_id,
+                                                                                nh_min,
+                                                                                n_min,
+                                                                                nh_max,
+                                                                                n_max,
+                                                                                seen,
+                                                                                next_seen_len
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
                                     }
                             }
@@ -481,26 +485,30 @@ public machine check_integer_cast_chain_witness(
         _ ->
             match steps.length == 0u64 {
                 true -> fail_cast_chain(ERR_EMPTY_CHAIN),
-                _ -> {
-                    mutable seen: [u32; 16];
-                    check_cast_steps_loop(
-                        steps,
-                        0u64,
-                        0u32,
-                        false,
-                        root_id,
-                        root_carrier,
-                        root_id,
-                        root_carrier,
-                        target_id,
-                        ri.has_min,
-                        ri.min_val,
-                        ri.has_max,
-                        ri.max_val,
-                        @mutable seen,
-                        0u32
-                    )
-                }
+                _ ->
+                    match steps.length > 16u64 {
+                        true -> fail_cast_chain(ERR_CHAIN_TOO_LONG),
+                        _ -> {
+                            mutable seen: [u32; 16];
+                            check_cast_steps_loop(
+                                steps,
+                                0u64,
+                                0u32,
+                                false,
+                                root_id,
+                                root_carrier,
+                                root_id,
+                                root_carrier,
+                                target_id,
+                                ri.has_min,
+                                ri.min_val,
+                                ri.has_max,
+                                ri.max_val,
+                                @mutable seen,
+                                0u32
+                            )
+                        }
+                    }
             }
     }
 }
@@ -522,6 +530,23 @@ machine lit_fits_carrier(
 {
     let iv: IntervalBound = cast_chain_interval(c);
     iv.valid && (!iv.has_min || v >= iv.min_val) && (!iv.has_max || v <= iv.max_val)
+}
+
+machine endpoint_valid_for_rel(
+    rel_is_math: bool,
+    rel_carrier: CastCarrier,
+    ep: RelEndpoint
+) -> bool
+    reaches none
+{
+    match rel_is_math {
+        true -> true,
+        _ ->
+            match ep.is_value {
+                true -> carrier_eq(ep.carrier, rel_carrier),
+                _ -> carrier_eq(ep.carrier, rel_carrier) && lit_fits_carrier(rel_carrier, ep.lit_val)
+            }
+    }
 }
 
 // 1:1 with `integer_cast.rs::check_integer_cast_bound_conversion`
@@ -554,10 +579,22 @@ public machine check_integer_cast_bound_conversion(
                         conclusion.right.carrier,
                         chain.target_carrier
                     );
-                    let same_rhs: bool = !root_bound.right.is_value && !conclusion.right.is_value && root_bound.right.lit_val == conclusion.right.lit_val
-                        || endpoint_eq(root_bound.right, conclusion.right);
-                    let same_lhs: bool = !root_bound.left.is_value && !conclusion.left.is_value && root_bound.left.lit_val == conclusion.left.lit_val
-                        || endpoint_eq(root_bound.left, conclusion.left);
+                    let same_rhs: bool = endpoint_valid_for_rel(root_bound.is_math, chain.root_carrier, root_bound.right) && endpoint_valid_for_rel(
+                        conclusion.is_math,
+                        chain.target_carrier,
+                        conclusion.right
+                    ) && ((!root_bound.right.is_value && !conclusion.right.is_value && root_bound.right.lit_val == conclusion.right.lit_val) || endpoint_eq(
+                        root_bound.right,
+                        conclusion.right
+                    ));
+                    let same_lhs: bool = endpoint_valid_for_rel(root_bound.is_math, chain.root_carrier, root_bound.left) && endpoint_valid_for_rel(
+                        conclusion.is_math,
+                        chain.target_carrier,
+                        conclusion.left
+                    ) && ((!root_bound.left.is_value && !conclusion.left.is_value && root_bound.left.lit_val == conclusion.left.lit_val) || endpoint_eq(
+                        root_bound.left,
+                        conclusion.left
+                    ));
                     (left_root && left_target && same_rhs) || (right_root && right_target && same_lhs)
                 },
                 _ -> false

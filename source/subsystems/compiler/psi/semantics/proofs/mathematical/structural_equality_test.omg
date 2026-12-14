@@ -33,8 +33,7 @@ machine assert_check(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -277,6 +276,26 @@ public machine test_dummy_and_oob_fail_closed(
     assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, r_d0.handle, r_d0.handle, @mutable bufs.scratch));
     assert_check(!|seq|::seq_structurally_equal_dag(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, r_d0.handle, r_d1.handle, @mutable bufs.scratch));
     assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, 99u32, 99u32, @mutable bufs.scratch));
+
+    // Unknown term tags (> TERM_CONSTANT) and invalid TERM_SORT payloads (> 1) must fail closed.
+    let bad_tag: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT + 1u8,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    let bad_sort: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 2u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    assert_check(!|seq|::seq_payloads_equal(@bufs.levels[..], 0u32, bad_tag, bad_tag, 0u32, 0u32));
+    assert_check(!|seq|::seq_payloads_equal(@bufs.levels[..], 0u32, bad_sort, bad_sort, 0u32, 0u32));
 }
 
 // Positive & negative twins for DAG memoization and sort/constant payload equality.
