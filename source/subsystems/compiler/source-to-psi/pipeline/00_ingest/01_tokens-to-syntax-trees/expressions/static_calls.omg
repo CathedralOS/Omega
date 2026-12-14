@@ -125,44 +125,54 @@ public machine try_parse_static_machine_arguments(
 ) -> Result {
     let index: u64 = callee.arena_index as u64;
     let allows_selection: bool = index > 0 && index <= table.nodes.length && table.nodes[index - 1] in |values|::ExpressionNode::Name;
-    parse_application(source, stream, separator, generation, table, allows_selection)
+    transition allows_selection {
+        true -> parse_application(source, stream, separator, generation, table, SelectionPosition::Expression),
+        false -> parse_static_argument_list(source, stream, separator, generation, table, SelectionPosition::Expression, false)
+    }
+}
+
+// expressions/postfix.rs::SelectionPosition. Type applications open with
+// <, expression applications with ::<. Only names permit an uninvoked list.
+public data SelectionPosition [copy] {
+    case Expression;
+    case Type;
 }
 
 // Keep the root beside its selected members on the static argument page.
-// The bounded cursor excludes the method and all of its arguments.
-public data StaticReceiver [copy] {
-    case Parsed(selection: |rel|::PageHandle);
+public data StaticSelectionResult [copy] {
+    case Parsed(selection: |rel|::PageHandle, rest: |input|::ParserCursor);
     case Invalid(site: |input|::ParserCursor);
     case Incomplete;
 }
 
-public machine parse_static_receiver(
+public machine parse_static_name_selection(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |values|::ExpressionTable
-) -> StaticReceiver {
+    table: @mutable |values|::ExpressionTable,
+    position: SelectionPosition
+) -> StaticSelectionResult {
     transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
-        |paths|::PathResult::Full -> StaticReceiver::Incomplete,
-        |paths|::PathResult::Expected { site,.. } -> StaticReceiver::Invalid { site: site },
+        |paths|::PathResult::Full -> StaticSelectionResult::Incomplete,
+        |paths|::PathResult::Expected { site,.. } -> StaticSelectionResult::Invalid { site: site },
         |paths|::PathResult::Parsed { members, rest,.. } -> {
-            transition parse_application(source, stream, rest, generation, table, true) {
-                Result::Incomplete -> StaticReceiver::Incomplete,
+            transition parse_application(source, stream, rest, generation, table, position) {
+                Result::Incomplete -> StaticSelectionResult::Incomplete,
                 Result::Uninvoked { application, after,.. } -> {
-                    transition after.pos == cursor.end && application.member.arena_index != 0 {
-                        false -> StaticReceiver::Invalid { site: rest },
+                    transition application.member.arena_index != 0 && (position in SelectionPosition::Type || after.pos == cursor.end) {
+                        false -> StaticSelectionResult::Invalid { site: rest },
                         true -> {
                             let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
                             let handle: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
                             transition handle.arena_index == 0 {
-                                true -> StaticReceiver::Incomplete,
-                                false -> StaticReceiver::Parsed { selection: handle }
+                                true -> StaticSelectionResult::Incomplete,
+                                false -> StaticSelectionResult::Parsed { selection: handle, rest: after }
                             }
                         }
                     }
                 },
-                _ -> StaticReceiver::Invalid { site: rest }
+                _ -> StaticSelectionResult::Invalid { site: rest }
             }
         }
     }
@@ -174,16 +184,16 @@ machine parse_application(
     separator: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    allows_selection: bool
+    position: SelectionPosition
 ) -> Result {
-    let head: Result = parse_static_argument_list(source, stream, separator, generation, table, allows_selection);
+    let head: Result = parse_static_argument_list(source, stream, separator, generation, table, position, true);
     transition head {
         Result::Uninvoked { application, after,.. } -> {
             transition |input|::cursor_code(stream, after) == |input|::PUNCT_COLON_COLON {
                 false -> head,
                 true -> {
                     let limit: u64 = table.static_arguments.length;
-                    parse_name_selection(source, stream, generation, table, application, |rel|::PageHandle { .. }, after, limit)
+                    parse_name_selection(source, stream, generation, table, application, |rel|::PageHandle { .. }, after, position, limit)
                 }
             }
         },
@@ -197,21 +207,26 @@ machine parse_static_argument_list(
     separator: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
+    position: SelectionPosition,
     allows_selection: bool
 ) -> Result {
-    let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+    let less: |input|::ParserCursor = match position {
+        SelectionPosition::Type -> separator,
+        _ -> |input|::cursor_advance(stream, separator)
+    };
     transition |input|::after_static_argument_list(stream, less) {
         |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
         |input|::StaticArgumentEnd::Closed { rest,.. } -> {
             // Only names can carry an application without a call. Check
             // their arguments too, so malformed selections remain errors.
-            transition allows_selection || |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
+            let invoked: bool = !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
+            transition invoked || allows_selection {
                 false -> Result::Invalid,
                 true -> {
                     let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
                     let base: u32 = table.static_count;
                     let lifetime_base: u32 = table.lifetime_count;
-                    argument_list(source, stream, first, rest, generation, table, base, lifetime_base, |tokens|::COMPACT_MAX_TOKENS)
+                    argument_list(source, stream, first, rest, generation, table, base, lifetime_base, invoked, |tokens|::COMPACT_MAX_TOKENS)
                 }
             }
         }
@@ -228,6 +243,7 @@ machine parse_name_selection(
     root: |values|::StaticSymbolApplication,
     parent: |rel|::PageHandle,
     separator: |input|::ParserCursor,
+    position: SelectionPosition,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -241,9 +257,13 @@ machine parse_name_selection(
                 |paths|::PathResult::Expected { .. } -> Result::Invalid,
                 |paths|::PathResult::Full -> Result::Incomplete,
                 |paths|::PathResult::Parsed { name, members, rest } -> {
+                    let applied: bool = match position {
+                        SelectionPosition::Type -> |input|::cursor_code(stream, rest) == LESS,
+                        _ -> at_expression_arguments(stream, rest)
+                    };
                     let selected: Result = match {
-                        at_expression_arguments(stream, rest) -> parse_static_argument_list(source, stream, rest, generation, table, true),
-                        |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
+                        applied -> parse_static_argument_list(source, stream, rest, generation, table, position, true),
+                        !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
                         _ -> Result::Uninvoked {
                                 application: |values|::StaticSymbolApplication { .. },
                                 end: name.source_span.span.end,
@@ -260,7 +280,7 @@ machine parse_name_selection(
                                 member.arena_index == 0 -> Result::Incomplete,
                                 !attach_member(table, @mutable linked, parent, member) -> Result::Incomplete,
                                 |input|::cursor_code(stream, after) == |input|::PUNCT_COLON_COLON ->
-                                    parse_name_selection(source, stream, generation, table, linked, member, after, remaining - 1),
+                                    parse_name_selection(source, stream, generation, table, linked, member, after, position, remaining - 1),
                                 _ -> Result::Uninvoked { application: linked, end: end, after: after }
                             }
                         },
@@ -308,6 +328,7 @@ machine argument_list(
     table: @mutable |values|::ExpressionTable,
     base: u32,
     lifetime_base: u32,
+    invoked: bool,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -324,12 +345,10 @@ machine argument_list(
             let code: u8 = |input|::cursor_code(stream, next);
             transition {
                 code == GREATER -> {
-                    let following: u8 = |input|::cursor_code(stream, after_arguments);
                     let arguments: |rel|::PageHandleSpan = span(base, table.static_count, generation);
                     let lifetimes: |rel|::PageHandleSpan = span(lifetime_base, table.lifetime_count, generation);
                     transition {
-                        following == |input|::PUNCT_LEFT_PAREN ->
-                            Result::Call {
+                        invoked -> Result::Call {
                                 items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
                                 opening: after_arguments
                             },
@@ -341,7 +360,7 @@ machine argument_list(
                             }
                     }
                 },
-                comma && remaining > 0 -> argument_list(source, stream, next, after_arguments, generation, table, base, lifetime_base, remaining - 1),
+                comma && remaining > 0 -> argument_list(source, stream, next, after_arguments, generation, table, base, lifetime_base, invoked, remaining - 1),
                 code == LESS || at_expression_arguments(stream, next) -> Result::Incomplete,
                 _ -> Result::Invalid
             }

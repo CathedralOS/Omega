@@ -25,6 +25,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 
 public data TypeIssue [copy] {
     case ExpectedStaticArgument;
+    case ExpectedScopedTypeSelection;
     case LateLifetime;
     case MisplacedOpening;
     case RetiredJoin;
@@ -39,6 +40,7 @@ public machine type_message(
 ) -> @[u8] {
     match issue {
         TypeIssue::ExpectedStaticArgument -> "expected static argument expression",
+        TypeIssue::ExpectedScopedTypeSelection -> "expected a scoped type selection",
         TypeIssue::LateLifetime -> "lifetime arguments precede type, const, and machine arguments",
         TypeIssue::MisplacedOpening -> "a `some` opening belongs to a parameter or local annotation",
         TypeIssue::RetiredJoin -> "`Join<T>` is retired: task activation returns a linear `Task<T>`; settle it with `finish()` or transfer it to another owner",
