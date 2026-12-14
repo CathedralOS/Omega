@@ -6847,6 +6847,30 @@ machine check_joined_offset_bounds(
     require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_shifted_difference(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let one: @[u8] = "machine take(count:u64,low:u64,span:u64)->u64 requires low <= count requires span <= count-low { span } machine shift(count:u64,low:u64,span:u64,n:u64)->u64 requires low <= count requires span <= count-low requires n < span { take(count,low+n,span-n) }";
+    require_true(check_decl_id(one, 2, ts, prog, mono, ir, cs));
+
+    let two: @[u8] = "machine take(count:u64,low:u64,span:u64)->u64 requires low <= count requires span <= count-low { span } machine shift(count:u64,low:u64,span:u64,n:u64)->u64 requires low <= count requires span <= count-low requires n < span { let rest:u64=span-1; let mid:u64=low+n; take(count,mid+1,rest-n) }";
+    require_true(check_decl_id(two, 2, ts, prog, mono, ir, cs));
+
+    let mismatch: @[u8] = "machine take(count:u64,low:u64,span:u64)->u64 requires low <= count requires span <= count-low { span } machine shift(count:u64,low:u64,span:u64,n:u64,m:u64)->u64 requires low <= count requires span <= count-low requires n < span requires m < span { take(count,low+m,span-n) }";
+    require_true(!check_decl_id(mismatch, 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+
+    let extra: @[u8] = "machine take(count:u64,low:u64,span:u64)->u64 requires low <= count requires span <= count-low { span } machine shift(count:u64,low:u64,span:u64,n:u64)->u64 requires low <= count requires span <= count-low requires n < span { take(count,low+n+1,span-n) }";
+    require_true(!check_decl_id(extra, 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_strict_relation_chains(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
