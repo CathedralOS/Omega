@@ -33,15 +33,15 @@ const MAX_PENDING_DIR_BYTES: u64 = 524288u64;
 public domain FormatScratch::FormatMemory;
 
 public data FormatScratch {
-    tokens: [|st|::CodeToken; 32768];
-    comments: [|st|::Comment; 8192];
-    delim_match: [u32; 32768];
-    generic_close: [u32; 32768];
-    delim_stack: [u32; 2048];
-    scratch: [|sc|::ListItem; 8192];
-    frames: [|pr|::PrintFrame; 16384];
-    verify_tokens: [|st|::CodeToken; 32768];
-    verify_comments: [|st|::Comment; 8192];
+    tokens: [|st|::CodeToken; 131072];
+    comments: [|st|::Comment; 16384];
+    delim_match: [u32; 131072];
+    generic_close: [u32; 131072];
+    delim_stack: [u32; 4096];
+    scratch: [|sc|::ListItem; 16384];
+    frames: [|pr|::PrintFrame; 32768];
+    verify_tokens: [|st|::CodeToken; 131072];
+    verify_comments: [|st|::Comment; 16384];
     out: [u8; 4194304];
     dir_starts: [u64; 2048];
     dir_lens: [u64; 2048];

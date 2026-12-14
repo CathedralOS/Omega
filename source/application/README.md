@@ -11,7 +11,7 @@ arguments, skips global `--verbose` flags and keeps values literal after
 source command selection. [arguments/usage.omg](arguments/usage.omg)
 carries the Rust command synopses.
 
-The hosted entry currently handles top-level help, source help, source
+The hosted entry currently handles top-level help, `--version` / `-V`, source help, source
 command errors, `source parse`, live
 `source format [--check] [--] <path>...` (for files and recursive directories),
 live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <file> | --verify-observation-profile <file>]`
@@ -39,6 +39,7 @@ Run these from the repository root with the Rust compiler on PATH.
 
 ```sh
 omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/build.omg
+/tmp/omega-app/omega-program --version
 /tmp/omega-app/omega-program source parse --help
 /tmp/omega-app/omega-program source format --check source/application/main.omg
 /tmp/omega-app/omega-program psi inspect --help
