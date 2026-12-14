@@ -47,22 +47,19 @@ public data ParsedRow [copy] {
     case Full;
 }
 
-// Complete parse_dispatch_row after parsing the component expressions and
-// rewriting the optional guard. Accept only the pending suffix belonging to
-// this arm. Nothing enters the syntax page until the whole row is valid.
-public machine finish_match_row(
+// Complete Rust parse_dispatch_row after parsing the components and rewriting
+// the optional guard. Reserve only the current arm's suffix. A transition
+// keeps its DispatchPatterns in place and a match copies only MatchPatterns.
+public machine finish_dispatch_row(
     source: @[u8],
     kinds: @[u8],
     subject_count: u64,
     components: @[|control_flow|::DispatchPattern],
     bindings: @[BindingSubjectEntry],
     guard: |relocation|::PageHandle,
-    page: @mutable [|values|::MatchPattern],
     used: u32,
     generation: u32
-) -> ParsedRow
-    requires (used as u64) <= page.length
-{
+) -> ParsedRow {
     let count: u64 = components.length;
     let first: |values|::MatchPattern = match count > 0u64 {
         true -> {
@@ -94,9 +91,13 @@ public machine finish_match_row(
             match check {
                 BindingCheck::DuplicateAcrossTupleSubjects { name } -> ParsedRow::DuplicateBinding { name: name },
                 _ ->
-                    match count <= page.length - (used as u64) && count <= 4294967295u64 - (used as u64) {
-                        true -> ParsedRow::Parsed {
-                                patterns: insert_match_patterns(page, used, generation, components),
+                    match used < 4294967295u32 && count <= 4294967295u64 - (used as u64) {
+                        true ->
+                            ParsedRow::Parsed {
+                                patterns: |relocation|::PageHandleSpan {
+                                    start: |relocation|::PageHandle { arena_index: used + 1u32, generation: generation },
+                                    count: count as u32
+                                },
                                 guard: guard
                             },
                         false -> ParsedRow::Full
@@ -138,26 +139,33 @@ public machine finish_match_row(
     }
 }
 
-// The caller passes the pending suffix for this arm. Match subjects already
-// carry their captures, so only the component patterns enter the page.
-machine insert_match_patterns(
+// Publish the match suffix only after the whole row is valid.
+public machine finish_match_row(
+    source: @[u8],
+    kinds: @[u8],
+    subject_count: u64,
+    components: @[|control_flow|::DispatchPattern],
+    bindings: @[BindingSubjectEntry],
+    guard: |relocation|::PageHandle,
     page: @mutable [|values|::MatchPattern],
     used: u32,
-    generation: u32,
-    patterns: @[|control_flow|::DispatchPattern]
-) -> |relocation|::PageHandleSpan
-    requires (used as u64) <= page.length, patterns.length <= page.length - (used as u64)
-    requires patterns.length <= 4294967295u64 - (used as u64)
+    generation: u32
+) -> ParsedRow
+    requires (used as u64) <= page.length
 {
-    transition used < 4294967295u32 && patterns.length > 0u64 {
-        false -> |relocation|::PageHandleSpan { .. },
-        true -> {
-            append(@mutable page[(used as u64)..], patterns, 0u64);
-            |relocation|::PageHandleSpan {
-                start: |relocation|::PageHandle { arena_index: used + 1u32, generation: generation },
-                count: patterns.length as u32
+    let row: ParsedRow = finish_dispatch_row(source, kinds, subject_count, components, bindings, guard, used, generation);
+    match row {
+        ParsedRow::Parsed { patterns,.. } -> {
+            transition {
+                patterns.count == 0u32 -> row,
+                components.length > page.length - (used as u64) -> ParsedRow::Full,
+                _ -> {
+                    append(@mutable page[(used as u64)..], components, 0u64);
+                    row
+                }
             }
-        }
+        },
+        _ -> row
     }
 
     machine append(

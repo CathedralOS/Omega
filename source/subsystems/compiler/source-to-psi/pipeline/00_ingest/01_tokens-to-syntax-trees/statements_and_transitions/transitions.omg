@@ -1,6 +1,9 @@
-// Stage 01 transition block arm target and acknowledgement classification.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/transitions/{blocks.rs,targets.rs}.
+// Stage 01 transition targets and arm construction from transitions/{blocks.rs,targets.rs}.
 
+use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
+use {stage01_pattern_rows}/pattern_rows.omg as rows;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 
@@ -8,10 +11,6 @@ public const ARM_TARGET_EMPTY_TERMINAL: u8 = 0u8;
 public const ARM_TARGET_BLOCK_VALUE: u8 = 1u8;
 public const ARM_TARGET_NAMED_MACHINE: u8 = 2u8;
 public const ARM_TARGET_VALUE_EXPRESSION: u8 = 3u8;
-
-public const GUARD_PLACEMENT_NONE: u32 = 0u32;
-public const GUARD_PLACEMENT_ON_DESTRUCTURE: u32 = 1u32;
-public const GUARD_PLACEMENT_ON_ROW: u32 = 2u32;
 
 // Pass the unary parser's starts_named_transition_target result alongside
 // the final call shape. The compact slice ends at the arm's cursor limit.
@@ -36,16 +35,65 @@ public machine classify_transition_arm_target(
     }
 }
 
-// Expression handles use arena index zero for an absent guard.
-// Only a single destructure owns its guard. Tuple guards follow all tests.
-public machine classify_transition_guard_placement(
-    guard_arena_index: u32,
-    pattern_slot_count: u32,
-    single_slot_is_destructure: bool
-) -> u32 {
-    match {
-        guard_arena_index == 0u32 -> GUARD_PLACEMENT_NONE,
-        pattern_slot_count == 1u32 && single_slot_is_destructure -> GUARD_PLACEMENT_ON_DESTRUCTURE,
-        _ -> GUARD_PLACEMENT_ON_ROW
+public data TransitionArmResult [copy] {
+    case Ready(arm: |control_flow|::DispatchArm);
+    case Refused(row: |rows|::ParsedRow);
+}
+
+// The caller owns the pending suffix starting at used in the dispatch pattern
+// page. Keep its captures in place. Only the returned span becomes visible.
+public machine finish_transition_arm(
+    source: @[u8],
+    kinds: @[u8],
+    subject_count: u64,
+    pending: @mutable [|control_flow|::DispatchPattern],
+    bindings: @[|rows|::BindingSubjectEntry],
+    row_guard: |relocation|::PageHandle,
+    used: u32,
+    generation: u32,
+    target: |relocation|::PageHandle,
+    arrow: |relocation|::SyntaxSourceSpan
+) -> TransitionArmResult {
+    let row: |rows|::ParsedRow = |rows|::finish_dispatch_row(source, kinds, subject_count, @pending[..], bindings, row_guard, used, generation);
+    match row {
+        |rows|::ParsedRow::Parsed { patterns, guard } -> {
+            let placed: |control_flow|::TransitionGuardNode = place_guard(pending, patterns.count, guard);
+            TransitionArmResult::Ready {
+                arm: |control_flow|::DispatchArm {
+                    patterns: patterns,
+                    guard: placed,
+                    target: target,
+                    source_span: arrow
+                }
+            }
+        },
+        _ -> TransitionArmResult::Refused { row: row }
+    }
+}
+
+// A single case owns its guard. Tuple guards run after all component tests.
+machine place_guard(
+    pending: @mutable [|control_flow|::DispatchPattern],
+    count: u32,
+    condition: |relocation|::PageHandle
+) -> |control_flow|::TransitionGuardNode {
+    transition {
+        condition.arena_index == 0u32 -> |control_flow|::TransitionGuardNode::Always,
+        count == 1u32 && pending.length == 1u64 -> {
+            let slot: |control_flow|::DispatchPattern = pending[0u64];
+            match slot.pattern {
+                |values|::MatchPattern::Destructure { pattern } -> {
+                    mutable guarded: |values|::TableDestructurePattern = pattern;
+                    guarded.guard = condition;
+                    pending[0u64] = |control_flow|::DispatchPattern {
+                        pattern: |values|::MatchPattern::Destructure { pattern: guarded },
+                        capture: slot.capture
+                    };
+                    |control_flow|::TransitionGuardNode::Always
+                },
+                _ -> |control_flow|::TransitionGuardNode::When { condition: condition }
+            }
+        },
+        _ -> |control_flow|::TransitionGuardNode::When { condition: condition }
     }
 }

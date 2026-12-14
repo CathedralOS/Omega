@@ -6,3 +6,15 @@ public data DispatchPattern [copy] {
     // Destructuring bindings in a transition guard or target use this capture.
     capture: |rel|::PageHandle;
 }
+
+public data TransitionGuardNode [copy] {
+    case Always;
+    case When(condition: |rel|::PageHandle);
+}
+
+public data DispatchArm [copy] {
+    patterns: |rel|::PageHandleSpan;
+    guard: TransitionGuardNode;
+    target: |rel|::PageHandle;
+    source_span: |rel|::SyntaxSourceSpan;
+}

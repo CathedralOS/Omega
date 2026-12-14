@@ -1,3 +1,6 @@
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
+use {stage01_pattern_rows}/pattern_rows.omg as rows;
 use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
@@ -171,14 +174,128 @@ public machine test_transition_arm_targets()
     assert_true(|transitions|::classify_transition_arm_target(@call[..], false, true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
 }
 
-public machine test_transition_guard_placement()
+machine handle(
+    index: u32
+) -> |relocation|::PageHandle {
+    |relocation|::PageHandle { arena_index: index, generation: 7u32 }
+}
+
+machine destructure(
+) -> |control_flow|::DispatchPattern {
+    |control_flow|::DispatchPattern {
+        capture: handle(3u32),
+        pattern: |values|::MatchPattern::Destructure {
+            pattern: |values|::TableDestructurePattern {
+                head: handle(4u32),
+                subject_binding: handle(5u32),
+                has_rest: true,
+                ..
+            }
+        }
+    }
+}
+
+machine finish_arm(
+    count: u64,
+    pending: @mutable [|control_flow|::DispatchPattern],
+    condition: |relocation|::PageHandle
+) -> |transitions|::TransitionArmResult {
+    let kinds: [u8; 2] = [
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |tokens|::KIND_IDENTIFIER
+    ];
+    let first: u64 = match count > 1u64 && pending.length > 1u64 {
+        true -> 0u64,
+        false -> 1u64
+    };
+    mutable entries: [|rows|::BindingSubjectEntry; 1];
+    let arrow: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
+        source_id: 91u64,
+        span: |relocation|::SyntaxSpan { start: 12u64, end: 14u64 }
+    };
+    |transitions|::finish_transition_arm("", @kinds[first..], count, pending, @entries[..0u64], condition, 2u32, 8u32, handle(11u32), arrow)
+}
+
+machine expect_arm(
+    result: |transitions|::TransitionArmResult,
+    slots: u32,
+    guard_index: u32
+)
+    crashes? Trap
+{
+    match result {
+        |transitions|::TransitionArmResult::Ready { arm } -> {
+            assert_true(arm.target.arena_index == 11u32 && arm.target.generation == 7u32);
+            assert_true(arm.source_span.source_id == 91u64 && arm.source_span.span.start == 12u64 && arm.source_span.span.end == 14u64);
+            assert_true(arm.patterns.count == slots);
+            assert_true(
+                match slots == 0u32 {
+                    true -> arm.patterns.start.arena_index == 0u32,
+                    false -> arm.patterns.start.arena_index == 3u32 && arm.patterns.start.generation == 8u32
+                }
+            );
+            assert_true(
+                match arm.guard {
+                    |control_flow|::TransitionGuardNode::Always -> guard_index == 0u32,
+                    |control_flow|::TransitionGuardNode::When { condition } -> condition.arena_index == guard_index && condition.generation == 7u32
+                }
+            );
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_transition_destructure_owns_the_guard()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap
 {
-    assert_true(|transitions|::classify_transition_guard_placement(0u32, 1u32, true) == |transitions|::GUARD_PLACEMENT_NONE);
-    assert_true(|transitions|::classify_transition_guard_placement(0u32, 0u32, false) == |transitions|::GUARD_PLACEMENT_NONE);
-    assert_true(|transitions|::classify_transition_guard_placement(1u32, 0u32, false) == |transitions|::GUARD_PLACEMENT_ON_ROW);
-    assert_true(|transitions|::classify_transition_guard_placement(9u32, 1u32, true) == |transitions|::GUARD_PLACEMENT_ON_DESTRUCTURE);
-    assert_true(|transitions|::classify_transition_guard_placement(9u32, 1u32, false) == |transitions|::GUARD_PLACEMENT_ON_ROW);
-    assert_true(|transitions|::classify_transition_guard_placement(9u32, 2u32, true) == |transitions|::GUARD_PLACEMENT_ON_ROW);
+    mutable pending: [|control_flow|::DispatchPattern; 1] = [destructure()];
+    expect_arm(finish_arm(1u64, @mutable pending[..], handle(9u32)), 1u32, 0u32);
+    assert_true(pending[0].capture.arena_index == 3u32 && pending[0].capture.generation == 7u32);
+    assert_true(
+        match pending[0].pattern {
+            |values|::MatchPattern::Destructure { pattern } ->
+                pattern.guard.arena_index == 9u32 && pattern.guard.generation == 7u32 && pattern.head.arena_index == 4u32 && pattern.subject_binding.arena_index == 5u32
+                    && pattern.has_rest,
+            _ -> false
+        }
+    );
+}
+
+public machine test_tuple_transition_keeps_its_guard_on_the_row()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    mutable pending: [|control_flow|::DispatchPattern; 2] = [destructure(), |rows|::value_pattern(handle(0u32))];
+    expect_arm(finish_arm(2u64, @mutable pending[..], handle(9u32)), 2u32, 9u32);
+    let short: |transitions|::TransitionArmResult = finish_arm(2u64, @mutable pending[..1u64], handle(9u32));
+    assert_true(
+        match short {
+            |transitions|::TransitionArmResult::Refused { row } -> row in |rows|::ParsedRow::ArityMismatch,
+            _ -> false
+        }
+    );
+    assert_true(
+        match pending[0].pattern {
+            |values|::MatchPattern::Destructure { pattern } -> pattern.guard.arena_index == 0u32,
+            _ -> false
+        }
+    );
+    assert_true(pending[0].capture.arena_index == 3u32 && (pending[1].pattern in |values|::MatchPattern::Wildcard));
+}
+
+public machine test_transition_values_and_fallbacks()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    mutable pending: [|control_flow|::DispatchPattern; 2] = [
+        |rows|::value_pattern(handle(6u32)),
+        |rows|::value_pattern(handle(0u32))
+    ];
+    expect_arm(finish_arm(1u64, @mutable pending[..1u64], handle(9u32)), 1u32, 9u32);
+    expect_arm(finish_arm(0u64, @mutable pending[..1u64], handle(0u32)), 0u32, 6u32);
+    expect_arm(finish_arm(2u64, @mutable pending[1u64..], handle(9u32)), 0u32, 9u32);
+    expect_arm(finish_arm(2u64, @mutable pending[1u64..], handle(0u32)), 0u32, 0u32);
 }
