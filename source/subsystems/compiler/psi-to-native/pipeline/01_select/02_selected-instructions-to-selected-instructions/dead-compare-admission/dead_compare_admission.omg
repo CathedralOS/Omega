@@ -211,42 +211,34 @@ public machine audit_dead_unit(
                     true -> (visited_start_mask & bit_u64(cur_b)) != 0u64,
                     _ -> visited_initial
                 };
-                match already || cur_b >= blocks.length {
-                    true -> bfs(blocks, insts, unit_bit, frontier_block, frontier_start, cur_top, visited_start_mask, visited_initial, rem_unvisited),
+                match cur_b >= blocks.length {
+                    true -> false,
                     _ ->
-                        match rem_unvisited == 0u64 {
-                            true -> false,
-                            _ -> {
-                                let next_rem: u64 = rem_unvisited - 1u64;
-                                let next_vis_mask: u64 = match start == 0u64 {
-                                    true -> visited_start_mask | bit_u64(cur_b),
-                                    _ -> visited_start_mask
-                                };
-                                let next_vis_init: bool = match start == 0u64 {
-                                    true -> visited_initial,
-                                    _ -> true
-                                };
-                                let blk: CfgBlock = blocks[cur_b];
-                                let status: u8 = match blk.inst_start <= insts.length && blk.inst_count <= insts.length - blk.inst_start && start <= blk.inst_count {
-                                    true -> scan_block_tail(insts, blk.inst_start, start, blk.inst_count, unit_bit),
-                                    _ -> 2u8
-                                };
-                                match status == 2u8 {
+                        match already {
+                            true -> bfs(blocks, insts, unit_bit, frontier_block, frontier_start, cur_top, visited_start_mask, visited_initial, rem_unvisited),
+                            _ ->
+                                match rem_unvisited == 0u64 {
                                     true -> false,
-                                    _ ->
-                                        match status == 1u8 {
-                                            true ->
-                                                bfs(blocks, insts, unit_bit, frontier_block, frontier_start, cur_top, next_vis_mask, next_vis_init, next_rem),
-                                            _ -> {
-                                                let top1: u64 = match blk.succ_count >= 1u64 {
-                                                    true -> push_pair(frontier_block, frontier_start, cur_top, blk.succ0, 0u64),
-                                                    _ -> cur_top
-                                                };
-                                                let top2: u64 = match blk.succ_count >= 2u64 {
-                                                    true -> push_pair(frontier_block, frontier_start, top1, blk.succ1, 0u64),
-                                                    _ -> top1
-                                                };
-                                                match 1048577u64 * next_rem + top2 < 1048577u64 * rem_unvisited + top {
+                                    _ -> {
+                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                        let next_vis_mask: u64 = match start == 0u64 {
+                                            true -> visited_start_mask | bit_u64(cur_b),
+                                            _ -> visited_start_mask
+                                        };
+                                        let next_vis_init: bool = match start == 0u64 {
+                                            true -> visited_initial,
+                                            _ -> true
+                                        };
+                                        let blk: CfgBlock = blocks[cur_b];
+                                        let status: u8 = match blk.inst_start <= insts.length && blk.inst_count <= insts.length - blk.inst_start
+                                                && start <= blk.inst_count {
+                                            true -> scan_block_tail(insts, blk.inst_start, start, blk.inst_count, unit_bit),
+                                            _ -> 2u8
+                                        };
+                                        match status == 2u8 {
+                                            true -> false,
+                                            _ ->
+                                                match status == 1u8 {
                                                     true ->
                                                         bfs(
                                                             blocks,
@@ -254,17 +246,51 @@ public machine audit_dead_unit(
                                                             unit_bit,
                                                             frontier_block,
                                                             frontier_start,
-                                                            top2,
+                                                            cur_top,
                                                             next_vis_mask,
                                                             next_vis_init,
                                                             next_rem
                                                         ),
-                                                    _ -> false
+                                                    _ ->
+                                                        match blk.succ_count > 2u64 {
+                                                            true -> false,
+                                                            _ -> {
+                                                                let need_push: u64 = blk.succ_count;
+                                                                let fits: bool = need_push <= frontier_block.length - cur_top && need_push <= frontier_start.length - cur_top;
+                                                                match !fits {
+                                                                    true -> false,
+                                                                    _ -> {
+                                                                        let top1: u64 = match blk.succ_count >= 1u64 {
+                                                                            true -> push_pair(frontier_block, frontier_start, cur_top, blk.succ0, 0u64),
+                                                                            _ -> cur_top
+                                                                        };
+                                                                        let top2: u64 = match blk.succ_count >= 2u64 {
+                                                                            true -> push_pair(frontier_block, frontier_start, top1, blk.succ1, 0u64),
+                                                                            _ -> top1
+                                                                        };
+                                                                        match 1048577u64 * next_rem + top2 < 1048577u64 * rem_unvisited + top {
+                                                                            true ->
+                                                                                bfs(
+                                                                                    blocks,
+                                                                                    insts,
+                                                                                    unit_bit,
+                                                                                    frontier_block,
+                                                                                    frontier_start,
+                                                                                    top2,
+                                                                                    next_vis_mask,
+                                                                                    next_vis_init,
+                                                                                    next_rem
+                                                                                ),
+                                                                            _ -> false
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                 }
-                                            }
                                         }
+                                    }
                                 }
-                            }
                         }
                 }
             }
@@ -306,8 +332,7 @@ public machine audit_stable_paths(
         terminates by buf.length - idx
     {
         transition idx < buf.length {
-            false -> {
-            },
+            false -> {},
             _ -> {
                 buf[idx] = 0u8;
                 clear_visited(buf, idx + 1u64)
@@ -455,59 +480,86 @@ public machine audit_stable_paths(
                                                                                 }
                                                                             },
                                                                             _ ->
-                                                                                match (blk.incoming_param_vreg_mask & audited_vreg_mask) != 0u64 {
+                                                                                match (blk.incoming_param_vreg_mask & audited_vreg_mask) != 0u64
+                                                                                        || blk.pred_count > 2u64 {
                                                                                     true -> false,
                                                                                     _ -> {
-                                                                                        let top1: u64 = match blk.pred_count >= 1u64 && blk.pred0 < blocks.length {
-                                                                                            true -> {
-                                                                                                let pb: CfgBlock = blocks[blk.pred0];
-                                                                                                match pb.inst_count > 0u64 {
-                                                                                                    true ->
-                                                                                                        push_pair(
-                                                                                                            frontier_block,
-                                                                                                            frontier_pos,
-                                                                                                            cur_top,
-                                                                                                            blk.pred0,
-                                                                                                            pb.inst_count - 1u64
-                                                                                                        ),
-                                                                                                    _ -> cur_top
+                                                                                        let fits: bool = blk.pred_count <= frontier_block.length - cur_top
+                                                                                            && blk.pred_count <= frontier_pos.length - cur_top;
+                                                                                        let p0_bad: bool = blk.pred_count >= 1u64 && blk.pred0 >= blocks.length;
+                                                                                        let p1_bad: bool = blk.pred_count >= 2u64 && blk.pred1 >= blocks.length;
+                                                                                        match !fits || p0_bad || p1_bad {
+                                                                                            true -> false,
+                                                                                            _ -> {
+                                                                                                let p0_empty: bool = match blk.pred_count >= 1u64
+                                                                                                        && blk.pred0 < blocks.length {
+                                                                                                    true -> blocks[blk.pred0].inst_count == 0u64,
+                                                                                                    _ -> false
+                                                                                                };
+                                                                                                let p1_empty: bool = match blk.pred_count >= 2u64
+                                                                                                        && blk.pred1 < blocks.length {
+                                                                                                    true -> blocks[blk.pred1].inst_count == 0u64,
+                                                                                                    _ -> false
+                                                                                                };
+                                                                                                match p0_empty || p1_empty {
+                                                                                                    true -> false,
+                                                                                                    _ -> {
+                                                                                                        let top1: u64 = match blk.pred_count >= 1u64
+                                                                                                                && blk.pred0 < blocks.length {
+                                                                                                            true -> {
+                                                                                                                let pb: CfgBlock = blocks[blk.pred0];
+                                                                                                                match pb.inst_count > 0u64 {
+                                                                                                                    true ->
+                                                                                                                        push_pair(
+                                                                                                                            frontier_block,
+                                                                                                                            frontier_pos,
+                                                                                                                            cur_top,
+                                                                                                                            blk.pred0,
+                                                                                                                            pb.inst_count - 1u64
+                                                                                                                        ),
+                                                                                                                    _ -> cur_top
+                                                                                                                }
+                                                                                                            },
+                                                                                                            _ -> cur_top
+                                                                                                        };
+                                                                                                        let top2: u64 = match blk.pred_count >= 2u64
+                                                                                                                && blk.pred1 < blocks.length {
+                                                                                                            true -> {
+                                                                                                                let pb: CfgBlock = blocks[blk.pred1];
+                                                                                                                match pb.inst_count > 0u64 {
+                                                                                                                    true ->
+                                                                                                                        push_pair(
+                                                                                                                            frontier_block,
+                                                                                                                            frontier_pos,
+                                                                                                                            top1,
+                                                                                                                            blk.pred1,
+                                                                                                                            pb.inst_count - 1u64
+                                                                                                                        ),
+                                                                                                                    _ -> top1
+                                                                                                                }
+                                                                                                            },
+                                                                                                            _ -> top1
+                                                                                                        };
+                                                                                                        match 1048577u64 * next_rem + top2 < cur_rank {
+                                                                                                            true ->
+                                                                                                                walk(
+                                                                                                                    blocks,
+                                                                                                                    insts,
+                                                                                                                    compare_block,
+                                                                                                                    compare_pos,
+                                                                                                                    unit_sites,
+                                                                                                                    audited_vreg_mask,
+                                                                                                                    visited,
+                                                                                                                    frontier_block,
+                                                                                                                    frontier_pos,
+                                                                                                                    top2,
+                                                                                                                    next_rem
+                                                                                                                ),
+                                                                                                            _ -> false
+                                                                                                        }
+                                                                                                    }
                                                                                                 }
-                                                                                            },
-                                                                                            _ -> cur_top
-                                                                                        };
-                                                                                        let top2: u64 = match blk.pred_count >= 2u64 && blk.pred1 < blocks.length {
-                                                                                            true -> {
-                                                                                                let pb: CfgBlock = blocks[blk.pred1];
-                                                                                                match pb.inst_count > 0u64 {
-                                                                                                    true ->
-                                                                                                        push_pair(
-                                                                                                            frontier_block,
-                                                                                                            frontier_pos,
-                                                                                                            top1,
-                                                                                                            blk.pred1,
-                                                                                                            pb.inst_count - 1u64
-                                                                                                        ),
-                                                                                                    _ -> top1
-                                                                                                }
-                                                                                            },
-                                                                                            _ -> top1
-                                                                                        };
-                                                                                        match 1048577u64 * next_rem + top2 < cur_rank {
-                                                                                            true ->
-                                                                                                walk(
-                                                                                                    blocks,
-                                                                                                    insts,
-                                                                                                    compare_block,
-                                                                                                    compare_pos,
-                                                                                                    unit_sites,
-                                                                                                    audited_vreg_mask,
-                                                                                                    visited,
-                                                                                                    frontier_block,
-                                                                                                    frontier_pos,
-                                                                                                    top2,
-                                                                                                    next_rem
-                                                                                                ),
-                                                                                            _ -> false
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }

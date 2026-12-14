@@ -29,9 +29,10 @@ public machine unrostered_reach(
                 true -> REACH_UNACCOUNTED,
                 _ ->
                     match summary.memory_effect {
-                        3u8 -> REACH_UNACCOUNTED,
+                        0u8 -> REACH_PRIVATE,
+                        1u8 -> REACH_PRIVATE,
                         2u8 -> REACH_STORE,
-                        _ -> REACH_PRIVATE
+                        _ -> REACH_UNACCOUNTED
                     }
             }
         }

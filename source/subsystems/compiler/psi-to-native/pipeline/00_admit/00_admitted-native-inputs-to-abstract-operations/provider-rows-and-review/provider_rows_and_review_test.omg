@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -402,4 +401,102 @@ machine test_provider_execution_input_validation()
     );
     assert_true(competing_supply.status_code == |provider_rows_and_review|::INPUT_VALIDATION_COMPETING_COMPLETED_SUPPLY);
     assert_true(competing_supply.detail_identifier == 101u64);
+
+    // Negative twin: unknown locator_kind and empty target fail closed.
+    let bad_locator: [|provider_rows_and_review|::BuildBindingMaterializationRecord; 8] = [
+        |provider_rows_and_review|::BuildBindingMaterializationRecord {
+            requirement_identifier: 9001u64,
+            target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64,
+            service_declaration_digest: 4444u64,
+            locator_kind: 99u64,
+            syscall_number: 0u64
+        },
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization
+    ];
+    let bad_loc_res: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        reached_requirements,
+        2u64,
+        bad_locator,
+        1u64
+    );
+    assert_true(bad_loc_res.status_code == |provider_rows_and_review|::INPUT_VALIDATION_MISMATCHED_SERVICE_CONTRACT);
+    let empty_target_res: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
+        |provider_rows_and_review|::TARGET_EMPTY,
+        reached_requirements,
+        2u64,
+        materializations,
+        2u64
+    );
+    assert_true(empty_target_res.status_code == |provider_rows_and_review|::INPUT_VALIDATION_WRONG_BINDING_TARGET);
+
+    // Negative twin: duplicate zero boundary ID and unknown execution_kind fail closed in primitive projection.
+    let empty_boundary: |provider_rows_and_review|::DirectBoundaryRecord = empty_boundary_record();
+    let empty_schema: |provider_rows_and_review|::ServiceSchemaMethodRecord = empty_schema_method_record();
+    let dup_zero_req: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let boundaries_empty: [|provider_rows_and_review|::DirectBoundaryRecord; 8] = [
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary
+    ];
+    let schemas_empty: [|provider_rows_and_review|::ServiceSchemaMethodRecord; 8] = [
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema
+    ];
+    let dup_zero_res: |provider_rows_and_review|::PrimitiveProjectionSummary = |provider_rows_and_review|::validate_direct_compiler_primitive_leaves(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        boundaries_empty,
+        0u64,
+        schemas_empty,
+        0u64,
+        dup_zero_req,
+        2u64
+    );
+    assert_true(dup_zero_res.status_code == |provider_rows_and_review|::PROJECTION_DUPLICATE_REQUESTED_BOUNDARY);
+
+    let bad_exec_boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 8] = [
+        |provider_rows_and_review|::DirectBoundaryRecord {
+            boundary_identifier: 42u64,
+            callable_identifier: 42u64,
+            canonical_requirement_identifier: 1000u64,
+            execution_kind: 99u64,
+            has_canonical_declaration: true,
+            has_checked_float_candidate: false
+        },
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary
+    ];
+    let req42: [u64; 8] = [42u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let bad_exec_res: |provider_rows_and_review|::PrimitiveProjectionSummary = |provider_rows_and_review|::validate_direct_compiler_primitive_leaves(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        bad_exec_boundaries,
+        1u64,
+        schemas_empty,
+        0u64,
+        req42,
+        1u64
+    );
+    assert_true(bad_exec_res.status_code == |provider_rows_and_review|::PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE);
 }

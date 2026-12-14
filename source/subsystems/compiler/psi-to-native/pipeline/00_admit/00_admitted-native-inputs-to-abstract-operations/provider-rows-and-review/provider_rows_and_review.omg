@@ -147,12 +147,17 @@ public machine target_supports_linux_syscall(
     target_identifier == TARGET_LINUX_X64 || target_identifier == TARGET_LINUX_ARM64
 }
 
+data DuplicateCheck [copy] {
+    found: bool;
+    identifier: u64;
+}
+
 machine find_duplicate_identifier_from(
     identifiers: [u64; 8],
     identifier_count: u64,
     outer_index: u64,
     inner_index: u64
-) -> u64
+) -> DuplicateCheck
     requires identifier_count <= 8u64
     requires outer_index < identifier_count
     requires inner_index <= identifier_count
@@ -160,12 +165,12 @@ machine find_duplicate_identifier_from(
 {
     transition inner_index >= identifier_count {
         true -> {
-            0u64
+            DuplicateCheck { found: false, identifier: 0u64 }
         },
         false -> {
             transition identifiers[outer_index] == identifiers[inner_index] {
                 true -> {
-                    identifiers[outer_index]
+                    DuplicateCheck { found: true, identifier: identifiers[outer_index] }
                 },
                 false -> {
                     find_duplicate_identifier_from(identifiers, identifier_count, outer_index, inner_index + 1u64)
@@ -179,18 +184,18 @@ machine find_duplicate_identifier(
     identifiers: [u64; 8],
     identifier_count: u64,
     outer_index: u64
-) -> u64
+) -> DuplicateCheck
     requires identifier_count <= 8u64
     requires outer_index <= identifier_count
     terminates by (identifier_count - outer_index) -> |nat|::Nat::Descending
 {
     transition outer_index + 1u64 >= identifier_count {
         true -> {
-            0u64
+            DuplicateCheck { found: false, identifier: 0u64 }
         },
         false -> {
-            let duplicate_found: u64 = find_duplicate_identifier_from(identifiers, identifier_count, outer_index, outer_index + 1u64);
-            transition duplicate_found != 0u64 {
+            let duplicate_found: DuplicateCheck = find_duplicate_identifier_from(identifiers, identifier_count, outer_index, outer_index + 1u64);
+            transition duplicate_found.found {
                 true -> {
                     duplicate_found
                 },
@@ -338,7 +343,7 @@ machine project_direct_primitives_loop(
                             )
                         },
                         false -> {
-                            transition boundary.execution_kind == EXECUTION_HOSTED_UNSUPPORTED {
+                            transition boundary.execution_kind == EXECUTION_HOSTED_UNSUPPORTED || boundary.execution_kind > EXECUTION_NUMERIC_UNSUPPORTED {
                                 true -> {
                                     PrimitiveProjectionSummary {
                                         status_code: PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE,
@@ -448,18 +453,31 @@ machine project_direct_primitives_loop(
                                                                                     )
                                                                                 },
                                                                                 false -> {
-                                                                                    project_direct_primitives_loop(
-                                                                                        boundaries,
-                                                                                        boundary_count,
-                                                                                        schema_methods,
-                                                                                        schema_method_count,
-                                                                                        requested_boundaries,
-                                                                                        requested_count,
-                                                                                        request_index + 1u64,
-                                                                                        projected_leaf_count + 1u64,
-                                                                                        intrinsic_count + 1u64,
-                                                                                        checked_machine_count
-                                                                                    )
+                                                                                    transition boundary.execution_kind == EXECUTION_NUMERIC_CATALOG_INTRINSIC {
+                                                                                        true -> {
+                                                                                            project_direct_primitives_loop(
+                                                                                                boundaries,
+                                                                                                boundary_count,
+                                                                                                schema_methods,
+                                                                                                schema_method_count,
+                                                                                                requested_boundaries,
+                                                                                                requested_count,
+                                                                                                request_index + 1u64,
+                                                                                                projected_leaf_count + 1u64,
+                                                                                                intrinsic_count + 1u64,
+                                                                                                checked_machine_count
+                                                                                            )
+                                                                                        },
+                                                                                        false -> {
+                                                                                            PrimitiveProjectionSummary {
+                                                                                                status_code: PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE,
+                                                                                                detail_identifier: requested_identifier,
+                                                                                                projected_leaf_count: projected_leaf_count,
+                                                                                                intrinsic_count: intrinsic_count,
+                                                                                                checked_machine_count: checked_machine_count
+                                                                                            }
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
@@ -517,12 +535,12 @@ public machine validate_direct_compiler_primitive_leaves(
                     }
                 },
                 false -> {
-                    let duplicate_boundary: u64 = find_duplicate_identifier(requested_boundaries, requested_count, 0u64);
-                    transition duplicate_boundary != 0u64 {
+                    let duplicate_boundary: DuplicateCheck = find_duplicate_identifier(requested_boundaries, requested_count, 0u64);
+                    transition duplicate_boundary.found {
                         true -> {
                             PrimitiveProjectionSummary {
                                 status_code: PROJECTION_DUPLICATE_REQUESTED_BOUNDARY,
-                                detail_identifier: duplicate_boundary,
+                                detail_identifier: duplicate_boundary.identifier,
                                 projected_leaf_count: 0u64,
                                 intrinsic_count: 0u64,
                                 checked_machine_count: 0u64
@@ -954,47 +972,58 @@ machine validate_build_bindings_loop(
                                             }
                                         },
                                         false -> {
-                                            transition materialization.locator_kind == LOCATOR_SYSCALL && !target_supports_linux_syscall(target_identifier) {
+                                            transition materialization.locator_kind > LOCATOR_SYSCALL {
                                                 true -> {
                                                     ProviderInputValidationSummary {
-                                                        status_code: INPUT_VALIDATION_SYSCALL_UNSUPPORTED_ON_TARGET,
+                                                        status_code: INPUT_VALIDATION_MISMATCHED_SERVICE_CONTRACT,
                                                         detail_identifier: materialization.requirement_identifier,
                                                         bound_count: bound_count
                                                     }
                                                 },
                                                 false -> {
-                                                    transition materialization.locator_kind == LOCATOR_SYSCALL && materialization.syscall_number > 4294967295u64 {
+                                                    transition materialization.locator_kind == LOCATOR_SYSCALL && !target_supports_linux_syscall(target_identifier) {
                                                         true -> {
                                                             ProviderInputValidationSummary {
-                                                                status_code: INPUT_VALIDATION_SYSCALL_NUMBER_OUT_OF_RANGE,
+                                                                status_code: INPUT_VALIDATION_SYSCALL_UNSUPPORTED_ON_TARGET,
                                                                 detail_identifier: materialization.requirement_identifier,
                                                                 bound_count: bound_count
                                                             }
                                                         },
                                                         false -> {
-                                                            transition binding_already_supplied_earlier(
-                                                                    materializations,
-                                                                    materialization.requirement_identifier,
-                                                                    0u64,
-                                                                    binding_index
-                                                                ) {
+                                                            transition materialization.locator_kind == LOCATOR_SYSCALL && materialization.syscall_number > 4294967295u64 {
                                                                 true -> {
                                                                     ProviderInputValidationSummary {
-                                                                        status_code: INPUT_VALIDATION_COMPETING_COMPLETED_SUPPLY,
-                                                                        detail_identifier: reached_record.boundary_identifier,
+                                                                        status_code: INPUT_VALIDATION_SYSCALL_NUMBER_OUT_OF_RANGE,
+                                                                        detail_identifier: materialization.requirement_identifier,
                                                                         bound_count: bound_count
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    validate_build_bindings_loop(
-                                                                        target_identifier,
-                                                                        reached_requirements,
-                                                                        reached_count,
-                                                                        materializations,
-                                                                        materialization_count,
-                                                                        binding_index + 1u64,
-                                                                        bound_count + 1u64
-                                                                    )
+                                                                    transition binding_already_supplied_earlier(
+                                                                            materializations,
+                                                                            materialization.requirement_identifier,
+                                                                            0u64,
+                                                                            binding_index
+                                                                        ) {
+                                                                        true -> {
+                                                                            ProviderInputValidationSummary {
+                                                                                status_code: INPUT_VALIDATION_COMPETING_COMPLETED_SUPPLY,
+                                                                                detail_identifier: reached_record.boundary_identifier,
+                                                                                bound_count: bound_count
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            validate_build_bindings_loop(
+                                                                                target_identifier,
+                                                                                reached_requirements,
+                                                                                reached_count,
+                                                                                materializations,
+                                                                                materialization_count,
+                                                                                binding_index + 1u64,
+                                                                                bound_count + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -1023,17 +1052,28 @@ public machine validate_provider_execution_inputs(
     requires reached_count <= 8u64
     requires materialization_count <= 8u64
 {
-    let blocked_requirement: u64 = check_reached_external_providers(reached_requirements, reached_count, 0u64);
-    transition blocked_requirement != 0u64 {
+    transition target_identifier == TARGET_EMPTY {
         true -> {
             ProviderInputValidationSummary {
-                status_code: INPUT_VALIDATION_EXTERNAL_NEEDS_BUILD_BINDING,
-                detail_identifier: blocked_requirement,
+                status_code: INPUT_VALIDATION_WRONG_BINDING_TARGET,
+                detail_identifier: 0u64,
                 bound_count: 0u64
             }
         },
         false -> {
-            validate_build_bindings_loop(target_identifier, reached_requirements, reached_count, materializations, materialization_count, 0u64, 0u64)
+            let blocked_requirement: u64 = check_reached_external_providers(reached_requirements, reached_count, 0u64);
+            transition blocked_requirement != 0u64 {
+                true -> {
+                    ProviderInputValidationSummary {
+                        status_code: INPUT_VALIDATION_EXTERNAL_NEEDS_BUILD_BINDING,
+                        detail_identifier: blocked_requirement,
+                        bound_count: 0u64
+                    }
+                },
+                false -> {
+                    validate_build_bindings_loop(target_identifier, reached_requirements, reached_count, materializations, materialization_count, 0u64, 0u64)
+                }
+            }
         }
     }
 }

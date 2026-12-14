@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -148,6 +147,57 @@ public machine test_linux_cli_and_uefi_entry_validation()
         @mutable sm[..]
     );
     require_ok(bad_uefi.verdict == |pe|::VERDICT_UEFI_CLAIM);
+
+    // Hosted-unit schema with slot args, unknown schema, and wrong CLI role fail closed.
+    let hosted_with_slots: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        hosted_ok_header,
+        @cli_slots[..],
+        @cli_params[..],
+        @empty_mclaims[..],
+        @empty_fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(hosted_with_slots.verdict == |pe|::VERDICT_HOSTED_ARGS_REJECTED);
+
+    let unknown_schema_header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
+        schema: 99u32,
+        has_extra_args: false,
+        all_params_structural: true,
+        checked_param_count: 1u64,
+        method_has_result: false,
+        method_param_count: 1u64,
+        machine_result_is_unit: true,
+        machine_result_size: 0u64,
+        machine_result_align: 1u64,
+        granted_declared_type: 0u32
+    };
+    require_ok(|pe|::validate_entry_result(unknown_schema_header) == |pe|::VERDICT_RESULT_SHAPE);
+    let unknown_schema_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        unknown_schema_header,
+        @cli_slots[..],
+        @cli_params[..],
+        @empty_mclaims[..],
+        @empty_fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(unknown_schema_res.verdict == |pe|::VERDICT_SCHEMA_CUSTODY);
+
+    let wrong_cli_slots: [|pe|::EntrySlotArg; 1] = [|pe|::EntrySlotArg { role: |pe|::ROLE_STORAGE_EXTENT, requirement_parameter: 0u32 }];
+    let wrong_cli_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        cli_header,
+        @wrong_cli_slots[..],
+        @cli_params[..],
+        @empty_mclaims[..],
+        @empty_fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(wrong_cli_res.verdict == |pe|::VERDICT_LINUX_CLI_SHAPE);
 }
 
 public machine test_storage_entry_flat_claim_dedup_and_extent_layout()

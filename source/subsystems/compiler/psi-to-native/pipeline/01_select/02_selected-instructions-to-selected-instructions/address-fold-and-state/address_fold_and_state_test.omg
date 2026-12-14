@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -333,6 +332,7 @@ public machine test_place_storage_and_window_hazards(
     require_true(|ph|::unrostered_reach(false, true, false, |ph|::MEM_EFFECT_NONE) == |ph|::REACH_UNACCOUNTED);
     require_true(|ph|::unrostered_reach(false, false, true, |ph|::MEM_EFFECT_NONE) == |ph|::REACH_UNACCOUNTED);
     require_true(|ph|::unrostered_reach(false, false, false, |ph|::MEM_EFFECT_CALL_OR_BARRIER) == |ph|::REACH_UNACCOUNTED);
+    require_true(|ph|::unrostered_reach(false, false, false, 99u8) == |ph|::REACH_UNACCOUNTED);
 
     bufs.cone[0u64] = true;
     require_true(bufs.cone[0u64]);

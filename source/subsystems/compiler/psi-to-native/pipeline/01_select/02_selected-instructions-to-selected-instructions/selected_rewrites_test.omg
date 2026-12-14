@@ -57,6 +57,12 @@ public machine test_window_hazards_and_place_storage()
         is_control_flow_terminator: false,
         memory_effect: |wh|::MEM_EFFECT_READ
     }) == |wh|::REACH_PRIVATE);
+    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        is_private_spill_or_boundary_store: false,
+        is_call_or_barrier: false,
+        is_control_flow_terminator: false,
+        memory_effect: 99u8
+    }) == |wh|::REACH_UNACCOUNTED);
 
     // Place storage dense + fallback lookup and extent reachability.
     let places: [|ps|::StructuralPlaceDecl; 2] = [
