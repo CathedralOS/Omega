@@ -3,6 +3,7 @@
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/{token_input/delimiters.rs,token_input/cursor.rs,errors/expected.rs}`.
 
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
@@ -215,11 +216,6 @@ public machine cursor_source_span_until(
     }
 }
 
-data ScanScope [copy] {
-    case Input;
-    case LeadingGroup;
-}
-
 // Return the raw token offset from the cursor, including intervening trivia.
 public machine find_top_level_punctuation(
     stream: @|cm|::CompactTokenStream,
@@ -228,7 +224,14 @@ public machine find_top_level_punctuation(
 ) -> OptionalTokenOffset {
     let limit: u64 = token_limit(stream, cursor.end);
     match cursor.pos < limit && |cm|::compact_is_punctuation(delimiter_code) {
-        true -> scan_top_level(stream, cursor.pos, limit, delimiter_code, ScanScope::Input),
+        true -> {
+            let kinds: @[u8] = @stream.kinds[cursor.pos..limit];
+            let offset: u64 = |delimiters|::scan_top_level(kinds, delimiter_code, |delimiters|::ScanScope::Input);
+            match offset < kinds.length {
+                true -> OptionalTokenOffset { found: true, offset: offset },
+                false -> OptionalTokenOffset { found: false, offset: 0u64 }
+            }
+        },
         false -> OptionalTokenOffset { found: false, offset: 0u64 }
     }
 }
@@ -240,81 +243,11 @@ public machine leading_paren_group_has_top_level_comma(
 ) -> bool {
     let limit: u64 = token_limit(stream, cursor.end);
     match cursor.pos < limit && stream.kinds[cursor.pos] == PUNCT_LEFT_PAREN {
-        true -> scan_top_level(stream, cursor.pos + 1u64, limit, PUNCT_COMMA, ScanScope::LeadingGroup).found,
+        true -> {
+            let body: @[u8] = @stream.kinds[cursor.pos + 1u64..limit];
+            |delimiters|::scan_top_level(body, PUNCT_COMMA, |delimiters|::ScanScope::LeadingGroup) < body.length
+        },
         false -> false
-    }
-}
-
-machine scan_top_level(
-    stream: @|cm|::CompactTokenStream,
-    start: u64,
-    limit: u64,
-    delimiter_code: u8,
-    scope: ScanScope
-) -> OptionalTokenOffset
-    requires start <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
-{
-    scan(stream, start, start, limit, delimiter_code, scope, 0u64, 0u64, 0u64)
-
-    machine scan(
-        stream: @|cm|::CompactTokenStream,
-        start: u64,
-        token_index: u64,
-        limit: u64,
-        delimiter_code: u8,
-        scope: ScanScope,
-        paren_depth: u64,
-        bracket_depth: u64,
-        brace_depth: u64
-    ) -> OptionalTokenOffset
-        requires start <= token_index && token_index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
-        terminates by limit - token_index
-    {
-        transition token_index < limit {
-            false -> OptionalTokenOffset { found: false, offset: 0u64 },
-            true -> {
-                let code: u8 = stream.kinds[token_index];
-                transition |cm|::compact_is_punctuation(code) {
-                    false -> scan(stream, start, token_index + 1u64, limit, delimiter_code, scope, paren_depth, bracket_depth, brace_depth),
-                    true -> {
-                        transition {
-                            code == delimiter_code && (paren_depth | bracket_depth | brace_depth) == 0u64 ->
-                                OptionalTokenOffset { found: true, offset: token_index - start },
-                            code == PUNCT_RIGHT_PAREN && paren_depth == 0u64 && (scope in ScanScope::LeadingGroup) ->
-                                OptionalTokenOffset { found: false, offset: 0u64 },
-                            _ ->
-                                scan(
-                                    stream,
-                                    start,
-                                    token_index + 1u64,
-                                    limit,
-                                    delimiter_code,
-                                    scope,
-                                    next_depth(paren_depth, code, PUNCT_LEFT_PAREN, PUNCT_RIGHT_PAREN),
-                                    next_depth(bracket_depth, code, PUNCT_LEFT_BRACKET, PUNCT_RIGHT_BRACKET),
-                                    next_depth(brace_depth, code, PUNCT_LEFT_BRACE, PUNCT_RIGHT_BRACE)
-                                )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine next_depth(
-        depth: u64,
-        code: u8,
-        opening: u8,
-        closing: u8
-    ) -> u64 {
-        match code == opening {
-            true -> depth +| 1u64,
-            false ->
-                match code == closing {
-                    true -> depth -| 1u64,
-                    false -> depth
-                }
-        }
     }
 }
 

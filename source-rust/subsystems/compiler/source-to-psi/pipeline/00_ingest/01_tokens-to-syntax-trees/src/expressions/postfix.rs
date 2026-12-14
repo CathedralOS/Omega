@@ -120,7 +120,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     let mut form = language_core::cast_form::CastForm::Value;
     if input.at_punctuation(PunctuationKind::At) {
         input = input.take_punctuation(PunctuationKind::At, "@")?;
-        let (access, rest) = input.take_reference_access()?;
+        let (access, rest) = input.take_reference_access();
         input = rest;
         form = language_core::cast_form::CastForm::Recast(access);
     }

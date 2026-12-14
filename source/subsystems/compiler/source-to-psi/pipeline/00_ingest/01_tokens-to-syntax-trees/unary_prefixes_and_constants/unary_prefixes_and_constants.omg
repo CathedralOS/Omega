@@ -1,41 +1,33 @@
 // Stage 01 unary prefix parsing, capability member and contract dispatch,
 // and import fast paths. Constant typing lives in the declaration scanner.
 
-public const TOKEN_EOF: u8 = 0u8;
-public const TOKEN_IDENTIFIER: u8 = 1u8;
-public const TOKEN_KEYWORD: u8 = 2u8;
-public const TOKEN_NUMBER: u8 = 3u8;
-public const TOKEN_STRING: u8 = 4u8;
-public const TOKEN_AT: u8 = 10u8;
-public const TOKEN_APOSTROPHE: u8 = 11u8;
-public const TOKEN_EXCLAMATION: u8 = 12u8;
-public const TOKEN_TILDE: u8 = 13u8;
-public const TOKEN_DOLLAR: u8 = 14u8;
-public const TOKEN_MINUS: u8 = 15u8;
-public const TOKEN_QUESTION: u8 = 16u8;
-public const TOKEN_LEFT_PAREN: u8 = 17u8;
-public const TOKEN_RIGHT_PAREN: u8 = 18u8;
-public const TOKEN_PIPE: u8 = 19u8;
-public const TOKEN_COLON: u8 = 20u8;
-public const TOKEN_RIGHT_BRACE: u8 = 21u8;
-public const TOKEN_OTHER_PUNCT: u8 = 22u8;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 
-public const WORD_OTHER: u8 = 0u8;
-public const WORD_SUSPEND: u8 = 1u8;
-public const WORD_BLOCK: u8 = 2u8;
-public const WORD_SUSPENDS: u8 = 3u8;
-public const WORD_BLOCKS: u8 = 4u8;
-public const WORD_MOVE: u8 = 5u8;
-public const WORD_CLAUSE: u8 = 6u8;
-public const WORD_SELF_VALUE: u8 = 7u8;
-public const WORD_MUTABLE: u8 = 8u8;
-public const WORD_STATE: u8 = 9u8;
-public const WORD_ENTRY: u8 = 10u8;
-public const WORD_REQUIRES: u8 = 11u8;
-public const WORD_ENSURES: u8 = 12u8;
-public const WORD_BOUNDARY: u8 = 13u8;
-public const WORD_TRUE: u8 = 14u8;
-public const WORD_FALSE: u8 = 15u8;
+const AT: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT;
+const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE;
+const EXCLAMATION: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION;
+const TILDE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_TILDE;
+const DOLLAR: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR;
+const MINUS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS;
+const QUESTION: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
+const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+const PIPE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
+const COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+const RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+
+const OTHER: u8 = 0u8;
+const SUSPEND: u8 = 1u8;
+const BLOCK: u8 = 2u8;
+const SUSPENDS: u8 = 3u8;
+const BLOCKS: u8 = 4u8;
+const MOVE: u8 = 5u8;
+const CLAUSE: u8 = 6u8;
+const MUTABLE: u8 = 7u8;
+const WRITE: u8 = 8u8;
 
 public const PREFIX_NONE: u8 = 0u8;
 public const PREFIX_BORROW_SHARED: u8 = 1u8;
@@ -46,6 +38,7 @@ public const PREFIX_DEREFERENCE: u8 = 5u8;
 public const PREFIX_NEGATE: u8 = 6u8;
 public const PREFIX_ACKNOWLEDGE: u8 = 7u8;
 public const PREFIX_MOVE: u8 = 8u8;
+public const PREFIX_BORROW_WRITE_ONLY: u8 = 9u8;
 
 public const PREFIX_OK: u8 = 0u8;
 public const PREFIX_ERR_RETIRED_ACK: u8 = 1u8;
@@ -65,12 +58,6 @@ public const CAP_CONTRACT_REQUIRES: u32 = 0u32;
 public const CAP_CONTRACT_ENSURES: u32 = 1u32;
 public const CAP_CONTRACT_ERR_REMOVED_BOUNDARY: u32 = 2u32;
 public const CAP_CONTRACT_ERR_EXPECTED: u32 = 3u32;
-
-public data PrefixToken [copy] {
-    kind: u8;
-    word: u8;
-    name_like: bool;
-}
 
 public data UnaryPrefixResult [copy] {
     status: u8;
@@ -112,337 +99,287 @@ machine prefix_error(
     }
 }
 
-machine strip_optional_question(
-    tokens: @[PrefixToken],
-    token_index: u64
-) -> u64
-    requires token_index <= tokens.length
-    ensures result >= token_index, result <= tokens.length
-{
-    match token_index < tokens.length {
-        false -> token_index,
-        true ->
-            match tokens[token_index].kind == TOKEN_QUESTION {
-                true -> token_index + 1u64,
-                false -> token_index
-            }
+// Keep raw token indices in results and diagnostics. Only the current
+// cursor range participates in lookahead.
+machine code_at(
+    kinds: @[u8],
+    index: u64
+) -> u8 {
+    match index < kinds.length {
+        true -> kinds[index],
+        false -> |tokens|::TAG_INVALID
     }
 }
 
-machine find_matching_right_paren(
-    tokens: @[PrefixToken],
-    scan_index: u64,
-    depth: u64
+machine following(
+    kinds: @[u8],
+    index: u64
 ) -> u64
-    requires scan_index <= tokens.length, depth <= scan_index
-    ensures result <= tokens.length
-    terminates by (tokens.length - scan_index)
+    ensures result <= kinds.length
 {
-    transition scan_index < tokens.length {
-        false -> tokens.length,
+    match index < kinds.length {
+        true -> |tokens|::next_semantic(kinds, index + 1u64),
+        false -> kinds.length
+    }
+}
+
+// Resolve contextual words only where needed, without a per-token word table.
+machine word_at(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
+) -> u8 {
+    transition code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
+        false -> OTHER,
         true -> {
-            let kind: u8 = tokens[scan_index].kind;
-            let next_index: u64 = scan_index + 1u64;
-            transition {
-                kind == TOKEN_LEFT_PAREN -> find_matching_right_paren(tokens, next_index, depth + 1u64),
-                kind == TOKEN_RIGHT_PAREN ->
-                    match depth == 0u64 {
-                        true -> scan_index,
-                        false -> find_matching_right_paren(tokens, next_index, depth - 1u64)
-                    },
-                _ -> find_matching_right_paren(tokens, next_index, depth)
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            match start < end && end <= source.length {
+                true -> classify(@source[start..end]),
+                false -> OTHER
             }
+        }
+    }
+
+    machine classify(
+        word: @[u8]
+    ) -> u8 {
+        match word.length {
+            4u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "move") -> MOVE,
+                    _ -> OTHER
+                },
+            5u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "block") -> BLOCK,
+                    |keywords|::lexeme_equals(word, "write") -> WRITE,
+                    _ -> OTHER
+                },
+            6u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "blocks") -> BLOCKS,
+                    _ -> OTHER
+                },
+            7u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "suspend") -> SUSPEND,
+                    |keywords|::lexeme_equals(word, "mutable") -> MUTABLE,
+                    |keywords|::lexeme_equals(word, "reaches") || |keywords|::lexeme_equals(word, "invokes") || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(word, "ensures") ->
+                        CLAUSE,
+                    _ -> OTHER
+                },
+            8u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "suspends") -> SUSPENDS,
+                    |keywords|::lexeme_equals(word, "requires") -> CLAUSE,
+                    _ -> OTHER
+                },
+            9u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "satisfies") -> CLAUSE,
+                    _ -> OTHER
+                },
+            10u64 ->
+                match {
+                    |keywords|::lexeme_equals(word, "terminates") -> CLAUSE,
+                    _ -> OTHER
+                },
+            _ -> OTHER
         }
     }
 }
 
 machine starts_parenthesized_call(
-    tokens: @[PrefixToken],
-    token_index: u64
-) -> bool
-    requires token_index < tokens.length
-{
-    let after_open: u64 = token_index + 1u64;
-    let close_index: u64 = find_matching_right_paren(tokens, after_open, 0u64);
-    match close_index < tokens.length {
+    group: @[u8]
+) -> bool {
+    transition group.length > 0u64 && group[0u64] == LEFT_PAREN {
         false -> false,
         true -> {
-            let after_close: u64 = close_index + 1u64;
-            match after_close < tokens.length {
-                false -> false,
-                true -> tokens[after_close].kind == TOKEN_LEFT_PAREN
-            }
+            let body: @[u8] = @group[1u64..];
+            let close: u64 = |delimiters|::scan_top_level(body, RIGHT_PAREN, |delimiters|::ScanScope::Input);
+            code_at(body, following(body, close)) == LEFT_PAREN
         }
     }
 }
 
 machine starts_non_clause_call_target(
-    tokens: @[PrefixToken],
-    token_index: u64
-) -> bool
-    requires token_index <= tokens.length
-{
-    match token_index < tokens.length {
-        false -> false,
-        true -> {
-            let token: PrefixToken = tokens[token_index];
-            transition {
-                token.kind == TOKEN_LEFT_PAREN -> starts_parenthesized_call(tokens, token_index),
-                token.kind == TOKEN_IDENTIFIER ->
-                    token.word != WORD_CLAUSE && token.word != WORD_SUSPENDS && token.word != WORD_BLOCKS && token.word != WORD_REQUIRES && token.word != WORD_ENSURES,
-                token.kind == TOKEN_KEYWORD -> token.word != WORD_SELF_VALUE,
-                _ ->
-                    token.kind == TOKEN_NUMBER || token.kind == TOKEN_STRING || token.kind == TOKEN_TILDE || token.kind == TOKEN_EXCLAMATION || token.kind == TOKEN_DOLLAR
-                        || token.kind == TOKEN_AT || token.kind == TOKEN_PIPE
-            }
-        }
-    }
-}
-
-machine is_word_token(
-    token: PrefixToken
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
 ) -> bool {
-    token.kind == TOKEN_IDENTIFIER || token.kind == TOKEN_KEYWORD
-}
-
-machine modality(
-    after_word: u64,
-    after_marker: u64
-) -> u8 {
-    match after_marker > after_word {
-        true -> MODALITY_MAY,
-        false -> MODALITY_MUST
+    let kind: u8 = code_at(kinds, index);
+    transition {
+        kind == LEFT_PAREN && index < kinds.length -> starts_parenthesized_call(@kinds[index..]),
+        kind == |tokens|::KIND_IDENTIFIER -> {
+            let word: u8 = word_at(source, stream, kinds, index);
+            word != CLAUSE && word != SUSPENDS && word != BLOCKS
+        },
+        |tokens|::compact_is_keyword(kind) -> |tokens|::compact_is_identifier_for_parser(kind),
+        _ ->
+            |tokens|::compact_is_numeric(kind) || kind == |tokens|::KIND_STRING_LITERAL || kind == TILDE || kind == EXCLAMATION || kind == DOLLAR
+                || kind == AT || kind == PIPE
     }
 }
 
-// Mirrors `expressions/operators.rs::take_unary_prefix` with a single dispatch
-// on the current token kind so literals and ordinary identifiers exit in O(1).
+// Mirrors expressions/operators.rs::take_unary_prefix. No prefix leaves the
+// cursor at the first nontrivia token, including when a word is an ordinary name.
 public machine classify_unary_prefix(
-    tokens: @[PrefixToken],
-    token_index: u64,
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: u64,
+    end: u64,
     allows_type_expression: bool
 ) -> UnaryPrefixResult
-    requires token_index <= tokens.length
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
 {
-    match token_index < tokens.length {
-        false -> prefix_none(token_index),
-        true -> {
-            let token: PrefixToken = tokens[token_index];
-            let next_index: u64 = token_index + 1u64;
-            transition {
-                token.kind == TOKEN_AT -> {
-                    // `@` starts a lifetime reference type only when followed by `'` in type position.
-                    let is_lifetime_ref: bool = match allows_type_expression && next_index < tokens.length {
-                        true -> tokens[next_index].kind == TOKEN_APOSTROPHE,
-                        false -> false
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let index: u64 = |tokens|::next_semantic(kinds, start);
+    let kind: u8 = code_at(kinds, index);
+    transition {
+        kind == AT -> {
+            let next: u64 = following(kinds, index);
+            let access: u8 = word_at(source, stream, kinds, next);
+            match {
+                allows_type_expression && code_at(kinds, next) == APOSTROPHE -> prefix_none(index),
+                access == MUTABLE -> prefix_simple(PREFIX_BORROW_MUTABLE, following(kinds, next)),
+                access == WRITE -> prefix_simple(PREFIX_BORROW_WRITE_ONLY, following(kinds, next)),
+                _ -> prefix_simple(PREFIX_BORROW_SHARED, next)
+            }
+        },
+        kind == EXCLAMATION -> prefix_simple(PREFIX_LOGICAL_NOT, following(kinds, index)),
+        kind == TILDE -> prefix_simple(PREFIX_BITWISE_NOT, following(kinds, index)),
+        kind == DOLLAR -> prefix_simple(PREFIX_DEREFERENCE, following(kinds, index)),
+        kind == MINUS -> prefix_simple(PREFIX_NEGATE, following(kinds, index)),
+        kind == |tokens|::KIND_IDENTIFIER -> {
+            let word: u8 = word_at(source, stream, kinds, index);
+            match {
+                word == SUSPEND || word == BLOCK -> {
+                    let next: u64 = following(kinds, index);
+                    let second: u8 = word_at(source, stream, kinds, next);
+                    let target: u64 = match second == SUSPEND || second == BLOCK {
+                        true -> following(kinds, next),
+                        false -> next
                     };
-                    match is_lifetime_ref {
-                        true -> prefix_none(token_index),
-                        false ->
-                            match next_index < tokens.length {
-                                true ->
-                                    match is_word_token(tokens[next_index]) && tokens[next_index].word == WORD_MUTABLE {
-                                        true -> prefix_simple(PREFIX_BORROW_MUTABLE, next_index + 1u64),
-                                        false -> prefix_simple(PREFIX_BORROW_SHARED, next_index)
-                                    },
-                                false -> prefix_simple(PREFIX_BORROW_SHARED, next_index)
-                            }
+                    match starts_non_clause_call_target(source, stream, kinds, target) {
+                        true -> prefix_error(PREFIX_ERR_RETIRED_ACK, index),
+                        false -> prefix_none(index)
                     }
                 },
-                token.kind == TOKEN_EXCLAMATION -> prefix_simple(PREFIX_LOGICAL_NOT, next_index),
-                token.kind == TOKEN_TILDE -> prefix_simple(PREFIX_BITWISE_NOT, next_index),
-                token.kind == TOKEN_DOLLAR -> prefix_simple(PREFIX_DEREFERENCE, next_index),
-                token.kind == TOKEN_MINUS -> prefix_simple(PREFIX_NEGATE, next_index),
-                is_word_token(token) -> classify_word_unary_prefix(tokens, token_index, token.word),
-                _ -> prefix_none(token_index)
+                word == SUSPENDS || word == BLOCKS -> classify_acknowledgement(source, stream, kinds, index, word),
+                word == MOVE -> {
+                    let next: u64 = following(kinds, index);
+                    let follower: u8 = code_at(kinds, next);
+                    match |tokens|::compact_is_identifier_for_parser(follower) || follower == DOLLAR {
+                        true -> prefix_simple(PREFIX_MOVE, next),
+                        false -> prefix_none(index)
+                    }
+                },
+                _ -> prefix_none(index)
             }
-        }
+        },
+        _ -> prefix_none(index)
     }
 }
 
-// Only an ordinary name or a name under a call acknowledgement can start
-// a named transition. The parsed call still determines the final arm kind.
 public machine starts_named_transition_target(
-    tokens: @[PrefixToken],
+    kinds: @[u8],
     prefix: UnaryPrefixResult
 ) -> bool
-    requires prefix.status == PREFIX_OK, prefix.next_index <= tokens.length
+    requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length
 {
-    transition prefix.next_index < tokens.length {
-        false -> false,
-        true -> {
-            let head: PrefixToken = tokens[prefix.next_index];
-            match {
-                prefix.prefix_kind == PREFIX_ACKNOWLEDGE -> head.name_like,
-                prefix.prefix_kind == PREFIX_NONE -> head.name_like && head.word != WORD_TRUE && head.word != WORD_FALSE,
-                _ -> false
-            }
-        }
-    }
+    let head: u8 = code_at(kinds, prefix.next_index);
+    |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && head != |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+        && head != |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE))
 }
 
-machine classify_word_unary_prefix(
-    tokens: @[PrefixToken],
-    token_index: u64,
-    word: u8
-) -> UnaryPrefixResult
-    requires token_index < tokens.length
-{
-    let next_index: u64 = token_index + 1u64;
-    transition {
-        word == WORD_SUSPEND || word == WORD_BLOCK -> check_retired_ack(tokens, token_index, next_index),
-        word == WORD_SUSPENDS || word == WORD_BLOCKS -> classify_acknowledgement(tokens, token_index, word),
-        word == WORD_MOVE ->
-            match next_index < tokens.length {
-                false -> prefix_none(token_index),
-                true -> {
-                    let follower: PrefixToken = tokens[next_index];
-                    match follower.name_like || follower.kind == TOKEN_DOLLAR {
-                        true -> prefix_simple(PREFIX_MOVE, next_index),
-                        false -> prefix_none(token_index)
-                    }
-                }
-            },
-        _ -> prefix_none(token_index)
-    }
-}
-
-machine check_retired_ack(
-    tokens: @[PrefixToken],
-    token_index: u64,
-    next_index: u64
-) -> UnaryPrefixResult
-    requires token_index < tokens.length, next_index == token_index + 1u64
-{
-    let target_index: u64 = match next_index < tokens.length {
-        false -> next_index,
-        true -> {
-            let second: PrefixToken = tokens[next_index];
-            match is_word_token(second) && (second.word == WORD_SUSPEND || second.word == WORD_BLOCK) {
-                true -> next_index + 1u64,
-                false -> next_index
-            }
-        }
-    };
-    match starts_non_clause_call_target(tokens, target_index) {
-        true -> prefix_error(PREFIX_ERR_RETIRED_ACK, token_index),
-        false -> prefix_none(token_index)
-    }
-}
-
-// Read at most two markers. Until a target follows, the words can be names.
 machine classify_acknowledgement(
-    tokens: @[PrefixToken],
-    token_index: u64,
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64,
     first_word: u8
-) -> UnaryPrefixResult
-    requires token_index < tokens.length
-{
-    let after_first: u64 = token_index + 1u64;
-    let following: u64 = strip_optional_question(tokens, after_first);
-    let second_word: u8 = match following < tokens.length && is_word_token(tokens[following]) {
-        true -> tokens[following].word,
-        false -> WORD_OTHER
+) -> UnaryPrefixResult {
+    let after_first: u64 = following(kinds, index);
+    let first_optional: bool = code_at(kinds, after_first) == QUESTION;
+    let second_index: u64 = match first_optional {
+        true -> following(kinds, after_first),
+        false -> after_first
     };
-    let target: u64 = match following < tokens.length && (second_word == WORD_SUSPENDS || second_word == WORD_BLOCKS) {
-        true -> strip_optional_question(tokens, following + 1u64),
-        false -> following
+    let second_word: u8 = word_at(source, stream, kinds, second_index);
+    let has_second: bool = second_word == SUSPENDS || second_word == BLOCKS;
+    let after_second: u64 = match has_second {
+        true -> following(kinds, second_index),
+        false -> second_index
     };
-
+    let second_optional: bool = has_second && code_at(kinds, after_second) == QUESTION;
+    let target: u64 = match second_optional {
+        true -> following(kinds, after_second),
+        false -> after_second
+    };
     transition {
-        !starts_non_clause_call_target(tokens, target) -> prefix_none(token_index),
-        first_word == WORD_SUSPENDS && second_word == WORD_SUSPENDS -> prefix_error(PREFIX_ERR_DUPLICATE_SUSPENDS, following),
-        first_word == WORD_BLOCKS && second_word == WORD_BLOCKS -> prefix_error(PREFIX_ERR_DUPLICATE_BLOCKS, following),
-        first_word == WORD_BLOCKS && second_word == WORD_SUSPENDS -> prefix_error(PREFIX_ERR_REVERSED_ACK_ORDER, following),
-        _ -> {
-            let first: u8 = modality(after_first, following);
-            let suspend: u8 = match first_word == WORD_SUSPENDS {
-                true -> first,
-                false -> MODALITY_NEVER
-            };
-            let block: u8 = match {
-                first_word == WORD_BLOCKS -> first,
-                second_word == WORD_BLOCKS && following < tokens.length -> modality(following + 1u64, target),
-                _ -> MODALITY_NEVER
-            };
+        !starts_non_clause_call_target(source, stream, kinds, target) -> prefix_none(index),
+        first_word == SUSPENDS && second_word == SUSPENDS -> prefix_error(PREFIX_ERR_DUPLICATE_SUSPENDS, second_index),
+        first_word == BLOCKS && second_word == BLOCKS -> prefix_error(PREFIX_ERR_DUPLICATE_BLOCKS, second_index),
+        first_word == BLOCKS && second_word == SUSPENDS -> prefix_error(PREFIX_ERR_REVERSED_ACK_ORDER, second_index),
+        _ ->
             UnaryPrefixResult {
                 status: PREFIX_OK,
                 prefix_kind: PREFIX_ACKNOWLEDGE,
-                suspend_modality: suspend,
-                block_modality: block,
+                suspend_modality: modality(first_word == SUSPENDS, first_optional),
+                block_modality: match first_word == BLOCKS {
+                    true -> modality(true, first_optional),
+                    false -> modality(second_word == BLOCKS, second_optional)
+                },
                 next_index: target
             }
+    }
+
+    machine modality(
+        present: bool,
+        optional: bool
+    ) -> u8 {
+        match {
+            !present -> MODALITY_NEVER,
+            optional -> MODALITY_MAY,
+            _ -> MODALITY_MUST
         }
     }
 }
 
-// Mirrors `declarations/capabilities.rs` single-dispatch member classification.
+// Capability lookahead consumes the cursor's word and compact follower range.
 public machine classify_capability_member_head(
-    tokens: @[PrefixToken],
-    token_index: u64
-) -> u32
-    requires token_index < tokens.length
-{
-    let token: PrefixToken = tokens[token_index];
-    match is_word_token(token) {
-        false -> CAP_MEMBER_FIELD,
-        true ->
-            match token.word {
-                10u8 -> {
-                    let next_index: u64 = token_index + 1u64;
-                    let has_colon: bool = match next_index < tokens.length {
-                        true -> tokens[next_index].kind == TOKEN_COLON,
-                        false -> false
-                    };
-                    match has_colon {
-                        true -> CAP_MEMBER_FIELD,
-                        false -> CAP_MEMBER_ERR_REMOVED_ENTRY
-                    }
-                },
-                9u8 ->
-                    match token.kind == TOKEN_KEYWORD {
-                        true -> CAP_MEMBER_STATE,
-                        false -> CAP_MEMBER_FIELD
-                    },
-                _ -> CAP_MEMBER_FIELD
-            }
-    }
-}
-
-// Mirrors `declarations/capabilities.rs::stops_unbraced_capability_state`.
-public machine stops_unbraced_capability_state(
-    tokens: @[PrefixToken],
-    token_index: u64
-) -> bool
-    requires token_index <= tokens.length
-{
-    match token_index < tokens.length {
-        false -> true,
-        true -> {
-            let token: PrefixToken = tokens[token_index];
-            match token.kind {
-                21u8 -> true,
-                2u8 -> token.word == WORD_STATE || token.word == WORD_ENTRY,
-                1u8 -> token.word == WORD_ENTRY,
-                _ -> false
-            }
-        }
-    }
-}
-
-// Mirrors `declarations/capabilities.rs::parse_capability_contract` clause dispatch.
-public machine classify_capability_contract_kind(
-    token: PrefixToken
+    word: @[u8],
+    kind: u8,
+    following_kinds: @[u8]
 ) -> u32 {
-    match is_word_token(token) {
-        false -> CAP_CONTRACT_ERR_EXPECTED,
-        true ->
-            match token.word {
-                11u8 -> CAP_CONTRACT_REQUIRES,
-                12u8 -> CAP_CONTRACT_ENSURES,
-                13u8 -> CAP_CONTRACT_ERR_REMOVED_BOUNDARY,
-                _ -> CAP_CONTRACT_ERR_EXPECTED
-            }
+    transition {
+        kind == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE -> CAP_MEMBER_STATE,
+        kind == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry") && code_at(following_kinds, |tokens|::next_semantic(following_kinds, 0u64)) != COLON ->
+            CAP_MEMBER_ERR_REMOVED_ENTRY,
+        _ -> CAP_MEMBER_FIELD
+    }
+}
+
+public machine stops_unbraced_capability_state(
+    word: @[u8],
+    kind: u8
+) -> bool {
+    kind == |tokens|::TAG_INVALID || kind == RIGHT_BRACE || kind == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE || (kind == |tokens|::KIND_IDENTIFIER
+        && |keywords|::lexeme_equals(word, "entry"))
+}
+
+public machine classify_capability_contract_kind(
+    word: @[u8]
+) -> u32 {
+    transition {
+        |keywords|::lexeme_equals(word, "requires") -> CAP_CONTRACT_REQUIRES,
+        |keywords|::lexeme_equals(word, "ensures") -> CAP_CONTRACT_ENSURES,
+        |keywords|::lexeme_equals(word, "boundary") -> CAP_CONTRACT_ERR_REMOVED_BOUNDARY,
+        _ -> CAP_CONTRACT_ERR_EXPECTED
     }
 }
 

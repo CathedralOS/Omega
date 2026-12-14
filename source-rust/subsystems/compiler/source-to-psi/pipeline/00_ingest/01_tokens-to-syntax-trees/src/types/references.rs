@@ -238,7 +238,7 @@ fn parse_borrow_prefix<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, (Option<Identifier>, language_core::ReferenceAccess)> {
     let input = input.take_punctuation(PunctuationKind::At, "@")?;
     let (lifetime, input) = parse_optional_lifetime(input)?;
-    let (access, input) = input.take_reference_access()?;
+    let (access, input) = input.take_reference_access();
     if input.at_contextual("relaxed") {
         return Err(input.error_here(
             "`@relaxed` is retired: invariant windows (ch11) supersede the \
