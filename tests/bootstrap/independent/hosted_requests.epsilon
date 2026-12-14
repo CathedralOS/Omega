@@ -15,9 +15,16 @@ machine Main::observe_hosted_builds(@mutable self, source: @[u8], prepared: i32,
     }
     machine issued(index: i32) { self.observe_word(self.compiler.build.stage_inputs[index]); transition true { true -> suppliers(index + 1) } }
     machine root() {
-        self.observe_authored_body(source, row, 1);
-        transition true { true -> packages(0) }
+        self.parse_observed_designators(source);
+        transition true { true -> return self.observe_package_bodies(source, row, self.compiler.parser) }
     }
+}
+
+// Every issuer sees the same Product units. Save their parsed syntax before
+// appending the root Build and restore it before appending each supplier.
+machine Main::observe_package_bodies(@mutable self, source: @[u8], row: ConstructionBuildSource, designators: OmegaParser) -> i32 {
+    self.observe_authored_body(source, row, 1);
+    transition true { true -> packages(0) }
     machine packages(index: i32) {
         transition index < self.compiler.parser.sources.package_count { true -> role(index) _ -> self.console.exit_process(42) }
     }
@@ -28,19 +35,24 @@ machine Main::observe_hosted_builds(@mutable self, source: @[u8], prepared: i32,
         }
     }
     machine package(index: i32) {
+        self.compiler.parser = designators;
         self.observe_authored_body(source, self.build_units[self.build_entries[index]], 0);
         transition true { true -> packages(index + 1) }
     }
 }
 
-machine Main::observe_authored_body(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) {
-    self.compiler.build.has_preparing_scope = application;
+machine Main::parse_observed_designators(@mutable self, source: @[u8]) {
     self.compiler.parser.sources.demand_active = 0;
     self.compiler.parser.parse_build_designators(source);
     transition self.compiler.parser.status {
-        OmegaParserStatus::Complete -> parse(self.compiler.parser.machine_count)
+        OmegaParserStatus::Complete -> return
         _ -> self.console.exit_process(12)
     }
+}
+
+machine Main::observe_authored_body(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) {
+    self.compiler.build.has_preparing_scope = application;
+    transition true { true -> parse(self.compiler.parser.machine_count) }
     machine parse(first: i32) {
         let unit: i32 = self.enter_build_source(row);
         self.compiler.parser.unit_index = unit;

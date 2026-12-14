@@ -8,6 +8,7 @@ machine Main::observe_root_group_join(@mutable self, source: @[u8], prepared: i3
     machine root() {
         self.compiler.build.product_subject_package = row.supplier;
         self.compiler.build.join_test_operands = 1;
+        self.parse_observed_designators(source);
         self.observe_authored_body(source, row, 1);
         transition true { true -> groups(0) }
     }
