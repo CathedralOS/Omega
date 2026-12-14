@@ -2384,6 +2384,30 @@ machine modres_g5_build_parsing(
     |fix|::require_true(g5_build_parsing(ts));
 }
 
+machine discovery_defers_invalid_root_policy(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.proof.index_expansion_terms = 0; }";
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    let base: u64 = |pl_pool|::PACKAGE_BUILD_START;
+    |fix|::require_true(write_pool_at(@mutable pool, src, base) && base <= |pl_pool|::POOL_CAP && src.length <= |pl_pool|::POOL_CAP - base && |pl_stm|::enqueue_policy_sources(
+        @mutable pool,
+        |arena|::PKG_ROOT,
+        base,
+        src.length,
+        ts
+    ) && pool.file_count == 0);
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    |fix|::require_true(!|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable providers) && cfg.err_code == |arena|::CHK_OPT_INVALID
+        && cfg.err_pos > 0);
+}
+
 machine selected_package_sources(
     ts: @mutable |lex|::TokenStream
 )
