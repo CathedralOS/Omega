@@ -5,6 +5,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
+use {text_placement_validation}/text_placement_validation.omg as tpv;
 
 public const TP_OK: u8 = 0u8;
 public const TP_ERR_UNSUPPORTED_ARCH: u8 = 1u8;
@@ -90,87 +91,21 @@ public machine padded_function_byte_count(
 ) -> PaddedByteCountResult
     reaches none
 {
-    match arch == |tp|::ARCH_X86_64 {
-        true -> {
-            let alignment_mask: u64 = X86_64_FUNCTION_ALIGNMENT - 1u64;
-            match byte_count > 18446744073709551615u64 - alignment_mask {
-                true -> PaddedByteCountResult { status: TP_ERR_OVERFLOW, byte_count: 0u64 },
-                false -> PaddedByteCountResult {
-                        status: TP_OK,
-                        byte_count: (byte_count + alignment_mask) & 18446744073709551600u64
-                    }
-            }
-        },
+    let tpv_arch: u8 = match arch == |tp|::ARCH_X86_64 {
+        true -> |tpv|::ARCH_X86_64,
         false ->
             match arch == |tp|::ARCH_AARCH64 {
-                true -> PaddedByteCountResult { status: TP_OK, byte_count: byte_count },
-                false -> PaddedByteCountResult { status: TP_ERR_SOURCE_SHAPE, byte_count: 0u64 }
+                true -> |tpv|::ARCH_AARCH64,
+                false -> 255u8
             }
-    }
-}
-
-machine x86_64_nop_byte(
-    nop_length: u64,
-    byte_index: u64
-) -> u8
-    reaches none
-{
-    match nop_length {
-        1u64 -> 0x90u8,
-        2u64 ->
-            match byte_index {
-                0u64 -> 0x66u8,
-                _ -> 0x90u8
-            },
-        3u64 ->
-            match byte_index {
-                0u64 -> 0x0fu8,
-                1u64 -> 0x1fu8,
-                _ -> 0x00u8
-            },
-        4u64 ->
-            match byte_index {
-                0u64 -> 0x0fu8,
-                1u64 -> 0x1fu8,
-                2u64 -> 0x40u8,
-                _ -> 0x00u8
-            },
-        5u64 ->
-            match byte_index {
-                0u64 -> 0x0fu8,
-                1u64 -> 0x1fu8,
-                2u64 -> 0x44u8,
-                _ -> 0x00u8
-            },
-        6u64 ->
-            match byte_index {
-                0u64 -> 0x66u8,
-                1u64 -> 0x0fu8,
-                2u64 -> 0x1fu8,
-                3u64 -> 0x44u8,
-                _ -> 0x00u8
-            },
-        7u64 ->
-            match byte_index {
-                0u64 -> 0x0fu8,
-                1u64 -> 0x1fu8,
-                2u64 -> 0x80u8,
-                _ -> 0x00u8
-            },
-        8u64 ->
-            match byte_index {
-                0u64 -> 0x0fu8,
-                1u64 -> 0x1fu8,
-                2u64 -> 0x84u8,
-                _ -> 0x00u8
-            },
-        _ ->
-            match byte_index {
-                0u64 -> 0x66u8,
-                1u64 -> 0x0fu8,
-                2u64 -> 0x1fu8,
-                3u64 -> 0x84u8,
-                _ -> 0x00u8
+    };
+    let res: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(tpv_arch, byte_count);
+    match res.status == |tpv|::TPV_OK {
+        true -> PaddedByteCountResult { status: TP_OK, byte_count: res.padded_bytes },
+        false ->
+            match res.status == |tpv|::TPV_ERR_OVERFLOW {
+                true -> PaddedByteCountResult { status: TP_ERR_OVERFLOW, byte_count: 0u64 },
+                false -> PaddedByteCountResult { status: TP_ERR_SOURCE_SHAPE, byte_count: 0u64 }
             }
     }
 }
@@ -187,55 +122,8 @@ public machine append_x86_64_nop_padding(
     ensures result == start_offset + padding_count
     reaches none
 {
-    let target_slice: @mutable [u8] = @mutable out_bytes[start_offset..start_offset + padding_count];
-    append_loop(target_slice, 0u64);
+    _ = |tpv|::write_x86_64_nop_padding(out_bytes, start_offset, padding_count);
     start_offset + padding_count
-
-    machine write_nop_chunk(
-        buf: @mutable [u8],
-        chunk_start: u64,
-        chunk_len: u64,
-        byte_index: u64
-    )
-        requires chunk_start <= buf.length
-        requires chunk_len <= buf.length - chunk_start
-        requires byte_index <= chunk_len
-        reaches none
-        terminates by chunk_len - byte_index
-    {
-        transition byte_index < chunk_len {
-            false -> {},
-            true -> {
-                buf[chunk_start + byte_index] = x86_64_nop_byte(chunk_len, byte_index);
-                write_nop_chunk(buf, chunk_start, chunk_len, byte_index + 1u64)
-            }
-        }
-    }
-
-    machine append_loop(
-        buf: @mutable [u8],
-        write_offset: u64
-    )
-        requires write_offset <= buf.length
-        reaches none
-        terminates by buf.length - write_offset
-    {
-        transition write_offset < buf.length {
-            false -> {},
-            true -> {
-                let remaining: u64 = buf.length - write_offset;
-                transition remaining >= 9u64 {
-                    true -> {
-                        write_nop_chunk(buf, write_offset, 9u64, 0u64);
-                        append_loop(buf, write_offset + 9u64)
-                    },
-                    false -> {
-                        write_nop_chunk(buf, write_offset, remaining, 0u64);
-                    }
-                }
-            }
-        }
-    }
 }
 
 public machine classify_relocation_requirements(

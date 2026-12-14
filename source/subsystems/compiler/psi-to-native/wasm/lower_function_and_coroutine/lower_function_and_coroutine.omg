@@ -75,6 +75,7 @@ public machine align_up_8(
 ) -> u64
     reaches none
     requires value <= 1000000000u64
+    ensures result >= value && result <= value + 8u64
 {
     let rem: u64 = value % 8u64;
     match rem == 0u64 {

@@ -5,8 +5,9 @@
 // coroutine.rs}` 1:1 with zero heap allocation and proved totality.
 
 use atomics_and_memory64.omg as am;
-use memory_arena_and_validator.omg as mav;
 use simd_v128.omg as simd;
+use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as ecw;
+use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as lfc;
 
 public const STATE_TAG_OFFSET: u64 = 0u64;
 public const OUTCOME_TAG_OFFSET: u64 = 4u64;
@@ -89,7 +90,7 @@ machine sum_struct_arg_bytes_loop(
                 false -> 0xFFFFFFFFu64,
                 _ -> {
                     let clamped: u64 = clamp_min_8(raw_size);
-                    let aligned_slot: u64 = |mav|::align_up_u64(clamped, 8u64);
+                    let aligned_slot: u64 = |lfc|::align_up_8(clamped);
                     match aligned_slot <= 1048576u64 - cursor {
                         false -> 0xFFFFFFFFu64,
                         _ -> sum_struct_arg_bytes_loop(struct_arg_sizes, arg_index + 1u64, cursor + aligned_slot)
@@ -137,14 +138,14 @@ public machine compute_worker_coroutine_layout(
                         _ ->
                             match result_kind == CORO_RESULT_SCALAR {
                                 true -> 8u64,
-                                _ -> |mav|::align_up_u64(clamp_min_8(sret_size), 8u64)
+                                _ -> |lfc|::align_up_8(clamp_min_8(sret_size))
                             }
                     };
                     let reply_offset: u64 = res_offset + res_bytes;
-                    let reply_area_bytes: u64 = |mav|::align_up_u64(clamp_min_8(max_reply_bytes), 8u64);
-                    let locals_offset: u64 = |mav|::align_up_u64(reply_offset + reply_area_bytes, 8u64);
-                    let frame_offset: u64 = |mav|::align_up_u64(locals_offset + extra_local_count * 8u64, 16u64);
-                    let total_retained_bytes: u64 = |mav|::align_up_u64(frame_offset + frame_size, 16u64);
+                    let reply_area_bytes: u64 = |lfc|::align_up_8(clamp_min_8(max_reply_bytes));
+                    let locals_offset: u64 = |lfc|::align_up_8(reply_offset + reply_area_bytes);
+                    let frame_offset: u64 = |ecw|::align_up_16(locals_offset + extra_local_count * 8u64);
+                    let total_retained_bytes: u64 = |ecw|::align_up_16(frame_offset + frame_size);
                     WorkerCoroutineLayoutPlan {
                         ok: true,
                         arg_offset: CORO_HEADER_BYTES,

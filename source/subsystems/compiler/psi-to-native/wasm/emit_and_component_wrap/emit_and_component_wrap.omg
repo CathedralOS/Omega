@@ -96,6 +96,7 @@ public machine align_up_16(
 ) -> u64
     reaches none
     requires value <= 1000000000u64
+    ensures result >= value && result <= value + 16u64
 {
     let rem: u64 = value % 16u64;
     match rem == 0u64 {
@@ -197,8 +198,7 @@ public machine plan_materialized_entry_slots(
         terminates by params.length - param_index
     {
         match param_index < params.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let spec: StructuralParamLayoutSpec = params[param_index];
                 let clamped_align: u64 = match spec.align_bytes < 8u64 {
@@ -243,8 +243,7 @@ public machine plan_materialized_entry_slots(
                         };
                         frame.slot_count = write_index + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 $cursor_ref = safe_offset + safe_size;
                 walk_struct_params(params, param_index + 1u64, cursor_ref, frame)
@@ -266,8 +265,7 @@ public machine plan_materialized_entry_slots(
         terminates by trailing_count - trailing_index
     {
         match trailing_index < trailing_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let cur_bounded: u64 = match $cursor_ref <= 500000000u64 {
                     true -> $cursor_ref,
@@ -297,8 +295,7 @@ public machine plan_materialized_entry_slots(
                         };
                         frame.slot_count = write_index + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 $cursor_ref = safe_offset + safe_size;
                 walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, frame)
@@ -428,8 +425,7 @@ public machine toposort_wit_records(
         terminates by total_count - row_index
     {
         match row_index < total_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let row: WitRecordNode = rows[row_index];
                 let bounded_emitted: u64 = match result.emitted_count <= MAX_WIT_RECORDS {
@@ -450,16 +446,13 @@ public machine toposort_wit_records(
                                         result.emitted_count = bounded_emitted + 1u64;
                                         $progressed_ref = true;
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scan_one_round(rows, total_count, row_index + 1u64, result, progressed_ref)
             }
@@ -478,8 +471,7 @@ public machine toposort_wit_records(
         terminates by remaining_rounds
     {
         match result.emitted_count >= total_count {
-            true -> {
-            },
+            true -> {},
             false ->
                 match remaining_rounds == 0u64 {
                     true -> {

@@ -1,3 +1,4 @@
+use {omega}/build/dependency.omg;
 use component_validator_test.omg as cv_test;
 use simd_emit_test.omg as simd_test;
 use wasm_test.omg as wtest;
@@ -6,6 +7,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_wasm" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "emit_and_component_wrap" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lower_function_and_coroutine" }));
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
     _ = builder.tests.group::<|cv_test|::WasmComponentValidatorTests::run, |cv_test|::with_component_validator_bufs>();
