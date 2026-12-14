@@ -1,3 +1,4 @@
+use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
@@ -352,4 +353,59 @@ public machine test_record_pattern_around_a_block_keeps_separate_statement_lists
             crash Trap;
         }
     }
+}
+
+machine write_statements(
+    bytes: @mutable [u8],
+    offset: u64,
+    remaining: u64
+) -> u64
+    requires offset <= bytes.length
+    ensures result <= bytes.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> offset,
+        false -> {
+            let next: u64 = |src|::append_bytes(bytes, offset, "0;");
+            write_statements(bytes, next, remaining - 1)
+        }
+    }
+}
+
+public machine test_statement_handles_across_machine_bodies()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 1100];
+    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine a() {");
+    let split: u64 = write_statements(@mutable source[..], first, 128);
+    let second: u64 = |src|::append_bytes(@mutable source[..], split, "} machine b() {");
+    let end: u64 = write_statements(@mutable source[..], second, 384);
+
+    let overflow: u64 = |src|::append_bytes(@mutable source[..], end, "0;}");
+    check(|syntax|::parse_text(@source[..overflow], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.count == 0 && file.roots.tables.statements.count == 0 && file.roots.tables.statements.handle_count == 0);
+    let length: u64 = |src|::append_bytes(@mutable source[..], end, "}");
+    check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.tables.statements.count == 512 && file.roots.tables.statements.handle_count == 512);
+    check(file.roots.tables.statements.handles[127].arena_index == 128 && file.roots.tables.statements.handles[128].arena_index == 129);
+    check(file.roots.tables.statements.handles[511].arena_index == 512);
+}
+
+public machine test_large_nested_block_keeps_its_own_statement_range()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 360];
+    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; transition x { _ -> {");
+    let end: u64 = write_statements(@mutable source[..], first, 129);
+    let length: u64 = |src|::append_bytes(@mutable source[..], end, "} } }");
+    check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 131 && file.roots.tables.statements.handle_count == 2);
+    check(file.roots.tables.statements.block_count == 129 && file.roots.tables.statements.block_statements[0].arena_index == 2);
+    check(file.roots.tables.statements.block_statements[128].arena_index == 130);
+    check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 131);
 }
