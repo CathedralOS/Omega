@@ -127,6 +127,57 @@ public machine test_align_up_parity_and_guards()
     require_true(|psi|::align_up(1000001, 8) == 1000001);
 }
 
+public machine test_numeric_policy_import_scope()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    let src: @[u8] = "|p|::Wrapping omega language/core/numeric/numeric_policy.omg language/core/x.omg system/x.omg build/x.omg";
+    mutable prog: |pops|::ProgramArena;
+    prog.file_count = 1;
+    prog.files[1].path_start = 61;
+    prog.files[1].path_len = 19;
+    prog.import_count = 1;
+    prog.imports[1].file_id = 1;
+    prog.imports[1].alias_start = 1;
+    prog.imports[1].alias_len = 1;
+    prog.imports[1].path_start = 34;
+    prog.imports[1].path_len = 26;
+
+    // A relative numeric/numeric_policy.omg has builtin meaning only in core.
+    prog.mods.file_pkg_id[1] = |program_arena|::PKG_OMEGA;
+    require_true(policy(src, @prog) == |program_arena|::DOM_BIT_WRAPPING);
+    prog.files[1].path_start = 81;
+    prog.files[1].path_len = 12;
+    require_true(policy(src, @prog) == 0);
+    prog.files[1].path_start = 94;
+    prog.files[1].path_len = 11;
+    require_true(policy(src, @prog) == 0);
+    prog.files[1].path_start = 61;
+    prog.files[1].path_len = 19;
+    prog.mods.file_pkg_id[1] = |program_arena|::PKG_ROOT;
+    require_true(policy(src, @prog) == 0);
+
+    // Normalized imports still need the right package.
+    prog.mods.imp_rel_start[1] = 20;
+    prog.mods.imp_rel_len[1] = 40;
+    require_true(policy(src, @prog) == 0);
+    prog.mods.file_pkg_id[1] = |program_arena|::PKG_OMEGA;
+    require_true(policy(src, @prog) == |program_arena|::DOM_BIT_WRAPPING);
+    prog.mods.file_pkg_id[1] = |program_arena|::PKG_ROOT;
+    prog.mods.imp_root_start[1] = 14;
+    prog.mods.imp_root_len[1] = 5;
+    require_true(policy(src, @prog) == |program_arena|::DOM_BIT_WRAPPING);
+    prog.mods.imp_root_len[1] = 4;
+    require_true(policy(src, @prog) == 0);
+
+    machine policy(
+        source: @[u8],
+        program: @|pops|::ProgramArena
+    ) -> u8 {
+        |psi|::lookup_domain_bit_checked(source, program, |psi|::TY_U64, 0, 13, 1)
+    }
+}
+
 public machine test_domain_spans_qual_types_and_list_resolution()
     satisfies PsiConsolidationTests::run
     crashes? Trap
