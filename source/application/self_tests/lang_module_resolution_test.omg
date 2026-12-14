@@ -2340,6 +2340,40 @@ machine stream_array_call_results(
     |fix|::require_true(!check_window_call(retyped, @mutable pool, @sidx, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
 }
 
+machine stream_array_parameters(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    pool.meta_len = |pl_pool|::META_CAP;
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let declaration: @[u8] = "machine take(input:[u8; 2]) {}";
+    let end: u64 = base + declaration.length;
+    |fix|::require_true(index_signature_window(@mutable pool, declaration, ts, prog, @sidx, false));
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1));
+    |arena|::stream_decl_record_batch(@pool.buf[0..end], prog, |arena|::PKG_ROOT, 1, true, @mutable sidx);
+    |fix|::require_true(sidx.count == 1);
+    let local: @[u8] = "machine caller(x:u8) { let bytes:[u8; 2] = [x,x]; take(bytes); }";
+    let wrong_sign: @[u8] = "machine caller(x:i8) { let bytes:[i8; 2] = [x,x]; take(bytes); }";
+    let result_arg: @[u8] = "machine pair(x:u8) -> [u8; 2] { [x,x] } machine caller(x:u8) { take(pair(x)); }";
+    let short_arg: @[u8] = "machine pair(x:u8) -> [u8; 1] { [x] } machine caller(x:u8) { take(pair(x)); }";
+    |fix|::require_true(check_window_call(local, @mutable pool, @sidx, ts, prog, mono, ir, cs));
+    |fix|::require_true(!check_window_call(wrong_sign, @mutable pool, @sidx, ts, prog, mono, ir, cs) && !ir.ok);
+    |fix|::require_true(check_window_call(result_arg, @mutable pool, @sidx, ts, prog, mono, ir, cs));
+    |fix|::require_true(!check_window_call(short_arg, @mutable pool, @sidx, ts, prog, mono, ir, cs) && !ir.ok);
+}
+
 machine stream_constants_survive_file_reset(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

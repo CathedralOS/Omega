@@ -2104,6 +2104,7 @@ public machine scan_one_param(
         let t_s: u64 = |icor|::tok_start(ts, ty_start);
         let t_e: u64 = |icor|::tok_end(ts, end_i - 1);
         let p: |ptab|::Param = |ptab|::Param {
+            array_count: 0,
             pending_element: false,
             stream_slot: 0,
             elem_type: 0,

@@ -4069,7 +4069,7 @@ public machine resolve_param_type_info(
             true ->
                 |lcor|::ParamTypeInfo {
                     type_id: fast_ty,
-                    elem_type: match fast_ty == |psi|::TY_SLICE {
+                    elem_type: match fast_ty == |psi|::TY_SLICE || fast_ty == |psi|::TY_ARRAY {
                         true -> p.elem_type,
                         _ -> 0
                     },
@@ -4119,12 +4119,13 @@ public machine check_array_arg_len(
         let cur_d: u64 = mono.cur_depth;
         let rt: |mcor|::ResolvedType = match p.type_len > 0 {
             true -> |mono|::resolve_type_mono(src, prog, mono, p.type_start, p.type_len, callee_subst, cur_d),
-            _ -> |mcor|::ResolvedType {
-                    type_id: 0,
-                    elem_type: 0,
-                    array_len: 0,
+            _ ->
+                |mcor|::ResolvedType {
+                    type_id: p.type_id,
+                    elem_type: p.elem_type,
+                    array_len: p.array_count as u64,
                     copy_kind: 0,
-                    ok: false
+                    ok: p.type_id == |psi|::TY_ARRAY && p.elem_type != |psi|::TY_NONE
                 }
         };
         prog.mods.active_fid = saved_fid;

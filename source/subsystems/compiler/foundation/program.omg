@@ -1949,6 +1949,7 @@ public machine restore_stream_parameters(
             remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                 let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
+                    array_count: parameter.array_count,
                     pending_element: parameter.element_name != 0,
                     stream_slot: start as u16,
                     elem_type: parameter.elem_type,
@@ -3214,7 +3215,11 @@ public machine stream_decl_record_batch(
                                     _ -> 0
                                 },
                                 record_target: ((element.tgt_pkg as u64) << 32) | (element.tgt_fhash as u64),
-                                elem_type: shape.elem_type,
+                                array_count: parameter.array_count,
+                                elem_type: match shape.type_id == 6 && parameter.elem_type < 32 {
+                                    true -> parameter.elem_type,
+                                    _ -> shape.elem_type
+                                },
                                 type_id: match shape.type_id == 0 && parameter.type_len > 0 {
                                     true -> |ptab|::STREAM_NOMINAL,
                                     _ -> shape.type_id
