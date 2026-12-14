@@ -309,6 +309,55 @@ machine read_staged_dep_file(
     }
 }
 
+// A caller can precede every member of an import cycle in discovery order.
+// Only break a cycle after following its imports. The last file on this path
+// has no pending dependencies except ancestors, so it belongs to a cycle.
+// Keep the path separate from the completed set used by the next scan.
+public machine index_cycle_member(
+    pool: @|pl_pool|::ProjectPool,
+    done: |pl_pool|::FileSet,
+    start: u64
+) -> u64 {
+    follow(pool, done, start, |pl_pool|::MAX_LOADED_FILES)
+
+    machine follow(
+        pool: @|pl_pool|::ProjectPool,
+        seen: |pl_pool|::FileSet,
+        file: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            file >= |pl_pool|::MAX_LOADED_FILES || remaining == 0 -> file,
+            _ -> {
+                let path: |pl_pool|::FileSet = |pl_pool|::done_mask_set(seen, file);
+                let dep: u64 = pending_import(pool, pool.file_deps[file], path, 0);
+                transition dep < |pl_pool|::MAX_LOADED_FILES {
+                    true -> follow(pool, path, dep, remaining - 1),
+                    _ -> file
+                }
+            }
+        }
+    }
+
+    machine pending_import(
+        pool: @|pl_pool|::ProjectPool,
+        deps: |pl_pool|::FileSet,
+        seen: |pl_pool|::FileSet,
+        i: u64
+    ) -> u64
+        requires i <= |pl_pool|::MAX_LOADED_FILES
+        terminates by |pl_pool|::MAX_LOADED_FILES - i
+    {
+        transition {
+            i >= pool.file_count || i >= |pl_pool|::MAX_LOADED_FILES -> |pl_pool|::MAX_LOADED_FILES,
+            |pl_pool|::done_mask_has(deps, i) && !|pl_pool|::done_mask_has(seen, i) -> i,
+            _ -> pending_import(pool, deps, seen, i + 1)
+        }
+    }
+}
+
 // Phase 1: Read all queued files off disk (streaming cleanly past 256 KiB) and enqueue
 //          every transitive `use` dependency (bounded by MAX_LOADED_FILES).
 // Phase 2: Index all read files into `ProgramArena` in topological dependency order
@@ -798,7 +847,7 @@ machine load_and_index_queued_files(
     {
         transition i < pool.file_count && i < |pl_pool|::MAX_LOADED_FILES {
             true -> step_pr(pool, done_mask, i, fallback),
-            _ -> fallback
+            _ -> index_cycle_member(pool, done_mask, fallback)
         }
     }
 

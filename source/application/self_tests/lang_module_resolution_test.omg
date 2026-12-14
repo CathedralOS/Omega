@@ -1126,6 +1126,35 @@ machine environment_entries_cross_read_boundaries()
     );
 }
 
+machine import_cycle_skips_blocked_callers()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    // The entry and its constant provider both wait on the last two files.
+    let last: u64 = |pl_pool|::MAX_LOADED_FILES - 1;
+    pool.file_count = |pl_pool|::MAX_LOADED_FILES;
+    |pl_pool|::file_deps_set(@mutable pool, 0, 1);
+    |pl_pool|::file_deps_set(@mutable pool, 1, 255);
+    |pl_pool|::file_deps_set(@mutable pool, 255, last);
+    |pl_pool|::file_deps_set(@mutable pool, last, 255);
+    let empty: |pl_pool|::FileSet = |pl_pool|::done_mask_zero();
+    |fix|::require_true(|loader|::index_cycle_member(@pool, empty, 0) == last);
+    let done: |pl_pool|::FileSet = |pl_pool|::done_mask_set(empty, last);
+    |fix|::require_true(|pl_pool|::file_deps_ready(@pool, 255, done) && !|pl_pool|::file_deps_ready(@pool, 1, done));
+    // One more cycle branches off the last file. Its imports take priority
+    // over breaking the back edge to 255.
+    |pl_pool|::file_deps_set(@mutable pool, last, 256);
+    |pl_pool|::file_deps_set(@mutable pool, 256, 257);
+    |pl_pool|::file_deps_set(@mutable pool, 257, 256);
+    |fix|::require_true(|loader|::index_cycle_member(@pool, empty, 0) == 257);
+    let finished: |pl_pool|::FileSet = |pl_pool|::done_mask_set(|pl_pool|::done_mask_set(empty, 256), 257);
+    |fix|::require_true(|loader|::index_cycle_member(@pool, finished, 0) == last);
+    |fix|::require_true(|loader|::index_cycle_member(@pool, empty, |pl_pool|::MAX_LOADED_FILES) == |pl_pool|::MAX_LOADED_FILES);
+}
+
 machine file_dependencies_span_the_project_pool()
     satisfies |fix|::AppUnitTests::run
     crashes? Trap
