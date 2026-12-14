@@ -671,11 +671,12 @@ public machine encode_terminal_mechanism_identity(
         },
         1u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            let sub_ok: bool = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
             let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
                 true -> 33u64,
                 _ -> 0u64
             };
-            transition target_id.length <= 58u64 {
+            transition sub_ok && target_id.length > 0u64 && target_id.length <= 58u64 {
                 true -> {
                     out[0u64] = 1u8;
                     let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
@@ -696,7 +697,7 @@ public machine encode_terminal_mechanism_identity(
         },
         2u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition target_id.length <= 150u64 {
+            transition mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 150u64 {
                 true -> {
                     out[0u64] = 2u8;
                     let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
@@ -710,7 +711,7 @@ public machine encode_terminal_mechanism_identity(
         },
         3u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition target_id.length <= 118u64 {
+            transition target_id.length > 0u64 && target_id.length <= 118u64 {
                 true -> {
                     out[0u64] = 3u8;
                     let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
@@ -724,7 +725,8 @@ public machine encode_terminal_mechanism_identity(
         },
         4u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition target_id.length <= 80u64 {
+            let auth_ok: bool = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
+            transition auth_ok && target_id.length > 0u64 && target_id.length <= 80u64 {
                 true -> {
                     out[0u64] = 4u8;
                     let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
@@ -758,9 +760,36 @@ public machine compare_mechanism_identities(
 ) -> i8 {
     let le: EncodedMechanismBytes = encode_terminal_mechanism_identity(left);
     let re: EncodedMechanismBytes = encode_terminal_mechanism_identity(right);
-    transition le.ok && re.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES && re.len <= MAX_MECHANISM_IDENTITY_BYTES {
+    let l_ok: bool = le.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES;
+    let r_ok: bool = re.ok && re.len <= MAX_MECHANISM_IDENTITY_BYTES;
+    transition l_ok && r_ok {
         true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
-        _ -> 0i8
+        _ -> {
+            transition !l_ok && !r_ok {
+                true -> 0i8,
+                _ -> {
+                    transition !l_ok {
+                        true -> -1i8,
+                        _ -> 1i8
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_mechanism_to_digest_checked(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    mech: TerminalMechanismIdentity
+) -> bool {
+    let encoded: EncodedMechanismBytes = encode_terminal_mechanism_identity(mech);
+    transition encoded.ok && encoded.len <= MAX_MECHANISM_IDENTITY_BYTES {
+        true -> {
+            dde_be_u64(enc, encoded.len);
+            |dde|::dde_raw(enc, @encoded.bytes[0u64..encoded.len]);
+            true
+        },
+        _ -> false
     }
 }
 
@@ -768,12 +797,5 @@ public machine encode_mechanism_to_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     mech: TerminalMechanismIdentity
 ) {
-    let encoded: EncodedMechanismBytes = encode_terminal_mechanism_identity(mech);
-    transition encoded.ok && encoded.len <= MAX_MECHANISM_IDENTITY_BYTES {
-        true -> {
-            dde_be_u64(enc, encoded.len);
-            |dde|::dde_raw(enc, @encoded.bytes[0u64..encoded.len]);
-        },
-        _ -> dde_be_u64(enc, 0u64)
-    }
+    _ = encode_mechanism_to_digest_checked(enc, mech);
 }

@@ -572,6 +572,68 @@ machine test_checked_terminator_program_roots_and_mechanisms(
         permitted: no_disp
     };
     assert_true(|rcpt|::validate_leaf(bad_cb_site).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
+
+    // Unknown mechanism sub_kind and target_profile must fail closed instead of aliasing.
+    mutable bad_nf_sub: |mech|::TerminalMechanismIdentity = nf;
+    bad_nf_sub.sub_kind = 9u8;
+    assert_true(!|mech|::encode_terminal_mechanism_identity(bad_nf_sub).ok);
+    assert_true(|mech|::compare_mechanism_identities(bad_nf_sub, nf) != 0i8);
+
+    mutable bad_tb_sub: |mech|::TerminalMechanismIdentity = tb;
+    bad_tb_sub.sub_kind = 9u8;
+    assert_true(!|mech|::encode_terminal_mechanism_identity(bad_tb_sub).ok);
+
+    let bad_prof: |mech|::TerminalMechanismIdentity = |mech|::mechanism_syscall(99u8, 1u32, fill_digest32(10u8));
+    assert_true(!|mech|::encode_terminal_mechanism_identity(bad_prof).ok);
+
+    // Unknown custody kind, origin kind, and unencodable mechanism fail closed in validate_leaf and review_closure_leaves.
+    mutable bad_custody_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
+    bad_custody_leaf.custody.kind = 9u8;
+    assert_true(|rcpt|::validate_leaf(bad_custody_leaf).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+
+    mutable bad_origin_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
+    bad_origin_leaf.origin.kind = 9u8;
+    assert_true(|rcpt|::validate_leaf(bad_origin_leaf).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+
+    mutable bad_mech_leaf: |rcpt|::TerminalAuthorityClosureLeaf = ok_cb;
+    bad_mech_leaf.mechanism = bad_nf_sub;
+    assert_true(|rcpt|::validate_leaf(bad_mech_leaf).error == |rcpt|::REVIEW_ERR_MALFORMED_LEAF);
+
+    // Two leaves pointing to distinct IdentitySpan indices with identical text must be rejected as duplicates.
+    let alias_pool: [u8; 28] = "MachineControlMachineControl";
+    let alias_spans: [|rcpt|::IdentitySpan; 2] = [
+        |rcpt|::IdentitySpan { start: 0u64, end: 14u64 },
+        |rcpt|::IdentitySpan { start: 14u64, end: 28u64 }
+    ];
+    let c_idx1: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
+    let c_idx2: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 2u32, 2u32, fill_digest32(2u8));
+    let l_idx1: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: c_idx1,
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16),
+        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    let l_idx2: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: c_idx2,
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 760u16),
+        origin: |rcpt|::origin_checked_physical(1u64, 2u64),
+        exercised: no_disp,
+        permitted: no_disp
+    };
+    mutable alias_dups: [|rcpt|::TerminalAuthorityClosureLeaf; 2] = [l_idx1, l_idx2];
+    let r_alias_dup: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+        @mutable bufs.enc,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol,
+        no_perm,
+        @mutable alias_dups[..],
+        @alias_spans[..],
+        @alias_pool[..]
+    );
+    assert_true(r_alias_dup.error == |rcpt|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }
 
 machine test_permission_policy_custody_and_retained_reentry(
