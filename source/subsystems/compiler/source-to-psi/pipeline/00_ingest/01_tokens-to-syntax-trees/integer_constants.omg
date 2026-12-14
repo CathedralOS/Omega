@@ -19,25 +19,6 @@ public data Literal [copy] {
     type_length: u64;
 }
 
-machine fits(
-    ty: u16,
-    negative: bool,
-    magnitude: u64
-) -> bool {
-    let width: u64 = |psi|::int_bit_width(ty);
-    transition {
-        width < 2 || width > 64 -> false,
-        |psi|::is_signed_type(ty) -> {
-            let boundary: u64 = 1u64 << (width - 1);
-            match negative {
-                true -> magnitude <= boundary,
-                _ -> magnitude < boundary
-            }
-        },
-        _ -> !negative && (width == 64 || magnitude <= (18446744073709551615u64 >>(64 - width)))
-    }
-}
-
 public machine read_literal(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -108,7 +89,7 @@ public machine read_literal(
                 let source_ty: u16 = |ptab|::resolve_stream_scalar_ty(src, operand.type_start, operand.type_length);
                 transition {
                     |psi|::int_bit_width(ty) < 2 -> Literal { .. },
-                    (operand.type_length > 0 && !fits(source_ty, operand.negative, operand.magnitude)) || !fits(ty, operand.negative, operand.magnitude) ->
+                    (operand.type_length > 0 && (source_ty == 0 || !|scalars|::fits(operand.magnitude, source_ty, operand.negative))) || !|scalars|::fits(operand.magnitude, ty, operand.negative) ->
                         Literal { recognized: true, .. },
                     _ ->
                         walk(
@@ -149,7 +130,9 @@ public data Evaluation {
     type_start: u64;
     type_length: u64;
     carrier: u16;
-    limit: u64;
+    fixed_width: bool;
+    negative: bool;
+    negate_name: bool;
     exact: bool;
     // Name token and optional import alias of the next unresolved operand.
     missing: u64;
@@ -164,27 +147,15 @@ public machine begin(
     length: u64
 ) -> Evaluation {
     let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, start, length);
-    let limit: u64 = unsigned_limit(ty);
+    let fixed_width: bool = |psi|::int_bit_width(ty) >= 2;
     Evaluation {
         type_start: start,
         type_length: length,
         carrier: ty,
-        limit: limit,
+        fixed_width: fixed_width,
         infer: length == 0,
-        exact: length == 0 || limit > 0,
+        exact: length == 0 || fixed_width,
         ..
-    }
-}
-
-machine unsigned_limit(
-    ty: u16
-) -> u64 {
-    match ty {
-        |psi|::TY_U8 -> 255,
-        |psi|::TY_U16 -> 65535,
-        |psi|::TY_U32 -> 4294967295,
-        |psi|::TY_U64 -> 18446744073709551615,
-        _ -> 0
     }
 }
 
@@ -200,6 +171,7 @@ machine record_number(
     src: @[u8],
     token: |lex|::Token,
     parsed: |lex|::ParsedInt,
+    negative: bool,
     slot: u64,
     state: @mutable Evaluation
 )
@@ -208,7 +180,7 @@ machine record_number(
     transition {
         parsed.suf_kind == |lex|::INT_SUF_NONE -> {
             state.spellings[slot] = Spelling { .. };
-            state.values[slot] = |scalars|::Operand { ok: true, val: parsed.val, .. };
+            state.values[slot] = |scalars|::integer(parsed.val, negative, 0);
         },
         token.start <= src.length && token.len <= src.length - token.start -> {
             let length: u64 = |lex|::integer_suffix_length(src, token);
@@ -217,8 +189,8 @@ machine record_number(
                 true -> {
                     let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, after - length, length);
                     state.spellings[slot] = Spelling { start: after - length, length: length };
-                    state.values[slot] = |scalars|::Operand { ok: true, val: parsed.val, carrier: ty, .. };
-                    state.exact = state.exact && fits(ty, false, parsed.val);
+                    state.values[slot] = |scalars|::integer(parsed.val, negative, ty);
+                    state.exact = state.exact && |psi|::int_bit_width(ty) >= 2 && state.values[slot].ok;
                 },
                 _ -> {
                     state.exact = false;
@@ -237,7 +209,7 @@ data ConstStackStep [copy] {
     on: u64;
 }
 
-public machine op_code(
+machine op_code(
     k: u16
 ) -> u8 {
     match k {
@@ -253,7 +225,7 @@ public machine op_code(
         _ -> 0
     }
 }
-public machine op_prec(
+machine op_prec(
     op: u8
 ) -> u8 {
     match op {
@@ -291,7 +263,7 @@ machine apply_top(
         true -> |scalars|::apply_binary(operator, left, right),
         _ -> bitwise(state, op, left, right)
     };
-    transition result.ok && (result.carrier == 0 || unsigned_limit(result.carrier) > 0) {
+    transition result.ok {
         true -> {
             state.values[vn - 2] = result;
             match left.carrier == 0 {
@@ -314,28 +286,49 @@ machine bitwise(
     left: |scalars|::Operand,
     right: |scalars|::Operand
 ) -> |scalars|::Operand {
-    let carrier: u16 = match left.carrier != 0 {
-        true -> left.carrier,
-        _ -> right.carrier
+    let carrier: u16 = match {
+        left.carrier != 0 -> left.carrier,
+        right.carrier != 0 -> right.carrier,
+        _ -> state.carrier
     };
-    let limit: u64 = match carrier != 0 {
-        true -> unsigned_limit(carrier),
-        _ -> state.limit
-    };
+    let width: u64 = |psi|::int_bit_width(carrier);
     let shift: bool = op == 5 || op == 6;
+    let first: u64 = |scalars|::word(left);
+    let second: u64 = |scalars|::word(right);
     transition {
         !left.ok || !right.ok || left.exact.valid != 0 || right.exact.valid != 0 -> |scalars|::Operand { .. },
-        limit == 0 || left.val > limit || right.val > limit -> |scalars|::Operand { .. },
-        shift && carrier != 0 && right.val >= |psi|::int_bit_width(carrier) -> |scalars|::Operand { .. },
-        !shift && right.carrier != 0 && right.carrier != carrier -> |scalars|::Operand { .. },
-        op == 2 -> |scalars|::Operand { ok: true, val: left.val | right.val, carrier: carrier, .. },
-        op == 3 -> |scalars|::Operand { ok: true, val: left.val ^ right.val, carrier: carrier, .. },
-        op == 4 -> |scalars|::Operand { ok: true, val: left.val & right.val, carrier: carrier, .. },
-        op == 5 && right.val < 64 && left.val <= (limit >> right.val) -> |scalars|::Operand { ok: true, val: left.val <<% right.val, carrier: carrier, .. },
-        op == 6 && right.val < 64 -> |scalars|::Operand { ok: true, val: left.val >> right.val, carrier: carrier, .. },
+        width < 2 || width > 64 || !|scalars|::fits(left.val, carrier, left.negative) -> |scalars|::Operand { .. },
+        shift && (right.negative || second >= width) -> |scalars|::Operand { .. },
+        !shift && ((right.carrier != 0 && right.carrier != carrier) || !|scalars|::fits(right.val, carrier, right.negative)) -> |scalars|::Operand { .. },
+        op == 5 && second < 64 -> {
+            let limit: u64 = match left.negative {
+                true -> 1u64 << (width - 1),
+                _ -> |scalars|::maximum_value(carrier)
+            };
+            match left.val <= (limit >> second) {
+                true -> |scalars|::integer(left.val <<% second, left.negative, carrier),
+                _ -> |scalars|::Operand { .. }
+            }
+        },
+        op == 6 && second < 64 -> {
+            let mask: u64 = match left.negative {
+                true -> 18446744073709551615u64,
+                _ -> 0
+            };
+            |scalars|::from_word(((first ^ mask) >> second) ^ mask, left.negative, carrier)
+        },
+        op >= 2 && op <= 4 -> {
+            let bits: u64 = match op {
+                2 -> first | second,
+                3 -> first ^ second,
+                _ -> first & second
+            };
+            |scalars|::from_word(bits, |psi|::is_signed_type(carrier) && bits >= 0x8000000000000000u64, carrier)
+        },
         _ -> |scalars|::Operand { .. }
     }
 }
+
 public machine find_prior_const(
     src: @[u8],
     owner: u64,
@@ -400,7 +393,7 @@ machine push_op_loop(
         _ -> ConstStackStep { ok: false, vn: vn, on: on }
     }
 }
-public data NamedOperand [copy] {
+data NamedOperand [copy] {
     declaration: u64;
     qualifier: u64;
     name: u64;
@@ -408,7 +401,7 @@ public data NamedOperand [copy] {
 
 // Keep the source tokens on a lookup miss. A streamed batch may have
 // the declaration only in its retained index.
-public machine named_operand(
+machine named_operand(
     src: @[u8],
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
@@ -448,8 +441,8 @@ machine record_declaration(
         true -> d.byte_size as u16,
         _ -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
     };
-    state.exact = state.exact && (d.alias_type_len == 0 || evaluated) && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0;
-    record_integer(state, vn, ty, d.const_val, d.ret_type_start, d.ret_type_len);
+    state.exact = state.exact && (d.alias_type_len == 0 || evaluated);
+    record_integer(state, vn, ty, d.const_val, (d.flags & |ptab|::FLAG_CONST_NEGATIVE) != 0, d.ret_type_start, d.ret_type_len);
 }
 
 // A named operand keeps its own carrier until a conversion or reduction.
@@ -459,15 +452,22 @@ public machine record_integer(
     slot: u64,
     carrier: u16,
     value: u64,
+    negative: bool,
     start: u64,
     length: u64
 )
     requires slot < 32
 {
-    let limit: u64 = unsigned_limit(carrier);
-    state.exact = state.exact && limit > 0 && value <= limit;
+    let operand: |scalars|::Operand = |scalars|::from_word(value, negative, carrier);
+    let result: |scalars|::Operand = match
+    state.negate_name {
+        true -> |scalars|::integer(operand.val, !operand.negative, carrier), _ -> operand
+    }
+    ;
+    state.exact = state.exact && |psi|::int_bit_width(carrier) >= 2 && operand.ok && result.ok && (!state.negate_name || |psi|::is_signed_type(carrier));
+    state.negate_name = false;
     state.spellings[slot] = Spelling { start: start, length: length };
-    state.values[slot] = |scalars|::Operand { ok: true, val: value, carrier: carrier, .. };
+    state.values[slot] = result;
 }
 
 machine unresolved_operand(
@@ -515,9 +515,7 @@ public machine evaluate(
                     let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len);
                     transition pi.ok {
                         true -> {
-                            state.exact = state.exact && state.infer && pi.val == 0;
-                            record_number(src, ts.tokens[i + 1], pi, vn, state);
-                            state.values[vn].val = 0u64 -% pi.val;
+                            record_number(src, ts.tokens[i + 1], pi, true, vn, state);
                             evaluate(src, ts, prog, prior, i + 2, end_i, false, state, vn + 1, on)
                         },
                         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i + 1 }
@@ -527,11 +525,15 @@ public machine evaluate(
                     let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len);
                     transition pi.ok {
                         true -> {
-                            record_number(src, ts.tokens[i], pi, vn, state);
+                            record_number(src, ts.tokens[i], pi, false, vn, state);
                             evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
                         },
                         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
                     }
+                },
+                want_val && k == |lex|::TOK_MINUS && i + 1 < end_i && (|icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT || |icor|::tok_kind(ts, i + 1) == |lex|::TOK_PIPE) -> {
+                    state.negate_name = true;
+                    evaluate(src, ts, prog, prior, i + 1, end_i, true, state, vn, on)
                 },
                 // A bar in operator position remains bitwise OR. Consume the
                 // complete qualified operand before suspending evaluation.
@@ -572,7 +574,8 @@ public machine evaluate(
                     let value: |scalars|::Operand = |scalars|::land(state.values[vn - 1], carrier, |literals|::LANDING_EXPLICIT_AS);
                     transition value.ok {
                         true -> {
-                            record_integer(state, vn - 1, carrier, value.val, target.start, target.len);
+                            state.values[vn - 1] = value;
+                            state.spellings[vn - 1] = Spelling { start: target.start, length: target.len };
                             evaluate(src, ts, prog, prior, i + 2, end_i, false, state, vn, on)
                         },
                         _ -> |icor|::ConstTokRes { .. }
@@ -625,11 +628,12 @@ machine drain(
                 true -> {
                     state.type_start = state.spellings[0].start;
                     state.type_length = state.spellings[0].length;
-                    state.exact = state.exact && unsigned_limit(target) > 0;
+                    state.exact = state.exact && |psi|::int_bit_width(target) >= 2;
                 },
                 _ -> {}
             };
-            |icor|::ConstTokRes { ok: value.ok, val: value.val, next_i: 0 }
+            state.negative = value.negative;
+            |icor|::ConstTokRes { ok: value.ok, val: |scalars|::word(value), next_i: 0 }
         },
         on > 0 && top != 1 && vn >= 2 && apply_top(state, vn, top) -> drain(false, state, vn - 1, on - 1),
         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 }

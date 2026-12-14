@@ -3503,6 +3503,26 @@ machine index_signed_wide_expressions(
     require_true(|index|::scan_file(bits, tokens, program) && program.decl_count == 5);
     require_true(program.decls[1].const_val == 5 && program.decls[2].const_val == 9223372036854775808u64);
     require_true(program.decls[3].const_val == 18446744073709551614u64 && program.decls[4].const_val == 18446744073709551615u64 && program.decls[5].const_val == 7);
+    let signed: @[u8] = "const DIV: i32 = -7i32 / 2; const REM: i32 = -7i32 % 2; const HALF: i32 = -3i32 >> 1; const LOW: i32 = -1i32 << 31; const OTHER = (9i16 - 12) as i32;";
+    require_true(|index|::scan_file(signed, tokens, program) && program.decl_count == 5);
+    require_true(program.decls[1].const_val == 0u64 -% 3 && program.decls[2].const_val == 0u64 -% 1);
+    require_true(program.decls[3].const_val == 0u64 -% 2 && program.decls[4].const_val == 0u64 -% 2147483648);
+    require_true(program.decls[5].const_val == 0u64 -% 3 && (program.decls[5].flags & |tables|::FLAG_CONST_NEGATIVE) != 0);
+
+    let exact: @[u8] = "const FIRST: i64 = (-7 / 2 + 1 / 2) as i64; const SECOND: i32 = ((-7 / 2) * 2) as i32; const THIRD: i32 = (1 - 4) * 3;";
+    require_true(|index|::scan_file(exact, tokens, program) && program.decl_count == 3);
+    require_true(program.decls[1].const_val == 0u64 -% 3 && program.decls[2].const_val == 0u64 -% 7 && program.decls[3].const_val == 0u64 -% 9);
+    require_true(!|index|::scan_file("const BAD: i64 = 7 / 2;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = (7 / 2) * 2;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = (7 / 2) as i64;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = 5 % 2;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = -2147483648i32 / -1;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = -2147483648i32 % -1;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = -9223372036854775808i64 % -1;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = 1i32 << 31;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = 1i32 << 32;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = -1i32 + 2147483648;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i32 = (255u8 + 1) as i32;", tokens, program));
     require_true(!|index|::scan_file("const BAD: i64 = 1i64 << 63;", tokens, program));
     require_true(!|index|::scan_file("const BAD: i64 = -9223372036854775807i64 - 2i64;", tokens, program));
     require_true(!|index|::scan_file("const BAD: i64 = 9223372036854775807i64 + 1i64 - 1i64;", tokens, program));
