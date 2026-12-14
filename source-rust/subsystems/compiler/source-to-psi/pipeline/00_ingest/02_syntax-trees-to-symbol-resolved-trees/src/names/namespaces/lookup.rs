@@ -181,14 +181,13 @@ fn selection_ambiguity(
     with no ordinary constructor meaning reaches this, so a data declaration
     of the same spelling still wins through the ordinary lookup.
 */
-pub(crate) fn alias_case_carrier<'name>(
+pub(crate) fn alias_data_carrier(
     symbols: &SymbolTable,
     aliases: &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
-    name: &'name str,
+    owner: &str,
     reference: source_text::SourceSpan,
-) -> Option<(SymbolHandle, &'name str)> {
+) -> Option<SymbolHandle> {
     use crate::source_resolved::types::TypeReference;
-    let (owner, case) = name.rsplit_once("::")?;
     let mut current = symbols
         .lookup_top_level_by_name_and_kinds_from_source_matching(
             owner,
@@ -200,11 +199,7 @@ pub(crate) fn alias_case_carrier<'name>(
     // Expansion is acyclic, but stay bounded on a malformed table.
     for _ in 0..64 {
         match symbols.get(current).kind {
-            SymbolKind::Data => {
-                let selected =
-                    child_symbol_by_kinds(symbols, current, &[SymbolKind::Variant], case);
-                return selected.is_valid().then_some((current, case));
-            }
+            SymbolKind::Data => return Some(current),
             SymbolKind::TypeAlias => {}
             _ => return None,
         }
@@ -228,6 +223,18 @@ pub(crate) fn alias_case_carrier<'name>(
     None
 }
 
+pub(crate) fn alias_case_carrier<'name>(
+    symbols: &SymbolTable,
+    aliases: &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    name: &'name str,
+    reference: source_text::SourceSpan,
+) -> Option<(SymbolHandle, &'name str)> {
+    let (owner, case) = name.rsplit_once("::")?;
+    let current = alias_data_carrier(symbols, aliases, owner, reference)?;
+    let selected = child_symbol_by_kinds(symbols, current, &[SymbolKind::Variant], case);
+    selected.is_valid().then_some((current, case))
+}
+
 /// Whether `data` declares a case named `case`.
 pub(crate) fn data_declares_case(symbols: &SymbolTable, data: SymbolHandle, case: &str) -> bool {
     child_symbol_by_kinds(symbols, data, &[SymbolKind::Variant], case).is_valid()
@@ -247,6 +254,41 @@ pub(crate) fn constructor_type_through_aliases<'name>(
         None => Ok(aliases
             .and_then(|aliases| alias_case_carrier(symbols, aliases, name, reference))
             .map(|(owner, case)| (owner, Some(case)))),
+    }
+}
+
+/// When `name` is written as `Owner::Case` and `Owner` is a visible data
+/// declaration (or transparent alias expanding to one) without variant
+/// `Case`, returns `(owner_symbol, case)`.
+pub(crate) fn constructor_case_owner_through_aliases<'name>(
+    symbols: &SymbolTable,
+    aliases: Option<
+        &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    >,
+    name: &'name str,
+    reference: source_text::SourceSpan,
+) -> Result<Option<(SymbolHandle, &'name str)>, String> {
+    let Some((owner, case)) = name.rsplit_once("::") else {
+        return Ok(None);
+    };
+    match symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
+        owner,
+        &[SymbolKind::Data],
+        reference,
+        |_| true,
+    ) {
+        SymbolLookup::Ambiguous { first, second } => Err(selection_ambiguity(
+            symbols,
+            owner,
+            reference,
+            first,
+            second,
+            "constructor",
+        )),
+        SymbolLookup::Unique(symbol) => Ok(Some((symbol, case))),
+        SymbolLookup::NotFound => Ok(aliases
+            .and_then(|aliases| alias_data_carrier(symbols, aliases, owner, reference))
+            .map(|symbol| (symbol, case))),
     }
 }
 

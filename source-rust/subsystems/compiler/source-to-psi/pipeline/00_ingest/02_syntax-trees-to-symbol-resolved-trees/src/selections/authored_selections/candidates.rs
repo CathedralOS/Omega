@@ -376,6 +376,19 @@ pub(super) fn expression_candidates(
                             diagnostics::ResolutionRefusalKind::InvalidConstructorApplication,
                         )
                 })?;
+                let _ = crate::names::lookup::constructor_case_owner_through_aliases(
+                    &program.symbols,
+                    None,
+                    literal.type_name.as_str(),
+                    literal.type_name.source_span(),
+                )
+                .map_err(|message| {
+                    Diagnostic::error(message)
+                        .with_source_span(literal.type_name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstructorApplication,
+                        )
+                })?;
             }
             candidates.push(Candidate {
                 argument_path: None,

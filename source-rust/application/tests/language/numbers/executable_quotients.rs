@@ -163,6 +163,18 @@ fn a_generic_quotient_hides_even_the_key_used_by_its_relation() {
         "machine inspect(value: ByKey<u8>) -> i32 requires value.key.value == 9 {",
         "key",
     );
+    opaque_member_refused(
+        "generic_stored",
+        "let same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =",
+        "let bad_key(value: ByKey<u8>): i32 = value.key.value;\nlet same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =",
+        "key",
+    );
+    opaque_member_refused(
+        "generic_stored",
+        "let same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =",
+        "let bad_generic_key<T [copy]>(value: ByKey<T>): i32 = value.key.value;\nlet same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =",
+        "key",
+    );
 }
 
 #[test]
@@ -171,6 +183,14 @@ fn the_ordinary_carrier_still_selects_its_declared_fields() {
     let observe = "inspect(classify(a))";
     assert_eq!(source.matches(observe).count(), 1);
     let (output, report) = invoke(&source.replace(observe, "a.key.value"), &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let same_key = "let same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =";
+    assert_eq!(source.matches(same_key).count(), 1);
+    let with_math_projection = source.replace(
+        same_key,
+        "let carrier_key_value<T [copy]>(a: Tagged<T>): i32 = a.key.value;\nlet same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =",
+    );
+    let (output, report) = invoke(&with_math_projection, &["--check"]);
     assert!(output.status.success(), "{report}");
     let (output, report) = invoke(&source.replace(observe, "a.key.missing"), &["--check"]);
     assert_eq!(output.status.code(), Some(1), "{report}");

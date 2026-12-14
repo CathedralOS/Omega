@@ -1461,3 +1461,140 @@ fn bound_terminal_calls_keep_their_target_and_unbound_ones_refuse_their_machine(
         vec![(caller, DeferredRequest::ReceiverCallSelection)]
     );
 }
+
+#[test]
+fn mathematical_definition_parameter_types_resolve_quotient_and_record_members() {
+    let base = "
+        data Key [copy] { value: i32; }
+        data Tagged<T [copy]> [copy] { key: Key; payload: T; }
+        let same_key<T [copy]>(a: Tagged<T>, b: Tagged<T>): bool = a.key.value == b.key.value;
+        trait EqRel<T> {}
+        SameKey<T [copy]> satisfies EqRel<Tagged<T>> {}
+        data ByKey<T [copy]> [copy] = Tagged<T> % same_key<T>;
+    ";
+    let valid_source =
+        format!("{base}\nlet read_key<T [copy]>(value: Tagged<T>): i32 = value.key.value;");
+    let resolved = crate::resolve_fixture(&valid_source);
+    crate::lower_symbol_resolved_trees(&resolved)
+        .expect("ordinary field projection in generic MathematicalDefinition must type");
+
+    for bad_definition in [
+        "let bad_concrete(value: ByKey<u8>): i32 = value.key.value;",
+        "let bad_generic<T [copy]>(value: ByKey<T>): i32 = value.key.value;",
+    ] {
+        let source = format!("{base}\n{bad_definition}");
+        let resolved = crate::resolve_fixture(&source);
+        let diagnostic = crate::lower_symbol_resolved_trees(&resolved)
+            .expect_err("opaque quotient field projection in MathematicalDefinition must refuse");
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::QuotientOperationInvalid
+            )),
+            "{diagnostic:?}"
+        );
+        assert!(
+            diagnostic
+                .message
+                .contains("cannot access field `key` of opaque quotient `ByKey`"),
+            "{diagnostic:?}"
+        );
+    }
+}
+
+#[test]
+fn late_bound_struct_literals_with_missing_type_or_case_refuse_cleanly_in_stage_03() {
+    use crate::source_resolved::expression::ExpressionNode;
+    use crate::source_resolved::name::DiagnosticName;
+    use crate::source_state::deferred_refusals::DeferredRequest;
+
+    let base = "
+        data Sum { case Present(value: i32); }
+        machine entry() -> Sum { Sum::Present { value: 1i32 } }
+    ";
+    let resolved = crate::resolve_fixture(base);
+    let sum_symbol = resolved
+        .data_definitions
+        .iter()
+        .find(|data| resolved.symbols.name(data.symbol) == "Sum")
+        .unwrap()
+        .symbol;
+    let entry_symbol = resolved
+        .machines
+        .iter()
+        .find(|machine| resolved.symbols.name(machine.symbol) == "entry")
+        .unwrap()
+        .symbol;
+    let literal_handle = resolved
+        .tables
+        .bodies
+        .expressions
+        .iter_expressions()
+        .find_map(|(handle, node)| {
+            matches!(node, ExpressionNode::StructLiteral(_)).then_some(handle)
+        })
+        .expect("fixture contains a struct literal");
+
+    let mut missing_type = resolved.clone();
+    if let ExpressionNode::StructLiteral(literal) = missing_type
+        .tables
+        .bodies
+        .expressions
+        .expression_mut(literal_handle)
+    {
+        literal.type_symbol = SymbolHandle::invalid();
+        literal.case_name = None;
+        literal.case_symbol = None;
+        literal.type_name = DiagnosticName::new("Missing", Default::default());
+    }
+    let typed_missing_type = crate::lower_symbol_resolved_trees(&missing_type)
+        .expect("missing struct literal type symbol records per-declaration violation");
+    let refusal = typed_missing_type
+        .deferred_refusal(entry_symbol)
+        .expect("entry holds UndeclaredTypeName violation");
+    assert_eq!(refusal.request, DeferredRequest::UndeclaredTypeName);
+    assert!(refusal.request.is_violation());
+    assert_eq!(refusal.detail, "`Missing`");
+
+    let mut missing_case = resolved;
+    if let ExpressionNode::StructLiteral(literal) = missing_case
+        .tables
+        .bodies
+        .expressions
+        .expression_mut(literal_handle)
+    {
+        literal.type_symbol = sum_symbol;
+        literal.case_name = Some(DiagnosticName::new("Executable", Default::default()));
+        literal.case_symbol = Some(SymbolHandle::invalid());
+    }
+    let typed_missing_case = crate::lower_symbol_resolved_trees(&missing_case)
+        .expect("missing struct literal case symbol records per-declaration violation");
+    let refusal = typed_missing_case
+        .deferred_refusal(entry_symbol)
+        .expect("entry holds UndeclaredTypeName violation");
+    assert_eq!(refusal.request, DeferredRequest::UndeclaredTypeName);
+    assert!(refusal.request.is_violation());
+    assert_eq!(refusal.detail, "`Sum::Executable`");
+
+    // End-to-end Stage 02 -> Stage 03 check for `Sum::Executable { ... }`.
+    let e2e = "
+        data Sum { case Present(value: i32); }
+        machine entry() -> Sum { Sum::Executable { value: 1i32 } }
+    ";
+    let e2e_resolved = crate::resolve_fixture(e2e);
+    let e2e_entry = e2e_resolved
+        .machines
+        .iter()
+        .find(|machine| e2e_resolved.symbols.name(machine.symbol) == "entry")
+        .unwrap()
+        .symbol;
+    let e2e_typed = crate::lower_symbol_resolved_trees(&e2e_resolved)
+        .expect("unknown case in struct literal records per-declaration violation");
+    let e2e_refusal = e2e_typed
+        .deferred_refusal(e2e_entry)
+        .expect("entry holds UndeclaredTypeName violation");
+    assert_eq!(e2e_refusal.request, DeferredRequest::UndeclaredTypeName);
+    assert_eq!(e2e_refusal.detail, "`Sum::Executable`");
+    let span = e2e_refusal.source_span.span;
+    assert_eq!(&e2e[span.start..span.end], "Executable");
+}
