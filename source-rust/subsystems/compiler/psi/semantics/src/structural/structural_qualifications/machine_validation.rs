@@ -426,12 +426,12 @@ pub(super) fn byte_change_judgment(
 
 /// Pre-sorted per-machine view of `module.types.structural_qualification_changes`
 /// built once per module validation pass (zero allocation when empty).
-pub(super) struct MachineChangesIndex<'a> {
+pub(crate) struct MachineChangesIndex<'a> {
     sorted: Vec<&'a terminal_psi::StructuralQualificationChange>,
 }
 
 impl<'a> MachineChangesIndex<'a> {
-    pub(super) fn new(changes: &'a [terminal_psi::StructuralQualificationChange]) -> Self {
+    pub(crate) fn new(changes: &'a [terminal_psi::StructuralQualificationChange]) -> Self {
         if changes.is_empty() {
             return Self { sorted: Vec::new() };
         }
@@ -447,7 +447,7 @@ impl<'a> MachineChangesIndex<'a> {
         Self { sorted }
     }
 
-    pub(super) fn for_machine(
+    pub(crate) fn for_machine(
         &self,
         machine: MachineId,
     ) -> &[&'a terminal_psi::StructuralQualificationChange] {
@@ -521,15 +521,9 @@ pub(super) fn validate_machine(
                 let change = if changes.is_empty() {
                     None
                 } else {
-                    u32::try_from(ordinal).ok().and_then(|arg_ordinal| {
-                        let key = (edge, arg_ordinal);
-                        let pos =
-                            changes.partition_point(|row| (row.edge, row.argument_ordinal) < key);
-                        changes
-                            .get(pos)
-                            .is_some_and(|row| (row.edge, row.argument_ordinal) == key)
-                            .then_some(pos)
-                    })
+                    u32::try_from(ordinal)
+                        .ok()
+                        .and_then(|arg_ordinal| find_change_index(changes, (edge, arg_ordinal)))
                 };
                 match change {
                     Some(index) => {

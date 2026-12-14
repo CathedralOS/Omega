@@ -241,26 +241,15 @@ fn contains_projected_membership(
     projected[1..last_index].binary_search_by(cmp).is_ok()
 }
 
-fn find_change_index<K: Ord, V>(changes: &[(K, V)], target: K) -> Option<usize> {
-    let first = &changes.first()?.0;
-    match target.cmp(first) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = changes.len() - 1;
-    match target.cmp(&changes[last_index].0) {
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(last_index),
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    changes[1..last_index]
-        .binary_search_by(|(k, _)| k.cmp(&target))
-        .ok()
-        .map(|slot| 1 + slot)
+fn find_change_index(
+    changes: &[&StructuralQualificationChange],
+    target: (EdgeId, u32),
+) -> Option<usize> {
+    let pos = changes.partition_point(|row| (row.edge, row.argument_ordinal) < target);
+    changes
+        .get(pos)
+        .is_some_and(|row| (row.edge, row.argument_ordinal) == target)
+        .then_some(pos)
 }
 
 struct Declared<'a> {
@@ -530,6 +519,7 @@ use default_bindings::{
     type_has_defaults, validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
 };
 use default_requirements::{call_restored_domains, call_restored_domains_at};
+pub(crate) use machine_validation::MachineChangesIndex;
 use machine_validation::{byte_change_judgment, validate_machine};
 
 /// Check the exact membership transfers, domain theories and issuer routes.
@@ -712,18 +702,49 @@ pub fn byte_qualification_change_judgments_in(
     machine: &TerminalMachine,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Judged<Vec<(EdgeId, bool)>> {
-    let places = Declared::new(machine)?;
-    let mut changes: Vec<((EdgeId, u32), &terminal_psi::StructuralQualificationChange)> = module
+    let mut changes: Vec<_> = module
         .types
         .structural_qualification_changes
         .iter()
         .filter(|change| change.machine == machine.id)
-        .map(|change| ((change.edge, change.argument_ordinal), change))
         .collect();
-    if changes.len() > 1 && !changes.is_sorted_by_key(|(key, _)| *key) {
-        changes.sort_unstable_by_key(|(key, _)| *key);
+    if !changes.is_sorted_by_key(|change| (change.edge, change.argument_ordinal)) {
+        changes.sort_unstable_by_key(|change| (change.edge, change.argument_ordinal));
     }
-    if changes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+    byte_change_judgments(
+        &DescriptorRowSource::new(module),
+        machine,
+        analysis,
+        &changes,
+    )
+}
+
+/// Judge byte-domain changes using the same module's shared change and type
+/// indices. Each machine still checks its own declarations and successors.
+pub fn byte_qualification_change_judgments_with_analyses(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+) -> Judged<Vec<(EdgeId, bool)>> {
+    byte_change_judgments(
+        &DescriptorRowSource::of(analyses),
+        machine,
+        analysis,
+        analyses.qualification_changes(machine.id),
+    )
+}
+
+fn byte_change_judgments(
+    rows: &DescriptorRowSource<'_, '_>,
+    machine: &TerminalMachine,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    changes: &[&StructuralQualificationChange],
+) -> Judged<Vec<(EdgeId, bool)>> {
+    let module = rows.module();
+    let places = Declared::new(machine)?;
+    if changes.windows(2).any(|pair| {
+        pair[0].edge == pair[1].edge && pair[0].argument_ordinal == pair[1].argument_ordinal
+    }) {
         return malformed(
             Some(machine.id),
             "byte qualification change repeats an exact successor argument",
@@ -732,8 +753,7 @@ pub fn byte_qualification_change_judgments_in(
     let mut used = vec![false; changes.len()];
     let mut judgments = Vec::new();
     // Even a machine without casts must validate its declarations and
-    // successors. Only a matching transfer needs the module-wide index.
-    let mut types = None;
+    // successors. Only a matching transfer needs the module-wide type index.
     for block in &machine.blocks {
         let position =
             u32::try_from(block.operations.len()).map_err(|_| StructuralQualificationError {
@@ -753,10 +773,10 @@ pub fn byte_qualification_change_judgments_in(
                     machine: Some(machine.id),
                     detail: "byte qualification argument ordinal overflow",
                 })?;
-                let Some(change_idx) = find_change_index(&changes, (edge, ordinal)) else {
+                let Some(change_idx) = find_change_index(changes, (edge, ordinal)) else {
                     continue;
                 };
-                let change = changes[change_idx].1;
+                let change = changes[change_idx];
                 let parameter = target
                     .structural_parameters
                     .get(ordinal as usize)
@@ -769,11 +789,7 @@ pub fn byte_qualification_change_judgments_in(
                 used[change_idx] = true;
                 if let Some(established) = byte_change_judgment(
                     module,
-                    types.get_or_insert_with(|| {
-                        crate::descriptor_lifetimes::StructuralTypeIndex::new(
-                            &module.types.structural_types,
-                        )
-                    }),
+                    rows.type_index(),
                     &places,
                     change,
                     source,

@@ -20,16 +20,17 @@ impl<'a> Storage<'a> {
     /// producers supply predicates through the shared source-free owner.
     pub(crate) fn byte_predicate_establishments(
         &self,
-        module: &terminal_psi::TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         references: &mut DescriptorAnalysis<'a>,
     ) -> Checked<Vec<StorageUse>> {
+        let module = analyses.module();
         let mut verdicts = Vec::new();
         #[cfg(feature = "publication-profile")]
         let sample =
             crate::reports::profile::BYTE_CHANGES.start(module.types.structural_types.len());
         let changes =
-            terminal_semantics::structural_qualifications::byte_qualification_change_judgments_in(
-                module,
+            terminal_semantics::structural_qualifications::byte_qualification_change_judgments_with_analyses(
+                analyses,
                 self.lowered,
                 references,
             )
