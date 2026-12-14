@@ -1,5 +1,6 @@
 use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64.omg as arm;
 use cli/native_bindings.omg;
+use cli/component_applications.omg;
 use cli/project_inventory.omg as inv;
 use cli/build_report.omg;
 use cli/build_imports.omg;
@@ -621,6 +622,7 @@ public machine load_build_policies_leaf(
     pol.authored_optimizations = 0;
     pol.bad_opt_name_len = 0;
     pol.bindings.nat_ffi_count = 0;
+    pol.bindings.applications = |component_applications|::Applications { .. };
     |elf64|::elf_link_spec_init(false, false, @mutable pol.bindings.elf_imports.spec);
     pol.err_code = 0;
     pol.err_msg_kind = 0;
@@ -810,6 +812,10 @@ public machine load_build_policies_leaf(
                 @mutable dep_t,
                 @mutable dep_pos
             );
+            match rc == 0 && sidx.active == 0 && cfg.representation_count > 0 {
+                true -> |component_applications|::collect(bsrc, cfg, prog_src, prog, @pol.prov, @mutable pol.bindings.applications),
+                _ -> {}
+            };
             transition {
                 rc == |arena|::CHK_BOUNDARY_UNBOUND -> {
                     pol.ok = false;
@@ -1342,6 +1348,10 @@ public machine load_build_policies_leaf(
                     pol.excl_svc_mask = step_svc_mask;
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;
                     merge_excl_targets(@mutable pol.excl_targets, @step_targets, 0);
+                    match rc == 0 && sidx.active == 0 && cfg.representation_count > 0 {
+                        true -> |component_applications|::collect(bsrc, cfg, prog_src, prog, @pol.prov, @mutable pol.bindings.applications),
+                        _ -> {}
+                    };
                     match rc == 0 && cfg.nat_bind_count > 0 {
                         true -> |native_bindings|::resolve(bsrc, cfg, prog_src, prog, @mutable pol.prov, sidx, @mutable pol.bindings),
                         _ -> {}
@@ -2321,12 +2331,13 @@ public machine os_handle_build_loaded_deferred(
         _ -> 0
     };
     pol.bindings.elf_imports.spec.call_patch_count = 0;
-    let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.import_count > 0 {
+    let conflict: bool = main_id > 0 && |component_applications|::conflicts(prog, @pol.bindings.applications, @out);
+    let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && !conflict && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.import_count > 0 {
         true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.bindings.elf_imports, prog, 0),
         false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
     };
     let missing_table_issuer: bool = main_id > 0 && pol.bindings.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
-    let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
+    let linked: u64 = match main_id > 0 && !conflict && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
             pol,
             prog,
             @mutable out,
@@ -2349,6 +2360,12 @@ public machine os_handle_build_loaded_deferred(
         linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.call_patch_count > 0 ->
             blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.bindings.elf_imports.spec),
         linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
+        conflict -> {
+            |stderr_svc|::ErrorConsole::write("error: build ");
+            |stderr_svc|::ErrorConsole::write(path);
+            |stderr_svc|::ErrorConsole::write_line(" (err=70, stage=emit, pos=0): component import/export calling applications differ");
+            1
+        },
         missing_table_issuer -> {
             |stderr_svc|::ErrorConsole::write("error: build ");
             |stderr_svc|::ErrorConsole::write(path);

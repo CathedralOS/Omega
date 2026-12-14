@@ -1,5 +1,6 @@
 // Resolve explicit native operation bindings for the selected target.
 use cli/build_imports.omg;
+use cli/component_applications.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -19,6 +20,7 @@ public data StreamImport [copy] {
 }
 
 public data NativeBindings {
+    applications: |component_applications|::Applications;
     elf_imports: |elf64|::ElfImportBindings;
     nat_ffi_count: u64;
     nat_ffi_req_did: [u64; 32];
