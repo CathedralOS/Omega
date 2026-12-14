@@ -1265,6 +1265,37 @@ fn a_const_array_argument_uses_a_machine_length() {
 }
 
 #[test]
+fn constant_arguments_distinguish_exact_and_typed_division() {
+    let package = PackageKeyIdentity::from_digest([0x7c; 32]).unwrap();
+    let valid = "machine take<const A: [u64; 6]>() {}
+    public machine published() {
+        take::<([6 / 2, 7u64 / 2, 7 / 2u64, 7u64 % 2, (7u64 / 2) * 2, 18446744073709551615 / 3])>();
+    }";
+    let (files, root) = captured(package, valid);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    for (expression, reason) in [
+        ("7 / 2", "exact value 7/2"),
+        ("(7 / 2) * 2", "calculation is fractional"),
+        ("6 % 2", "type at least one operand"),
+        ("(6 / 2) % 2", "type at least one operand"),
+        ("1u64 / 0", "divisor must be proven nonzero"),
+        ("1u64 % 0", "divisor must be proven nonzero"),
+    ] {
+        let invalid = format!(
+            "machine take<const A: [u64; 1]>() {{}}
+            public machine published() {{ take::<([{expression}])>(); }}"
+        );
+        let (files, root) = captured(package, &invalid);
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{expression}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_const_array_argument_uses_the_full_unsigned_range() {
     let package = PackageKeyIdentity::from_digest([0x7b; 32]).unwrap();
     let source = "machine take<const N: u64, const A: [u64; N * 2 - 8589934590]>() {}

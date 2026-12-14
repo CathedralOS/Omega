@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -87,6 +86,35 @@ public machine test_exact_integer_folding_and_carrier_policies()
     require_true(
         match r5.status {
             |cie|::ExactIntStatus::Value -> r5.value == 4i64,
+            _ -> false
+        }
+    );
+
+    let fractional: |cie|::UnsignedDivision = |cie|::unsigned_division(|cie|::BinaryOp::Div, 7, 2, false);
+    let untyped: |cie|::UnsignedDivision = |cie|::unsigned_division(|cie|::BinaryOp::Mod, 6, 2, false);
+    let zero: |cie|::UnsignedDivision = |cie|::unsigned_division(|cie|::BinaryOp::Mod, 7, 0, true);
+    let wide: |cie|::UnsignedDivision = |cie|::unsigned_division(|cie|::BinaryOp::Div, 18446744073709551615u64, 3, false);
+    require_true(
+        match fractional.status {
+            |cie|::ExactIntStatus::Undecided -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match untyped.status {
+            |cie|::ExactIntStatus::Undecided -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match zero.status {
+            |cie|::ExactIntStatus::RefusedDivZero -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match wide.status {
+            |cie|::ExactIntStatus::Value -> wide.value == 6148914691236517205u64,
             _ -> false
         }
     );

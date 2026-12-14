@@ -3,6 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {typed_trees_const_eval_and_canonical}/const_integer_eval.omg as integers;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 
 // A literal and any plain integer casts around it have a known value
@@ -242,15 +243,13 @@ machine combine_types(
         _ -> right
     };
     state.types[vn - 2] = result;
-    let a: u64 = state.values[vn - 2];
     let b: u64 = state.values[vn - 1];
     transition result.carrier == 0 {
         true -> {
-            // Anonymous division must stay integral until landing. Bitwise
-            // operations need at least one typed operand.
+            // Bitwise operations need at least one typed operand.
             match state.infer {
                 true -> {
-                    state.exact = state.exact && op > 6 && (op != 10 || (b > 0 && a % b == 0));
+                    state.exact = state.exact && op > 6;
                     18446744073709551615
                 },
                 _ -> state.limit
@@ -361,9 +360,19 @@ machine apply_top(
             state.values[vn - 2] = a *% b;
             true
         },
-        op == 10 && b > 0 -> {
-            state.values[vn - 2] = a / b;
-            true
+        op == 10 || op == 11 -> {
+            let operation: |integers|::BinaryOp = match op == 10 {
+                true -> |integers|::BinaryOp::Div,
+                _ -> |integers|::BinaryOp::Mod
+            };
+            let result: |integers|::UnsignedDivision = |integers|::unsigned_division(operation, a, b, state.types[vn - 2].carrier != 0);
+            match result.status {
+                |integers|::ExactIntStatus::Value -> {
+                    state.values[vn - 2] = result.value;
+                    true
+                },
+                _ -> false
+            }
         },
         _ -> false
     }
@@ -534,7 +543,10 @@ public machine evaluate(
     transition i < end_i && i < |lex|::TOK_LAST {
         true -> {
             let k: u16 = |icor|::tok_kind(ts, i);
-            let oc: u8 = op_code(k);
+            let oc: u8 = match k == |lex|::TOK_PERCENT {
+                true -> 11,
+                _ -> op_code(k)
+            };
             transition {
                 want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
                     state.operators[on] = 1;

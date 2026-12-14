@@ -3391,6 +3391,53 @@ machine lower_scalar_identity_carrier(
     require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
 }
 
+machine lower_const_array_division(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    machine_ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine take<const A: [u64; 6]>() {} public machine published() { take::<([6 / 2, 7u64 / 2, 7 / 2u64, 7u64 % 2, (7u64 / 2) * 2, 18446744073709551615 / 3])>(); }";
+    require_true(|index|::scan_file(valid, tokens, program));
+    let caller: u64 = find_last_machine_did(program);
+    require_true(lower_plain(valid, program, specializations, caller, tokens, machine_ir) && machine_ir.ok);
+    require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].count == 6);
+    let array: |pops|::StaticAggregate = program.static_aggregates[1];
+    require_true(array.values[0] == 3 && array.values[1] == 3 && array.values[2] == 3 && array.values[3] == 1 && array.values[4] == 6 && array.values[5] == 6148914691236517205u64);
+
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([7 / 2])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(7 / 2) * 2])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([6 % 2])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([1u64 / 0])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([1u64 % 0])>(); }", tokens, program, specializations, machine_ir);
+    refused(
+        "const HALF: u64 = 7 / 2; machine take<const A: [u64; 1]>() {} machine probe() { take::<([HALF])>(); }",
+        tokens,
+        program,
+        specializations,
+        machine_ir
+    );
+
+    machine refused(
+        source: @[u8],
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        specializations: @mutable |mcor|::MonoTable,
+        machine_ir: @mutable |psi|::TerminalMachine
+    )
+        crashes? Trap
+        terminates?
+    {
+        require_true(|index|::scan_file(source, tokens, program));
+        let caller: u64 = find_last_machine_did(program);
+        require_true(!lower_plain(source, program, specializations, caller, tokens, machine_ir) && program.static_aggregate_count == 0);
+    }
+}
+
 machine lower_wide_const_array_arithmetic(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

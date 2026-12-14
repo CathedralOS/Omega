@@ -3329,6 +3329,16 @@ machine index_integer_expression_values(
     require_true(prog.decls[3].const_val == 0 && prog.decls[3].alias_type_len == 0);
     require_true(prog.decls[4].const_val == 7 && prog.decls[4].alias_type_len == 0);
 
+    let division: @[u8] = "const FIRST: u64 = 6 / 2; const SECOND: u64 = 7 / 2u64; const THIRD = 7u64 % 2;";
+    require_true(|index|::scan_file(division, ts, prog) && prog.decl_count == 3);
+    require_true(prog.decls[1].alias_type_len == 0 && prog.decls[1].const_val == 3);
+    require_true(prog.decls[2].alias_type_len == 0 && prog.decls[2].const_val == 3);
+    require_true(prog.decls[3].alias_type_len == 0 && prog.decls[3].const_val == 1);
+
+    let deferred: @[u8] = "const HALF: u64 = 7 / 2; const WHOLE: u64 = (7 / 2) * 2; const REM: u64 = 6 % 2;";
+    require_true(|index|::scan_file(deferred, ts, prog) && prog.decl_count == 3);
+    require_true(prog.decls[1].alias_type_len > 0 && prog.decls[2].alias_type_len > 0 && prog.decls[3].alias_type_len > 0);
+
     // Neither a failed fold nor a wrapped intermediate may become a literal.
     let pending: @[u8] = "const DIV: u64 = 4 / 0; const OTHER: u64 = DIV + 1; const WRAP: u8 = 255 + 1 - 1;";
     require_true(|index|::scan_file(pending, ts, prog) && prog.decl_count == 3);
