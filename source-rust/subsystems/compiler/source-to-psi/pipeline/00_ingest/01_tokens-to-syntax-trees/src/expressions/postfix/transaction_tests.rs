@@ -156,7 +156,7 @@ fn static_addition_keeps_both_operands_and_the_operator() {
 
 #[test]
 fn uninvoked_names_keep_their_arguments_and_source_spans() {
-    let source = "machine f() { use_it(A::g::<'a, T, 2>, h::<'b>) }";
+    let source = "machine process_batch() { register(Storage::encode::<'source, Entry, 2>, validate::<'index>) }";
     let parsed = crate::tests::parse_source(source);
     let expressions = &parsed.expressions;
     let mut names = expressions.iter_expressions().filter_map(|(handle, node)| {
@@ -175,19 +175,21 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
         ))
     });
     let (text, members, application) = names.next().expect("qualified name");
-    assert_eq!(text, "A::g::<'a, T, 2>");
+    assert_eq!(text, "Storage::encode::<'source, Entry, 2>");
     assert_eq!(members.len(), 2);
-    assert_eq!(members[1].as_str(&parsed), "g");
-    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "a");
+    assert_eq!(members[1].as_str(&parsed), "encode");
+    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "source");
     assert_eq!(application.arguments.len(), 2);
     assert!(application.arguments[1].const_literal.is_some());
     let (text, _, application) = names.next().expect("lifetime-only name");
-    assert_eq!(text, "h::<'b>");
-    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "b");
+    assert_eq!(text, "validate::<'index>");
+    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "index");
     assert!(application.arguments.is_empty());
     assert!(names.next().is_none());
 
-    let parsed = crate::tests::parse_source("machine f() { match g::<T> { _ -> x } }");
+    let parsed = crate::tests::parse_source(
+        "machine process_batch() { match encode::<Entry> { _ -> record } }",
+    );
     assert!(parsed.expressions.iter_expressions().any(|(_, node)| {
         matches!(
             node,
@@ -202,11 +204,11 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
 #[test]
 fn application_lookahead_leaves_qualified_names_to_the_parser() {
     for (source, selected) in [
-        ("| lib | :: A :: go", false),
-        ("| lib | :: A :: go::<T>()", false),
-        ("| lib | :: A :: go::<T>::field", true),
-        ("| lib | :: A :: go::<T", false),
-        ("| lib | :: A ::", false),
+        ("| catalog | :: Storage :: load", false),
+        ("| catalog | :: Storage :: load::<Entry>()", false),
+        ("| catalog | :: Storage :: load::<Entry>::field", true),
+        ("| catalog | :: Storage :: load::<Entry", false),
+        ("| catalog | :: Storage ::", false),
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(source)
             .tokenize()
@@ -231,7 +233,7 @@ fn application_lookahead_leaves_qualified_names_to_the_parser() {
 
 #[test]
 fn static_paths_keep_qualified_heads_and_individual_members() {
-    let source = "machine f() { Owner::<| lib | :: A :: go>::field :: value } use lib.omg;";
+    let source = "machine process_batch() { Owner::<| catalog | :: Storage :: load>::field :: value } use catalog.omg;";
     let parsed = crate::tests::parse_source(source);
     let expressions = &parsed.expressions;
     let (handle, owner) = expressions
@@ -248,12 +250,18 @@ fn static_paths_keep_qualified_heads_and_individual_members() {
         })
         .unwrap();
     let span = expressions.source_span(handle).span;
-    assert_eq!((span.start, span.end), (14, 57));
+    assert_eq!(
+        &source[span.start..span.end],
+        "Owner::<| catalog | :: Storage :: load>::field :: value"
+    );
     let argument = &owner.arguments[0].path;
     assert_eq!(argument.len(), 2);
-    assert_eq!(argument[0].as_str(&parsed), "|lib|::A");
-    assert_eq!(argument[0].source_span().span.start, 22);
-    assert_eq!(argument[1].as_str(&parsed), "go");
+    assert_eq!(argument[0].as_str(&parsed), "|catalog|::Storage");
+    assert_eq!(
+        argument[0].source_span().span.start,
+        source.find('|').unwrap()
+    );
+    assert_eq!(argument[1].as_str(&parsed), "load");
     let leaf = expressions.static_member(owner.member).unwrap();
     assert_eq!(leaf.path.len(), 2);
     assert_eq!(leaf.path[0].as_str(&parsed), "field");
@@ -262,7 +270,7 @@ fn static_paths_keep_qualified_heads_and_individual_members() {
 
 #[test]
 fn selected_members_keep_each_application_on_its_own_path() {
-    let source = "machine f() { consume(A::Owner::<'a, T>::Group::<'b, U>::field::value, Buffer::<u32>::used) }";
+    let source = "machine process_batch() { consume(Storage::Owner::<'source, Entry>::Group::<'index, Key>::field::value, Buffer::<u32>::used) }";
     let parsed = crate::tests::parse_source(source);
     let expressions = &parsed.expressions;
     let mut selections = expressions.iter_expressions().filter_map(|(handle, node)| {
@@ -277,14 +285,17 @@ fn selected_members_keep_each_application_on_its_own_path() {
         Some((&source[span.start..span.end], application))
     });
     let (text, owner) = selections.next().unwrap();
-    assert_eq!(text, "A::Owner::<'a, T>::Group::<'b, U>::field::value");
-    assert_eq!(owner.lifetime_arguments[0].as_str(&parsed), "a");
-    assert_eq!(owner.arguments[0].path[0].as_str(&parsed), "T");
+    assert_eq!(
+        text,
+        "Storage::Owner::<'source, Entry>::Group::<'index, Key>::field::value"
+    );
+    assert_eq!(owner.lifetime_arguments[0].as_str(&parsed), "source");
+    assert_eq!(owner.arguments[0].path[0].as_str(&parsed), "Entry");
     let group = expressions.static_member(owner.member).unwrap();
     assert_eq!(group.path[0].as_str(&parsed), "Group");
     let application = group.application.as_ref().unwrap();
-    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "b");
-    assert_eq!(application.arguments[0].path[0].as_str(&parsed), "U");
+    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "index");
+    assert_eq!(application.arguments[0].path[0].as_str(&parsed), "Key");
     let leaf = expressions.static_member(application.member).unwrap();
     assert_eq!(leaf.path.len(), 2);
     assert_eq!(leaf.path[0].as_str(&parsed), "field");
@@ -297,7 +308,7 @@ fn selected_members_keep_each_application_on_its_own_path() {
     assert_eq!(used.path[0].as_str(&parsed), "used");
     assert!(used.application.is_none());
     assert!(selections.next().is_none());
-    crate::tests::parse_error("machine f() { Owner::<T>::Group::<U>:: }");
+    crate::tests::parse_error("machine process_batch() { Owner::<Entry>::Group::<Key>:: }");
 }
 
 #[test]
@@ -305,7 +316,7 @@ fn applied_array_length_keeps_its_expression() {
     use syntax_trees::item::Item;
     use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
 
-    let parsed = crate::tests::parse_source("data Row = [u8; Size::<T>];");
+    let parsed = crate::tests::parse_source("data Row = [u8; Size::<Entry>];");
     let Item::TypeAlias(alias) = parsed.root_items().next().unwrap() else {
         panic!("array alias");
     };
@@ -325,21 +336,20 @@ fn applied_array_length_keeps_its_expression() {
 
 #[test]
 fn uninvoked_names_cannot_be_called_or_used_as_compound_targets() {
-    let error = crate::tests::parse_error("machine f() { (g::<T>)() }");
+    let source = "machine process_batch() { (encode::<Entry>)() }";
+    let error = crate::tests::parse_error(source);
     assert_eq!(
         error.kind,
         diagnostics::ParseRefusalKind::NonCallableDescription
     );
-    assert_eq!(
-        (error.source_span.span.start, error.source_span.span.end),
-        (14, 24)
-    );
-    crate::tests::parse_error("machine f() { g::<T> += 1; }");
+    let span = error.source_span.span;
+    assert_eq!(&source[span.start..span.end], "(encode::<Entry>)()");
+    crate::tests::parse_error("machine process_batch() { encode::<Entry> += 1; }");
 }
 
 #[test]
 fn uninvoked_symbols_still_validate_lifetime_order() {
-    let tokens = crate::frontend_fixture::Lexer::new("<T, 'late>")
+    let tokens = crate::frontend_fixture::Lexer::new("<Entry, 'late>")
         .tokenize()
         .unwrap();
     let source_id = source_text::SourceId(7);
@@ -351,11 +361,11 @@ fn uninvoked_symbols_still_validate_lifetime_order() {
 #[test]
 fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
     for spelling in [
-        "::<Outer<T>()",
-        "::<Outer<T>; next>()",
-        "::<Outer<T>)>()",
-        "::<Outer<T>>",
-        "::<T, 'late>()",
+        "::<Outer<Entry>()",
+        "::<Outer<Entry>; next>()",
+        "::<Outer<Entry>)>()",
+        "::<Outer<Entry>>",
+        "::<Entry, 'late>()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
         "::<42, 0xffu0>()",
@@ -367,14 +377,17 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         let mut syntax = SyntaxTrees::new(source_text::SourceId(7));
         let prefix = syntax.expressions.insert(ExpressionNode::Boolean(true));
         let input = Input::new(source_text::SourceId(7), &tokens, &mut syntax);
-        let types = syntax.type_references.type_reference_count();
+        let initial_type_count = syntax.type_references.type_reference_count();
         assert!(
             try_parse_static_machine_arguments(&mut syntax, input)
                 .unwrap()
                 .is_none()
         );
         assert_eq!(syntax.expressions.iter_expressions().count(), 1);
-        assert_eq!(syntax.type_references.type_reference_count(), types);
+        assert_eq!(
+            syntax.type_references.type_reference_count(),
+            initial_type_count
+        );
         assert!(matches!(
             syntax.expressions.expression(prefix),
             ExpressionNode::Boolean(true)

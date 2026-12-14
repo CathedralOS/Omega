@@ -28,7 +28,7 @@ public machine test_nested_call_arguments_and_statements()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { _ = a.b(g(1), [2, 3]; proof, ok,); T::op(); a.b() }";
+    let source: @[u8] = "machine process_batch() { _ = writer.append(encode(1), [2, 3]; proof, verified,); Queue::flush(); writer.append() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 15 && file.roots.tables.expressions.handle_count == 5);
     check(file.roots.tables.expressions.expression_handles[0].arena_index == 4);
@@ -39,22 +39,22 @@ public machine test_nested_call_arguments_and_statements()
     match file.roots.tables.expressions.nodes[8] {
         |values|::ExpressionNode::Call { value } -> {
             check(!value.target_is_static && value.callee.arena_index == 2 && value.receiver.arena_index == 1);
-            check(value.target.source_span.span.start == 20 && value.target.source_span.span.end == 21);
+            check(value.target.source_span.span.start == 37 && value.target.source_span.span.end == 43);
             check(value.arguments.start.arena_index == 4 && value.arguments.start.generation == 1 && value.arguments.count == 2);
             check(value.evidence_arguments.start.arena_index == 1 && value.evidence_arguments.count == 2);
-            check(file.roots.tables.expressions.spans[8].span.start == 18 && file.roots.tables.expressions.spans[8].span.end == 47);
+            check(file.roots.tables.expressions.spans[8].span.start == 30 && file.roots.tables.expressions.spans[8].span.end == 80);
         },
         _ -> {
             crash Trap;
         }
     };
     check(file.roots.tables.expressions.evidence_count == 2);
-    check(file.roots.tables.expressions.evidence[0].source_span.span.start == 36);
-    check(file.roots.tables.expressions.evidence[1].source_span.span.start == 43);
+    check(file.roots.tables.expressions.evidence[0].source_span.span.start == 63);
+    check(file.roots.tables.expressions.evidence[1].source_span.span.start == 70);
     match file.roots.tables.expressions.nodes[11] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.target_is_static && value.callee.arena_index == 10 && value.receiver.arena_index == 11);
-            check(value.target.source_span.span.start == 52 && value.arguments.count == 0 && value.evidence_arguments.count == 0);
+            check(value.target.source_span.span.start == 89 && value.arguments.count == 0 && value.evidence_arguments.count == 0);
         },
         _ -> {
             crash Trap;
@@ -92,14 +92,14 @@ public machine test_call_path_receiver_callable_and_compound_value()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f() { A :: B :: f()() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { Storage :: Block :: open()() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 3);
     match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::Name { name, members, application } -> {
             check(!|values|::has_application(application));
             check(members.start.arena_index == 1 && members.count == 2);
-            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4 && name.source_span.span.end == 20);
-            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..4], "A::B"));
+            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 14 && name.source_span.span.end == 42);
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..14], "Storage::Block"));
         },
         _ -> {
             crash Trap;
@@ -109,13 +109,13 @@ public machine test_call_path_receiver_callable_and_compound_value()
         |values|::ExpressionNode::Call { value } -> {
             check(!value.target_is_static && value.receiver.arena_index == 0 && value.callee.arena_index == 3);
             check(value.target.kind == |ids|::IDENT_KIND_OWNED && value.target.owned_len == 9);
-            check(file.roots.tables.expressions.spans[3].span.start == 14 && file.roots.tables.expressions.spans[3].span.end == 29);
+            check(file.roots.tables.expressions.spans[3].span.start == 26 && file.roots.tables.expressions.spans[3].span.end == 54);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { x += g(); }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { byte_count += encoded_length(); }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[4] {
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.right.arena_index == 4 && file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::Call);
@@ -131,15 +131,15 @@ public machine test_call_refusals_rewind_every_argument_page()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f() { g(h(1; ev), [2,3]; a, self) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode(validate(1; witness), [2,3]; source, self) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.evidence_count == 0);
-    check(|syntax|::parse_text("machine f() { g(x;) }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g(x,,y) }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { _ = g().x; }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { _ = g() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { a.roots.bind(1); }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g(; ev) }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { encode(record;) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode(record,,index) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { _ = encode().record; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { _ = encode() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { builder.roots.bind(1); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode(; witness) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.evidence_count == 1 && file.roots.tables.expressions.handle_count == 0);
 }
 
@@ -148,13 +148,13 @@ public machine test_evidence_projections_retain_identifiers_without_a_path()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { g::<ev.part, | lib | :: ev.part, A::B>() } use lib.omg;";
+    let source: @[u8] = "machine process_batch() { encode::<witness.key, | catalog | :: witness.key, Storage::Block>() } use catalog.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    // Only the callee and A::B own path entries.
+    // Only the callee and Storage::Block own path entries.
     check(file.roots.tables.expressions.path_count == 3 && file.roots.tables.expressions.static_count == 3);
     match file.roots.tables.expressions.static_arguments[0] {
         |values|::StaticMachineArgument::EvidenceProjection { term, member } -> {
-            check(term.source_span.span.start == 18 && member.source_span.span.start == 21);
+            check(term.source_span.span.start == 35 && member.source_span.span.start == 43);
         },
         _ -> {
             crash Trap;
@@ -162,15 +162,15 @@ public machine test_evidence_projections_retain_identifiers_without_a_path()
     };
     match file.roots.tables.expressions.static_arguments[1] {
         |values|::StaticMachineArgument::EvidenceProjection { term, member } -> {
-            check(term.kind == |ids|::IDENT_KIND_OWNED && member.source_span.span.start == 41);
-            check(file.roots.tables.expressions.path_text.owned_len == 9);
-            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..9], "|lib|::ev"));
+            check(term.kind == |ids|::IDENT_KIND_OWNED && member.source_span.span.start == 71);
+            check(file.roots.tables.expressions.path_text.owned_len == 18);
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..18], "|catalog|::witness"));
         },
         _ -> {
             crash Trap;
         }
     };
-    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 27);
+    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 48);
     match file.roots.tables.expressions.static_arguments[2] {
         |values|::StaticMachineArgument::Name { path,.. } -> {
             check(path.start.arena_index == 2 && path.count == 2);
@@ -179,7 +179,7 @@ public machine test_evidence_projections_retain_identifiers_without_a_path()
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { g::<| lib | :: ev.>() } use lib.omg;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<| catalog | :: witness.>() } use catalog.omg;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(file.roots.tables.expressions.path_text.owned_len == 0 && file.roots.qualifiers.used == 0);
 }
@@ -189,10 +189,10 @@ public machine test_nested_static_arguments_keep_each_list_contiguous()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { g::<'outer, L, Outer<'inner, Inner<T>, U>, Tool::<V>, R>(x) }";
+    let source: @[u8] = "machine process_batch() { encode::<'outer, Header, Outer<'inner, Inner<Entry>, Key>, Tool::<Policy>, Footer>(record) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 8 && file.roots.tables.expressions.lifetime_count == 2);
-    // Children finish first. Only L, Outer, Tool and R belong to the call.
+    // Children finish first. Only Header, Outer, Tool and Footer belong to the call.
     match file.roots.tables.expressions.nodes[2] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.machine_arguments.start.arena_index == 5 && value.machine_arguments.count == 4);
@@ -228,7 +228,7 @@ public machine test_nested_static_arguments_keep_each_list_contiguous()
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { g::<Owner<T>::Group<U>::field, R>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Owner<Entry>::Group<Key>::field, Footer>() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 6);
     match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::Call { value } -> {
@@ -254,8 +254,8 @@ public machine test_nested_static_arguments_keep_each_list_contiguous()
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { g::<Outer<T, 'late>>() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<Outer<T>, 'late>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry, 'late>>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry>, 'late>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.count == 0);
 }
@@ -265,14 +265,14 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { g::<'a, 'b, T, 42, ev.part,>(h::<|lib|::A::go>(x); proof) } use lib.omg;";
+    let source: @[u8] = "machine process_batch() { encode::<'source, 'index, Entry, 42, witness.key,>(validate::<|catalog|::Storage::load>(record); proof) } use catalog.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 4 && file.roots.tables.expressions.lifetime_count == 2);
-    check(file.roots.tables.expressions.lifetimes[0].source_span.span.start == 19 && file.roots.tables.expressions.lifetimes[1].source_span.span.start == 23);
+    check(file.roots.tables.expressions.lifetimes[0].source_span.span.start == 36 && file.roots.tables.expressions.lifetimes[1].source_span.span.start == 45);
     check(file.roots.tables.expressions.static_arguments[0] in |values|::StaticMachineArgument::Name);
     match file.roots.tables.expressions.static_arguments[1] {
         |values|::StaticMachineArgument::ConstLiteral { digits,.. } -> {
-            check(digits.start == 29 && digits.end == 31);
+            check(digits.start == 59 && digits.end == 61);
         },
         _ -> {
             crash Trap;
@@ -280,7 +280,7 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
     };
     match file.roots.tables.expressions.static_arguments[2] {
         |values|::StaticMachineArgument::EvidenceProjection { term, member } -> {
-            check(term.source_span.span.start == 33 && member.source_span.span.start == 36);
+            check(term.source_span.span.start == 63 && member.source_span.span.start == 71);
         },
         _ -> {
             crash Trap;
@@ -295,7 +295,7 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
         }
     };
     check(file.roots.qualifiers.used == 1 && file.roots.imports[0].qualifiers.count == 1);
-    check(file.roots.qualifiers.rows[0].offset == 47 && file.roots.qualifiers.rows[0].in_machine_body);
+    check(file.roots.qualifiers.rows[0].offset == 88 && file.roots.qualifiers.rows[0].in_machine_body);
     match file.roots.tables.expressions.nodes[3] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.machine_arguments.start.arena_index == 4 && value.machine_arguments.count == 1);
@@ -310,7 +310,7 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
             check(value.machine_arguments.start.arena_index == 1 && value.machine_arguments.count == 3);
             check(value.lifetime_arguments.start.arena_index == 1 && value.lifetime_arguments.count == 2);
             check(value.arguments.count == 1 && value.evidence_arguments.count == 1);
-            check(file.roots.tables.expressions.spans[4].span.start == 14 && file.roots.tables.expressions.spans[4].span.end == 71);
+            check(file.roots.tables.expressions.spans[4].span.start == 26 && file.roots.tables.expressions.spans[4].span.end == 129);
         },
         _ -> {
             crash Trap;
@@ -323,11 +323,11 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f() { builder::tests::group::<|test|::T::run>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { builder::tests::group::<|test|::Checks::run>() }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[4] {
         |values|::ExpressionNode::Call { value } -> {
             check(!value.target_is_static && value.callee.arena_index == 1 && value.receiver.arena_index == 4);
-            check(value.machine_arguments.count == 1 && value.target.source_span.span.start == 30);
+            check(value.machine_arguments.count == 1 && value.target.source_span.span.start == 42);
         },
         _ -> {
             crash Trap;
@@ -335,14 +335,14 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
     };
     match file.roots.tables.expressions.nodes[3] {
         |values|::ExpressionNode::Member { value } -> {
-            check(value.receiver.arena_index == 3 && value.member.source_span.span.start == 23);
-            check(value.access_source_span.span.end == 28);
+            check(value.receiver.arena_index == 3 && value.member.source_span.span.start == 35);
+            check(value.access_source_span.span.end == 40);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { builder::tests::group() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { builder::tests::group() }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[2] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.target_is_static && value.receiver.arena_index == 2);
@@ -351,7 +351,7 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { _ = builder.tests.group::<|test|::T::run>(); }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { _ = builder.tests.group::<|test|::Checks::run>(); }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 1 && file.roots.tables.statements.count == 1);
 }
 
@@ -360,13 +360,13 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { use_it(A::g::<'a, T, 2>, h::<'b>) }";
+    let source: @[u8] = "machine process_batch() { register(Storage::encode::<'source, Entry, 2>, validate::<'index>) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 4 && file.roots.tables.expressions.path_count == 5);
     check(file.roots.tables.expressions.static_count == 2 && file.roots.tables.expressions.lifetime_count == 2);
     match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::Name { name, members, application } -> {
-            check(name.source_span.span.start == 21 && name.source_span.span.end == 25);
+            check(name.source_span.span.start == 35 && name.source_span.span.end == 50);
             check(members.start.arena_index == 2 && members.count == 2);
             check(application.arguments.start.arena_index == 1 && application.arguments.count == 2);
             check(application.lifetime_arguments.start.arena_index == 1 && application.lifetime_arguments.count == 1);
@@ -375,7 +375,7 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[1].span.start == 21 && file.roots.tables.expressions.spans[1].span.end == 37);
+    check(file.roots.tables.expressions.spans[1].span.start == 35 && file.roots.tables.expressions.spans[1].span.end == 71);
     match file.roots.tables.expressions.nodes[2] {
         |values|::ExpressionNode::Name { application,.. } -> {
             check(|values|::has_application(application));
@@ -386,13 +386,13 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[2].span.start == 39 && file.roots.tables.expressions.spans[2].span.end == 46);
-    check(|syntax|::parse_text("machine f() { match g::<T> { _ -> x } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.spans[2].span.start == 73 && file.roots.tables.expressions.spans[2].span.end == 91);
+    check(|syntax|::parse_text("machine process_batch() { match encode::<Entry> { _ -> record } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 1);
-    check(|syntax|::parse_text("machine f() { Record::<T> { .. } }", @mutable file) in |syntax|::ParseResult::Incomplete);
-    match |syntax|::parse_text("machine f() { (g::<T>)() }", @mutable file) {
+    check(|syntax|::parse_text("machine process_batch() { Record::<Entry> { .. } }", @mutable file) in |syntax|::ParseResult::Incomplete);
+    match |syntax|::parse_text("machine process_batch() { (encode::<Entry>)() }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
-            check(error.start == 14 && error.end == 24);
+            check(error.start == 26 && error.end == 45);
         },
         _ -> {
             crash Trap;
@@ -406,14 +406,14 @@ public machine test_static_paths_keep_qualified_heads_and_individual_members()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { Owner::<| lib | :: A :: go>::field :: value } use lib.omg;";
+    let source: @[u8] = "machine process_batch() { Owner::<| catalog | :: Storage :: load>::field :: value } use catalog.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 22);
+    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 34);
     check(file.roots.tables.expressions.path_count == 5 && file.roots.tables.expressions.static_count == 2);
-    check(file.roots.tables.expressions.spans[0].span.start == 14 && file.roots.tables.expressions.spans[0].span.end == 57);
+    check(file.roots.tables.expressions.spans[0].span.start == 26 && file.roots.tables.expressions.spans[0].span.end == 81);
     check(file.roots.tables.expressions.path_members[1].kind == |ids|::IDENT_KIND_OWNED);
-    check(file.roots.tables.expressions.path_text.owned_len == 8);
-    check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..8], "|lib|::A"));
+    check(file.roots.tables.expressions.path_text.owned_len == 18);
+    check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..18], "|catalog|::Storage"));
     match file.roots.tables.expressions.static_arguments[0] {
         |values|::StaticMachineArgument::Name { path,.. } -> {
             check(path.start.arena_index == 2 && path.count == 2);
@@ -437,11 +437,11 @@ public machine test_selected_members_keep_each_application_on_its_own_path()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { consume(A::Owner::<'a, T>::Group::<'b, U>::field::value, Buffer::<u32>::used) }";
+    let source: @[u8] = "machine process_batch() { consume(Storage::Owner::<'source, Entry>::Group::<'index, Key>::field::value, Buffer::<u32>::used) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 4 && file.roots.tables.expressions.path_count == 11);
     check(file.roots.tables.expressions.static_count == 6 && file.roots.tables.expressions.lifetime_count == 2);
-    check(file.roots.tables.expressions.spans[1].span.start == 22 && file.roots.tables.expressions.spans[1].span.end == 69);
+    check(file.roots.tables.expressions.spans[1].span.start == 34 && file.roots.tables.expressions.spans[1].span.end == 102);
     match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::Name { members, application,.. } -> {
             check(members.start.arena_index == 2 && members.count == 2);
@@ -473,7 +473,7 @@ public machine test_selected_members_keep_each_application_on_its_own_path()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[2].span.start == 71 && file.roots.tables.expressions.spans[2].span.end == 90);
+    check(file.roots.tables.expressions.spans[2].span.start == 104 && file.roots.tables.expressions.spans[2].span.end == 123);
     match file.roots.tables.expressions.nodes[2] {
         |values|::ExpressionNode::Name { application,.. } -> {
             check(application.arguments.start.arena_index == 5 && application.arguments.count == 1);
@@ -483,7 +483,7 @@ public machine test_selected_members_keep_each_application_on_its_own_path()
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { Owner::<T>::Group::<U>:: }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { Owner::<Entry>::Group::<Key>:: }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
 }
 
@@ -492,11 +492,11 @@ public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { consume(A::Owner::<'a, T> /* gap */ ::run::<'b, U>(x; proof), Parent::<u64>::read()) }";
+    let source: @[u8] = "machine process_batch() { consume(Storage::Owner::<'source, Entry> /* gap */ ::run::<'index, Key>(record; proof), Parent::<u64>::read()) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 7 && file.roots.tables.expressions.static_count == 1);
     check(file.roots.tables.expressions.lifetime_count == 1 && file.roots.tables.type_references.lifetime_count == 1);
-    check(file.roots.tables.expressions.spans[1].span.start == 22 && file.roots.tables.expressions.spans[1].span.end == 39);
+    check(file.roots.tables.expressions.spans[1].span.start == 34 && file.roots.tables.expressions.spans[1].span.end == 66);
     match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::TypeExpression { type_reference } -> {
             check(type_reference.arena_index == 2 && type_reference.generation == 1);
@@ -514,11 +514,11 @@ public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[3].span.start == 22 && file.roots.tables.expressions.spans[3].span.end == 74);
+    check(file.roots.tables.expressions.spans[3].span.start == 34 && file.roots.tables.expressions.spans[3].span.end == 112);
     match file.roots.tables.expressions.nodes[3] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.target_is_static && value.callee.arena_index == 0 && value.receiver.arena_index == 2);
-            check(value.target.source_span.span.start == 52 && value.target.source_span.span.end == 55);
+            check(value.target.source_span.span.start == 79 && value.target.source_span.span.end == 82);
             check(value.lifetime_arguments.count == 1 && value.machine_arguments.count == 1);
             check(value.arguments.count == 1 && value.evidence_arguments.count == 1);
         },
@@ -529,7 +529,7 @@ public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
     match file.roots.tables.expressions.nodes[5] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.target_is_static && value.callee.arena_index == 0 && value.receiver.arena_index == 5);
-            check(value.target.source_span.span.start == 91 && value.machine_arguments.count == 0 && value.arguments.count == 0);
+            check(value.target.source_span.span.start == 129 && value.machine_arguments.count == 0 && value.arguments.count == 0);
         },
         _ -> {
             crash Trap;
@@ -543,9 +543,9 @@ public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { Owner::<T>::run() }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine f() { Owner::<T>::run::<U>() }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine f() { Owner::<T>::run::<U>(x;) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { Owner::<Entry>::run() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { Owner::<Entry>::run::<Key>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { Owner::<Entry>::run::<Key>(record;) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.argument_count == 0);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
 }
@@ -555,12 +555,12 @@ public machine test_chained_requirement_calls_retain_only_the_receiver_selection
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { A::Owner::<'a, T>::Group::<'b, U> /* gap */ ::run::<'c, V>(x; proof) }";
+    let source: @[u8] = "machine process_batch() { Storage::Owner::<'source, Entry>::Group::<'index, Key> /* gap */ ::run::<'output, Policy>(record; proof) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.used == 0);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.type_references.lifetime_count == 0);
     check(file.roots.tables.expressions.count == 3 && file.roots.tables.expressions.static_count == 5);
-    check(file.roots.tables.expressions.spans[0].span.start == 14 && file.roots.tables.expressions.spans[0].span.end == 47);
+    check(file.roots.tables.expressions.spans[0].span.start == 26 && file.roots.tables.expressions.spans[0].span.end == 80);
     match file.roots.tables.expressions.nodes[0] {
         |values|::ExpressionNode::TypeExpression { type_reference } -> {
             check(type_reference.arena_index == 1 && type_reference.generation == 1);
@@ -600,7 +600,7 @@ public machine test_chained_requirement_calls_retain_only_the_receiver_selection
     match file.roots.tables.expressions.nodes[2] {
         |values|::ExpressionNode::Call { value } -> {
             check(value.target_is_static && value.callee.arena_index == 0 && value.receiver.arena_index == 1);
-            check(value.target.source_span.span.start == 60 && value.target.source_span.span.end == 63);
+            check(value.target.source_span.span.start == 93 && value.target.source_span.span.end == 96);
             check(value.lifetime_arguments.start.arena_index == 3 && value.lifetime_arguments.count == 1);
             check(value.machine_arguments.start.arena_index == 5 && value.machine_arguments.count == 1);
             check(value.arguments.count == 1 && value.evidence_arguments.count == 1);
@@ -609,7 +609,7 @@ public machine test_chained_requirement_calls_retain_only_the_receiver_selection
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { Owner::<T>::Group::field::read() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { Owner::<Entry>::Group::field::read() }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.static_arguments[1] {
         |values|::StaticMachineArgument::Name { path, application } -> {
             check(path.count == 2 && !|values|::has_application(application));
@@ -618,7 +618,7 @@ public machine test_chained_requirement_calls_retain_only_the_receiver_selection
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine f() { Owner::<T>::Group::<U>::run::<V>(x;) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { Owner::<Entry>::Group::<Key>::run::<Policy>(record;) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
 }
@@ -628,16 +628,16 @@ public machine test_static_call_requires_a_closed_list_before_the_call()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f() { g::<Outer<T>() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<Outer<T>; next>() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<Outer<T>)>() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { v.g::<Outer<T>> }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<T, 'late> }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<> }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry>; next>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry>)>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { writer.encode::<Outer<Entry>> }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Entry, 'late> }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<> }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
-    check(|syntax|::parse_text("machine f() { g::<T> }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Entry> }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.static_count == 1);
-    check(|syntax|::parse_text("machine f() { g::<'scope, Tool, 2,> /* gap */ () }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine process_batch() { encode::<'scope, Tool, 2,> /* gap */ () }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 2 && file.roots.tables.expressions.lifetime_count == 1);
 }
 
@@ -646,9 +646,9 @@ public machine test_invalid_static_call_blames_separator_and_rewinds()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    match |syntax|::parse_text("machine f() { g::<'a, | lib | :: A :: run, T,,>() }", @mutable file) {
+    match |syntax|::parse_text("machine process_batch() { encode::<'source, | catalog | :: Storage :: run, Entry,,>() }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
-            check(error.start == 15 && error.end == 17);
+            check(error.start == 32 && error.end == 34);
         },
         _ -> {
             crash Trap;
@@ -657,10 +657,10 @@ public machine test_invalid_static_call_blames_separator_and_rewinds()
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.path_text.owned_len == 0);
     check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
-    check(|syntax|::parse_text("machine f() { g::<T, 'a>() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<>() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { v.f::<T> }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<T>(h::<'a,U>(x);) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Entry, 'source>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { writer.encode::<Entry> }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine process_batch() { encode::<Entry>(validate::<'source,Key>(record);) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
 }
