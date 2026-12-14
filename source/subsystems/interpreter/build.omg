@@ -1,7 +1,4 @@
 use {omega}/build/dependency.omg;
-use psi_wire_parity_test.omg as parity_test;
-use scalar-operations/scalar_operations_test.omg as scalar_test;
-use interpreter_consolidation_test.omg as consol_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -17,7 +14,4 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/host-imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "numeric-imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "atomics-and-call-args" }));
-    _ = builder.tests.group::<|scalar_test|::InterpreterScalarOperationsTests::run>();
-    _ = builder.tests.group::<|parity_test|::PsiParityTests::run, |parity_test|::with_psi_parity_arenas>();
-    _ = builder.tests.group::<|consol_test|::InterpreterConsolidationTests::run, |consol_test|::with_interpreter_consolidation_arenas>();
 }

@@ -1,0 +1,17 @@
+/*
+Hosted CLI driver entry for the canonical 1:1 `source-rust/` -> `source/`
+compiler pipeline.
+
+The legacy Mark3 monolith compiler has been archived under `__recycling/mark3/`.
+*/
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/stderr.omg as stderr_svc;
+
+public machine run()
+    reaches |process_authority|::StandardError + |process_exit|::ProcessExit
+    terminates?
+{
+    |stderr_svc|::ErrorConsole::write_line("omega: Mark3 monolith retired to __recycling/mark3/; canonical staged CLI driver not yet wired");
+    |process_exit|::ProcessExit::exit_process(1);
+}

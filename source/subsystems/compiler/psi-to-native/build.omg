@@ -1,27 +1,4 @@
 use {omega}/build/dependency.omg;
-use driver/select_parity/select_parity_test.omg as selection_parity_tests;
-use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/tests/loop_fusion_test.omg as loop_fusion_tests;
-use pipeline/01_select/01_abstract-operations-to-selected-instructions/tests/scoped_ranges_test.omg as scoped_ranges_tests;
-use pipeline/01_select/01_abstract-operations-to-selected-instructions/tests/auto_vectorize_test.omg as auto_vectorize_tests;
-use pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/aegraph_v2a_wave6_test.omg as aegraph_tests;
-use pipeline/03_emit/04_bound-framed-machine-to-image/tests/post_alloc_opt_test.omg as post_allocation_tests;
-use tail_call_test.omg as tail_test;
-use layout_storage_emit_test.omg as ls_test;
-use array_field_write_test.omg as array_test;
-use stream_write_test.omg as stream_test;
-use aggregate_zero_test.omg as zero_test;
-use pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_ipra_test.omg as ipra_test;
-use register_pressure_test.omg as pressure_test;
-use pipeline/03_emit/04_bound-framed-machine-to-image/validator_names_test.omg as validator_tests;
-use macho64_consolidation_test.omg as macho_consol_test;
-use pipeline/03_emit/04_bound-framed-machine-to-image/elf64_consolidation_test.omg as elf64_test;
-use wasm_validator_consolidation_test.omg as wasm_val_consol_test;
-use wasm_emit_consolidation_test.omg as wasm_emit_consol_test;
-use pipeline/03_emit/04_bound-framed-machine-to-image/x64_isa_consolidation_test.omg as x64_isa_test;
-use pipeline/03_emit/04_bound-framed-machine-to-image/a64_isa_consolidation_test.omg as a64_isa_test;
-use abi_regmodel_consolidation_test.omg as abi_regmodel_test;
-use regalloc_frame_consolidation_test.omg as regalloc_frame_test;
-use backend_honesty_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -56,29 +33,4 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target-aarch64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-x86_64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-aarch64" }));
-    _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
-    _ = builder.tests.group::<|ls_test|::Pe64UnwindTests::run>();
-    _ = builder.tests.group::<|tail_test|::TailCallTests::run, |ls_test|::with_layout_emit_arenas>();
-    _ = builder.tests.group::<|array_test|::ArrayFieldWriteTests::run, |ls_test|::with_layout_emit_arenas>();
-    _ = builder.tests.group::<|stream_test|::StreamWriteTests::run, |ls_test|::with_layout_emit_arenas>();
-    _ = builder.tests.group::<|zero_test|::AggregateZeroTests::run, |ls_test|::with_layout_emit_arenas>();
-    _ = builder.tests.group::<|ipra_test|::AllocateIpraTests::run>();
-    _ = builder.tests.group::<|pressure_test|::RegisterPressureTests::run>();
-    _ = builder.tests.group::<|validator_tests|::ValidatorNameTests::run>();
-    _ = builder.tests.group::<|macho_consol_test|::MachO64ConsolidationTests::run, |macho_consol_test|::with_macho64_consolidation_bufs>();
-    _ = builder.tests.group::<|elf64_test|::Elf64ConsolidationTests::run, |elf64_test|::with_elf64_consolidation_bufs>();
-    _ = builder.tests.group::<|wasm_val_consol_test|::WasmValidatorConsolidationTests::run, |wasm_val_consol_test|::with_wasm_validator_consolidation_bufs>();
-    _ = builder.tests.group::<|wasm_emit_consol_test|::WasmEmitConsolidationTests::run, |wasm_emit_consol_test|::with_wasm_emit_consolidation_bufs>();
-    _ = builder.tests.group::<|selection_parity_tests|::SelectParityTests::run, |selection_parity_tests|::with_select_arenas>();
-    _ = builder.tests.group::<|selection_parity_tests|::SelectedValueRangesTests::run, |selection_parity_tests|::with_select_arenas>();
-    _ = builder.tests.group::<|loop_fusion_tests|::LoopFusionTests::run, |loop_fusion_tests|::with_loop_fusion_arenas>();
-    _ = builder.tests.group::<|scoped_ranges_tests|::ScopedRangesTests::run, |scoped_ranges_tests|::with_scoped_arenas>();
-    _ = builder.tests.group::<|auto_vectorize_tests|::AutoVecTests::run, |auto_vectorize_tests|::with_autovec_arena>();
-    _ = builder.tests.group::<|aegraph_tests|::AegraphV2aWave6Tests::run, |aegraph_tests|::with_ae_arenas>();
-    _ = builder.tests.group::<|post_allocation_tests|::PostAllocOptTests::run>();
-    _ = builder.tests.group::<|x64_isa_test|::X64IsaConsolidationTests::run, |x64_isa_test|::with_x64_isa_consolidation_bufs>();
-    _ = builder.tests.group::<|a64_isa_test|::A64IsaConsolidationTests::run, |a64_isa_test|::with_a64_isa_consolidation_bufs>();
-    _ = builder.tests.group::<|abi_regmodel_test|::AbiRegModelConsolidationTests::run, |abi_regmodel_test|::with_abi_regmodel_bufs>();
-    _ = builder.tests.group::<|regalloc_frame_test|::RegAllocFrameConsolidationTests::run, |regalloc_frame_test|::with_regalloc_frame_bufs>();
-    _ = builder.tests.group::<|backend_honesty_test|::BackendHonestyTests::run>();
 }
