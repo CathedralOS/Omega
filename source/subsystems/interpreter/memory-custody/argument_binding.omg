@@ -191,12 +191,8 @@ machine required_qualifications_satisfied(
     actual_0: u64,
     actual_1: u64
 ) -> bool {
-    (required_count == 0u64 || qualification_set_contains(actual_count, actual_0, actual_1, required_0)) && (required_count <= 1u64 || qualification_set_contains(
-        actual_count,
-        actual_0,
-        actual_1,
-        required_1
-    ))
+    required_count <= 2u64 && actual_count <= 2u64 && (required_count == 0u64 || qualification_set_contains(actual_count, actual_0, actual_1, required_0))
+        && (required_count <= 1u64 || qualification_set_contains(actual_count, actual_0, actual_1, required_1))
 }
 
 public machine bind_scalar_arguments(
@@ -540,15 +536,12 @@ public machine bind_structural_arguments(
             true -> {
                 let parameter: @StructuralParameterSpec = @param_table[argument_index];
                 let argument: @StructuralArgumentValue = @arg_table[argument_index];
-                let canonical_ok: bool = qualifications_canonical(argument.qual_count, argument.qual_0, argument.qual_1) && qualifications_canonical(
-                    argument.proj_qual_count,
-                    argument.proj_qual_0,
-                    argument.proj_qual_1
-                );
-                match !canonical_ok {
+                let param_malformed: bool = parameter.qual_count > 2u64 || parameter.proj_qual_count > 2u64 || parameter.access > |af|::ACCESS_MUTABLE_BORROW
+                    || parameter.multiplicity > |af|::MULT_LINEAR;
+                match param_malformed {
                     true ->
                         StructuralBindResult {
-                            status: BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL,
+                            status: BIND_ERR_MALFORMED,
                             bound_count: argument_index,
                             expected_count: param_table.length,
                             actual_count: arg_table.length,
@@ -557,11 +550,16 @@ public machine bind_structural_arguments(
                             expected_type: parameter.structural_type,
                             actual_type: argument.structural_type
                         },
-                    false ->
-                        match parameter.structural_type != argument.structural_type {
+                    false -> {
+                        let canonical_ok: bool = qualifications_canonical(argument.qual_count, argument.qual_0, argument.qual_1) && qualifications_canonical(
+                            argument.proj_qual_count,
+                            argument.proj_qual_0,
+                            argument.proj_qual_1
+                        );
+                        match !canonical_ok {
                             true ->
                                 StructuralBindResult {
-                                    status: BIND_ERR_STRUCTURAL_ARGUMENT_TYPE,
+                                    status: BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL,
                                     bound_count: argument_index,
                                     expected_count: param_table.length,
                                     actual_count: arg_table.length,
@@ -570,26 +568,11 @@ public machine bind_structural_arguments(
                                     expected_type: parameter.structural_type,
                                     actual_type: argument.structural_type
                                 },
-                            false -> {
-                                let quals_ok: bool = required_qualifications_satisfied(
-                                    parameter.qual_count,
-                                    parameter.qual_0,
-                                    parameter.qual_1,
-                                    argument.qual_count,
-                                    argument.qual_0,
-                                    argument.qual_1
-                                ) && required_qualifications_satisfied(
-                                    parameter.proj_qual_count,
-                                    parameter.proj_qual_0,
-                                    parameter.proj_qual_1,
-                                    argument.proj_qual_count,
-                                    argument.proj_qual_0,
-                                    argument.proj_qual_1
-                                );
-                                match !quals_ok {
+                            false ->
+                                match parameter.structural_type != argument.structural_type {
                                     true ->
                                         StructuralBindResult {
-                                            status: BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING,
+                                            status: BIND_ERR_STRUCTURAL_ARGUMENT_TYPE,
                                             bound_count: argument_index,
                                             expected_count: param_table.length,
                                             actual_count: arg_table.length,
@@ -598,11 +581,26 @@ public machine bind_structural_arguments(
                                             expected_type: parameter.structural_type,
                                             actual_type: argument.structural_type
                                         },
-                                    false ->
-                                        match has_disallowed_aliasing(param_table, arg_table, source_table, prov_table, check_retained, argument_index, 0u64) {
+                                    false -> {
+                                        let quals_ok: bool = required_qualifications_satisfied(
+                                            parameter.qual_count,
+                                            parameter.qual_0,
+                                            parameter.qual_1,
+                                            argument.qual_count,
+                                            argument.qual_0,
+                                            argument.qual_1
+                                        ) && required_qualifications_satisfied(
+                                            parameter.proj_qual_count,
+                                            parameter.proj_qual_0,
+                                            parameter.proj_qual_1,
+                                            argument.proj_qual_count,
+                                            argument.proj_qual_0,
+                                            argument.proj_qual_1
+                                        );
+                                        match !quals_ok {
                                             true ->
                                                 StructuralBindResult {
-                                                    status: BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING,
+                                                    status: BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING,
                                                     bound_count: argument_index,
                                                     expected_count: param_table.length,
                                                     actual_count: arg_table.length,
@@ -612,10 +610,18 @@ public machine bind_structural_arguments(
                                                     actual_type: argument.structural_type
                                                 },
                                             false ->
-                                                match place_already_bound(@bound_places[..], argument_index, parameter.place_id) {
+                                                match has_disallowed_aliasing(
+                                                        param_table,
+                                                        arg_table,
+                                                        source_table,
+                                                        prov_table,
+                                                        check_retained,
+                                                        argument_index,
+                                                        0u64
+                                                    ) {
                                                     true ->
                                                         StructuralBindResult {
-                                                            status: BIND_ERR_DUPLICATE_PLACE,
+                                                            status: BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING,
                                                             bound_count: argument_index,
                                                             expected_count: param_table.length,
                                                             actual_count: arg_table.length,
@@ -624,23 +630,38 @@ public machine bind_structural_arguments(
                                                             expected_type: parameter.structural_type,
                                                             actual_type: argument.structural_type
                                                         },
-                                                    false -> {
-                                                        bound_places[argument_index] = parameter.place_id;
-                                                        bind_structural_loop(
-                                                            param_table,
-                                                            arg_table,
-                                                            source_table,
-                                                            prov_table,
-                                                            check_retained,
-                                                            bound_places,
-                                                            argument_index + 1u64
-                                                        )
-                                                    }
+                                                    false ->
+                                                        match place_already_bound(@bound_places[..], argument_index, parameter.place_id) {
+                                                            true ->
+                                                                StructuralBindResult {
+                                                                    status: BIND_ERR_DUPLICATE_PLACE,
+                                                                    bound_count: argument_index,
+                                                                    expected_count: param_table.length,
+                                                                    actual_count: arg_table.length,
+                                                                    offending_place_id: parameter.place_id,
+                                                                    offending_identity: argument.opaque_identity,
+                                                                    expected_type: parameter.structural_type,
+                                                                    actual_type: argument.structural_type
+                                                                },
+                                                            false -> {
+                                                                bound_places[argument_index] = parameter.place_id;
+                                                                bind_structural_loop(
+                                                                    param_table,
+                                                                    arg_table,
+                                                                    source_table,
+                                                                    prov_table,
+                                                                    check_retained,
+                                                                    bound_places,
+                                                                    argument_index + 1u64
+                                                                )
+                                                            }
+                                                        }
                                                 }
                                         }
+                                    }
                                 }
-                            }
                         }
+                    }
                 }
             },
             false ->

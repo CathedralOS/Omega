@@ -13,6 +13,7 @@ public const CELL_RESIDENT: u8 = 1u8;
 public const REPLACE_OK: u8 = 0u8;
 public const REPLACE_MISSING_ACTIVE_RESIDENT: u8 = 1u8;
 public const REPLACE_TYPE_MISMATCH: u8 = 2u8;
+public const REPLACE_MALFORMED: u8 = 3u8;
 
 public data ScalarLoanAccess [copy] {
     borrow: u8;
@@ -136,6 +137,7 @@ machine count_resident_writes_loop(
     writes: u64
 ) -> ReplacementPreflight
     requires idx <= incoming.length
+    requires writes <= idx
     terminates by incoming.length - idx
 {
     transition (idx >= inc_count || idx >= incoming.length) {
@@ -155,12 +157,7 @@ machine count_resident_writes_loop(
                                 false -> {
                                     transition (inc.cell.scalar_type != orig_cell.scalar_type) {
                                         true -> ReplacementPreflight { status: REPLACE_TYPE_MISMATCH, write_count: writes },
-                                        false -> {
-                                            transition (writes < 1000000u64) {
-                                                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes + 1u64),
-                                                false -> ReplacementPreflight { status: REPLACE_OK, write_count: writes }
-                                            }
-                                        }
+                                        false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes + 1u64)
                                     }
                                 }
                             }
@@ -180,12 +177,17 @@ public machine prepare_resident_replacement(
     inc_count: u64,
     require_full_root_coverage: bool
 ) -> ReplacementPreflight {
-    transition (!require_full_root_coverage && (orig_count == 0u64 || inc_count == 0u64)) {
-        true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
+    transition (orig_count > original.length || inc_count > incoming.length) {
+        true -> ReplacementPreflight { status: REPLACE_MALFORMED, write_count: 0u64 },
         false -> {
-            transition (require_full_root_coverage && !check_original_residents_covered_loop(original, orig_count, incoming, inc_count, 0u64)) {
-                true -> ReplacementPreflight { status: REPLACE_MISSING_ACTIVE_RESIDENT, write_count: 0u64 },
-                false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, 0u64, 0u64)
+            transition (!require_full_root_coverage && (orig_count == 0u64 || inc_count == 0u64)) {
+                true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
+                false -> {
+                    transition (require_full_root_coverage && !check_original_residents_covered_loop(original, orig_count, incoming, inc_count, 0u64)) {
+                        true -> ReplacementPreflight { status: REPLACE_MISSING_ACTIVE_RESIDENT, write_count: 0u64 },
+                        false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, 0u64, 0u64)
+                    }
+                }
             }
         }
     }

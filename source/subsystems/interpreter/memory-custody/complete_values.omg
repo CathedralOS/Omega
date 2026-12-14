@@ -6,6 +6,7 @@
 use affine_frontier.omg as af;
 
 public data CompleteComponentPrefix [copy] {
+    ok: bool;
     has_component: bool;
     prefix: |af|::PathKey;
     linear_claims_under_prefix: u64;
@@ -46,6 +47,7 @@ machine count_claims(
     transition {
         index == claims.length ->
             CompleteComponentPrefix {
+                ok: true,
                 has_component: has_component,
                 prefix: match has_component {
                     true -> prefix,
@@ -80,6 +82,7 @@ public machine resolve_complete_component_prefix(
     let count: u64 = frontier.count;
     match count <= |af|::MAX_FRONTIER {
         false -> CompleteComponentPrefix {
+                ok: false,
                 has_component: false,
                 prefix: |af|::empty_path(),
                 linear_claims_under_prefix: 0u64
