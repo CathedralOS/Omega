@@ -92,6 +92,63 @@ machine is_bad_location_byte(
     b == 92u8 || b < 32u8 || b == 127u8
 }
 
+machine is_portable_path_byte(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 46u8 || b == 45u8 || b == 95u8
+}
+
+machine segment_all_portable_loop(
+    buf: @[u8; 64],
+    pos: u64,
+    end: u64
+) -> bool
+    requires end <= 64u64 && pos <= end
+    terminates by end - pos
+{
+    transition (pos >= end) {
+        true -> true,
+        false -> {
+            transition (is_portable_path_byte(buf[pos])) {
+                false -> false,
+                true -> segment_all_portable_loop(buf, pos + 1u64, end)
+            }
+        }
+    }
+}
+
+machine surviving_segments_portable_loop(
+    requester: @[u8; 64],
+    location: @[u8; 64],
+    state: @MemberPathResult,
+    idx: u64
+) -> bool
+    requires state.seg_count <= 8u64 && idx <= state.seg_count
+    terminates by state.seg_count - idx
+{
+    transition (idx >= state.seg_count) {
+        true -> true,
+        false -> {
+            let start: u64 = state.seg_starts[idx];
+            let seg_len: u64 = state.seg_lens[idx];
+            transition (start <= 64u64 && seg_len > 0u64 && seg_len <= 64u64 - start) {
+                false -> false,
+                true -> {
+                    let end: u64 = start + seg_len;
+                    let ok: bool = match (state.seg_from_req[idx]) {
+                        true -> segment_all_portable_loop(requester, start, end),
+                        false -> segment_all_portable_loop(location, start, end)
+                    };
+                    transition (!ok) {
+                        true -> false,
+                        false -> surviving_segments_portable_loop(requester, location, state, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine has_bad_location_bytes_loop(
     buf: @[u8; 64],
     pos: u64,
@@ -152,25 +209,33 @@ machine seed_requester_loop(
                     transition (seg_len == 0u64) {
                         true -> PATH_EMPTY_COMPONENT,
                         false -> {
-                            let idx: u64 = state.seg_count;
-                            transition (idx < 8u64) {
-                                true -> {
-                                    state.seg_starts[idx] = pos;
-                                    state.seg_lens[idx] = seg_len;
-                                    state.seg_from_req[idx] = true;
-                                    state.seg_count = idx + 1u64;
-                                    transition (next_slash >= len) {
-                                        true -> PATH_OK,
-                                        false -> {
-                                            let next_pos: u64 = next_slash + 1u64;
-                                            transition (64u64 - next_pos < 64u64 - pos) {
-                                                true -> seed_requester_loop(req, next_pos, len, state),
-                                                false -> PATH_NOT_PORTABLE
+                            let is_dot: bool = seg_len == 1u64 && pos < 64u64 && req[pos] == 46u8;
+                            let is_dotdot: bool = seg_len == 2u64 && pos <= 62u64 && req[pos] == 46u8 && req[pos + 1u64] == 46u8;
+                            let portable: bool = segment_all_portable_loop(req, pos, next_slash);
+                            transition (is_dot || is_dotdot || !portable) {
+                                true -> PATH_NOT_PORTABLE,
+                                false -> {
+                                    let idx: u64 = state.seg_count;
+                                    transition (idx < 8u64) {
+                                        true -> {
+                                            state.seg_starts[idx] = pos;
+                                            state.seg_lens[idx] = seg_len;
+                                            state.seg_from_req[idx] = true;
+                                            state.seg_count = idx + 1u64;
+                                            transition (next_slash >= len) {
+                                                true -> PATH_OK,
+                                                false -> {
+                                                    let next_pos: u64 = next_slash + 1u64;
+                                                    transition (64u64 - next_pos < 64u64 - pos) {
+                                                        true -> seed_requester_loop(req, next_pos, len, state),
+                                                        false -> PATH_NOT_PORTABLE
+                                                    }
+                                                }
                                             }
-                                        }
+                                        },
+                                        false -> PATH_NOT_PORTABLE
                                     }
-                                },
-                                false -> PATH_NOT_PORTABLE
+                                }
                             }
                         }
                     }
@@ -313,7 +378,15 @@ public machine normalize_member_path(
                                             state.err = PATH_IS_ROOT;
                                             state
                                         },
-                                        false -> state
+                                        false -> {
+                                            transition (state.seg_count > 8u64 || !surviving_segments_portable_loop(requester, location, @state, 0u64)) {
+                                                true -> {
+                                                    state.err = PATH_NOT_PORTABLE;
+                                                    state
+                                                },
+                                                false -> state
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -369,6 +442,26 @@ machine find_package_linear(
     }
 }
 
+machine has_duplicate_package_key_loop(
+    packages: @[PackageEntry; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 4u64 && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> false,
+        false -> {
+            let dup: u64 = find_package_linear(packages, count, packages[idx].key, idx + 1u64);
+            transition (dup < count) {
+                true -> true,
+                false -> has_duplicate_package_key_loop(packages, count, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine check_packages_loop(
     current: @[PackageEntry; 4],
     cur_count: u64,
@@ -379,7 +472,7 @@ machine check_packages_loop(
     aligned_hits: u64,
     linear_fallbacks: u64
 ) -> AcceptanceResult
-    requires cur_count <= 4u64 && acc_count <= 4u64 && idx <= cur_count
+    requires cur_count <= 4u64 && acc_count <= 4u64 && idx <= cur_count && aligned_hits <= idx && linear_fallbacks <= idx
     terminates by cur_count - idx
 {
     transition (idx >= cur_count) {
@@ -395,7 +488,7 @@ machine check_packages_loop(
             transition (aligned) {
                 true -> {
                     let prev: PackageEntry = accepted[idx];
-                    let next_hits: u64 = (aligned_hits & 15u64) + 1u64;
+                    let next_hits: u64 = aligned_hits + 1u64;
                     transition (prev.resolution != cur.resolution) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_SOURCE_CHANGED,
@@ -434,8 +527,8 @@ machine check_packages_loop(
                     }
                 },
                 false -> {
-                    let found: u64 = find_package_linear(accepted, acc_count, cur.key, 0u64) & 7u64;
-                    let next_fallbacks: u64 = (linear_fallbacks & 15u64) + 1u64;
+                    let found: u64 = find_package_linear(accepted, acc_count, cur.key, 0u64);
+                    let next_fallbacks: u64 = linear_fallbacks + 1u64;
                     transition (found >= acc_count || found >= 4u64) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_MISSING_PACKAGE,
@@ -513,7 +606,11 @@ public machine require_current_acceptance(
                         linear_fallbacks: 0u64
                     },
                 false -> {
-                    transition (cur_count > 4u64 || acc_count > 4u64) {
+                    transition (cur_count > 4u64 || acc_count > 4u64 || has_duplicate_package_key_loop(current, cur_count, 0u64) || has_duplicate_package_key_loop(
+                            accepted,
+                            acc_count,
+                            0u64
+                        )) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_DEPS_CHANGED,
                                 aligned_hits: 0u64,

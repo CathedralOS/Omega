@@ -359,4 +359,43 @@ public machine test_foreign_grant_package_refused()
         @mutable role_scratch[..]
     );
     assert_true(outcome.status == |reviewed_host|::PROVIDER_STATUS_FOREIGN_GRANT_PACKAGE);
+
+    // Duplicate root occurrence must fail closed rather than overwriting earlier foreign grants.
+    mutable dup_root_occ: [|reviewed_host|::ReviewedOccurrenceRow; 2];
+    dup_root_occ[0u64] = occurrences[0u64];
+    dup_root_occ[1u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 1u64,
+        native_binding_count: 0u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 0u64
+    };
+    assert_true(|reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @dup_root_occ[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_ROOT_OCCURRENCE);
+
+    // native_binding_count exceeding 1_000_000 fails closed instead of silently dropping bindings.
+    mutable huge_bind_occ: [|reviewed_host|::ReviewedOccurrenceRow; 1];
+    huge_bind_occ[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 1u64,
+        native_binding_count: 1000001u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 0u64
+    };
+    assert_true(|reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @huge_bind_occ[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    ).status == |reviewed_host|::PROVIDER_STATUS_CAPACITY_EXCEEDED);
 }

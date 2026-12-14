@@ -36,8 +36,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -122,6 +121,12 @@ machine test_settled_executions_and_staged_grants(
     bad_prod.product_and_obs_hash = 223;
     let r4: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, bad_prod);
     require_true(r4.err == |hp|::ERR_INCOMPATIBLE_BUILD_RESULT);
+
+    // Registration count overflow > 1_000_000 refuses with ERR_CAPACITY instead of silently dropping.
+    mutable huge_regs: |hp|::SettledSourceEntry = e0;
+    huge_regs.registration_count = 1000000u64;
+    let r5: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, huge_regs);
+    require_true(r5.err == |hp|::ERR_CAPACITY);
 
     // StagedGrants::admits
     let grants: |hp|::StagedGrants = |hp|::StagedGrants {
@@ -225,6 +230,18 @@ machine test_successor_inputs_handoff(
         @mutable bufs.seen_aliases
     );
     require_true(extra_prep.err == |hp|::ERR_PREPARED_WITHOUT_REGISTRATION);
+
+    // Unknown purpose > PURPOSE_BUILD in prepared, demands, or issued refuses.
+    bufs.prepared[2].purpose = 99u8;
+    require_true(|hp|::validate_successor_inputs(@bufs.demands[..], 1u64, @bufs.prepared[..], 3u64, @bufs.issued[..], 3u64, @mutable bufs.seen_aliases).err == |hp|::ERR_INVALID_PURPOSE);
+    bufs.prepared[2].purpose = |hp|::PURPOSE_BUILD;
+    bufs.issued[2].purpose = 99u8;
+    require_true(|hp|::validate_successor_inputs(@bufs.demands[..], 1u64, @bufs.prepared[..], 3u64, @bufs.issued[..], 3u64, @mutable bufs.seen_aliases).err == |hp|::ERR_INVALID_PURPOSE);
+    bufs.issued[2].purpose = |hp|::PURPOSE_BUILD;
+
+    // Duplicate (purpose, ordinal) in prepared refuses.
+    bufs.prepared[2].ordinal = 0;
+    require_true(|hp|::validate_successor_inputs(@bufs.demands[..], 1u64, @bufs.prepared[..], 3u64, @bufs.issued[..], 3u64, @mutable bufs.seen_aliases).err == |hp|::ERR_DUPLICATE_PREPARED);
 }
 
 // Test 3: Checked package publication, lock target proposal, and workspace check discovery/dedup.
@@ -276,6 +293,10 @@ machine test_checked_publication_and_workspace_check(
     bufs.reviews[1].target_id = 2u32;
 
     require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 2u64) == |hp|::STATUS_OK);
+
+    // Duplicate target_id in reviews refuses.
+    bufs.reviews[2] = base_rec;
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 3u64) == |hp|::ERR_DUPLICATE_REVIEW_TARGET);
 
     // Dropping accepted target 2 refuses.
     require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 1u64) == |hp|::ERR_WOULD_DROP_ACCEPTED_TARGET);

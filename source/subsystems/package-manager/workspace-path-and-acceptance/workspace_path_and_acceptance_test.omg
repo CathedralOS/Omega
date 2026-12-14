@@ -176,6 +176,24 @@ public machine test_normalize_member_path_sibling_and_escape_rules()
     assert_true(deep_res.err == |wpa|::PATH_NOT_PORTABLE);
     let too_long_req: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @deep_req, 65u64, @loc, 2u64);
     assert_true(too_long_req.err == |wpa|::PATH_NOT_PORTABLE);
+
+    // Requester with ".." traversal ("../etc") or non-portable space byte ("a b") fails closed.
+    mutable trav_req: [u8; 64] = zero64();
+    trav_req[0u64] = 46u8;
+    trav_req[1u64] = 46u8;
+    trav_req[2u64] = 47u8;
+    trav_req[3u64] = 101u8;
+    trav_req[4u64] = 116u8;
+    trav_req[5u64] = 99u8;
+    loc[0u64] = 112u8;
+    assert_true(|wpa|::normalize_member_path(true, @trav_req, 6u64, @loc, 1u64).err == |wpa|::PATH_NOT_PORTABLE);
+
+    // Surviving location segment with non-portable space byte ("pkg name") fails closed.
+    mutable space_loc: [u8; 64] = zero64();
+    space_loc[0u64] = 112u8;
+    space_loc[1u64] = 32u8;
+    space_loc[2u64] = 113u8;
+    assert_true(|wpa|::normalize_member_path(false, @req, 0u64, @space_loc, 3u64).err == |wpa|::PATH_NOT_PORTABLE);
 }
 
 public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
@@ -229,6 +247,13 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     };
     let bad_src: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
     assert_true(bad_src.err == |wpa|::ACCEPT_SOURCE_CHANGED);
+
+    // Duplicate package keys ([10, 10]) in current or accepted fail closed instead of matching [10, 20].
+    acc[0u64] = cur[0u64];
+    acc[1u64] = cur[1u64];
+    mutable dup_cur: [|wpa|::PackageEntry; 4] = [cur[0u64], cur[0u64], empty_pkg(), empty_pkg()];
+    assert_true(|wpa|::require_current_acceptance(true, true, true, @dup_cur, 2u64, @acc, 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
+    assert_true(|wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @dup_cur, 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
 }
 
 public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
