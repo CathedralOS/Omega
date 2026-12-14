@@ -1445,8 +1445,7 @@ impl Prover<'_> {
                                 }
                                 _ => {}
                             }
-                        } else if let Some(lit) =
-                            known_scalar_literal_with(val_side, |v| lookup(v, values))
+                        } else if let Some(lit) = eval_scalar_fast(val_side, &|v| lookup(v, values))
                             && lit.scalar_type() == *scalar_type
                         {
                             if let Some(read_lit) = existing_read {
@@ -1471,7 +1470,7 @@ impl Prover<'_> {
                     let calculated = match rhs {
                         ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => Some(rhs.clone()),
                         ScalarTerm::Value { id: rhs_id, .. } => lookup(*rhs_id, values),
-                        _ => known_scalar_literal_with(rhs, |v| lookup(v, values)),
+                        _ => eval_scalar_fast(rhs, &|v| lookup(v, values)),
                     };
                     if let Some(calculated) = calculated {
                         if let Some(existing) = lookup(*id, values) {
@@ -1690,8 +1689,13 @@ impl Prover<'_> {
                 if tried >= 2 {
                     break;
                 }
-                if known_predicate_with_literals(arm, |v| target_hints.forced.get(v)?.clone())
-                    == Some(false)
+                if eval_prop_fast(
+                    arm,
+                    &|v| target_hints.forced.get(v)?.clone(),
+                    &[],
+                    None,
+                    false,
+                ) == Some(false)
                 {
                     continue;
                 }
@@ -1849,8 +1853,13 @@ impl Prover<'_> {
             if budget == 0 || tried_arms >= max_arms {
                 return false;
             }
-            if known_predicate_with_literals(arm, |id| base_hints.forced.get(id)?.clone())
-                == Some(false)
+            if eval_prop_fast(
+                arm,
+                &|id| base_hints.forced.get(id)?.clone(),
+                &[],
+                None,
+                false,
+            ) == Some(false)
             {
                 continue;
             }
@@ -1908,9 +1917,13 @@ impl Prover<'_> {
                             if tried_repair_arms.contains(&(fail_idx, arm_idx)) {
                                 continue;
                             }
-                            if known_predicate_with_literals(next_arm, |id| {
-                                hints.forced.get(id)?.clone()
-                            }) == Some(false)
+                            if eval_prop_fast(
+                                next_arm,
+                                &|id| hints.forced.get(id)?.clone(),
+                                &[],
+                                None,
+                                false,
+                            ) == Some(false)
                             {
                                 continue;
                             }
@@ -2248,6 +2261,221 @@ where
     }
 }
 
+fn eval_atomic_fast<F>(term: &ScalarTerm, values: &F, depth: u8) -> Option<AtomicScalar>
+where
+    F: Fn(ValueId) -> Option<ScalarTerm>,
+{
+    if let Some(atom) = eval_atomic_scalar(term, values) {
+        return Some(atom);
+    }
+    if depth == 0 {
+        return None;
+    }
+    match term {
+        ScalarTerm::BooleanNot { operand } => {
+            let AtomicScalar::Bool(b) = eval_atomic_fast(operand, values, depth - 1)? else {
+                return None;
+            };
+            Some(AtomicScalar::Bool(!b))
+        }
+        ScalarTerm::BooleanEqual { left, right } => {
+            let (AtomicScalar::Bool(a), AtomicScalar::Bool(b)) = (
+                eval_atomic_fast(left, values, depth - 1)?,
+                eval_atomic_fast(right, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            Some(AtomicScalar::Bool(a == b))
+        }
+        ScalarTerm::IntegerEqual {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerLessThan {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerLessOrEqual {
+            scalar_type,
+            left,
+            right,
+        } => {
+            scalar_type.bits()?;
+            let (AtomicScalar::Int(tl, vl), AtomicScalar::Int(tr, vr)) = (
+                eval_atomic_fast(left, values, depth - 1)?,
+                eval_atomic_fast(right, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if tl != *scalar_type || tr != *scalar_type {
+                return None;
+            }
+            let ord = scalar_type.compare(vl, vr)?;
+            let result = match term {
+                ScalarTerm::IntegerEqual { .. } => ord == Ordering::Equal,
+                ScalarTerm::IntegerLessThan { .. } => ord == Ordering::Less,
+                ScalarTerm::IntegerLessOrEqual { .. } => ord != Ordering::Greater,
+                _ => unreachable!(),
+            };
+            Some(AtomicScalar::Bool(result))
+        }
+        ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        } => {
+            scalar_type.bits()?;
+            let (AtomicScalar::Int(tl, vl), AtomicScalar::Int(tr, vr)) = (
+                eval_atomic_fast(left, values, depth - 1)?,
+                eval_atomic_fast(right, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if tl != *scalar_type || tr != *scalar_type {
+                return None;
+            }
+            let sum = match (vl, vr) {
+                (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
+                    IntegerValue::Unsigned(a.checked_add(b)?)
+                }
+                (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
+                    IntegerValue::Signed(a.checked_add(b)?)
+                }
+                _ => return None,
+            };
+            scalar_type
+                .admits(sum)
+                .then_some(AtomicScalar::Int(*scalar_type, sum))
+        }
+        ScalarTerm::ExactIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        } => {
+            scalar_type.bits()?;
+            let (AtomicScalar::Int(tl, vl), AtomicScalar::Int(tr, vr)) = (
+                eval_atomic_fast(left, values, depth - 1)?,
+                eval_atomic_fast(right, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if tl != *scalar_type || tr != *scalar_type {
+                return None;
+            }
+            let diff = match (vl, vr) {
+                (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
+                    IntegerValue::Unsigned(a.checked_sub(b)?)
+                }
+                (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
+                    IntegerValue::Signed(a.checked_sub(b)?)
+                }
+                _ => return None,
+            };
+            scalar_type
+                .admits(diff)
+                .then_some(AtomicScalar::Int(*scalar_type, diff))
+        }
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerBitwiseXor {
+            scalar_type,
+            left,
+            right,
+        } => {
+            scalar_type.bits()?;
+            let (AtomicScalar::Int(tl, vl), AtomicScalar::Int(tr, vr)) = (
+                eval_atomic_fast(left, values, depth - 1)?,
+                eval_atomic_fast(right, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if tl != *scalar_type || tr != *scalar_type {
+                return None;
+            }
+            let res = match (term, vl, vr) {
+                (
+                    ScalarTerm::IntegerBitwiseAnd { .. },
+                    IntegerValue::Unsigned(a),
+                    IntegerValue::Unsigned(b),
+                ) => IntegerValue::Unsigned(a & b),
+                (
+                    ScalarTerm::IntegerBitwiseAnd { .. },
+                    IntegerValue::Signed(a),
+                    IntegerValue::Signed(b),
+                ) => IntegerValue::Signed(a & b),
+                (
+                    ScalarTerm::IntegerBitwiseOr { .. },
+                    IntegerValue::Unsigned(a),
+                    IntegerValue::Unsigned(b),
+                ) => IntegerValue::Unsigned(a | b),
+                (
+                    ScalarTerm::IntegerBitwiseOr { .. },
+                    IntegerValue::Signed(a),
+                    IntegerValue::Signed(b),
+                ) => IntegerValue::Signed(a | b),
+                (
+                    ScalarTerm::IntegerBitwiseXor { .. },
+                    IntegerValue::Unsigned(a),
+                    IntegerValue::Unsigned(b),
+                ) => IntegerValue::Unsigned(a ^ b),
+                (
+                    ScalarTerm::IntegerBitwiseXor { .. },
+                    IntegerValue::Signed(a),
+                    IntegerValue::Signed(b),
+                ) => IntegerValue::Signed(a ^ b),
+                _ => return None,
+            };
+            scalar_type
+                .admits(res)
+                .then_some(AtomicScalar::Int(*scalar_type, res))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn eval_scalar_fast<F>(term: &ScalarTerm, values: &F) -> Option<ScalarTerm>
+where
+    F: Fn(ValueId) -> Option<ScalarTerm>,
+{
+    if let Some(atom) = eval_atomic_fast(term, values, 8) {
+        return match atom {
+            AtomicScalar::Bool(b) => Some(ScalarTerm::Boolean(b)),
+            AtomicScalar::Int(ty, v) => ScalarTerm::integer(ty, v).ok(),
+        };
+    }
+    // Avoid cloning and validating `term` in `known_scalar_literal_with` when
+    // any referenced value is not assigned yet.
+    let mut all_assigned = true;
+    term.visit_value_ids(|id| {
+        if values(id).is_none() {
+            all_assigned = false;
+            return false;
+        }
+        true
+    });
+    if !all_assigned {
+        return None;
+    }
+    known_scalar_literal_with(term, values)
+}
+
+pub(super) fn eval_scalar_prop_fast<F>(prop: &Proposition, values: &F) -> Option<bool>
+where
+    F: Fn(ValueId) -> Option<ScalarTerm>,
+{
+    eval_prop_fast(prop, values, &[], None, false)
+}
+
 fn eval_prop_fast<F>(
     prop: &Proposition,
     values: &F,
@@ -2326,8 +2554,8 @@ where
         }
         Proposition::Equal(left, right) => {
             if let (Some(l), Some(r)) = (
-                eval_atomic_scalar(left, values),
-                eval_atomic_scalar(right, values),
+                eval_atomic_fast(left, values, 8),
+                eval_atomic_fast(right, values, 8),
             ) {
                 return match (l, r) {
                     (AtomicScalar::Bool(a), AtomicScalar::Bool(b)) => Some(a == b),
@@ -2378,8 +2606,8 @@ where
         }
         Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
             if let (Some(AtomicScalar::Int(ta, va)), Some(AtomicScalar::Int(tb, vb))) = (
-                eval_atomic_scalar(left, values),
-                eval_atomic_scalar(right, values),
+                eval_atomic_fast(left, values, 8),
+                eval_atomic_fast(right, values, 8),
             ) && ta == tb
             {
                 let ord = ta.compare(va, vb)?;
