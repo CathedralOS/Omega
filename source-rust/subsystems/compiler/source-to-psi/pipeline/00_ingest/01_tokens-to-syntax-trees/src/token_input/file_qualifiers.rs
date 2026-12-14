@@ -1,39 +1,55 @@
 //! Track the context of each written file qualifier while parsing one file.
 
 use language_core::build_operations::BuildOperation;
+use source_text::Span;
 use std::cell::RefCell;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{GenericConformanceBound, Item, TypeParameter, TypeParameterKind};
-use syntax_trees::types::TypeReferenceNode;
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
 
 #[derive(Default)]
 pub(crate) struct FileQualifiers<'source> {
     // Parsing can visit a name more than once. Its opening bar identifies one occurrence.
     // Kept sorted by opening byte offset.
-    uses: RefCell<Vec<(usize, Occurrence<'source>)>>,
+    uses: RefCell<Vec<Occurrence<'source>>>,
     // The first `asm` instruction that needs core's packed-integer contracts.
     packed_instruction: std::cell::Cell<Option<source_text::SourceSpan>>,
 }
 
 struct Occurrence<'source> {
+    offset: usize,
     alias: &'source str,
-    role: QualifierUse,
-    declaration: Option<source_text::Span>,
+    role: QualifierUse<'source>,
+    // Written declaration names and root regions always have nonempty spans.
+    declaration: Span,
     in_machine_body: bool,
 }
 
-#[derive(Clone)]
-enum QualifierUse {
+#[derive(Clone, Copy)]
+enum QualifierUse<'source> {
     Host,
     Product,
-    RootOperand(Option<String>),
-    Description(String),
+    RootOperand(TypeReferenceHandle),
+    Description(&'source str),
     /// `Build::service`'s operand: an ordinary Build reference when the Build
     /// is supplied that file, otherwise a Product reference resolved once the
     /// product's dependencies are admitted.
     Service,
+}
+
+fn schema_name(trees: &SyntaxTrees, schema: TypeReferenceHandle) -> Option<&str> {
+    if !schema.is_valid() {
+        return None;
+    }
+    match trees.type_references.type_reference(schema) {
+        TypeReferenceNode::Named(name)
+        | TypeReferenceNode::Generic {
+            base_name: name, ..
+        } => Some(name.as_str(trees)),
+        _ => None,
+    }
 }
 
 impl<'source> FileQualifiers<'source> {
@@ -52,140 +68,110 @@ impl<'source> FileQualifiers<'source> {
         self.packed_instruction.get()
     }
 
-    pub(crate) fn record(&self, start: usize, alias: &'source str) {
+    pub(crate) fn record(&self, offset: usize, alias: &'source str) {
         let mut uses = self.uses.borrow_mut();
-        if uses.last().is_none_or(|&(offset, _)| start > offset) {
-            uses.push((
-                start,
-                Occurrence {
-                    alias,
-                    role: QualifierUse::Host,
-                    declaration: None,
-                    in_machine_body: false,
-                },
-            ));
-            return;
-        }
-        if let Err(slot) = uses.binary_search_by_key(&start, |&(offset, _)| offset) {
-            uses.insert(
-                slot,
-                (
-                    start,
-                    Occurrence {
-                        alias,
-                        role: QualifierUse::Host,
-                        declaration: None,
-                        in_machine_body: false,
-                    },
-                ),
-            );
+        let usage = Occurrence {
+            offset,
+            alias,
+            role: QualifierUse::Host,
+            declaration: Span::default(),
+            in_machine_body: false,
+        };
+        if uses.last().is_none_or(|last| last.offset < offset) {
+            uses.push(usage);
+        } else if let Err(slot) = uses.binary_search_by_key(&offset, |usage| usage.offset) {
+            uses.insert(slot, usage);
         }
     }
 
     /// Declarations are closed inside-out. A lexical child's uses already have an owner.
-    pub(crate) fn close_declaration(
-        &self,
-        span: source_text::Span,
-        owner: source_text::Span,
-        body: Option<source_text::Span>,
-    ) {
+    pub(crate) fn close_declaration(&self, span: Span, owner: Span, body: Option<Span>) {
         let mut uses = self.uses.borrow_mut();
-        if uses.is_empty() {
-            return;
-        }
-        let start_index = uses.partition_point(|&(offset, _)| offset < span.start);
-        for (offset, usage) in &mut uses[start_index..] {
-            if *offset >= span.end {
+        let first = uses.partition_point(|usage| usage.offset < span.start);
+        for usage in &mut uses[first..] {
+            if usage.offset >= span.end {
                 break;
             }
-            if usage.declaration.is_none() {
-                usage.declaration = Some(owner);
+            if usage.declaration.is_empty() {
+                usage.declaration = owner;
                 usage.in_machine_body =
-                    body.is_some_and(|body| (body.start..body.end).contains(offset));
+                    body.is_some_and(|body| (body.start..body.end).contains(&usage.offset));
             }
         }
     }
 
-    fn mark(&self, path: &[Identifier], role: &QualifierUse) {
+    fn alias_at(&self, offset: usize) -> Option<&'source str> {
+        let uses = self.uses.borrow();
+        let slot = uses
+            .binary_search_by_key(&offset, |usage| usage.offset)
+            .ok()?;
+        Some(uses[slot].alias)
+    }
+
+    fn mark(&self, path: &[Identifier], role: QualifierUse<'source>) {
         let Some(head) = path.first() else {
             return;
         };
         let mut uses = self.uses.borrow_mut();
-        if uses.is_empty() {
-            return;
-        }
         if let Ok(slot) =
-            uses.binary_search_by_key(&head.source_span().span.start, |&(offset, _)| offset)
+            uses.binary_search_by_key(&head.source_span().span.start, |usage| usage.offset)
         {
-            uses[slot].1.role = role.clone();
+            uses[slot].role = role;
         }
     }
 
     pub(crate) fn mark_root_operand(&self, path: &[Identifier]) {
-        self.mark(path, &QualifierUse::RootOperand(None));
+        self.mark(
+            path,
+            QualifierUse::RootOperand(TypeReferenceHandle::invalid()),
+        );
     }
 
     /// After a machine body closes, its inner machines already recorded their own binders.
     pub(crate) fn record_build_binder(
         &self,
         trees: &SyntaxTrees,
-        body: source_text::Span,
+        body: Span,
         binders: arena::HandleSpan<TypeParameter>,
         bounds: &[GenericConformanceBound],
     ) {
-        let has_unresolved_root_operand = {
-            let uses = self.uses.borrow();
-            if uses.is_empty() {
-                false
-            } else {
-                let start_index = uses.partition_point(|&(offset, _)| offset < body.start);
-                uses[start_index..]
-                    .iter()
-                    .take_while(|&&(offset, _)| offset < body.end)
-                    .any(|(_, usage)| matches!(usage.role, QualifierUse::RootOperand(None)))
-            }
-        };
-        if !has_unresolved_root_operand {
+        let mut uses = self.uses.borrow_mut();
+        let first = uses.partition_point(|usage| usage.offset < body.start);
+        let mut unresolved = uses[first..]
+            .iter_mut()
+            .take_while(|usage| usage.offset < body.end)
+            .filter(|usage| matches!(usage.role, QualifierUse::RootOperand(schema) if !schema.is_valid()))
+            .peekable();
+        if unresolved.peek().is_none() {
             return;
         }
-        let explicit = bounds
+        let role = if bounds
             .iter()
-            .any(|bound| bound.binder.as_str(trees) == "Build");
-        let schema = trees
-            .items
-            .type_parameters(binders)
-            .iter()
-            .find_map(|parameter| {
-                if parameter.name.as_str(trees) == "Build"
-                    && let TypeParameterKind::Const { type_reference } = parameter.kind
-                {
-                    match trees.type_references.type_reference(type_reference) {
-                        TypeReferenceNode::Named(name)
-                        | TypeReferenceNode::Generic {
-                            base_name: name, ..
-                        } => Some(name.as_str(trees)),
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            });
-        if explicit || schema.is_some() {
-            let mut uses = self.uses.borrow_mut();
-            let start_index = uses.partition_point(|&(offset, _)| offset < body.start);
-            for (offset, usage) in &mut uses[start_index..] {
-                if *offset >= body.end {
-                    break;
-                }
-                let role = &mut usage.role;
-                if matches!(role, QualifierUse::RootOperand(None)) {
-                    *role = if explicit {
-                        QualifierUse::Host
+            .any(|bound| bound.binder.as_str(trees) == "Build")
+        {
+            QualifierUse::Host
+        } else {
+            let Some(schema) = trees
+                .items
+                .type_parameters(binders)
+                .iter()
+                .find_map(|parameter| {
+                    if let TypeParameterKind::Const { type_reference } = parameter.kind
+                        && parameter.name.as_str(trees) == "Build"
+                        && schema_name(trees, type_reference).is_some()
+                    {
+                        Some(type_reference)
                     } else {
-                        QualifierUse::RootOperand(schema.map(str::to_owned))
-                    };
-                }
-            }
+                        None
+                    }
+                })
+            else {
+                return;
+            };
+            QualifierUse::RootOperand(schema)
+        };
+        for usage in unresolved {
+            usage.role = role;
         }
     }
 
@@ -198,7 +184,7 @@ impl<'source> FileQualifiers<'source> {
         let ExpressionNode::Call(call) = trees.expressions.expression(expression) else {
             return;
         };
-        if let Some((alias, member)) = call
+        if let Some((_, member)) = call
             .target
             .as_str(trees)
             .strip_prefix('|')
@@ -213,10 +199,15 @@ impl<'source> FileQualifiers<'source> {
                 application,
             } = trees.expressions.expression(*argument)
         {
-            let role = QualifierUse::Description(alias.to_owned());
-            self.mark(trees.expressions.identifier_path_members(*members), &role);
+            // Reuse the spelling recorded at the opening bar. The composed
+            // call target belongs to the syntax page and can be rewound.
+            let Some(alias) = self.alias_at(call.target.source_span().span.start) else {
+                return;
+            };
+            let role = QualifierUse::Description(alias);
+            self.mark(trees.expressions.identifier_path_members(*members), role);
             if let Some(application) = application {
-                self.mark_application(trees, application, &role);
+                self.mark_application(trees, application, role);
             }
             return;
         }
@@ -273,13 +264,13 @@ impl<'source> FileQualifiers<'source> {
         }
         if operation == BuildOperation::ServiceDescription {
             if let Some(argument) = call.machine_arguments.first() {
-                self.mark_argument(trees, argument, &QualifierUse::Service);
+                self.mark_argument(trees, argument, QualifierUse::Service);
             }
             return;
         }
         for (position, argument) in call.machine_arguments.iter().enumerate() {
             if operation.product_operand_role(position).is_some() {
-                self.mark_argument(trees, argument, &QualifierUse::Product);
+                self.mark_argument(trees, argument, QualifierUse::Product);
             }
         }
     }
@@ -288,7 +279,7 @@ impl<'source> FileQualifiers<'source> {
         &self,
         trees: &SyntaxTrees,
         application: &syntax_trees::expression::StaticSymbolApplication,
-        role: &QualifierUse,
+        role: QualifierUse<'source>,
     ) {
         for argument in &application.arguments {
             self.mark_argument(trees, argument, role);
@@ -302,7 +293,7 @@ impl<'source> FileQualifiers<'source> {
         &self,
         trees: &SyntaxTrees,
         argument: &StaticMachineArgument,
-        role: &QualifierUse,
+        role: QualifierUse<'source>,
     ) {
         self.mark(&argument.path, role);
         if let Some(application) = &argument.application {
@@ -316,8 +307,8 @@ impl<'source> FileQualifiers<'source> {
     fn mark_type_reference(
         &self,
         trees: &SyntaxTrees,
-        reference: syntax_trees::types::TypeReferenceHandle,
-        role: &QualifierUse,
+        reference: TypeReferenceHandle,
+        role: QualifierUse<'source>,
     ) {
         use syntax_trees::types::{FixedArrayLength, TypeConstraintNode};
         if !reference.is_valid() {
@@ -416,7 +407,7 @@ impl<'source> FileQualifiers<'source> {
         }
         let mut needs_description_apis = false;
         let mut needs_root_operand_traits = false;
-        for (_, usage) in uses.iter() {
+        for usage in uses.iter() {
             match usage.role {
                 QualifierUse::Description(_) => needs_description_apis = true,
                 QualifierUse::RootOperand(_) => needs_root_operand_traits = true,
@@ -472,22 +463,19 @@ impl<'source> FileQualifiers<'source> {
             traits.dedup();
         }
         let mut alias_groups = FlatAliasQualifiers::new();
-        for &(offset, ref usage) in uses.iter() {
+        for usage in uses.iter() {
             use syntax_trees::item::FileQualifierRole;
-            let role = match &usage.role {
+            let role = match usage.role {
                 QualifierUse::Product => FileQualifierRole::Product,
                 QualifierUse::Host => FileQualifierRole::Code,
-                QualifierUse::Description(api)
-                    if description_apis.binary_search(&api.as_str()).is_ok() =>
-                {
+                QualifierUse::Description(api) if description_apis.binary_search(&api).is_ok() => {
                     FileQualifierRole::Description
                 }
                 QualifierUse::Description(_) => FileQualifierRole::Code,
                 QualifierUse::Service => FileQualifierRole::Description,
                 QualifierUse::RootOperand(schema) => {
                     if !named_record
-                        && !schema
-                            .as_deref()
+                        && !schema_name(trees, schema)
                             .is_some_and(|name| traits.binary_search(&name).is_ok())
                     {
                         FileQualifierRole::Product
@@ -496,12 +484,14 @@ impl<'source> FileQualifiers<'source> {
                     }
                 }
             };
+            assert!(
+                !usage.declaration.is_empty(),
+                "a parsed file qualifier belongs to a declaration"
+            );
             let qualifier = syntax_trees::item::FileQualifier {
-                declaration: usage
-                    .declaration
-                    .expect("a parsed file qualifier belongs to a declaration"),
+                declaration: usage.declaration,
                 in_machine_body: usage.in_machine_body,
-                offset,
+                offset: usage.offset,
                 role,
             };
             alias_groups.push(usage.alias, qualifier);
@@ -622,5 +612,38 @@ impl<'source> FlatAliasQualifiers<'source> {
             self.entries.sort_unstable_by_key(|&(alias, _)| alias);
         }
         self.entries
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revisited_qualifiers_keep_their_role_and_owner() {
+        let qualifiers = FileQualifiers::default();
+        let head = Identifier::new(
+            "|data|::Item",
+            source_text::SourceSpan::new(source_text::SourceId(1), Span::new(30, 42)),
+        );
+        qualifiers.record(30, "data");
+        qualifiers.mark(&[head], QualifierUse::Product);
+        qualifiers.close_declaration(
+            Span::new(20, 50),
+            Span::new(20, 25),
+            Some(Span::new(28, 50)),
+        );
+        qualifiers.record(0, "describe");
+        qualifiers.record(30, "data");
+        qualifiers.close_declaration(Span::new(0, 50), Span::new(0, 50), None);
+
+        assert_eq!(qualifiers.alias_at(0), Some("describe"));
+        assert_eq!(qualifiers.alias_at(20), None);
+        let uses = qualifiers.uses.borrow();
+        assert_eq!(uses.len(), 2);
+        assert_eq!(uses[1].offset, 30);
+        assert_eq!(uses[1].declaration, Span::new(20, 25));
+        assert!(uses[1].in_machine_body);
+        assert!(matches!(uses[1].role, QualifierUse::Product));
     }
 }

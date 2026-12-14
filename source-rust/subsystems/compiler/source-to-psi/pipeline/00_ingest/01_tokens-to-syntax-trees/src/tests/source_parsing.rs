@@ -358,6 +358,7 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
         use {package}/types.omg as types;
         machine run() {
             _ = |describe|::field(|types|::Table::item);
+            _ = | /* query */ describe |::field(|types|::Table::item);
             _ = |describe|::parameter(|types|::Reader::run::size);
             _ = |describe|::case_of(|types|::Status::Ready);
             _ = |reflect|::case_of(|types|::Status::Ready);
@@ -375,7 +376,15 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
             .iter()
             .map(|usage| usage.role)
             .collect::<Vec<_>>(),
-        [Description, Description, Description, Code, Code, Code]
+        [
+            Description,
+            Description,
+            Description,
+            Description,
+            Code,
+            Code,
+            Code
+        ]
     );
 }
 
@@ -540,6 +549,42 @@ fn a_backslash_cannot_select_an_imported_type_or_machine() {
         r"use net/wire.omg; machine caller() { wire\send::<u8>(); }",
     ] {
         crate::tests::parse_error(text);
+    }
+}
+
+#[test]
+fn nested_build_binders_keep_the_inner_schema_and_qualifier_owner() {
+    use syntax_trees::item::{FileQualifierRole, UseItem};
+    let bindings = "Build::bind(builder, |values|::slot, |values|::entry);\n".repeat(6);
+    let source = format!(
+        r#"
+        use values.omg;
+        machine outer<const Build: Writer>(builder: @mutable Build) {{
+            {bindings}
+            machine inner<const Build: u64>(builder: @mutable Build) {{
+                Build::bind(builder, |values|::slot, |values|::entry);
+            }}
+        }}
+        trait Writer {{ machine bind(a: u64, b: u64, c: u64); }}
+    "#
+    );
+    let parsed = crate::tests::parse_source(&source);
+    let Some(Item::Use(UseItem { qualifiers, .. })) = parsed.root_items().next() else {
+        panic!("expected the values import");
+    };
+    assert_eq!(qualifiers.len(), 14);
+    for (index, usage) in qualifiers.iter().enumerate() {
+        let (owner, role) = if index < 12 {
+            ("outer", FileQualifierRole::Code)
+        } else {
+            ("inner", FileQualifierRole::Product)
+        };
+        assert_eq!(
+            &source[usage.declaration.start..usage.declaration.end],
+            owner
+        );
+        assert!(usage.in_machine_body);
+        assert_eq!(usage.role, role);
     }
 }
 

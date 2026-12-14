@@ -1,11 +1,12 @@
-use file_qualifiers.omg;
+use file_qualifiers.omg as qualifiers;
+use {syntax_trees_text}/relocation.omg as rel;
 
 public trait Stage01FileQualifiersTests {
     machine run()
         crashes? Trap;
 }
 
-machine assert_true(
+machine check(
     condition: bool
 )
     crashes? Trap
@@ -18,225 +19,140 @@ machine assert_true(
     }
 }
 
+machine span(
+    start: u64,
+    end: u64
+) -> |rel|::SyntaxSpan
+    ensures result.start == start, result.end == end
+{
+    |rel|::SyntaxSpan { start: start, end: end }
+}
+
+machine usage(
+    offset: u64,
+    role: |qualifiers|::QualifierUse
+) -> |qualifiers|::Occurrence {
+    |qualifiers|::Occurrence { offset: offset, role: role, .. }
+}
+
+machine operand(
+    offset: u64
+) -> |qualifiers|::Occurrence {
+    usage(offset, |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } })
+}
+
+machine test_revisited_qualifiers_keep_their_role()
+    satisfies Stage01FileQualifiersTests::run
+    crashes? Trap
+{
+    mutable uses: [|qualifiers|::Occurrence; 2];
+    mutable count: u64 = 0;
+    check(|qualifiers|::record(@mutable uses[..], @mutable count, 30, span(31, 35)));
+    |qualifiers|::mark(@mutable uses[..1], 30, |qualifiers|::QualifierUse::Product);
+    check(|qualifiers|::record(@mutable uses[..], @mutable count, 0, span(1, 10)));
+    check(|qualifiers|::record(@mutable uses[..], @mutable count, 30, span(31, 35)));
+    check(!|qualifiers|::record(@mutable uses[..], @mutable count, 20, span(21, 25)));
+    check(count == 2 && uses[0].offset == 0 && uses[1].offset == 30);
+    check(uses[1].role in |qualifiers|::QualifierUse::Product);
+    check(|qualifiers|::alias_at(@uses[..], 0).end == 10);
+    check(|qualifiers|::alias_at(@uses[..], 20).end == 0);
+}
+
 machine test_root_scan_requirements_fast_paths()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
-    let empty_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 0u64,
-        use_kind: 0u64,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let host_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 10u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let product_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 20u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_PRODUCT,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let description_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 30u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_DESCRIPTION,
-        schema_or_api_hash: 77u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let root_operand_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 40u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_ROOT_OPERAND_UNBOUND,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-
-    // Ordinary file with only Host and Product uses needs zero root-item scans.
-    let ordinary_uses: [|file_qualifiers|::QualifierOccurrence; 12] = [
-        host_entry,
-        product_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+    let uses: [|qualifiers|::Occurrence; 4] = [
+        usage(10, |qualifiers|::QualifierUse::Host),
+        usage(20, |qualifiers|::QualifierUse::Product),
+        usage(30, |qualifiers|::QualifierUse::Description { api: span(31, 39) }),
+        operand(40)
     ];
-    let ordinary_requirements: |file_qualifiers|::RootScanRequirements = |file_qualifiers|::analyze_root_scan_requirements(ordinary_uses, 2u64);
-    assert_true(!ordinary_requirements.needs_description_apis);
-    assert_true(!ordinary_requirements.needs_root_operand_traits);
-
-    // Description-only file needs reflect imports only, not traits.
-    let description_uses: [|file_qualifiers|::QualifierOccurrence; 12] = [
-        host_entry,
-        description_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
-    ];
-    let description_requirements: |file_qualifiers|::RootScanRequirements = |file_qualifiers|::analyze_root_scan_requirements(description_uses, 2u64);
-    assert_true(description_requirements.needs_description_apis);
-    assert_true(!description_requirements.needs_root_operand_traits);
-
-    // Combined uses request both.
-    let mixed_uses: [|file_qualifiers|::QualifierOccurrence; 12] = [
-        description_entry,
-        root_operand_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
-    ];
-    let mixed_requirements: |file_qualifiers|::RootScanRequirements = |file_qualifiers|::analyze_root_scan_requirements(mixed_uses, 2u64);
-    assert_true(mixed_requirements.needs_description_apis);
-    assert_true(mixed_requirements.needs_root_operand_traits);
+    let empty: |qualifiers|::RootScanRequirements = |qualifiers|::analyze_root_scan_requirements(@uses[..0]);
+    check(!empty.needs_description_apis && !empty.needs_root_operand_traits);
+    let ordinary: |qualifiers|::RootScanRequirements = |qualifiers|::analyze_root_scan_requirements(@uses[..2]);
+    check(!ordinary.needs_description_apis && !ordinary.needs_root_operand_traits);
+    let descriptions: |qualifiers|::RootScanRequirements = |qualifiers|::analyze_root_scan_requirements(@uses[..3]);
+    check(descriptions.needs_description_apis && !descriptions.needs_root_operand_traits);
+    let mixed: |qualifiers|::RootScanRequirements = |qualifiers|::analyze_root_scan_requirements(@uses[..]);
+    check(mixed.needs_description_apis && mixed.needs_root_operand_traits);
 }
 
 machine test_unresolved_root_operand_range_precheck()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
-    let empty_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 0u64,
-        use_kind: 0u64,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let host_before: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 10u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let unbound_inside: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 50u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_ROOT_OPERAND_UNBOUND,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let host_after: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 90u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-
-    let entries: [|file_qualifiers|::QualifierOccurrence; 12] = [
-        host_before,
-        unbound_inside,
-        host_after,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+    mutable uses: [|qualifiers|::Occurrence; 14] = [
+        usage(1, |qualifiers|::QualifierUse::Host),
+        usage(2, |qualifiers|::QualifierUse::Host),
+        usage(3, |qualifiers|::QualifierUse::Host),
+        usage(4, |qualifiers|::QualifierUse::Host),
+        usage(5, |qualifiers|::QualifierUse::Host),
+        usage(6, |qualifiers|::QualifierUse::Host),
+        usage(7, |qualifiers|::QualifierUse::Host),
+        usage(8, |qualifiers|::QualifierUse::Host),
+        usage(9, |qualifiers|::QualifierUse::Host),
+        usage(10, |qualifiers|::QualifierUse::Host),
+        usage(11, |qualifiers|::QualifierUse::Host),
+        usage(12, |qualifiers|::QualifierUse::Host),
+        operand(50),
+        operand(90)
     ];
-    assert_true(|file_qualifiers|::has_unresolved_root_operand_in_range(entries, 3u64, 40u64, 80u64));
-    assert_true(!|file_qualifiers|::has_unresolved_root_operand_in_range(entries, 3u64, 0u64, 40u64));
-    assert_true(!|file_qualifiers|::has_unresolved_root_operand_in_range(entries, 3u64, 60u64, 120u64));
+    let inner: |rel|::SyntaxSpan = span(50, 90);
+    check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..0], inner));
+    check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], span(1, 50)));
+    check(|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], inner));
+    check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], span(91, 100)));
+    check(|qualifiers|::analyze_root_scan_requirements(@uses[..]).needs_root_operand_traits);
+    let inner_schema: |rel|::PageHandle = |rel|::PageHandle { arena_index: 7, generation: 2 };
+    |qualifiers|::record_build_binder(@mutable uses[..], inner, false, inner_schema);
+    check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], inner));
+    check(|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], span(90, 91)));
+    |qualifiers|::record_build_binder(@mutable uses[..], span(1, 100), true, |rel|::PageHandle { .. });
+    match uses[12].role {
+        |qualifiers|::QualifierUse::RootOperand { schema } -> check(schema.arena_index == 7 && schema.generation == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(uses[13].role in |qualifiers|::QualifierUse::Host);
 }
 
 machine test_declaration_closure_and_body_attribution()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
-    let empty_entry: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 0u64,
-        use_kind: 0u64,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let header_use: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 15u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let nested_child_use: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 35u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: true,
-        in_machine_body: true
-    };
-    let own_body_use: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 55u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-    let outside_use: |file_qualifiers|::QualifierOccurrence = |file_qualifiers|::QualifierOccurrence {
-        byte_offset: 100u64,
-        use_kind: |file_qualifiers|::QUALIFIER_USE_HOST,
-        schema_or_api_hash: 0u64,
-        has_declaration_owner: false,
-        in_machine_body: false
-    };
-
-    let entries: [|file_qualifiers|::QualifierOccurrence; 12] = [
-        header_use,
-        nested_child_use,
-        own_body_use,
-        outside_use,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+    mutable uses: [|qualifiers|::Occurrence; 5] = [
+        usage(10, |qualifiers|::QualifierUse::Host),
+        usage(30, |qualifiers|::QualifierUse::Host),
+        usage(35, |qualifiers|::QualifierUse::Host),
+        usage(55, |qualifiers|::QualifierUse::Host),
+        usage(80, |qualifiers|::QualifierUse::Host)
     ];
-    let summary: |file_qualifiers|::ClosedDeclarationSummary = |file_qualifiers|::summarize_declaration_closure(entries, 4u64, 10u64, 80u64, true, 30u64, 80u64);
-    assert_true(summary.attributed_count == 2u64);
-    assert_true(summary.in_body_count == 1u64);
+    |qualifiers|::close_declaration(@mutable uses[..], span(30, 50), span(30, 34), span(35, 50));
+    |qualifiers|::close_declaration(@mutable uses[..], span(10, 80), span(10, 14), span(20, 80));
+    check(uses[0].declaration.start == 10 && !uses[0].in_machine_body);
+    check(uses[1].declaration.start == 30 && !uses[1].in_machine_body);
+    check(uses[2].declaration.end == 34 && uses[2].in_machine_body);
+    check(uses[3].declaration.end == 14 && uses[3].in_machine_body);
+    check(uses[4].declaration.end == 0);
+    |qualifiers|::close_declaration(@mutable uses[..], span(80, 100), span(80, 100), span(0, 0));
+    check(uses[4].declaration.start == 80 && !uses[4].in_machine_body);
 }
 
 machine test_file_qualifier_role_resolution()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_PRODUCT, false, false, false) == |file_qualifiers|::QUALIFIER_ROLE_PRODUCT);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_HOST, false, false, false) == |file_qualifiers|::QUALIFIER_ROLE_CODE);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_SERVICE, false, false, false) == |file_qualifiers|::QUALIFIER_ROLE_DESCRIPTION);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_DESCRIPTION, true, false, false) == |file_qualifiers|::QUALIFIER_ROLE_DESCRIPTION);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_DESCRIPTION, false, false, false) == |file_qualifiers|::QUALIFIER_ROLE_CODE);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_ROOT_OPERAND_SCHEMA, false, false, false) == |file_qualifiers|::QUALIFIER_ROLE_PRODUCT);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_ROOT_OPERAND_SCHEMA, false, true, false) == |file_qualifiers|::QUALIFIER_ROLE_CODE);
-    assert_true(|file_qualifiers|::resolve_file_qualifier_role(|file_qualifiers|::QUALIFIER_USE_ROOT_OPERAND_SCHEMA, false, false, true) == |file_qualifiers|::QUALIFIER_ROLE_CODE);
+    let query: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::Description { api: span(10, 16) };
+    let bound: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { arena_index: 1, generation: 2 } };
+    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Product, false, false, false) in |qualifiers|::FileQualifierRole::Product);
+    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Host, false, false, false) in |qualifiers|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Service, false, false, false) in |qualifiers|::FileQualifierRole::Description);
+    check(|qualifiers|::resolve_file_qualifier_role(query, true, false, false) in |qualifiers|::FileQualifierRole::Description);
+    check(|qualifiers|::resolve_file_qualifier_role(query, false, false, false) in |qualifiers|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(operand(0).role, false, false, true) in |qualifiers|::FileQualifierRole::Product);
+    check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, false) in |qualifiers|::FileQualifierRole::Product);
+    check(|qualifiers|::resolve_file_qualifier_role(bound, false, true, false) in |qualifiers|::FileQualifierRole::Code);
+    check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, true) in |qualifiers|::FileQualifierRole::Code);
 }
