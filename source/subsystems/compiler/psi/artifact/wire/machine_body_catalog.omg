@@ -201,6 +201,109 @@ public machine skip_optional_assembly_exit_pub(
     decode_optional_assembly_exit(reader, bytes)
 }
 
+public machine skip_value_declarations_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_value_declarations(reader, bytes)
+}
+
+public machine skip_counted_ids_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_counted_ids(reader, bytes)
+}
+
+public machine skip_structural_path_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_path_no_sites(reader, bytes)
+}
+
+public machine skip_structural_argument_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    skip_structural_argument(reader, bytes, @empty[..0], @mutable sites)
+}
+
+public machine skip_structural_arguments_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    skip_structural_arguments(reader, bytes, @empty[..0], @mutable sites)
+}
+
+public machine skip_scalar_terms_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_scalar_terms(reader, bytes)
+}
+
+public machine skip_proof_terms_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_proof_terms(reader, bytes)
+}
+
+public machine skip_claim_transfers_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    skip_claim_transfers(reader, bytes, @empty[..0], @mutable sites)
+}
+
+public machine skip_crash_routes_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_crash_routes(reader, bytes)
+}
+
+public machine skip_cleanup_actions_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    skip_cleanup_actions(reader, bytes, @empty[..0], @mutable sites)
+}
+
+public machine skip_claim_bindings_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    skip_claim_bindings_no_sites(reader, bytes)
+}
+
+public machine skip_successor_edge_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    skip_successor_edge(reader, bytes, @empty[..0], @mutable sites)
+}
+
+public machine skip_path_qualifications_pub(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    skip_path_qualifications(reader, bytes, @empty[..0], @mutable sites)
+}
+
 // ============================================================================
 // TerminalMachine fields 1..12
 // ============================================================================

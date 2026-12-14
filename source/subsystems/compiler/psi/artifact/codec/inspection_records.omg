@@ -20,6 +20,7 @@ public data RecordLayout [copy] {
     identity_start: u64;
     next_semantic_table: u64;
     semantic_identity: |loading|::TerminalPsiIdentity;
+    optimization_identity: [u8; 32];
     seal_count: u64;
     work: |loading|::LoadAccount;
 }
@@ -77,6 +78,7 @@ public machine read_with_declarations(
                             let fp: [u8; 32] = |digest|::dde_finish(@enc);
                             let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fp };
                             let optimization: @[u8] = @bytes[at.optimization_start..at.optimization_start + at.optimization_len];
+                            let opt_check: OptimizationMatch = optimization_matches(optimization, @mutable enc, module);
                             let layout: RecordLayout = RecordLayout {
                                 sections: at,
                                 entry: entry,
@@ -84,11 +86,12 @@ public machine read_with_declarations(
                                 identity_start: identity_start,
                                 next_semantic_table: next,
                                 semantic_identity: module,
+                                optimization_identity: opt_check.identity,
                                 seal_count: 0,
                                 work: work
                             };
                             transition {
-                                !optimization_matches(optimization, @mutable enc, module) -> InspectionRecords::InvalidOptimization,
+                                !opt_check.ok -> InspectionRecords::InvalidOptimization,
                                 !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
                                 identity_count > identities.length -> InspectionRecords::ResourceLimit,
                                 // Keep ordered text spans live and reuse the prefix hash area.
@@ -102,18 +105,25 @@ public machine read_with_declarations(
     }
 }
 
+data OptimizationMatch [copy] {
+    ok: bool;
+    identity: [u8; 32];
+}
+
 machine optimization_matches(
     bytes: @[u8],
     enc: @mutable |digest|::DomainDigestEncoder,
     module: |loading|::TerminalPsiIdentity
-) -> bool {
+) -> OptimizationMatch {
     let opt: |loading|::OptExecRecordResult = |loading|::opt_exec_record_decode(enc, bytes);
     transition {
-        opt.status != |loading|::OPT_EXEC_OK -> false,
-        |loading|::opt_exec_record_validate_output(opt.record, module) != |loading|::OPT_EXEC_OK -> false,
+        opt.status != |loading|::OPT_EXEC_OK -> OptimizationMatch { ok: false, identity: opt.record.identity },
+        |loading|::opt_exec_record_validate_output(opt.record, module) != |loading|::OPT_EXEC_OK ->
+            OptimizationMatch { ok: false, identity: opt.record.identity },
         _ -> {
             let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt.record);
-            encoded.len <= encoded.bytes.length && same(bytes, @encoded.bytes[0..encoded.len], 0)
+            let ok: bool = encoded.len <= encoded.bytes.length && same(bytes, @encoded.bytes[0..encoded.len], 0);
+            OptimizationMatch { ok: ok, identity: opt.record.identity }
         }
     }
 }

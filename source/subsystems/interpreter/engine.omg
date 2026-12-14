@@ -1,0 +1,3299 @@
+// Pure, off-stack, zero-heap Terminal Psi (`PSITERM\0`) execution engine.
+// Consumes a validated `module_inspection::ModuleSummary` + `ModuleCatalogTables`
+// and drives execution in a caller-owned `storage::InterpreterState`, yielding
+// only on host stdout/stderr output or terminal completion/crash/budget exhaustion.
+
+use {psi_artifact_codec}/module_inspection.omg as mi;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as structural;
+use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
+use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use boundaries.omg as bounds;
+use storage.omg as st;
+use values.omg as vals;
+
+public const INIT_OK: u8 = 0u8;
+public const INIT_ERR_NO_ENTRY: u8 = 1u8;
+public const INIT_ERR_ENTRY_PARAMS: u8 = 2u8;
+public const INIT_ERR_CAPACITY: u8 = 3u8;
+public const INIT_ERR_MALFORMED: u8 = 4u8;
+
+public data RunEvent [copy] {
+    case WriteStdout(length: u64);
+    case WriteStderr(length: u64);
+    case CompleteUnit;
+    case CompleteNonUnit;
+    case ExternalExit(code: i32);
+    case Crashed(cause: u8);
+    case WorkExhausted;
+    case Unavailable;
+    case Malformed(code: u8);
+}
+
+data ValueDecl [copy] {
+    status: u8;
+    id: u64;
+    ty: |places|::ScalarTypeWire;
+}
+
+data PathRead [copy] {
+    status: u8;
+    path: |st|::PathKey;
+    type_id: u64;
+}
+
+data StructArgRead [copy] {
+    status: u8;
+    binding: |st|::PlaceBinding;
+}
+
+data OpOutcome [copy] {
+    // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event
+    kind: u8;
+    event: RunEvent;
+}
+
+machine cont_op(
+) -> OpOutcome {
+    OpOutcome { kind: 0u8, event: RunEvent::CompleteUnit }
+}
+
+machine yield_op(
+    ev: RunEvent
+) -> OpOutcome {
+    OpOutcome { kind: 2u8, event: ev }
+}
+
+machine pushed_op(
+) -> OpOutcome {
+    OpOutcome { kind: 1u8, event: RunEvent::CompleteUnit }
+}
+
+// ============================================================================
+// Wire helpers
+// ============================================================================
+
+machine read_value_decl(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> ValueDecl {
+    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let id_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    match id_r.status != |codec|::CODEC_OK {
+        true -> ValueDecl { status: id_r.status, id: 0u64, ty: zero_ty },
+        false -> {
+            let ty_r: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, semantic);
+            match ty_r.status != |codec|::CODEC_OK {
+                true -> ValueDecl { status: ty_r.status, id: 0u64, ty: zero_ty },
+                false -> {
+                    let span_r: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
+                    match span_r.status != |codec|::CODEC_OK {
+                        true -> ValueDecl { status: span_r.status, id: 0u64, ty: zero_ty },
+                        false -> ValueDecl { status: |codec|::CODEC_OK, id: id_r.value, ty: ty_r.value }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_optional_u32(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let has: |wire|::ReadBoolResult = |wire|::read_bool(reader, semantic);
+    transition {
+        has.status != |codec|::CODEC_OK -> has.status,
+        has.value -> |wire|::read_u32(reader, semantic).status,
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+machine read_u128_le(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> |vals|::ScalarVal {
+    let lo_r: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
+    let hi_r: |wire|::ReadU64Result = match lo_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u64(reader, semantic),
+        false -> |wire|::ReadU64Result { status: lo_r.status, value: 0u64 }
+    };
+    match hi_r.status == |codec|::CODEC_OK {
+        true -> |vals|::ScalarVal {
+                tag: |vals|::VAL_INT,
+                sign: 0u8,
+                width_bits: 128u16,
+                lo: lo_r.value,
+                hi: hi_r.value
+            },
+        false -> |vals|::zero_val()
+    }
+}
+
+// ============================================================================
+// Block indexing during `init`
+// ============================================================================
+
+machine skip_ops_for_index(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let s0: u8 = |wire|::read_id(reader, semantic).status;
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> skip_optional_u32(reader, semantic),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, semantic).status,
+                false -> s1
+            };
+            match s2 != |codec|::CODEC_OK {
+                true -> s2,
+                false -> {
+                    let res_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+                    let rs: u8 = match res_tag.status == |codec|::CODEC_OK {
+                        false -> res_tag.status,
+                        true ->
+                            match res_tag.value {
+                                0u8 -> |codec|::CODEC_OK,
+                                1u8 -> read_value_decl(reader, semantic).status,
+                                2u8 -> |machine_body|::skip_operation_structural_result_pub(reader, semantic),
+                                _ -> |codec|::CODEC_ERR_INVALID_TAG
+                            }
+                    };
+                    match rs != |codec|::CODEC_OK {
+                        true -> rs,
+                        false -> {
+                            let op_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+                            let ks: u8 = match op_tag.status == |codec|::CODEC_OK {
+                                true -> |machine_body|::skip_operation_kind_payload_pub(reader, semantic, op_tag.value),
+                                false -> op_tag.status
+                            };
+                            let ts: u8 = match ks == |codec|::CODEC_OK {
+                                true -> |wire|::read_optional_id(reader, semantic).status,
+                                false -> ks
+                            };
+                            match ts != |codec|::CODEC_OK {
+                                true -> ts,
+                                false -> skip_ops_for_index(reader, semantic, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_machine_blocks_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    entry_block: u64,
+    vm: @mutable |st|::InterpreterState,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> INIT_OK,
+        false -> {
+            let blk_off: u64 = reader.offset;
+            let blk_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            transition {
+                blk_id.status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
+                vm.block_total >= |st|::MAX_BLOCKS_INDEXED -> INIT_ERR_CAPACITY,
+                _ -> {
+                    let slot: u64 = vm.block_total;
+                    vm.block_ids[slot] = blk_id.value;
+                    vm.block_offsets[slot] = blk_off;
+                    vm.block_total = slot + 1u64;
+                    let is_entry: bool = blk_id.value == entry_block;
+                    let s0: u8 = |machine_body|::skip_value_declarations_pub(reader, semantic);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |machine_body|::skip_value_declarations_pub(reader, semantic),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |machine_body|::skip_proof_formals_pub(reader, semantic),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |machine_body|::skip_block_structural_params_pub(reader, semantic, is_entry),
+                        false -> s2
+                    };
+                    match s3 != |codec|::CODEC_OK {
+                        true -> INIT_ERR_MALFORMED,
+                        false -> {
+                            let op_cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+                            let os: u8 = match op_cnt.status == |codec|::CODEC_OK {
+                                true -> skip_ops_for_index(reader, semantic, op_cnt.value as u64),
+                                false -> op_cnt.status
+                            };
+                            match os != |codec|::CODEC_OK {
+                                true -> INIT_ERR_MALFORMED,
+                                false -> {
+                                    let ttag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+                                    let ts: u8 = match ttag.status == |codec|::CODEC_OK {
+                                        true -> |machine_body|::skip_terminator_payload_pub(reader, semantic, ttag.value),
+                                        false -> ttag.status
+                                    };
+                                    let as_s: u8 = match ts == |codec|::CODEC_OK {
+                                        true -> |machine_body|::skip_optional_assembly_exit_pub(reader, semantic),
+                                        false -> ts
+                                    };
+                                    match as_s != |codec|::CODEC_OK {
+                                        true -> INIT_ERR_MALFORMED,
+                                        false -> index_machine_blocks_loop(reader, semantic, entry_block, vm, remaining - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_all_machines(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64
+) -> u8
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition idx >= machines.length {
+        true -> INIT_OK,
+        false -> {
+            transition idx >= |st|::MAX_MACHINES_INDEXED {
+                true -> INIT_ERR_CAPACITY,
+                false -> {
+                    let m: |catalog|::MachineEntryRow = machines[idx];
+                    mutable r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
+                    let bcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
+                    match bcnt.status != |codec|::CODEC_OK {
+                        true -> INIT_ERR_MALFORMED,
+                        false -> {
+                            let start_slot: u64 = vm.block_total;
+                            vm.machine_block_starts[idx] = start_slot;
+                            vm.machine_block_counts[idx] = bcnt.value as u64;
+                            let st_code: u8 = index_machine_blocks_loop(@mutable r, semantic, m.body.entry_block, vm, bcnt.value as u64);
+                            match st_code != INIT_OK {
+                                true -> st_code,
+                                false -> index_all_machines(semantic, machines, vm, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Structural type metadata indexing (field ID -> identity & fixed array extent)
+// ============================================================================
+
+machine index_field_list_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    owner_type_id: u64,
+    vm: @mutable |st|::InterpreterState,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> INIT_OK,
+        false -> {
+            mutable f: |sfield|::FieldDeclaration;
+            let st_code: u8 = |sfield|::decode_field(semantic, reader.offset, @mutable f);
+            match st_code != |codec|::CODEC_OK {
+                true -> INIT_ERR_MALFORMED,
+                false -> {
+                    let target_ty: u64 = match f.field_type {
+                        |sfield|::FieldType::Structural { type_id } -> type_id,
+                        _ -> 0u64
+                    };
+                    reader.offset = f.end;
+                    match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty) {
+                        false -> INIT_ERR_CAPACITY,
+                        true -> index_field_list_loop(reader, semantic, owner_type_id, vm, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_field_list(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    owner_type_id: u64,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    match cnt.status != |codec|::CODEC_OK {
+        true -> INIT_ERR_MALFORMED,
+        false -> index_field_list_loop(reader, semantic, owner_type_id, vm, cnt.value as u64)
+    }
+}
+
+machine index_case_list_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    owner_type_id: u64,
+    vm: @mutable |st|::InterpreterState,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> INIT_OK,
+        false -> {
+            let s0: u8 = |wire|::read_u32(reader, semantic).status;
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic).status,
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(reader, semantic).status,
+                false -> s1
+            };
+            match s2 != |codec|::CODEC_OK {
+                true -> INIT_ERR_MALFORMED,
+                false -> {
+                    let fl: u8 = index_field_list(reader, semantic, owner_type_id, vm);
+                    match fl != INIT_OK {
+                        true -> fl,
+                        false -> index_case_list_loop(reader, semantic, owner_type_id, vm, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_case_list(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    owner_type_id: u64,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    match cnt.status != |codec|::CODEC_OK {
+        true -> INIT_ERR_MALFORMED,
+        false -> index_case_list_loop(reader, semantic, owner_type_id, vm, cnt.value as u64)
+    }
+}
+
+machine index_one_structural_type(
+    semantic: @[u8],
+    row: |structural|::StructuralRow,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    let tag: u8 = row.header.shape.shape_tag;
+    let tid: u64 = row.header.type_id;
+    mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+    transition {
+        tag == |stype|::TAG_FIXED_ARRAY -> {
+            let elem: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+            let ext_tag: |wire|::ReadU8Result = match elem.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable r, semantic),
+                false -> |wire|::ReadU8Result { status: elem.status, value: 0u8 }
+            };
+            transition {
+                ext_tag.status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
+                ext_tag.value == |stype|::EXTENT_LITERAL -> {
+                    let ext: |wire|::ReadU64Result = |wire|::read_u64(@mutable r, semantic);
+                    transition {
+                        ext.status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
+                        |st|::register_array_extent(vm, tid, ext.value) -> INIT_OK,
+                        _ -> INIT_ERR_CAPACITY
+                    }
+                },
+                _ -> INIT_OK
+            }
+        },
+        tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR -> {
+            let s0: u8 = |wire|::read_u64(@mutable r, semantic).status;
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(@mutable r, semantic).status,
+                false -> s0
+            };
+            match s1 != |codec|::CODEC_OK {
+                true -> INIT_ERR_MALFORMED,
+                false -> index_field_list(@mutable r, semantic, tid, vm)
+            }
+        },
+        tag == |stype|::TAG_RECORD_PACKED -> index_field_list(@mutable r, semantic, tid, vm),
+        tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> index_case_list(@mutable r, semantic, tid, vm),
+        tag == |stype|::TAG_MIXED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> {
+            let s0: u8 = match tag == |stype|::TAG_MIXED {
+                true -> |codec|::CODEC_OK,
+                false -> |wire|::read_u32(@mutable r, semantic).status
+            };
+            match s0 != |codec|::CODEC_OK {
+                true -> INIT_ERR_MALFORMED,
+                false -> {
+                    let fl: u8 = index_field_list(@mutable r, semantic, tid, vm);
+                    transition {
+                        fl != INIT_OK -> fl,
+                        tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> INIT_OK,
+                        _ -> index_case_list(@mutable r, semantic, tid, vm)
+                    }
+                }
+            }
+        },
+        _ -> INIT_OK
+    }
+}
+
+machine index_structural_types_loop(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64
+) -> u8
+    requires idx <= stypes.length
+    terminates by stypes.length - idx
+{
+    transition idx >= stypes.length {
+        true -> INIT_OK,
+        false -> {
+            let s: u8 = index_one_structural_type(semantic, stypes[idx], vm);
+            match s != INIT_OK {
+                true -> s,
+                false -> index_structural_types_loop(semantic, stypes, vm, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_structural_row_loop(
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64,
+    idx: u64
+) -> |st|::IndexLookupResult
+    requires idx <= stypes.length
+    terminates by stypes.length - idx
+{
+    transition idx >= stypes.length {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match stypes[idx].header.type_id == type_id {
+                true -> |st|::IndexLookupResult { found: true, index: idx },
+                false -> find_structural_row_loop(stypes, type_id, idx + 1u64)
+            }
+    }
+}
+
+machine unwrap_ref_type_loop(
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition fuel == 0u64 || type_id == 0u64 {
+        true -> type_id,
+        false -> {
+            let lu: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0u64);
+            transition lu.found && lu.index < stypes.length {
+                false -> type_id,
+                true -> {
+                    let row: |structural|::StructuralRow = stypes[lu.index];
+                    transition row.header.shape.shape_tag == |stype|::TAG_REFERENCE && row.target_type != 0u64 {
+                        true -> unwrap_ref_type_loop(stypes, row.target_type, fuel - 1u64),
+                        false -> type_id
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_elem_target_type(
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64
+) -> u64 {
+    let base: u64 = unwrap_ref_type_loop(stypes, type_id, 8u64);
+    let lu: |st|::IndexLookupResult = find_structural_row_loop(stypes, base, 0u64);
+    transition lu.found && lu.index < stypes.length {
+        false -> 0u64,
+        true -> {
+            let row: |structural|::StructuralRow = stypes[lu.index];
+            let tag: u8 = row.header.shape.shape_tag;
+            match tag == |stype|::TAG_FIXED_ARRAY || tag == |stype|::TAG_ELEMENT_VIEW {
+                true -> row.target_type,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine is_handle_type(
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64
+) -> bool {
+    let lu: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0u64);
+    transition lu.found && lu.index < stypes.length {
+        false -> false,
+        true -> {
+            let tag: u8 = stypes[lu.index].header.shape.shape_tag;
+            tag == |stype|::TAG_REFERENCE || tag == |stype|::TAG_ELEMENT_VIEW || tag == |stype|::TAG_BYTE_SEQUENCE
+        }
+    }
+}
+
+// ============================================================================
+// Parameter binding & frame / block transitions
+// ============================================================================
+
+machine bind_value_decl_params_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    total: u64
+) -> bool
+    requires idx <= total
+    terminates by total - idx
+{
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let d: ValueDecl = read_value_decl(reader, semantic);
+            transition d.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    let v: |vals|::ScalarVal = vm.tmp_scalars[idx];
+                    match |st|::frame_set_scalar(vm, d.id, v) {
+                        false -> false,
+                        true -> bind_value_decl_params_loop(reader, semantic, vm, idx + 1u64, total)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_struct_param_rows_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    total: u64
+) -> bool
+    requires idx <= total
+    terminates by total - idx
+{
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let pos: |wire|::ReadU32Result = match place_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(reader, semantic),
+                false -> |wire|::ReadU32Result { status: place_id.status, value: 0u32 }
+            };
+            let ty_id: |wire|::ReadU64Result = match pos.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: pos.status, value: 0u64 }
+            };
+            let mult: |wire|::ReadU8Result = match ty_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, semantic),
+                false -> |wire|::ReadU8Result { status: ty_id.status, value: 0u8 }
+            };
+            let acc: |wire|::ReadU8Result = match mult.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, semantic),
+                false -> |wire|::ReadU8Result { status: mult.status, value: 0u8 }
+            };
+            let s0: u8 = match acc.status == |codec|::CODEC_OK {
+                true -> |machine_body|::skip_counted_ids_pub(reader, semantic),
+                false -> acc.status
+            };
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |machine_body|::skip_path_qualifications_pub(reader, semantic),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |machine_body|::skip_path_qualifications_pub(reader, semantic),
+                false -> s1
+            };
+            transition s2 == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    mutable b: |st|::PlaceBinding = vm.tmp_places[idx];
+                    match b.type_id == 0u64 {
+                        true -> {
+                            b.type_id = ty_id.value;
+                        },
+                        false -> {}
+                    };
+                    match |st|::frame_set_place(vm, place_id.value, b) {
+                        false -> false,
+                        true -> bind_struct_param_rows_loop(reader, semantic, vm, idx + 1u64, total)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Enter `target_block_id` in the active frame, binding `in_scalars` from
+// `vm.tmp_scalars` and `in_structs` from `vm.tmp_places`.
+machine enter_block(
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    target_block_id: u64,
+    in_scalars: u64,
+    in_structs: u64
+) -> bool {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+        false -> false,
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let midx: u64 = vm.frames[fidx].machine_idx;
+            let off_res: |st|::OffsetLookupResult = |st|::find_block_offset(vm, midx, target_block_id);
+            transition off_res.found {
+                false -> false,
+                true -> {
+                    mutable r: |wire|::WireReader = |wire|::WireReader { offset: off_res.offset };
+                    let bid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+                    let pcnt: |wire|::ReadU32Result = match bid.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_u32(@mutable r, semantic),
+                        false -> |wire|::ReadU32Result { status: bid.status, value: 0u32 }
+                    };
+                    transition pcnt.status == |codec|::CODEC_OK && (pcnt.value as u64) == in_scalars {
+                        false -> false,
+                        true -> {
+                            match bind_value_decl_params_loop(@mutable r, semantic, vm, 0u64, in_scalars) {
+                                false -> false,
+                                true -> {
+                                    let s0: u8 = |machine_body|::skip_value_declarations_pub(@mutable r, semantic);
+                                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                        true -> |machine_body|::skip_proof_formals_pub(@mutable r, semantic),
+                                        false -> s0
+                                    };
+                                    match s1 != |codec|::CODEC_OK {
+                                        true -> false,
+                                        false -> {
+                                            let scnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
+                                            transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
+                                                false -> false,
+                                                true -> {
+                                                    match bind_struct_param_rows_loop(@mutable r, semantic, vm, 0u64, in_structs) {
+                                                        false -> false,
+                                                        true -> {
+                                                            let ocnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
+                                                            match ocnt.status != |codec|::CODEC_OK {
+                                                                true -> false,
+                                                                false -> {
+                                                                    vm.frames[fidx].block_id = target_block_id;
+                                                                    vm.frames[fidx].block_offset = off_res.offset;
+                                                                    vm.frames[fidx].op_offset = r.offset;
+                                                                    vm.frames[fidx].ops_remaining = ocnt.value as u64;
+                                                                    true
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Push a new call frame for `callee_machine_id`, binding `in_scalars` from
+// `vm.tmp_scalars` and `in_structs` from `vm.tmp_places`.
+machine push_call_frame(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    vm: @mutable |st|::InterpreterState,
+    callee_machine_id: u64,
+    in_scalars: u64,
+    in_structs: u64,
+    no_normal: bool
+) -> bool {
+    let found: |st|::IndexLookupResult = |st|::find_machine_index(machines, callee_machine_id);
+    transition found.found && found.index < machines.length && vm.frame_depth < |st|::MAX_CALL_DEPTH {
+        false -> false,
+        true -> {
+            let m: |catalog|::MachineEntryRow = machines[found.index];
+            let fidx: u64 = vm.frame_depth;
+            vm.frames[fidx] = |st|::CallFrame {
+                machine_idx: found.index,
+                machine_id: m.body.machine_id,
+                block_id: m.body.entry_block,
+                block_offset: 0u64,
+                op_offset: 0u64,
+                ops_remaining: 0u64,
+                no_normal: no_normal,
+                has_scalar_result: false,
+                result_value_id: 0u64,
+                has_struct_result: false,
+                result_place_id: 0u64,
+                scalar_base: vm.scalar_top,
+                scalar_count: 0u64,
+                place_base: vm.place_top,
+                place_count: 0u64
+            };
+            vm.frame_depth = fidx + 1u64;
+            mutable pr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.parameters_start };
+            let pcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable pr, semantic);
+            transition pcnt.status == |codec|::CODEC_OK && (pcnt.value as u64) == in_scalars {
+                false -> false,
+                true -> {
+                    match bind_value_decl_params_loop(@mutable pr, semantic, vm, 0u64, in_scalars) {
+                        false -> false,
+                        true -> {
+                            mutable sr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.structural_parameters_start };
+                            let scnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable sr, semantic);
+                            transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
+                                false -> false,
+                                true ->
+                                    match bind_struct_param_rows_loop(@mutable sr, semantic, vm, 0u64, in_structs) {
+                                        false -> false,
+                                        true -> enter_block(semantic, vm, m.body.entry_block, 0u64, 0u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Public initialization entry
+// ============================================================================
+
+public machine init(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    vm.block_total = 0u64;
+    vm.field_map_count = 0u64;
+    vm.array_map_count = 0u64;
+    vm.frame_depth = 0u64;
+    vm.scalar_top = 0u64;
+    vm.place_top = 0u64;
+    vm.cell_count = 0u64;
+    vm.case_count = 0u64;
+    vm.byte_arena_used = 0u64;
+    vm.out_len = 0u64;
+    vm.work_remaining = work_budget;
+    vm.next_root_id = 0u64;
+    let mcount: u64 = summary.counts.machine_count;
+    let stcount: u64 = summary.counts.structural_type_count;
+    transition mcount <= tables.machines.length && stcount <= tables.structural_types.length {
+        false -> INIT_ERR_MALFORMED,
+        true -> {
+            let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..mcount];
+            let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
+            match summary.entry {
+                |prefix|::CallableEntry::Machine { id } -> {
+                    let found: |st|::IndexLookupResult = |st|::find_machine_index(machines, id);
+                    transition found.found && found.index < machines.length {
+                        false -> INIT_ERR_NO_ENTRY,
+                        true -> {
+                            let entry_m: |catalog|::MachineEntryRow = machines[found.index];
+                            transition entry_m.contract.scalar_parameter_count == 0u64 && entry_m.contract.structural_parameter_count == 0u64 {
+                                false -> INIT_ERR_ENTRY_PARAMS,
+                                true -> {
+                                    let st_idx_status: u8 = index_structural_types_loop(semantic, stypes, vm, 0u64);
+                                    transition st_idx_status == INIT_OK {
+                                        false -> st_idx_status,
+                                        true -> {
+                                            let idx_status: u8 = index_all_machines(semantic, machines, vm, 0u64);
+                                            transition idx_status == INIT_OK {
+                                                false -> idx_status,
+                                                true ->
+                                                    match push_call_frame(semantic, machines, vm, id, 0u64, 0u64, false) {
+                                                        true -> INIT_OK,
+                                                        false -> INIT_ERR_MALFORMED
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> INIT_ERR_NO_ENTRY
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Argument & path evaluation helpers
+// ============================================================================
+
+machine eval_scalar_ids_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    total: u64
+) -> bool
+    requires idx <= total
+    terminates by total - idx
+{
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            transition vid.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                    match got.found {
+                        false -> false,
+                        true -> {
+                            vm.tmp_scalars[idx] = got.val;
+                            eval_scalar_ids_loop(reader, semantic, vm, idx + 1u64, total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_path_segments_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    acc: |st|::PathKey,
+    cur_type: u64,
+    remaining: u64
+) -> PathRead
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> PathRead { status: |codec|::CODEC_OK, path: acc, type_id: cur_type },
+        false -> {
+            let seg_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            match seg_tag.status != |codec|::CODEC_OK {
+                true -> PathRead { status: seg_tag.status, path: acc, type_id: cur_type },
+                false -> {
+                    let dec: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, seg_tag.value);
+                    match dec.status != |codec|::CODEC_OK {
+                        true -> PathRead { status: dec.status, path: acc, type_id: cur_type },
+                        false ->
+                            match seg_tag.value {
+                                1u8 -> {
+                                    let base_ty: u64 = unwrap_ref_type_loop(stypes, cur_type, 8u64);
+                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, dec.value.field_index);
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                },
+                                2u8 -> {
+                                    let next_ty: u64 = lookup_elem_target_type(stypes, cur_type);
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, dec.value.u64_a);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                },
+                                3u8 -> {
+                                    let next_ty: u64 = unwrap_ref_type_loop(stypes, cur_type, 1u64);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, acc, next_ty, remaining - 1u64)
+                                },
+                                4u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                6u8 -> {
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, dec.value.u64_a);
+                                    match got.found {
+                                        false -> PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: acc,
+                                                type_id: cur_type
+                                            },
+                                        true -> {
+                                            let next_ty: u64 = lookup_elem_target_type(stypes, cur_type);
+                                            let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, got.val.lo);
+                                            eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                        }
+                                    }
+                                },
+                                7u8 -> {
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_CASE, dec.value.u64_a);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64)
+                                },
+                                8u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                10u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                _ -> PathRead {
+                                        status: |codec|::CODEC_ERR_INVALID_TAG,
+                                        path: acc,
+                                        type_id: cur_type
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_structural_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    start_type: u64
+) -> PathRead {
+    let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    match cnt.status != |codec|::CODEC_OK {
+        true -> PathRead {
+                status: cnt.status,
+                path: |st|::empty_path(),
+                type_id: start_type
+            },
+        false -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, cnt.value as u64)
+    }
+}
+
+machine eval_structural_argument(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> StructArgRead {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
+    };
+    match acc.status != |codec|::CODEC_OK {
+        true -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
+        false -> {
+            let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            match base.found {
+                false -> StructArgRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        binding: |st|::empty_place()
+                    },
+                true -> {
+                    let pr: PathRead = eval_structural_path(reader, semantic, stypes, vm, base.binding.type_id);
+                    match pr.status != |codec|::CODEC_OK {
+                        true -> StructArgRead { status: pr.status, binding: |st|::empty_place() },
+                        false -> {
+                            mutable b: |st|::PlaceBinding = base.binding;
+                            b.path = |st|::path_concat_loop(b.path, pr.path, 0u64);
+                            b.type_id = pr.type_id;
+                            StructArgRead { status: |codec|::CODEC_OK, binding: b }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_structural_arguments_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    total: u64
+) -> bool
+    requires idx <= total
+    terminates by total - idx
+{
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+            transition got.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    vm.tmp_places[idx] = got.binding;
+                    eval_structural_arguments_loop(reader, semantic, stypes, vm, idx + 1u64, total)
+                }
+            }
+        }
+    }
+}
+
+machine eval_byte_sequence_operand(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> StructArgRead {
+    let otag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition {
+        otag.status != |codec|::CODEC_OK -> StructArgRead { status: otag.status, binding: |st|::empty_place() },
+        otag.value == 2u8 -> {
+            let sa: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+            let lid: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+            };
+            let lv: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, lid.value);
+            transition lid.status == |codec|::CODEC_OK && lv.found {
+                false -> StructArgRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        binding: |st|::empty_place()
+                    },
+                true -> {
+                    mutable b: |st|::PlaceBinding = sa.binding;
+                    b.len = lv.val.lo;
+                    StructArgRead { status: |codec|::CODEC_OK, binding: b }
+                }
+            }
+        },
+        otag.value == 1u8 -> {
+            let sa: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+            let fid: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+            };
+            let lid: |wire|::ReadU64Result = match fid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
+            };
+            let lv: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, lid.value);
+            transition lid.status == |codec|::CODEC_OK && lv.found {
+                false -> StructArgRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        binding: |st|::empty_place()
+                    },
+                true -> {
+                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+                    mutable b: |st|::PlaceBinding = sa.binding;
+                    b.path = |st|::path_append(b.path, |st|::SEG_KIND_FIELD, ident);
+                    b.len = lv.val.lo;
+                    StructArgRead { status: |codec|::CODEC_OK, binding: b }
+                }
+            }
+        },
+        _ -> StructArgRead {
+                status: |codec|::CODEC_ERR_INVALID_TAG,
+                binding: |st|::empty_place()
+            }
+    }
+}
+
+// ============================================================================
+// Operation execution helpers
+// ============================================================================
+
+machine exec_scalar_binary_arith(
+    op_tag: u8,
+    a: |vals|::ScalarVal,
+    b: |vals|::ScalarVal,
+    res_ty: |places|::ScalarTypeWire
+) -> |vals|::ArithResult {
+    let sign: u8 = res_ty.sub_tag;
+    let w: u16 = |vals|::effective_width(sign, res_ty.width_bits);
+    match op_tag {
+        3u8 -> |vals|::int_add(a, b, sign, w, 0u8),
+        4u8 -> |vals|::int_add(a, b, sign, w, 1u8),
+        5u8 -> |vals|::int_sub(a, b, sign, w, 0u8),
+        6u8 -> |vals|::int_sub(a, b, sign, w, 1u8),
+        7u8 -> |vals|::int_mul(a, b, sign, w, 0u8),
+        8u8 -> |vals|::int_mul(a, b, sign, w, 1u8),
+        10u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::bool_val(a.lo == b.lo)
+            },
+        11u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::bool_val(|vals|::int_eq(a, b))
+            },
+        12u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::bool_val(|vals|::int_lt(a, b))
+            },
+        13u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::bool_val(|vals|::int_le(a, b))
+            },
+        14u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::int_bitwise(a, b, sign, w, 0u8)
+            },
+        15u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::int_bitwise(a, b, sign, w, 1u8)
+            },
+        16u8 -> |vals|::ArithResult {
+                status: |vals|::ARITH_OK,
+                val: |vals|::int_bitwise(a, b, sign, w, 2u8)
+            },
+        17u8 -> |vals|::int_shift(a, b, sign, w, false, true),
+        18u8 -> |vals|::int_shift(a, b, sign, w, true, true),
+        22u8 -> |vals|::int_shift(a, b, sign, w, true, false),
+        23u8 -> |vals|::int_shift(a, b, sign, w, false, false),
+        24u8 -> |vals|::int_add(a, b, sign, w, 2u8),
+        25u8 -> |vals|::int_sub(a, b, sign, w, 2u8),
+        26u8 -> |vals|::int_mul(a, b, sign, w, 2u8),
+        27u8 -> |vals|::int_divrem(a, b, sign, w, false, 2u8),
+        28u8 -> |vals|::int_divrem(a, b, sign, w, true, 2u8),
+        29u8 -> |vals|::int_divrem(a, b, sign, w, false, 0u8),
+        30u8 -> |vals|::int_divrem(a, b, sign, w, true, 0u8),
+        31u8 -> |vals|::int_divrem(a, b, sign, w, false, 1u8),
+        32u8 -> |vals|::int_divrem(a, b, sign, w, true, 1u8),
+        _ -> |vals|::ArithResult { status: |vals|::ARITH_ERR, val: |vals|::zero_val() }
+    }
+}
+
+machine exec_record_fields_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let ftag: |wire|::ReadU8Result = match fid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, semantic),
+                false -> |wire|::ReadU8Result { status: fid.status, value: 0u8 }
+            };
+            match ftag.status != |codec|::CODEC_OK {
+                true -> false,
+                false -> {
+                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+                    let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, ident);
+                    match ftag.value {
+                        1u8 -> {
+                            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                            let os: u8 = match vid.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_optional_id(reader, semantic).status,
+                                false -> vid.status
+                            };
+                            match os != |codec|::CODEC_OK {
+                                true -> false,
+                                false -> {
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                                    match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
+                                        true -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        },
+                        2u8 -> {
+                            let sa: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+                            match sa.status != |codec|::CODEC_OK {
+                                true -> false,
+                                false -> {
+                                    let c1: bool = |st|::copy_subtree_cells(vm, sa.binding.root_id, sa.binding.path, root_id, fpath);
+                                    let c2: bool = match c1 {
+                                        true -> |st|::copy_subtree_cases(vm, sa.binding.root_id, sa.binding.path, root_id, fpath),
+                                        false -> false
+                                    };
+                                    match c2 {
+                                        true -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        },
+                        3u8 -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                        4u8 -> {
+                            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                            match vid.status != |codec|::CODEC_OK {
+                                true -> false,
+                                false -> {
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                                    match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
+                                        true -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_scalar_case_fields_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let vid: |wire|::ReadU64Result = match fid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
+            };
+            let os: u8 = match vid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, semantic).status,
+                false -> vid.status
+            };
+            match os != |codec|::CODEC_OK {
+                true -> false,
+                false -> {
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+                    let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, ident);
+                    match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
+                        true -> exec_scalar_case_fields_loop(reader, semantic, vm, root_id, remaining - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_scalar_array_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    idx: u64,
+    total: u64
+) -> bool
+    requires idx <= total
+    terminates by total - idx
+{
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match vid.status != |codec|::CODEC_OK {
+                true -> false,
+                false -> {
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                    let ipath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, idx);
+                    match got.found && |st|::cell_set(vm, root_id, ipath, got.val) {
+                        true -> exec_scalar_array_loop(reader, semantic, vm, root_id, idx + 1u64, total),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_descriptor_machine_loop(
+    descs: @[|callable_contract|::MachineDescriptorRow],
+    descriptor_id: u64,
+    idx: u64
+) -> |bounds|::ProviderMachineLookup
+    requires idx <= descs.length
+    terminates by descs.length - idx
+{
+    transition idx >= descs.length {
+        true -> |bounds|::ProviderMachineLookup { found: false, machine_id: 0u64 },
+        false ->
+            match descs[idx].descriptor_id == descriptor_id {
+                true -> |bounds|::ProviderMachineLookup { found: true, machine_id: descs[idx].machine_id },
+                false -> find_descriptor_machine_loop(descs, descriptor_id, idx + 1u64)
+            }
+    }
+}
+
+// Dispatch one operation at `reader.offset` (positioned right at op_id).
+machine exec_one_op(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+        false -> yield_op(RunEvent::Malformed { code: 1u8 }),
+        true -> {
+            transition vm.work_remaining == 0u64 {
+                true -> yield_op(RunEvent::WorkExhausted),
+                false -> {
+                    vm.work_remaining = vm.work_remaining - 1u64;
+                    let fidx: u64 = vm.frame_depth - 1u64;
+                    let start_off: u64 = vm.frames[fidx].op_offset;
+                    let ops_rem: u64 = vm.frames[fidx].ops_remaining;
+                    transition ops_rem == 0u64 {
+                        true -> yield_op(RunEvent::Malformed { code: 2u8 }),
+                        false -> {
+                            mutable r: |wire|::WireReader = |wire|::WireReader { offset: start_off };
+                            let op_id: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+                            let s1: u8 = match op_id.status == |codec|::CODEC_OK {
+                                true -> skip_optional_u32(@mutable r, semantic),
+                                false -> op_id.status
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |wire|::read_optional_id(@mutable r, semantic).status,
+                                false -> s1
+                            };
+                            match s2 != |codec|::CODEC_OK {
+                                true -> yield_op(RunEvent::Malformed { code: 3u8 }),
+                                false -> {
+                                    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                                        tag: 0u8,
+                                        sub_tag: 0u8,
+                                        width_bits: 0u16,
+                                        contract_id: 0u64
+                                    };
+                                    let rtag: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
+                                    mutable has_sres: bool = false;
+                                    mutable sres_id: u64 = 0u64;
+                                    mutable sres_ty: |places|::ScalarTypeWire = zero_ty;
+                                    mutable has_pres: bool = false;
+                                    mutable pres_id: u64 = 0u64;
+                                    mutable pres_ty: u64 = 0u64;
+                                    let res_ok: bool = match rtag.status == |codec|::CODEC_OK {
+                                        false -> false,
+                                        true ->
+                                            match rtag.value {
+                                                0u8 -> true,
+                                                1u8 -> {
+                                                    let d: ValueDecl = read_value_decl(@mutable r, semantic);
+                                                    has_sres = true;
+                                                    sres_id = d.id;
+                                                    sres_ty = d.ty;
+                                                    d.status == |codec|::CODEC_OK
+                                                },
+                                                2u8 -> {
+                                                    let sr_start: u64 = r.offset;
+                                                    let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+                                                    let tid: |wire|::ReadU64Result = match pid.status == |codec|::CODEC_OK {
+                                                        true -> |wire|::read_id(@mutable r, semantic),
+                                                        false -> |wire|::ReadU64Result { status: pid.status, value: 0u64 }
+                                                    };
+                                                    r.offset = sr_start;
+                                                    let sk: u8 = |machine_body|::skip_operation_structural_result_pub(@mutable r, semantic);
+                                                    has_pres = true;
+                                                    pres_id = pid.value;
+                                                    pres_ty = tid.value;
+                                                    tid.status == |codec|::CODEC_OK && sk == |codec|::CODEC_OK
+                                                },
+                                                _ -> false
+                                            }
+                                    };
+                                    match !res_ok {
+                                        true -> yield_op(RunEvent::Malformed { code: 4u8 }),
+                                        false -> {
+                                            let otag: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
+                                            match otag.status != |codec|::CODEC_OK {
+                                                true -> yield_op(RunEvent::Malformed { code: 5u8 }),
+                                                false -> {
+                                                    let payload_start: u64 = r.offset;
+                                                    let tag: u8 = otag.value;
+                                                    // Compute exact next-op offset up front using canonical skipper.
+                                                    let sk_pay: u8 = |machine_body|::skip_operation_kind_payload_pub(@mutable r, semantic, tag);
+                                                    let sk_susp: u8 = match sk_pay == |codec|::CODEC_OK {
+                                                        true -> |wire|::read_optional_id(@mutable r, semantic).status,
+                                                        false -> sk_pay
+                                                    };
+                                                    match sk_susp != |codec|::CODEC_OK {
+                                                        true -> yield_op(RunEvent::Malformed { code: 6u8 }),
+                                                        false -> {
+                                                            let stcount: u64 = summary.counts.structural_type_count;
+                                                            transition stcount <= tables.structural_types.length {
+                                                                false -> yield_op(RunEvent::Malformed { code: 6u8 }),
+                                                                true -> {
+                                                                    let next_op_off: u64 = r.offset;
+                                                                    vm.frames[fidx].op_offset = next_op_off;
+                                                                    vm.frames[fidx].ops_remaining = ops_rem - 1u64;
+                                                                    r.offset = payload_start;
+                                                                    exec_op_payload(
+                                                                        @mutable r,
+                                                                        semantic,
+                                                                        identities,
+                                                                        summary,
+                                                                        tables,
+                                                                        @tables.structural_types[..stcount],
+                                                                        vm,
+                                                                        fidx,
+                                                                        tag,
+                                                                        has_sres,
+                                                                        sres_id,
+                                                                        sres_ty,
+                                                                        has_pres,
+                                                                        pres_id,
+                                                                        pres_ty
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_op_payload(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    tag: u8,
+    has_sres: bool,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire,
+    has_pres: bool,
+    pres_id: u64,
+    pres_ty: u64
+) -> OpOutcome
+    requires fidx < |st|::MAX_CALL_DEPTH
+{
+    match tag {
+        // 1: IntegerConstant
+        1u8 -> {
+            let st_r: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+            let raw: |vals|::ScalarVal = read_u128_le(r, semantic);
+            transition st_r.status == |codec|::CODEC_OK && raw.tag == |vals|::VAL_INT && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 10u8 }),
+                true -> {
+                    let v: |vals|::ScalarVal = |vals|::int_val_from_type(sres_ty, raw.lo, raw.hi);
+                    match |st|::frame_set_scalar(vm, sres_id, v) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 11u8 })
+                    }
+                }
+            }
+        },
+        // 2: BooleanConstant
+        2u8 -> {
+            let b: |wire|::ReadBoolResult = |wire|::read_bool(r, semantic);
+            transition b.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 12u8 }),
+                true ->
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(b.value)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 13u8 })
+                    }
+            }
+        },
+        // 9: BooleanNot
+        9u8 -> {
+            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 14u8 }),
+                true ->
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(got.val.lo == 0u64)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 15u8 })
+                    }
+            }
+        },
+        // 19: IntegerBitwiseNot
+        19u8 -> {
+            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 16u8 }),
+                true -> {
+                    let w: u16 = |vals|::effective_width(sres_ty.sub_tag, sres_ty.width_bits);
+                    let v: |vals|::ScalarVal = |vals|::int_bitwise(got.val, got.val, sres_ty.sub_tag, w, 3u8);
+                    match |st|::frame_set_scalar(vm, sres_id, v) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 17u8 })
+                    }
+                }
+            }
+        },
+        // 20: IntegerWiden, 21: IntegerExactCast
+        20u8 -> {
+            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 18u8 }),
+                true -> {
+                    let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
+                    transition cv.status == |vals|::ARITH_OK {
+                        false -> yield_op(RunEvent::Malformed { code: 19u8 }),
+                        true ->
+                            match |st|::frame_set_scalar(vm, sres_id, cv.val) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 20u8 })
+                            }
+                    }
+                }
+            }
+        },
+        21u8 -> {
+            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 21u8 }),
+                true -> {
+                    let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
+                    transition cv.status == |vals|::ARITH_OK {
+                        false -> yield_op(RunEvent::Malformed { code: 22u8 }),
+                        true ->
+                            match |st|::frame_set_scalar(vm, sres_id, cv.val) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 23u8 })
+                            }
+                    }
+                }
+            }
+        },
+        // 91: TrappingInteger
+        91u8 -> {
+            let prim: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+            transition prim.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 24u8 }),
+                true ->
+                    match prim.value == 8u8 {
+                        true -> {
+                            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+                            transition aid.status == |codec|::CODEC_OK && got.found {
+                                false -> yield_op(RunEvent::Malformed { code: 25u8 }),
+                                true -> {
+                                    let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
+                                    transition {
+                                        cv.status == |vals|::ARITH_OK ->
+                                            match |st|::frame_set_scalar(vm, sres_id, cv.val) {
+                                                true -> cont_op(),
+                                                false -> yield_op(RunEvent::Malformed { code: 26u8 })
+                                            },
+                                        cv.status == |vals|::ARITH_TRAP -> yield_op(RunEvent::Crashed { cause: 1u8 }),
+                                        _ -> yield_op(RunEvent::Malformed { code: 27u8 })
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let a0: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                            let a1: |wire|::ReadU64Result = match a0.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_id(r, semantic),
+                                false -> |wire|::ReadU64Result { status: a0.status, value: 0u64 }
+                            };
+                            let l0: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, a0.value);
+                            let l1: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, a1.value);
+                            transition a1.status == |codec|::CODEC_OK && l0.found && l1.found {
+                                false -> yield_op(RunEvent::Malformed { code: 28u8 }),
+                                true -> {
+                                    let sign: u8 = sres_ty.sub_tag;
+                                    let w: u16 = |vals|::effective_width(sign, sres_ty.width_bits);
+                                    let ar: |vals|::ArithResult = match prim.value {
+                                        1u8 -> |vals|::int_add(l0.val, l1.val, sign, w, 2u8),
+                                        2u8 -> |vals|::int_sub(l0.val, l1.val, sign, w, 2u8),
+                                        3u8 -> |vals|::int_mul(l0.val, l1.val, sign, w, 2u8),
+                                        4u8 -> |vals|::int_divrem(l0.val, l1.val, sign, w, false, 2u8),
+                                        5u8 -> |vals|::int_divrem(l0.val, l1.val, sign, w, true, 2u8),
+                                        6u8 -> |vals|::int_shift(l0.val, l1.val, sign, w, false, false),
+                                        7u8 -> |vals|::int_shift(l0.val, l1.val, sign, w, true, false),
+                                        _ -> |vals|::ArithResult { status: |vals|::ARITH_ERR, val: |vals|::zero_val() }
+                                    };
+                                    transition {
+                                        ar.status == |vals|::ARITH_OK ->
+                                            match |st|::frame_set_scalar(vm, sres_id, ar.val) {
+                                                true -> cont_op(),
+                                                false -> yield_op(RunEvent::Malformed { code: 29u8 })
+                                            },
+                                        ar.status == |vals|::ARITH_TRAP -> yield_op(RunEvent::Crashed { cause: 1u8 }),
+                                        _ -> yield_op(RunEvent::Malformed { code: 30u8 })
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        // 44: IeeeFloatConstant
+        44u8 -> {
+            let fmt: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+            transition fmt.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 31u8 }),
+                true ->
+                    match fmt.value {
+                        1u8 -> {
+                            let bits: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+                            match bits.status == |codec|::CODEC_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::float32_val(bits.value)) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 32u8 })
+                            }
+                        },
+                        2u8 -> {
+                            let bits: |wire|::ReadU64Result = |wire|::read_u64(r, semantic);
+                            match bits.status == |codec|::CODEC_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::float64_val(bits.value)) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 33u8 })
+                            }
+                        },
+                        _ -> yield_op(RunEvent::Malformed { code: 34u8 })
+                    }
+            }
+        },
+        // 101, 102: ScalarRepresentationView
+        101u8 -> {
+            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 35u8 }),
+                true -> {
+                    let rv: |vals|::ArithResult = |vals|::scalar_rep_view(got.val, sres_ty);
+                    match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 36u8 })
+                    }
+                }
+            }
+        },
+        102u8 -> {
+            let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 37u8 }),
+                true -> {
+                    let rv: |vals|::ArithResult = |vals|::scalar_rep_view(got.val, sres_ty);
+                    match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 38u8 })
+                    }
+                }
+            }
+        },
+        // 155: IntegerBitOp
+        155u8 -> {
+            let bop: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+            let aid: |wire|::ReadU64Result = match bop.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: bop.status, value: 0u64 }
+            };
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
+            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 39u8 }),
+                true -> {
+                    let rv: |vals|::ArithResult = |vals|::int_bit_op(bop.value, got.val, sres_ty);
+                    match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 40u8 })
+                    }
+                }
+            }
+        },
+        // 33: Call (scalar args only)
+        33u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, false, true, false, has_sres, sres_id, has_pres, pres_id),
+        // 34: CallUnit, 39: CallStructuralScalar, 50: CallStructuralWithScalarArguments
+        34u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, false, true, true, has_sres, sres_id, has_pres, pres_id),
+        39u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, false, true, true, has_sres, sres_id, has_pres, pres_id),
+        50u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, false, true, true, has_sres, sres_id, has_pres, pres_id),
+        // 41: CallStructural (structural args only)
+        41u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, false, false, true, has_sres, sres_id, has_pres, pres_id),
+        // 138: SelectMachine
+        138u8 -> {
+            let did: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            transition did.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 41u8 }),
+                true ->
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::callable_val(sres_ty.contract_id, did.value)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 42u8 })
+                    }
+            }
+        },
+        // 139: CallMachine (indirect call)
+        139u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, true, true, true, has_sres, sres_id, has_pres, pres_id),
+        // 35: BoundaryCall
+        35u8 -> exec_boundary_call_op(r, semantic, identities, summary, tables, stypes, vm, fidx, has_sres, sres_id, has_pres, pres_id),
+        // 40: EstablishByteSequenceLiteral
+        40u8 -> {
+            let dest_place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let span: |wire|::ReadSpanResult = match dest_place.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bytes_span(r, semantic),
+                false -> |wire|::ReadSpanResult { status: dest_place.status, start: 0u64, len: 0u64 }
+            };
+            transition span.status == |codec|::CODEC_OK {
+                false -> yield_op(RunEvent::Malformed { code: 43u8 }),
+                true -> {
+                    let bind_id: u64 = match has_pres {
+                        true -> pres_id,
+                        false -> dest_place.value
+                    };
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_BYTES_SEMANTIC,
+                        root_id: |st|::fresh_root_id(vm),
+                        type_id: pres_ty,
+                        offset: span.start,
+                        len: span.len,
+                        cap: span.len,
+                        path: |st|::empty_path()
+                    };
+                    match |st|::frame_set_place(vm, bind_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 44u8 })
+                    }
+                }
+            }
+        },
+        // 37: EstablishTrivialAffineLocal, 94: EstablishZeroedStructural, 103: EstablishStructuralLocal
+        37u8 -> {
+            let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let bind_id: u64 = match has_pres {
+                true -> pres_id,
+                false -> pid.value
+            };
+            let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
+            let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                kind: |st|::PLACE_HOME,
+                root_id: |st|::fresh_root_id(vm),
+                type_id: pres_ty,
+                offset: 0u64,
+                len: ext,
+                cap: ext,
+                path: |st|::empty_path()
+            };
+            match pid.status == |codec|::CODEC_OK && |st|::frame_set_place(vm, bind_id, b) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 45u8 })
+            }
+        },
+        94u8 -> {
+            let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
+            let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                kind: |st|::PLACE_HOME,
+                root_id: |st|::fresh_root_id(vm),
+                type_id: pres_ty,
+                offset: 0u64,
+                len: ext,
+                cap: ext,
+                path: |st|::empty_path()
+            };
+            match has_pres && |st|::frame_set_place(vm, pres_id, b) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 46u8 })
+            }
+        },
+        103u8 -> {
+            let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
+            let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                kind: |st|::PLACE_HOME,
+                root_id: |st|::fresh_root_id(vm),
+                type_id: pres_ty,
+                offset: 0u64,
+                len: ext,
+                cap: ext,
+                path: |st|::empty_path()
+            };
+            match has_pres && |st|::frame_set_place(vm, pres_id, b) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 47u8 })
+            }
+        },
+        // 117: EstablishPrimitiveLocal
+        117u8 -> {
+            let vid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+            transition vid.status == |codec|::CODEC_OK && got.found && has_pres {
+                false -> yield_op(RunEvent::Malformed { code: 48u8 }),
+                true -> {
+                    let rid: u64 = |st|::fresh_root_id(vm);
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_HOME,
+                        root_id: rid,
+                        type_id: pres_ty,
+                        offset: 0u64,
+                        len: 0u64,
+                        cap: 0u64,
+                        path: |st|::empty_path()
+                    };
+                    match |st|::cell_set(vm, rid, |st|::empty_path(), got.val) && |st|::frame_set_place(vm, pres_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 49u8 })
+                    }
+                }
+            }
+        },
+        // 62: PrimitiveScalarRead (root), 89: PrimitiveScalarRead (projected)
+        62u8 -> {
+            let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            transition pid.status == |codec|::CODEC_OK && pl.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 50u8 }),
+                true -> {
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
+                    let val: |vals|::ScalarVal = match cell.found {
+                        true -> cell.val,
+                        false -> |vals|::int_val_from_type(sres_ty, 0u64, 0u64)
+                    };
+                    match |st|::frame_set_scalar(vm, sres_id, val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 51u8 })
+                    }
+                }
+            }
+        },
+        89u8 -> {
+            let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+                true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+                false -> PathRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        path: |st|::empty_path(),
+                        type_id: 0u64
+                    }
+            };
+            transition pr.status == |codec|::CODEC_OK && pl.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 52u8 }),
+                true -> {
+                    let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
+                    let val: |vals|::ScalarVal = match cell.found {
+                        true -> cell.val,
+                        false -> |vals|::int_val_from_type(sres_ty, 0u64, 0u64)
+                    };
+                    match |st|::frame_set_scalar(vm, sres_id, val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 53u8 })
+                    }
+                }
+            }
+        },
+        // 43: WriteOnlyPrimitiveStore (root), 90/116: projected
+        43u8 -> {
+            let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let vid: |wire|::ReadU64Result = match pid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: pid.status, value: 0u64 }
+            };
+            let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+            transition vid.status == |codec|::CODEC_OK && pl.found && got.found {
+                false -> yield_op(RunEvent::Malformed { code: 54u8 }),
+                true ->
+                    match |st|::cell_set(vm, pl.binding.root_id, pl.binding.path, got.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 55u8 })
+                    }
+            }
+        },
+        90u8 -> exec_projected_prim_store(r, semantic, stypes, vm),
+        116u8 -> exec_projected_prim_store(r, semantic, stypes, vm),
+        // 38: BooleanStructuralField, 47: ScalarStructuralField
+        38u8 -> exec_struct_field_read(r, semantic, stypes, vm, has_sres, sres_id, sres_ty),
+        47u8 -> exec_struct_field_read(r, semantic, stypes, vm, has_sres, sres_id, sres_ty),
+        // 46, 75: StructuralScalarFieldStore
+        46u8 -> exec_struct_field_store(r, semantic, stypes, vm),
+        75u8 -> exec_struct_field_store(r, semantic, stypes, vm),
+        // 42: EstablishScalarCase
+        42u8 -> {
+            let cid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let fcnt: |wire|::ReadU32Result = match cid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(r, semantic),
+                false -> |wire|::ReadU32Result { status: cid.status, value: 0u32 }
+            };
+            transition fcnt.status == |codec|::CODEC_OK && has_pres {
+                false -> yield_op(RunEvent::Malformed { code: 56u8 }),
+                true -> {
+                    let rid: u64 = |st|::fresh_root_id(vm);
+                    let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
+                    let ok_fields: bool = exec_scalar_case_fields_loop(r, semantic, vm, rid, fcnt.value as u64);
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_HOME,
+                        root_id: rid,
+                        type_id: pres_ty,
+                        offset: 0u64,
+                        len: 0u64,
+                        cap: 0u64,
+                        path: |st|::empty_path()
+                    };
+                    match ok_case && ok_fields && |st|::frame_set_place(vm, pres_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 57u8 })
+                    }
+                }
+            }
+        },
+        // 83: EstablishStructuralCase
+        83u8 -> {
+            let cid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let fcnt: |wire|::ReadU32Result = match cid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(r, semantic),
+                false -> |wire|::ReadU32Result { status: cid.status, value: 0u32 }
+            };
+            transition fcnt.status == |codec|::CODEC_OK && has_pres {
+                false -> yield_op(RunEvent::Malformed { code: 58u8 }),
+                true -> {
+                    let rid: u64 = |st|::fresh_root_id(vm);
+                    let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
+                    let ok_fields: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_HOME,
+                        root_id: rid,
+                        type_id: pres_ty,
+                        offset: 0u64,
+                        len: 0u64,
+                        cap: 0u64,
+                        path: |st|::empty_path()
+                    };
+                    match ok_case && ok_fields && |st|::frame_set_place(vm, pres_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 59u8 })
+                    }
+                }
+            }
+        },
+        // 66: StructuralCaseMembership
+        66u8 -> {
+            let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+                true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+                false -> PathRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        path: |st|::empty_path(),
+                        type_id: 0u64
+                    }
+            };
+            let cid: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
+            };
+            transition cid.status == |codec|::CODEC_OK && pl.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 60u8 }),
+                true -> {
+                    let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                    let cur: |st|::CaseLookupResult = |st|::case_get(vm, pl.binding.root_id, full_p);
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(cur.found && cur.case_id == cid.value)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 61u8 })
+                    }
+                }
+            }
+        },
+        // 68: EstablishRecord
+        68u8 -> {
+            let fcnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+            transition fcnt.status == |codec|::CODEC_OK && has_pres {
+                false -> yield_op(RunEvent::Malformed { code: 62u8 }),
+                true -> {
+                    let rid: u64 = |st|::fresh_root_id(vm);
+                    let ok_f: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_HOME,
+                        root_id: rid,
+                        type_id: pres_ty,
+                        offset: 0u64,
+                        len: 0u64,
+                        cap: 0u64,
+                        path: |st|::empty_path()
+                    };
+                    match ok_f && |st|::frame_set_place(vm, pres_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 63u8 })
+                    }
+                }
+            }
+        },
+        // 64: EstablishScalarArray
+        64u8 -> {
+            let ecnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+            transition ecnt.status == |codec|::CODEC_OK && has_pres {
+                false -> yield_op(RunEvent::Malformed { code: 64u8 }),
+                true -> {
+                    let rid: u64 = |st|::fresh_root_id(vm);
+                    let ok_e: bool = exec_scalar_array_loop(r, semantic, vm, rid, 0u64, ecnt.value as u64);
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_HOME,
+                        root_id: rid,
+                        type_id: pres_ty,
+                        offset: 0u64,
+                        len: ecnt.value as u64,
+                        cap: ecnt.value as u64,
+                        path: |st|::empty_path()
+                    };
+                    match ok_e && |st|::frame_set_place(vm, pres_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 65u8 })
+                    }
+                }
+            }
+        },
+        // 69, 111, 124, 146: EstablishReference / MoveStructuralValue / UpgradeMutability
+        69u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
+        111u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
+        124u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
+        146u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
+        // 70, 108, 119, 140: ReleaseReference / AtomicFence / DecomposeStructuralValue (no-op)
+        70u8 -> cont_op(),
+        108u8 -> cont_op(),
+        119u8 -> cont_op(),
+        140u8 -> cont_op(),
+        // 105: ByteSequenceEqual
+        105u8 -> {
+            let left: StructArgRead = eval_byte_sequence_operand(r, semantic, stypes, vm);
+            let right: StructArgRead = match left.status == |codec|::CODEC_OK {
+                true -> eval_byte_sequence_operand(r, semantic, stypes, vm),
+                false -> StructArgRead { status: left.status, binding: |st|::empty_place() }
+            };
+            transition right.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 66u8 }),
+                true -> {
+                    let eq: bool = |st|::place_bytes_equal(semantic, vm, left.binding, left.binding.len, right.binding, right.binding.len);
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(eq)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 67u8 })
+                    }
+                }
+            }
+        },
+        // 115: ByteSequenceLength
+        115u8 -> {
+            let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+            transition sa.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 66u8 }),
+                true ->
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(sa.binding.len)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 67u8 })
+                    }
+            }
+        },
+        // 151: ByteSequenceRead
+        151u8 -> {
+            let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+            let idx_id: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+            };
+            let idx_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, idx_id.value);
+            transition idx_id.status == |codec|::CODEC_OK && idx_v.found && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 68u8 }),
+                true -> {
+                    let b: |st|::ScalarLookupResult = |st|::read_place_byte_at(semantic, vm, sa.binding, idx_v.val.lo);
+                    match b.found && |st|::frame_set_scalar(vm, sres_id, b.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 69u8 })
+                    }
+                }
+            }
+        },
+        // 152: ByteSequenceWrite
+        152u8 -> {
+            let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+            let idx_id: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+            };
+            let val_id: |wire|::ReadU64Result = match idx_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: idx_id.status, value: 0u64 }
+            };
+            let idx_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, idx_id.value);
+            let val_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
+            transition val_id.status == |codec|::CODEC_OK && idx_v.found && val_v.found {
+                false -> yield_op(RunEvent::Malformed { code: 70u8 }),
+                true ->
+                    match |st|::write_place_byte_at(vm, sa.binding, idx_v.val.lo, (val_v.val.lo & 255u64) as u8) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 71u8 })
+                    }
+            }
+        },
+        // 113: ByteSequenceSubslice, 114: ElementViewSubslice
+        113u8 -> exec_subslice_op(r, semantic, stypes, vm, has_pres, pres_id),
+        114u8 -> exec_subslice_op(r, semantic, stypes, vm, has_pres, pres_id),
+        // 78, 118, 157: StoreStructuralField
+        78u8 -> exec_store_struct_field(r, semantic, stypes, vm),
+        118u8 -> exec_store_struct_field(r, semantic, stypes, vm),
+        157u8 -> exec_store_struct_field(r, semantic, stypes, vm),
+        // 79, 98: EstablishElementView / EstablishMutableElementView
+        79u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id),
+        98u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id),
+        // 84, 85: StructuralLeafCopy / StructuralCaseLeafCopy
+        84u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        85u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        // 112: ElementViewLength
+        112u8 -> {
+            let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+            transition sa.status == |codec|::CODEC_OK && has_sres {
+                false -> yield_op(RunEvent::Malformed { code: 66u8 }),
+                true ->
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(sa.binding.len)) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 67u8 })
+                    }
+            }
+        },
+        // 159: CpuSupports
+        159u8 ->
+            match has_sres && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(false)) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 74u8 })
+            },
+        // Binary scalar ops (3..8, 10..18, 22..32)
+        _ ->
+            match (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8) {
+                false -> yield_op(RunEvent::Unavailable),
+                true -> {
+                    let a0: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let a1: |wire|::ReadU64Result = match a0.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(r, semantic),
+                        false -> |wire|::ReadU64Result { status: a0.status, value: 0u64 }
+                    };
+                    let l0: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, a0.value);
+                    let l1: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, a1.value);
+                    transition a1.status == |codec|::CODEC_OK && l0.found && l1.found && has_sres {
+                        false -> yield_op(RunEvent::Malformed { code: 75u8 }),
+                        true -> {
+                            let ar: |vals|::ArithResult = exec_scalar_binary_arith(tag, l0.val, l1.val, sres_ty);
+                            transition ar.status == |vals|::ARITH_OK {
+                                false -> yield_op(RunEvent::Malformed { code: 76u8 }),
+                                true ->
+                                    match |st|::frame_set_scalar(vm, sres_id, ar.val) {
+                                        true -> cont_op(),
+                                        false -> yield_op(RunEvent::Malformed { code: 77u8 })
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine exec_subslice_op(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_pres: bool,
+    pres_id: u64
+) -> OpOutcome {
+    let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+    let st_id: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+    };
+    let en_id: |wire|::ReadU64Result = match st_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: st_id.status, value: 0u64 }
+    };
+    let st_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, st_id.value);
+    let en_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, en_id.value);
+    transition en_id.status == |codec|::CODEC_OK && st_v.found && en_v.found && has_pres && st_v.val.lo <= en_v.val.lo && en_v.val.lo <= sa.binding.len
+            && sa.binding.offset <= 18446744073709551615u64 - st_v.val.lo {
+        false -> yield_op(RunEvent::Malformed { code: 72u8 }),
+        true -> {
+            mutable b: |st|::PlaceBinding = sa.binding;
+            b.offset = sa.binding.offset + st_v.val.lo;
+            b.len = en_v.val.lo - st_v.val.lo;
+            b.cap = b.len;
+            match |st|::frame_set_place(vm, pres_id, b) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 73u8 })
+            }
+        }
+    }
+}
+
+machine exec_projected_prim_store(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        false -> PathRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                path: |st|::empty_path(),
+                type_id: 0u64
+            }
+    };
+    let vid: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
+    };
+    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+    transition vid.status == |codec|::CODEC_OK && pl.found && got.found {
+        false -> yield_op(RunEvent::Malformed { code: 80u8 }),
+        true -> {
+            let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+            match |st|::cell_set(vm, pl.binding.root_id, full_p, got.val) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 81u8 })
+            }
+        }
+    }
+}
+
+machine exec_struct_field_read(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_sres: bool,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire
+) -> OpOutcome {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        false -> PathRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                path: |st|::empty_path(),
+                type_id: 0u64
+            }
+    };
+    let fid: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
+    };
+    transition fid.status == |codec|::CODEC_OK && pl.found && has_sres {
+        false -> yield_op(RunEvent::Malformed { code: 82u8 }),
+        true -> {
+            let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+            let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+            let full_p: |st|::PathKey = |st|::path_append(p1, |st|::SEG_KIND_FIELD, ident);
+            let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
+            let val: |vals|::ScalarVal = match cell.found {
+                true -> cell.val,
+                false ->
+                    match sres_ty.tag == 1u8 {
+                        true -> |vals|::bool_val(false),
+                        false -> |vals|::int_val_from_type(sres_ty, 0u64, 0u64)
+                    }
+            };
+            match |st|::frame_set_scalar(vm, sres_id, val) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 83u8 })
+            }
+        }
+    }
+}
+
+machine exec_struct_field_store(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        false -> PathRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                path: |st|::empty_path(),
+                type_id: 0u64
+            }
+    };
+    let fid: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
+    };
+    let vid: |wire|::ReadU64Result = match fid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
+    };
+    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+    transition vid.status == |codec|::CODEC_OK && pl.found && got.found {
+        false -> yield_op(RunEvent::Malformed { code: 84u8 }),
+        true -> {
+            let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+            let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+            let full_p: |st|::PathKey = |st|::path_append(p1, |st|::SEG_KIND_FIELD, ident);
+            match |st|::cell_set(vm, pl.binding.root_id, full_p, got.val) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 85u8 })
+            }
+        }
+    }
+}
+
+machine exec_rebind_struct_arg(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_pres: bool,
+    pres_id: u64
+) -> OpOutcome {
+    let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+    transition sa.status == |codec|::CODEC_OK && has_pres {
+        false -> yield_op(RunEvent::Malformed { code: 86u8 }),
+        true ->
+            match |st|::frame_set_place(vm, pres_id, sa.binding) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 87u8 })
+            }
+    }
+}
+
+machine exec_store_struct_field(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        false -> PathRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                path: |st|::empty_path(),
+                type_id: 0u64
+            }
+    };
+    let fid: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u64(r, semantic),
+        false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
+    };
+    let sa: StructArgRead = match fid.status == |codec|::CODEC_OK {
+        true -> eval_structural_argument(r, semantic, stypes, vm),
+        false -> StructArgRead { status: fid.status, binding: |st|::empty_place() }
+    };
+    transition sa.status == |codec|::CODEC_OK && pl.found {
+        false -> yield_op(RunEvent::Malformed { code: 88u8 }),
+        true -> {
+            let rebind_handle: bool = pr.path.len == 0u8 && fid.value == 0u64 && pl.binding.path.len == 0u8 && (is_handle_type(stypes, pl.binding.type_id)
+                || sa.binding.kind != |st|::PLACE_HOME);
+            match rebind_handle {
+                true ->
+                    match |st|::frame_set_place(vm, pid.value, sa.binding) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 89u8 })
+                    },
+                false -> {
+                    let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                    let dst_p: |st|::PathKey = match fid.value == 0u64 {
+                        true -> p1,
+                        false -> |st|::path_append(p1, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, fid.value))
+                    };
+                    let c1: bool = |st|::copy_subtree_cells(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, dst_p);
+                    let c2: bool = match c1 {
+                        true -> |st|::copy_subtree_cases(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, dst_p),
+                        false -> false
+                    };
+                    match c2 {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 89u8 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_establish_elem_view(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_pres: bool,
+    pres_id: u64
+) -> OpOutcome {
+    let dest_place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let sa: StructArgRead = match dest_place.status == |codec|::CODEC_OK {
+        true -> eval_structural_argument(r, semantic, stypes, vm),
+        false -> StructArgRead { status: dest_place.status, binding: |st|::empty_place() }
+    };
+    let elem_ty: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+    };
+    let rtag: |wire|::ReadU8Result = match elem_ty.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(r, semantic),
+        false -> |wire|::ReadU8Result { status: elem_ty.status, value: 0u8 }
+    };
+    transition rtag.status == |codec|::CODEC_OK {
+        false -> yield_op(RunEvent::Malformed { code: 140u8 }),
+        true -> {
+            let bind_id: u64 = match has_pres {
+                true -> pres_id,
+                false -> dest_place.value
+            };
+            let base_kind: u8 = sa.binding.kind;
+            let view_kind: u8 = match base_kind == |st|::PLACE_BYTES_SEMANTIC || base_kind == |st|::PLACE_BYTES_ARENA {
+                true -> base_kind,
+                false -> |st|::PLACE_ELEM_VIEW
+            };
+            match rtag.value {
+                0u8 -> {
+                    let view_len: u64 = match base_kind == |st|::PLACE_BYTES_SEMANTIC || base_kind == |st|::PLACE_BYTES_ARENA || base_kind == |st|::PLACE_ELEM_VIEW {
+                        true -> sa.binding.len,
+                        false -> {
+                            let base_ty: u64 = unwrap_ref_type_loop(stypes, sa.binding.type_id, 8u64);
+                            let arr_ext: u64 = |st|::lookup_array_extent(vm, base_ty);
+                            match arr_ext > 0u64 {
+                                true -> arr_ext,
+                                false -> sa.binding.len
+                            }
+                        }
+                    };
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: view_kind,
+                        root_id: sa.binding.root_id,
+                        type_id: elem_ty.value,
+                        offset: sa.binding.offset,
+                        len: view_len,
+                        cap: view_len,
+                        path: sa.binding.path
+                    };
+                    match |st|::frame_set_place(vm, bind_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 141u8 })
+                    }
+                },
+                1u8 -> {
+                    let st_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let en_id: |wire|::ReadU64Result = match st_id.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(r, semantic),
+                        false -> |wire|::ReadU64Result { status: st_id.status, value: 0u64 }
+                    };
+                    let st_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, st_id.value);
+                    let en_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, en_id.value);
+                    transition en_id.status == |codec|::CODEC_OK && st_v.found && en_v.found && st_v.val.lo <= en_v.val.lo {
+                        false -> yield_op(RunEvent::Malformed { code: 142u8 }),
+                        true -> {
+                            let len: u64 = en_v.val.lo - st_v.val.lo;
+                            let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                                kind: view_kind,
+                                root_id: sa.binding.root_id,
+                                type_id: elem_ty.value,
+                                offset: |vals|::wadd64(sa.binding.offset, st_v.val.lo),
+                                len: len,
+                                cap: len,
+                                path: sa.binding.path
+                            };
+                            match |st|::frame_set_place(vm, bind_id, b) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 143u8 })
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    let len_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let len_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, len_id.value);
+                    transition len_id.status == |codec|::CODEC_OK && len_v.found {
+                        false -> yield_op(RunEvent::Malformed { code: 144u8 }),
+                        true -> {
+                            let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                                kind: view_kind,
+                                root_id: sa.binding.root_id,
+                                type_id: elem_ty.value,
+                                offset: sa.binding.offset,
+                                len: len_v.val.lo,
+                                cap: len_v.val.lo,
+                                path: sa.binding.path
+                            };
+                            match |st|::frame_set_place(vm, bind_id, b) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 145u8 })
+                            }
+                        }
+                    }
+                },
+                _ -> yield_op(RunEvent::Malformed { code: 146u8 })
+            }
+        }
+    }
+}
+
+machine exec_struct_leaf_copy(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_pres: bool,
+    pres_id: u64,
+    pres_ty: u64
+) -> OpOutcome {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        false -> PathRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                path: |st|::empty_path(),
+                type_id: 0u64
+            }
+    };
+    transition pr.status == |codec|::CODEC_OK && pl.found && has_pres {
+        false -> yield_op(RunEvent::Malformed { code: 147u8 }),
+        true -> {
+            let copy_view: bool = pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME;
+            match copy_view {
+                true -> {
+                    mutable vb: |st|::PlaceBinding = pl.binding;
+                    vb.type_id = pres_ty;
+                    match |st|::frame_set_place(vm, pres_id, vb) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 148u8 })
+                    }
+                },
+                false -> {
+                    let src_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                    let rid: u64 = |st|::fresh_root_id(vm);
+                    let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
+                    let copy_len: u64 = match ext > 0u64 {
+                        true -> ext,
+                        false -> pl.binding.len
+                    };
+                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        kind: |st|::PLACE_HOME,
+                        root_id: rid,
+                        type_id: pres_ty,
+                        offset: 0u64,
+                        len: copy_len,
+                        cap: copy_len,
+                        path: |st|::empty_path()
+                    };
+                    let c1: bool = |st|::copy_subtree_cells(vm, pl.binding.root_id, src_p, rid, |st|::empty_path());
+                    let c2: bool = match c1 {
+                        true -> |st|::copy_subtree_cases(vm, pl.binding.root_id, src_p, rid, |st|::empty_path()),
+                        false -> false
+                    };
+                    match c2 && |st|::frame_set_place(vm, pres_id, b) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 148u8 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_call_op(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    is_indirect: bool,
+    has_scalars: bool,
+    has_structs: bool,
+    has_sres: bool,
+    sres_id: u64,
+    has_pres: bool,
+    pres_id: u64
+) -> OpOutcome
+    requires fidx < |st|::MAX_CALL_DEPTH
+{
+    let callee_id: |wire|::ReadU64Result = match is_indirect {
+        false -> |wire|::read_id(r, semantic),
+        true -> {
+            let val_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let ct_s: u8 = match val_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic).status,
+                false -> val_id.status
+            };
+            match ct_s != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: ct_s, value: 0u64 },
+                false -> {
+                    let cv: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
+                    let dcnt: u64 = summary.counts.callable_descriptor_count;
+                    match cv.found && cv.val.tag == |vals|::VAL_CALLABLE && dcnt <= tables.callable_descriptors.length {
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 },
+                        true -> {
+                            let lu: |bounds|::ProviderMachineLookup = find_descriptor_machine_loop(@tables.callable_descriptors[..dcnt], cv.val.lo, 0u64);
+                            match lu.found {
+                                true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: lu.machine_id },
+                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    match callee_id.status != |codec|::CODEC_OK {
+        true -> yield_op(RunEvent::Malformed { code: 90u8 }),
+        false -> {
+            mutable in_sc: u64 = 0u64;
+            let sc_ok: bool = match has_scalars {
+                false -> true,
+                true -> {
+                    let cnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+                    in_sc = cnt.value as u64;
+                    let ev: bool = cnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, in_sc);
+                    let t1: u8 = match ev {
+                        true -> |machine_body|::skip_scalar_terms_pub(r, semantic),
+                        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+                    };
+                    let t2: u8 = match t1 == |codec|::CODEC_OK {
+                        true -> |machine_body|::skip_proof_terms_pub(r, semantic),
+                        false -> t1
+                    };
+                    t2 == |codec|::CODEC_OK
+                }
+            };
+            mutable in_st: u64 = 0u64;
+            let st_ok: bool = match sc_ok {
+                false -> false,
+                true ->
+                    match has_structs {
+                        false -> true,
+                        true -> {
+                            let cnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+                            in_st = cnt.value as u64;
+                            cnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, in_st)
+                        }
+                    }
+            };
+            let mcount: u64 = summary.counts.machine_count;
+            transition st_ok && mcount <= tables.machines.length {
+                false -> yield_op(RunEvent::Malformed { code: 91u8 }),
+                true -> {
+                    vm.frames[fidx].has_scalar_result = has_sres;
+                    vm.frames[fidx].result_value_id = sres_id;
+                    vm.frames[fidx].has_struct_result = has_pres;
+                    vm.frames[fidx].result_place_id = pres_id;
+                    match push_call_frame(semantic, @tables.machines[..mcount], vm, callee_id.value, in_sc, in_st, false) {
+                        true -> pushed_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 92u8 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_boundary_call_op(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    has_sres: bool,
+    sres_id: u64,
+    has_pres: bool,
+    pres_id: u64
+) -> OpOutcome
+    requires fidx < |st|::MAX_CALL_DEPTH
+{
+    let bid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let scnt: |wire|::ReadU32Result = match bid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(r, semantic),
+        false -> |wire|::ReadU32Result { status: bid.status, value: 0u32 }
+    };
+    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+    let stcnt: |wire|::ReadU32Result = match sc_ok {
+        true -> |wire|::read_u32(r, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+    };
+    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+    let bcount: u64 = summary.counts.boundary_machine_count;
+    let mcount: u64 = summary.counts.machine_count;
+    transition st_ok && bcount <= tables.boundary_machines.length && mcount <= tables.machines.length {
+        false -> yield_op(RunEvent::Malformed { code: 95u8 }),
+        true -> {
+            let bl: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..bcount], bid.value);
+            transition bl.found && bl.index < bcount {
+                false -> yield_op(RunEvent::Unavailable),
+                true -> {
+                    let row: |access_calling|::BoundaryMachineRow = tables.boundary_machines[bl.index];
+                    let host_kind: u8 = |bounds|::classify_host_boundary(semantic, identities, summary.identity_count, row.identity);
+                    let arg0_place: |st|::PlaceBinding = vm.tmp_places[0u64];
+                    let arg0_scalar_lo: u64 = vm.tmp_scalars[0u64].lo;
+                    transition {
+                        host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE -> {
+                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
+                            match staged {
+                                true -> yield_op(RunEvent::WriteStdout { length: vm.out_len }),
+                                false -> yield_op(RunEvent::Malformed { code: 96u8 })
+                            }
+                        },
+                        host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE_LINE -> {
+                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
+                            match staged {
+                                true -> yield_op(RunEvent::WriteStdout { length: vm.out_len }),
+                                false -> yield_op(RunEvent::Malformed { code: 97u8 })
+                            }
+                        },
+                        host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE_BYTE -> {
+                            transition (scnt.value as u64) >= 1u64 {
+                                false -> yield_op(RunEvent::Malformed { code: 98u8 }),
+                                true -> {
+                                    vm.out_buf[0u64] = (arg0_scalar_lo & 255u64) as u8;
+                                    vm.out_len = 1u64;
+                                    yield_op(RunEvent::WriteStdout { length: 1u64 })
+                                }
+                            }
+                        },
+                        host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE -> {
+                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
+                            match staged {
+                                true -> yield_op(RunEvent::WriteStderr { length: vm.out_len }),
+                                false -> yield_op(RunEvent::Malformed { code: 99u8 })
+                            }
+                        },
+                        host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE_LINE -> {
+                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
+                            match staged {
+                                true -> yield_op(RunEvent::WriteStderr { length: vm.out_len }),
+                                false -> yield_op(RunEvent::Malformed { code: 100u8 })
+                            }
+                        },
+                        host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE_BYTE -> {
+                            transition (scnt.value as u64) >= 1u64 {
+                                false -> yield_op(RunEvent::Malformed { code: 101u8 }),
+                                true -> {
+                                    vm.out_buf[0u64] = (arg0_scalar_lo & 255u64) as u8;
+                                    vm.out_len = 1u64;
+                                    yield_op(RunEvent::WriteStderr { length: 1u64 })
+                                }
+                            }
+                        },
+                        host_kind == |bounds|::HOST_BOUNDARY_STDIN_READ_LINE -> {
+                            match has_sres {
+                                false -> cont_op(),
+                                true ->
+                                    match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(0u64)) {
+                                        true -> cont_op(),
+                                        false -> yield_op(RunEvent::Malformed { code: 103u8 })
+                                    }
+                            }
+                        },
+                        _ -> {
+                            let exp: |bounds|::ProviderMachineLookup = |bounds|::lookup_exported_provider_machine(semantic, @summary.counts, tables, bid.value);
+                            match exp.found {
+                                false -> yield_op(RunEvent::Unavailable),
+                                true -> {
+                                    vm.frames[fidx].has_scalar_result = has_sres;
+                                    vm.frames[fidx].result_value_id = sres_id;
+                                    vm.frames[fidx].has_struct_result = has_pres;
+                                    vm.frames[fidx].result_place_id = pres_id;
+                                    match push_call_frame(
+                                            semantic,
+                                            @tables.machines[..mcount],
+                                            vm,
+                                            exp.machine_id,
+                                            scnt.value as u64,
+                                            stcnt.value as u64,
+                                            false
+                                        ) {
+                                        true -> pushed_op(),
+                                        false -> yield_op(RunEvent::Malformed { code: 102u8 })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Terminator execution
+// ============================================================================
+
+machine exec_successor_edge(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    let edge_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let target: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
+    };
+    let scnt: |wire|::ReadU32Result = match target.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(r, semantic),
+        false -> |wire|::ReadU32Result { status: target.status, value: 0u32 }
+    };
+    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+    let s1: u8 = match sc_ok {
+        true -> |machine_body|::skip_scalar_terms_pub(r, semantic),
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |machine_body|::skip_proof_terms_pub(r, semantic),
+        false -> s1
+    };
+    let stcnt: |wire|::ReadU32Result = match s2 == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(r, semantic),
+        false -> |wire|::ReadU32Result { status: s2, value: 0u32 }
+    };
+    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+    transition st_ok {
+        false -> yield_op(RunEvent::Malformed { code: 110u8 }),
+        true ->
+            match enter_block(semantic, vm, target.value, scnt.value as u64, stcnt.value as u64) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 111u8 })
+            }
+    }
+}
+
+machine eval_case_field_payloads_loop(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    base_path: |st|::PathKey,
+    idx: u64,
+    total: u64
+) -> bool
+    requires idx <= total
+    terminates by total - idx
+{
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let fid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            transition fid.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+                    let fpath: |st|::PathKey = |st|::path_append(base_path, |st|::SEG_KIND_FIELD, ident);
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, root_id, fpath);
+                    let val: |vals|::ScalarVal = match cell.found {
+                        true -> cell.val,
+                        false -> |vals|::zero_val()
+                    };
+                    vm.tmp_scalars[idx] = val;
+                    eval_case_field_payloads_loop(r, semantic, vm, root_id, base_path, idx + 1u64, total)
+                }
+            }
+        }
+    }
+}
+
+machine exec_structural_case_arms(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    base_path: |st|::PathKey,
+    active_case: u64,
+    remaining: u64
+) -> OpOutcome
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> yield_op(RunEvent::Malformed { code: 115u8 }),
+        false -> {
+            let edge_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let target: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
+            };
+            let cid: |wire|::ReadU64Result = match target.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(r, semantic),
+                false -> |wire|::ReadU64Result { status: target.status, value: 0u64 }
+            };
+            match cid.status != |codec|::CODEC_OK {
+                true -> yield_op(RunEvent::Malformed { code: 116u8 }),
+                false ->
+                    match cid.value == active_case {
+                        true -> {
+                            let fcnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+                            let f_ok: bool = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
+                                r,
+                                semantic,
+                                vm,
+                                root_id,
+                                base_path,
+                                0u64,
+                                fcnt.value as u64
+                            );
+                            let stcnt: |wire|::ReadU32Result = match f_ok {
+                                true -> |wire|::read_u32(r, semantic),
+                                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+                            };
+                            let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(
+                                r,
+                                semantic,
+                                stypes,
+                                vm,
+                                0u64,
+                                stcnt.value as u64
+                            );
+                            match st_ok && enter_block(semantic, vm, target.value, fcnt.value as u64, stcnt.value as u64) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 117u8 })
+                            }
+                        },
+                        false -> {
+                            let s0: u8 = |machine_body|::skip_counted_ids_pub(r, semantic);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |machine_body|::skip_structural_arguments_pub(r, semantic),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |machine_body|::skip_cleanup_actions_pub(r, semantic),
+                                false -> s1
+                            };
+                            match s2 != |codec|::CODEC_OK {
+                                true -> yield_op(RunEvent::Malformed { code: 118u8 }),
+                                false -> exec_structural_case_arms(r, semantic, stypes, vm, root_id, base_path, active_case, remaining - 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine exec_terminator(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    let stcount: u64 = summary.counts.structural_type_count;
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH && stcount <= tables.structural_types.length {
+        false -> yield_op(RunEvent::Malformed { code: 120u8 }),
+        true -> {
+            let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
+            transition vm.work_remaining == 0u64 {
+                true -> yield_op(RunEvent::WorkExhausted),
+                false -> {
+                    vm.work_remaining = vm.work_remaining - 1u64;
+                    let fidx: u64 = vm.frame_depth - 1u64;
+                    let term_off: u64 = vm.frames[fidx].op_offset;
+                    mutable r: |wire|::WireReader = |wire|::WireReader { offset: term_off };
+                    let ttag: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
+                    match ttag.status != |codec|::CODEC_OK {
+                        true -> yield_op(RunEvent::Malformed { code: 121u8 }),
+                        false ->
+                            match ttag.value {
+                                // 13: ReturnUnit
+                                13u8 -> {
+                                    let popped: |st|::CallFrame = vm.frames[fidx];
+                                    vm.scalar_top = popped.scalar_base;
+                                    vm.place_top = popped.place_base;
+                                    vm.frame_depth = fidx;
+                                    transition popped.no_normal {
+                                        true -> yield_op(RunEvent::Malformed { code: 122u8 }),
+                                        false ->
+                                            match fidx == 0u64 {
+                                                true -> yield_op(RunEvent::CompleteUnit),
+                                                false -> cont_op()
+                                            }
+                                    }
+                                },
+                                // 2: Return (scalar)
+                                2u8 -> {
+                                    let edge_s: u8 = |wire|::read_id(@mutable r, semantic).status;
+                                    let vid: |wire|::ReadU64Result = match edge_s == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(@mutable r, semantic),
+                                        false -> |wire|::ReadU64Result { status: edge_s, value: 0u64 }
+                                    };
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                                    transition vid.status == |codec|::CODEC_OK && got.found {
+                                        false -> yield_op(RunEvent::Malformed { code: 123u8 }),
+                                        true -> {
+                                            let popped: |st|::CallFrame = vm.frames[fidx];
+                                            vm.scalar_top = popped.scalar_base;
+                                            vm.place_top = popped.place_base;
+                                            vm.frame_depth = fidx;
+                                            transition popped.no_normal {
+                                                true -> yield_op(RunEvent::Malformed { code: 124u8 }),
+                                                false ->
+                                                    match fidx == 0u64 {
+                                                        true -> yield_op(RunEvent::CompleteNonUnit),
+                                                        false -> {
+                                                            let caller: |st|::CallFrame = vm.frames[fidx - 1u64];
+                                                            match caller.has_scalar_result {
+                                                                false -> cont_op(),
+                                                                true ->
+                                                                    match |st|::frame_set_scalar(vm, caller.result_value_id, got.val) {
+                                                                        true -> cont_op(),
+                                                                        false -> yield_op(RunEvent::Malformed { code: 125u8 })
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                // 18: ReturnStructural
+                                18u8 -> {
+                                    let edge_s: u8 = |wire|::read_id(@mutable r, semantic).status;
+                                    let pid: |wire|::ReadU64Result = match edge_s == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(@mutable r, semantic),
+                                        false -> |wire|::ReadU64Result { status: edge_s, value: 0u64 }
+                                    };
+                                    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+                                    transition pid.status == |codec|::CODEC_OK && pl.found {
+                                        false -> yield_op(RunEvent::Malformed { code: 126u8 }),
+                                        true -> {
+                                            let popped: |st|::CallFrame = vm.frames[fidx];
+                                            vm.scalar_top = popped.scalar_base;
+                                            vm.place_top = popped.place_base;
+                                            vm.frame_depth = fidx;
+                                            transition popped.no_normal {
+                                                true -> yield_op(RunEvent::Malformed { code: 127u8 }),
+                                                false ->
+                                                    match fidx == 0u64 {
+                                                        true -> yield_op(RunEvent::CompleteNonUnit),
+                                                        false -> {
+                                                            let caller: |st|::CallFrame = vm.frames[fidx - 1u64];
+                                                            match caller.has_struct_result {
+                                                                false -> cont_op(),
+                                                                true ->
+                                                                    match |st|::frame_set_place(vm, caller.result_place_id, pl.binding) {
+                                                                        true -> cont_op(),
+                                                                        false -> yield_op(RunEvent::Malformed { code: 128u8 })
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                // 4: Crash
+                                4u8 -> {
+                                    let edge_s: u8 = |wire|::read_id(@mutable r, semantic).status;
+                                    let cause: |wire|::ReadU8Result = match edge_s == |codec|::CODEC_OK {
+                                        true -> |wire|::read_u8(@mutable r, semantic),
+                                        false -> |wire|::ReadU8Result { status: edge_s, value: 0u8 }
+                                    };
+                                    match cause.status == |codec|::CODEC_OK {
+                                        true -> yield_op(RunEvent::Crashed { cause: cause.value }),
+                                        false -> yield_op(RunEvent::Malformed { code: 129u8 })
+                                    }
+                                },
+                                // 14: Jump
+                                14u8 -> exec_successor_edge(@mutable r, semantic, stypes, vm),
+                                // 15: Conditional
+                                15u8 -> {
+                                    let cid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+                                    let cond: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, cid.value);
+                                    transition cid.status == |codec|::CODEC_OK && cond.found {
+                                        false -> yield_op(RunEvent::Malformed { code: 130u8 }),
+                                        true ->
+                                            match cond.val.lo != 0u64 {
+                                                true -> exec_successor_edge(@mutable r, semantic, stypes, vm),
+                                                false ->
+                                                    match |machine_body|::skip_successor_edge_pub(@mutable r, semantic) == |codec|::CODEC_OK {
+                                                        true -> exec_successor_edge(@mutable r, semantic, stypes, vm),
+                                                        false -> yield_op(RunEvent::Malformed { code: 131u8 })
+                                                    }
+                                            }
+                                    }
+                                },
+                                // 16: StructuralCase
+                                16u8 -> {
+                                    let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+                                    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+                                    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
+                                        true -> eval_structural_path(@mutable r, semantic, stypes, vm, pl.binding.type_id),
+                                        false -> PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: |st|::empty_path(),
+                                                type_id: 0u64
+                                            }
+                                    };
+                                    let ccnt: |wire|::ReadU32Result = match pr.status == |codec|::CODEC_OK {
+                                        true -> |wire|::read_u32(@mutable r, semantic),
+                                        false -> |wire|::ReadU32Result { status: pr.status, value: 0u32 }
+                                    };
+                                    transition ccnt.status == |codec|::CODEC_OK && pl.found {
+                                        false -> yield_op(RunEvent::Malformed { code: 132u8 }),
+                                        true -> {
+                                            let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                                            let cur: |st|::CaseLookupResult = |st|::case_get(vm, pl.binding.root_id, full_p);
+                                            match cur.found {
+                                                false -> yield_op(RunEvent::Malformed { code: 133u8 }),
+                                                true ->
+                                                    exec_structural_case_arms(
+                                                        @mutable r,
+                                                        semantic,
+                                                        stypes,
+                                                        vm,
+                                                        pl.binding.root_id,
+                                                        full_p,
+                                                        cur.case_id,
+                                                        ccnt.value as u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                // 17: ExternalCompletion
+                                17u8 -> {
+                                    let e_s: u8 = |wire|::read_id(@mutable r, semantic).status;
+                                    let b_s: u8 = match e_s == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(@mutable r, semantic).status,
+                                        false -> e_s
+                                    };
+                                    let kind: |wire|::ReadU8Result = match b_s == |codec|::CODEC_OK {
+                                        true -> |wire|::read_u8(@mutable r, semantic),
+                                        false -> |wire|::ReadU8Result { status: b_s, value: 0u8 }
+                                    };
+                                    let acnt: |wire|::ReadU32Result = match kind.status == |codec|::CODEC_OK {
+                                        true -> |wire|::read_u32(@mutable r, semantic),
+                                        false -> |wire|::ReadU32Result { status: kind.status, value: 0u32 }
+                                    };
+                                    let a0: |wire|::ReadU64Result = match acnt.status == |codec|::CODEC_OK && acnt.value == 1u32 {
+                                        true -> |wire|::read_id(@mutable r, semantic),
+                                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+                                    };
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, a0.value);
+                                    transition a0.status == |codec|::CODEC_OK && kind.value == 1u8 && got.found {
+                                        false -> yield_op(RunEvent::Malformed { code: 134u8 }),
+                                        true -> yield_op(RunEvent::ExternalExit { code: |vals|::scalar_to_i32(got.val) })
+                                    }
+                                },
+                                // 19: InvokeNoNormal
+                                19u8 -> {
+                                    let s0: u8 = |wire|::read_id(@mutable r, semantic).status;
+                                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                        true -> skip_optional_u32(@mutable r, semantic),
+                                        false -> s0
+                                    };
+                                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                        true -> |wire|::read_optional_id(@mutable r, semantic).status,
+                                        false -> s1
+                                    };
+                                    let callee: |wire|::ReadU64Result = match s2 == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(@mutable r, semantic),
+                                        false -> |wire|::ReadU64Result { status: s2, value: 0u64 }
+                                    };
+                                    let scnt: |wire|::ReadU32Result = match callee.status == |codec|::CODEC_OK {
+                                        true -> |wire|::read_u32(@mutable r, semantic),
+                                        false -> |wire|::ReadU32Result { status: callee.status, value: 0u32 }
+                                    };
+                                    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(
+                                        @mutable r,
+                                        semantic,
+                                        vm,
+                                        0u64,
+                                        scnt.value as u64
+                                    );
+                                    let t1: u8 = match sc_ok {
+                                        true -> |machine_body|::skip_scalar_terms_pub(@mutable r, semantic),
+                                        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+                                    };
+                                    let t2: u8 = match t1 == |codec|::CODEC_OK {
+                                        true -> |machine_body|::skip_proof_terms_pub(@mutable r, semantic),
+                                        false -> t1
+                                    };
+                                    let stcnt: |wire|::ReadU32Result = match t2 == |codec|::CODEC_OK {
+                                        true -> |wire|::read_u32(@mutable r, semantic),
+                                        false -> |wire|::ReadU32Result { status: t2, value: 0u32 }
+                                    };
+                                    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(
+                                        @mutable r,
+                                        semantic,
+                                        stypes,
+                                        vm,
+                                        0u64,
+                                        stcnt.value as u64
+                                    );
+                                    let mcount: u64 = summary.counts.machine_count;
+                                    transition st_ok && mcount <= tables.machines.length {
+                                        false -> yield_op(RunEvent::Malformed { code: 135u8 }),
+                                        true ->
+                                            match push_call_frame(
+                                                    semantic,
+                                                    @tables.machines[..mcount],
+                                                    vm,
+                                                    callee.value,
+                                                    scnt.value as u64,
+                                                    stcnt.value as u64,
+                                                    true
+                                                ) {
+                                                true -> pushed_op(),
+                                                false -> yield_op(RunEvent::Malformed { code: 136u8 })
+                                            }
+                                    }
+                                },
+                                // 21: PrivilegeExit
+                                21u8 -> yield_op(RunEvent::Unavailable),
+                                _ -> yield_op(RunEvent::Malformed { code: 137u8 })
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Main execution loop (yields on stdout/stderr output or halt)
+// ============================================================================
+
+public machine step_until_event(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates?
+{
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+        false -> RunEvent::CompleteUnit,
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let ops_rem: u64 = vm.frames[fidx].ops_remaining;
+            let outcome: OpOutcome = match ops_rem > 0u64 {
+                true -> exec_one_op(semantic, identities, summary, tables, vm),
+                false -> exec_terminator(semantic, summary, tables, vm)
+            };
+            transition outcome.kind == 2u8 {
+                true -> outcome.event,
+                false -> step_until_event(semantic, identities, summary, tables, vm)
+            }
+        }
+    }
+}

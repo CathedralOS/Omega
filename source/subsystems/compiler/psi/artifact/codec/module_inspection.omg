@@ -15,6 +15,7 @@ use envelope.omg;
 
 public data ModuleSummary [copy] {
     identity: |loading|::TerminalPsiIdentity;
+    optimization_identity: [u8; 32];
     sections: |envelope|::EnvelopeSlices;
     entry: |prefix|::CallableEntry;
     identity_count: u64;
@@ -134,6 +135,7 @@ machine close_module(
             ModuleInspection::Module {
                 summary: ModuleSummary {
                     identity: layout.semantic_identity,
+                    optimization_identity: layout.optimization_identity,
                     sections: layout.sections,
                     entry: layout.entry,
                     identity_count: layout.identity_count,

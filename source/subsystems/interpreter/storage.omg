@@ -1,0 +1,1167 @@
+// Off-stack, zero-heap execution state for the Terminal Psi (`PSITERM\0`)
+// interpreter. Caller allocates `InterpreterState` in OS virtual memory via
+// `VirtualMemoryHost` + `Run::initialize_zeroed` so execution stays well under
+// Linux's default 8 MiB stack limit.
+
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use values.omg as vals;
+
+public const MAX_MACHINES_INDEXED: u64 = 512u64;
+public const MAX_BLOCKS_INDEXED: u64 = 8192u64;
+public const MAX_CALL_DEPTH: u64 = 128u64;
+public const MAX_SCALAR_SLOTS: u64 = 16384u64;
+public const MAX_PLACE_SLOTS: u64 = 4096u64;
+public const MAX_LEAF_CELLS: u64 = 8192u64;
+public const MAX_CASE_CELLS: u64 = 2048u64;
+public const MAX_BYTE_ARENA: u64 = 524288u64;
+public const MAX_OUT_BUF: u64 = 16384u64;
+public const MAX_PATH_DEPTH: u64 = 8u64;
+public const MAX_TMP_ARGS: u64 = 64u64;
+public const MAX_FIELD_MAP: u64 = 2048u64;
+public const MAX_ARRAY_MAP: u64 = 512u64;
+
+public const PLACE_EMPTY: u8 = 0u8;
+public const PLACE_HOME: u8 = 1u8;
+public const PLACE_BYTES_SEMANTIC: u8 = 2u8;
+public const PLACE_BYTES_ARENA: u8 = 3u8;
+public const PLACE_ELEM_VIEW: u8 = 4u8;
+
+public const SEG_KIND_FIELD: u8 = 1u8;
+public const SEG_KIND_INDEX: u8 = 2u8;
+public const SEG_KIND_CASE: u8 = 3u8;
+
+public data PathKey [copy] {
+    len: u8;
+    tags: [u8; 8];
+    ids: [u64; 8];
+}
+
+public data PlaceBinding [copy] {
+    kind: u8;
+    root_id: u64;
+    type_id: u64;
+    offset: u64;
+    len: u64;
+    cap: u64;
+    path: PathKey;
+}
+
+public data LeafCell [copy] {
+    root_id: u64;
+    path: PathKey;
+    val: |vals|::ScalarVal;
+}
+
+public data CaseCell [copy] {
+    root_id: u64;
+    path: PathKey;
+    case_id: u64;
+}
+
+public data CallFrame [copy] {
+    machine_idx: u64;
+    machine_id: u64;
+    block_id: u64;
+    block_offset: u64;
+    op_offset: u64;
+    ops_remaining: u64;
+    no_normal: bool;
+    has_scalar_result: bool;
+    result_value_id: u64;
+    has_struct_result: bool;
+    result_place_id: u64;
+    scalar_base: u64;
+    scalar_count: u64;
+    place_base: u64;
+    place_count: u64;
+}
+
+public data InterpreterState {
+    machine_block_starts: [u64; 512];
+    machine_block_counts: [u64; 512];
+    block_ids: [u64; 8192];
+    block_offsets: [u64; 8192];
+    block_total: u64;
+
+    field_owner_types: [u64; 2048];
+    field_ids: [u64; 2048];
+    field_identities: [u32; 2048];
+    field_target_types: [u64; 2048];
+    field_map_count: u64;
+
+    array_type_ids: [u64; 512];
+    array_extents: [u64; 512];
+    array_map_count: u64;
+
+    frames: [CallFrame; 128];
+    frame_depth: u64;
+
+    scalar_ids: [u64; 16384];
+    scalar_vals: [|vals|::ScalarVal; 16384];
+    scalar_top: u64;
+
+    place_ids: [u64; 4096];
+    place_bindings: [PlaceBinding; 4096];
+    place_top: u64;
+
+    cells: [LeafCell; 8192];
+    cell_count: u64;
+
+    cases: [CaseCell; 2048];
+    case_count: u64;
+
+    byte_arena: [u8; 524288];
+    byte_arena_used: u64;
+
+    out_buf: [u8; 16384];
+    out_len: u64;
+
+    tmp_scalars: [|vals|::ScalarVal; 64];
+    tmp_places: [PlaceBinding; 64];
+    tmp_ids: [u64; 64];
+
+    work_remaining: u64;
+    next_root_id: u64;
+}
+
+public data ScalarLookupResult [copy] {
+    found: bool;
+    val: |vals|::ScalarVal;
+}
+
+public data PlaceLookupResult [copy] {
+    found: bool;
+    binding: PlaceBinding;
+}
+
+public data CaseLookupResult [copy] {
+    found: bool;
+    case_id: u64;
+}
+
+public data IndexLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data OffsetLookupResult [copy] {
+    found: bool;
+    offset: u64;
+}
+
+public data ArenaAllocResult [copy] {
+    ok: bool;
+    offset: u64;
+}
+
+public machine empty_path(
+) -> PathKey {
+    PathKey {
+        len: 0u8,
+        tags: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine empty_place(
+) -> PlaceBinding {
+    PlaceBinding {
+        kind: PLACE_EMPTY,
+        root_id: 0u64,
+        type_id: 0u64,
+        offset: 0u64,
+        len: 0u64,
+        cap: 0u64,
+        path: empty_path()
+    }
+}
+
+public machine path_append(
+    base: PathKey,
+    seg_tag: u8,
+    seg_id: u64
+) -> PathKey {
+    let idx: u64 = base.len as u64;
+    transition idx < MAX_PATH_DEPTH {
+        false -> base,
+        true -> {
+            mutable out: PathKey = base;
+            out.tags[idx] = seg_tag;
+            out.ids[idx] = seg_id;
+            out.len = base.len + 1u8;
+            out
+        }
+    }
+}
+
+public machine path_concat_loop(
+    a: PathKey,
+    b: PathKey,
+    i: u64
+) -> PathKey
+    requires i <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - i
+{
+    transition i >= (b.len as u64) || i >= MAX_PATH_DEPTH {
+        true -> a,
+        false -> path_concat_loop(path_append(a, b.tags[i], b.ids[i]), b, i + 1u64)
+    }
+}
+
+public machine path_equal_loop(
+    a: PathKey,
+    b: PathKey,
+    i: u64
+) -> bool
+    requires i <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - i
+{
+    transition i >= (a.len as u64) || i >= MAX_PATH_DEPTH {
+        true -> true,
+        false ->
+            match a.tags[i] == b.tags[i] && a.ids[i] == b.ids[i] {
+                false -> false,
+                true -> path_equal_loop(a, b, i + 1u64)
+            }
+    }
+}
+
+public machine path_equal(
+    a: PathKey,
+    b: PathKey
+) -> bool {
+    a.len == b.len && path_equal_loop(a, b, 0u64)
+}
+
+// ============================================================================
+// Machine & block table lookup
+// ============================================================================
+
+machine find_machine_loop(
+    machines: @[|catalog|::MachineEntryRow],
+    machine_id: u64,
+    idx: u64
+) -> IndexLookupResult
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition idx >= machines.length {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match machines[idx].body.machine_id == machine_id {
+                true -> IndexLookupResult { found: true, index: idx },
+                false -> find_machine_loop(machines, machine_id, idx + 1u64)
+            }
+    }
+}
+
+public machine find_machine_index(
+    machines: @[|catalog|::MachineEntryRow],
+    machine_id: u64
+) -> IndexLookupResult {
+    find_machine_loop(machines, machine_id, 0u64)
+}
+
+machine find_block_loop(
+    vm: @InterpreterState,
+    block_id: u64,
+    idx: u64,
+    end: u64
+) -> OffsetLookupResult
+    requires idx <= end && end <= MAX_BLOCKS_INDEXED
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> OffsetLookupResult { found: false, offset: 0u64 },
+        false ->
+            match vm.block_ids[idx] == block_id {
+                true -> OffsetLookupResult { found: true, offset: vm.block_offsets[idx] },
+                false -> find_block_loop(vm, block_id, idx + 1u64, end)
+            }
+    }
+}
+
+public machine find_block_offset(
+    vm: @InterpreterState,
+    machine_idx: u64,
+    block_id: u64
+) -> OffsetLookupResult {
+    transition machine_idx < MAX_MACHINES_INDEXED {
+        false -> OffsetLookupResult { found: false, offset: 0u64 },
+        true -> {
+            let start: u64 = vm.machine_block_starts[machine_idx];
+            let count: u64 = vm.machine_block_counts[machine_idx];
+            transition start <= MAX_BLOCKS_INDEXED && count <= MAX_BLOCKS_INDEXED - start {
+                false -> OffsetLookupResult { found: false, offset: 0u64 },
+                true -> {
+                    let end: u64 = start + count;
+                    transition start <= end && end <= MAX_BLOCKS_INDEXED {
+                        true -> find_block_loop(vm, block_id, start, end),
+                        false -> OffsetLookupResult { found: false, offset: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Active frame scalar & place bindings
+// ============================================================================
+
+machine frame_get_scalar_loop(
+    vm: @InterpreterState,
+    value_id: u64,
+    idx: u64,
+    end: u64
+) -> ScalarLookupResult
+    requires idx <= end && end <= MAX_SCALAR_SLOTS
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        false ->
+            match vm.scalar_ids[idx] == value_id {
+                true -> ScalarLookupResult { found: true, val: vm.scalar_vals[idx] },
+                false -> frame_get_scalar_loop(vm, value_id, idx + 1u64, end)
+            }
+    }
+}
+
+public machine frame_get_scalar(
+    vm: @InterpreterState,
+    value_id: u64
+) -> ScalarLookupResult {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
+        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        true -> {
+            let f: CallFrame = vm.frames[vm.frame_depth - 1u64];
+            let base: u64 = f.scalar_base;
+            let cnt: u64 = f.scalar_count;
+            transition base <= MAX_SCALAR_SLOTS && cnt <= MAX_SCALAR_SLOTS - base {
+                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                true -> {
+                    let end: u64 = base + cnt;
+                    transition base <= end && end <= MAX_SCALAR_SLOTS {
+                        true -> frame_get_scalar_loop(vm, value_id, base, end),
+                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine frame_find_scalar_slot(
+    vm: @InterpreterState,
+    value_id: u64,
+    idx: u64,
+    end: u64
+) -> IndexLookupResult
+    requires idx <= end && end <= MAX_SCALAR_SLOTS
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match vm.scalar_ids[idx] == value_id {
+                true -> IndexLookupResult { found: true, index: idx },
+                false -> frame_find_scalar_slot(vm, value_id, idx + 1u64, end)
+            }
+    }
+}
+
+public machine frame_set_scalar(
+    vm: @mutable InterpreterState,
+    value_id: u64,
+    val: |vals|::ScalarVal
+) -> bool {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
+        false -> false,
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let base: u64 = vm.frames[fidx].scalar_base;
+            let cnt: u64 = vm.frames[fidx].scalar_count;
+            transition base <= MAX_SCALAR_SLOTS && cnt <= MAX_SCALAR_SLOTS && cnt <= MAX_SCALAR_SLOTS - base {
+                false -> false,
+                true -> {
+                    let end: u64 = base + cnt;
+                    transition base <= end && end <= MAX_SCALAR_SLOTS {
+                        false -> false,
+                        true -> {
+                            let found: IndexLookupResult = frame_find_scalar_slot(vm, value_id, base, end);
+                            transition {
+                                found.found && found.index < MAX_SCALAR_SLOTS -> {
+                                    vm.scalar_vals[found.index] = val;
+                                    true
+                                },
+                                end < MAX_SCALAR_SLOTS && cnt < MAX_SCALAR_SLOTS -> {
+                                    let next_cnt: u64 = cnt + 1u64;
+                                    let next_end: u64 = end + 1u64;
+                                    vm.scalar_ids[end] = value_id;
+                                    vm.scalar_vals[end] = val;
+                                    vm.frames[fidx].scalar_count = next_cnt;
+                                    vm.scalar_top = next_end;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine frame_get_place_loop(
+    vm: @InterpreterState,
+    place_id: u64,
+    idx: u64,
+    end: u64
+) -> PlaceLookupResult
+    requires idx <= end && end <= MAX_PLACE_SLOTS
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> PlaceLookupResult { found: false, binding: empty_place() },
+        false ->
+            match vm.place_ids[idx] == place_id {
+                true -> PlaceLookupResult { found: true, binding: vm.place_bindings[idx] },
+                false -> frame_get_place_loop(vm, place_id, idx + 1u64, end)
+            }
+    }
+}
+
+public machine frame_get_place(
+    vm: @InterpreterState,
+    place_id: u64
+) -> PlaceLookupResult {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
+        false -> PlaceLookupResult { found: false, binding: empty_place() },
+        true -> {
+            let f: CallFrame = vm.frames[vm.frame_depth - 1u64];
+            let base: u64 = f.place_base;
+            let cnt: u64 = f.place_count;
+            transition base <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS - base {
+                false -> PlaceLookupResult { found: false, binding: empty_place() },
+                true -> {
+                    let end: u64 = base + cnt;
+                    transition base <= end && end <= MAX_PLACE_SLOTS {
+                        true -> frame_get_place_loop(vm, place_id, base, end),
+                        false -> PlaceLookupResult { found: false, binding: empty_place() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine frame_find_place_slot(
+    vm: @InterpreterState,
+    place_id: u64,
+    idx: u64,
+    end: u64
+) -> IndexLookupResult
+    requires idx <= end && end <= MAX_PLACE_SLOTS
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match vm.place_ids[idx] == place_id {
+                true -> IndexLookupResult { found: true, index: idx },
+                false -> frame_find_place_slot(vm, place_id, idx + 1u64, end)
+            }
+    }
+}
+
+public machine frame_set_place(
+    vm: @mutable InterpreterState,
+    place_id: u64,
+    binding: PlaceBinding
+) -> bool {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
+        false -> false,
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let base: u64 = vm.frames[fidx].place_base;
+            let cnt: u64 = vm.frames[fidx].place_count;
+            transition base <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS - base {
+                false -> false,
+                true -> {
+                    let end: u64 = base + cnt;
+                    transition base <= end && end <= MAX_PLACE_SLOTS {
+                        false -> false,
+                        true -> {
+                            let found: IndexLookupResult = frame_find_place_slot(vm, place_id, base, end);
+                            transition {
+                                found.found && found.index < MAX_PLACE_SLOTS -> {
+                                    vm.place_bindings[found.index] = binding;
+                                    true
+                                },
+                                end < MAX_PLACE_SLOTS && cnt < MAX_PLACE_SLOTS -> {
+                                    let next_cnt: u64 = cnt + 1u64;
+                                    let next_end: u64 = end + 1u64;
+                                    vm.place_ids[end] = place_id;
+                                    vm.place_bindings[end] = binding;
+                                    vm.frames[fidx].place_count = next_cnt;
+                                    vm.place_top = next_end;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Structural leaf scalar cells & active enum case tags
+// ============================================================================
+
+public machine fresh_root_id(
+    vm: @mutable InterpreterState
+) -> u64 {
+    let id: u64 = |vals|::wadd64(vm.next_root_id, 1u64);
+    vm.next_root_id = id;
+    id
+}
+
+machine cell_find_loop(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    idx: u64,
+    count: u64
+) -> IndexLookupResult
+    requires idx <= count && count <= MAX_LEAF_CELLS
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match vm.cells[idx].root_id == root_id && path_equal(vm.cells[idx].path, path) {
+                true -> IndexLookupResult { found: true, index: idx },
+                false -> cell_find_loop(vm, root_id, path, idx + 1u64, count)
+            }
+    }
+}
+
+public machine cell_get(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> ScalarLookupResult {
+    let count: u64 = vm.cell_count;
+    transition count <= MAX_LEAF_CELLS {
+        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        true -> {
+            let found: IndexLookupResult = cell_find_loop(vm, root_id, path, 0u64, count);
+            transition found.found && found.index < MAX_LEAF_CELLS {
+                true -> ScalarLookupResult { found: true, val: vm.cells[found.index].val },
+                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+            }
+        }
+    }
+}
+
+public machine cell_set(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    val: |vals|::ScalarVal
+) -> bool {
+    transition vm.cell_count <= MAX_LEAF_CELLS {
+        false -> false,
+        true -> {
+            let count: u64 = vm.cell_count;
+            let found: IndexLookupResult = cell_find_loop(vm, root_id, path, 0u64, count);
+            transition {
+                found.found && found.index < MAX_LEAF_CELLS -> {
+                    vm.cells[found.index].val = val;
+                    true
+                },
+                count < MAX_LEAF_CELLS -> {
+                    vm.cells[count] = LeafCell { root_id: root_id, path: path, val: val };
+                    vm.cell_count = count + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine case_find_loop(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    idx: u64,
+    count: u64
+) -> IndexLookupResult
+    requires idx <= count && count <= MAX_CASE_CELLS
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match vm.cases[idx].root_id == root_id && path_equal(vm.cases[idx].path, path) {
+                true -> IndexLookupResult { found: true, index: idx },
+                false -> case_find_loop(vm, root_id, path, idx + 1u64, count)
+            }
+    }
+}
+
+public machine case_get(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> CaseLookupResult {
+    let count: u64 = vm.case_count;
+    transition count <= MAX_CASE_CELLS {
+        false -> CaseLookupResult { found: false, case_id: 0u64 },
+        true -> {
+            let found: IndexLookupResult = case_find_loop(vm, root_id, path, 0u64, count);
+            transition found.found && found.index < MAX_CASE_CELLS {
+                true -> CaseLookupResult { found: true, case_id: vm.cases[found.index].case_id },
+                false -> CaseLookupResult { found: false, case_id: 0u64 }
+            }
+        }
+    }
+}
+
+public machine case_set(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    case_id: u64
+) -> bool {
+    transition vm.case_count <= MAX_CASE_CELLS {
+        false -> false,
+        true -> {
+            let count: u64 = vm.case_count;
+            let found: IndexLookupResult = case_find_loop(vm, root_id, path, 0u64, count);
+            transition {
+                found.found && found.index < MAX_CASE_CELLS -> {
+                    vm.cases[found.index].case_id = case_id;
+                    true
+                },
+                count < MAX_CASE_CELLS -> {
+                    vm.cases[count] = CaseCell { root_id: root_id, path: path, case_id: case_id };
+                    vm.case_count = count + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Byte arena and output staging
+// ============================================================================
+
+public machine arena_alloc(
+    vm: @mutable InterpreterState,
+    size: u64
+) -> ArenaAllocResult {
+    let used: u64 = vm.byte_arena_used;
+    transition used <= MAX_BYTE_ARENA && size <= MAX_BYTE_ARENA - used {
+        false -> ArenaAllocResult { ok: false, offset: 0u64 },
+        true -> {
+            vm.byte_arena_used = used + size;
+            ArenaAllocResult { ok: true, offset: used }
+        }
+    }
+}
+
+public machine copy_slice_to_out(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_off: u64,
+    idx: u64
+)
+    requires dst_off <= dst.length, src.length <= dst.length - dst_off, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx >= src.length {
+        true -> {},
+        false -> {
+            dst[dst_off + idx] = src[idx];
+            copy_slice_to_out(src, dst, dst_off, idx + 1u64)
+        }
+    }
+}
+
+public machine copy_arena_to_out(
+    vm: @mutable InterpreterState,
+    src_off: u64,
+    len: u64,
+    dst_off: u64,
+    idx: u64
+)
+    requires src_off <= MAX_BYTE_ARENA, len <= MAX_BYTE_ARENA - src_off, dst_off <= MAX_OUT_BUF, len <= MAX_OUT_BUF - dst_off, idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> {},
+        false -> {
+            vm.out_buf[dst_off + idx] = vm.byte_arena[src_off + idx];
+            copy_arena_to_out(vm, src_off, len, dst_off, idx + 1u64)
+        }
+    }
+}
+
+machine path_has_prefix_loop(
+    full: PathKey,
+    prefix: PathKey,
+    i: u64
+) -> bool
+    requires i <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - i
+{
+    transition i >= (prefix.len as u64) || i >= MAX_PATH_DEPTH {
+        true -> true,
+        false ->
+            match full.tags[i] == prefix.tags[i] && full.ids[i] == prefix.ids[i] {
+                false -> false,
+                true -> path_has_prefix_loop(full, prefix, i + 1u64)
+            }
+    }
+}
+
+machine path_append_suffix_loop(
+    dst_base: PathKey,
+    full: PathKey,
+    i: u64
+) -> PathKey
+    requires i <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - i
+{
+    transition i >= (full.len as u64) || i >= MAX_PATH_DEPTH {
+        true -> dst_base,
+        false -> path_append_suffix_loop(path_append(dst_base, full.tags[i], full.ids[i]), full, i + 1u64)
+    }
+}
+
+machine copy_subtree_cells_loop(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey,
+    idx: u64,
+    orig_count: u64
+) -> bool
+    requires idx <= orig_count && orig_count <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    terminates by orig_count - idx
+{
+    transition idx >= orig_count {
+        true -> true,
+        false -> {
+            let cell: LeafCell = vm.cells[idx];
+            let matched: bool = cell.root_id == src_root && cell.path.len >= src_prefix.len && path_has_prefix_loop(cell.path, src_prefix, 0u64);
+            match matched {
+                false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count),
+                true -> {
+                    let plen: u64 = src_prefix.len as u64;
+                    let new_path: PathKey = path_append_suffix_loop(dst_prefix, cell.path, plen);
+                    match cell_set(vm, dst_root, new_path, cell.val) {
+                        false -> false,
+                        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_subtree_cells(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey
+) -> bool {
+    let orig: u64 = vm.cell_count;
+    transition orig <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
+        false -> false,
+        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, 0u64, orig)
+    }
+}
+
+machine copy_subtree_cases_loop(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey,
+    idx: u64,
+    orig_count: u64
+) -> bool
+    requires idx <= orig_count && orig_count <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    terminates by orig_count - idx
+{
+    transition idx >= orig_count {
+        true -> true,
+        false -> {
+            let entry: CaseCell = vm.cases[idx];
+            let matched: bool = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
+            match matched {
+                false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count),
+                true -> {
+                    let plen: u64 = src_prefix.len as u64;
+                    let new_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, plen);
+                    match case_set(vm, dst_root, new_path, entry.case_id) {
+                        false -> false,
+                        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_subtree_cases(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey
+) -> bool {
+    let orig: u64 = vm.case_count;
+    transition orig <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
+        false -> false,
+        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, 0u64, orig)
+    }
+}
+
+machine stage_elem_view_loop(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    base_path: PathKey,
+    base_off: u64,
+    len: u64,
+    idx: u64
+)
+    requires len <= MAX_OUT_BUF, idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> {},
+        false -> {
+            let elem_idx: u64 = |vals|::wadd64(base_off, idx);
+            let p: PathKey = path_append(base_path, SEG_KIND_INDEX, elem_idx);
+            let cell: ScalarLookupResult = cell_get(vm, root_id, p);
+            let byte: u8 = match cell.found {
+                true -> (cell.val.lo & 255u64) as u8,
+                false -> 0u8
+            };
+            vm.out_buf[idx] = byte;
+            stage_elem_view_loop(vm, root_id, base_path, base_off, len, idx + 1u64)
+        }
+    }
+}
+
+public machine stage_place_bytes_to_out(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    append_newline: bool
+) -> bool {
+    let extra: u64 = match append_newline {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition binding.len <= MAX_OUT_BUF - extra {
+        false -> false,
+        true -> {
+            let total: u64 = binding.len + extra;
+            transition {
+                binding.kind == PLACE_BYTES_SEMANTIC -> {
+                    transition binding.offset <= semantic.length && binding.len <= semantic.length - binding.offset {
+                        false -> false,
+                        true -> {
+                            copy_slice_to_out(@semantic[binding.offset..binding.offset + binding.len], @mutable vm.out_buf[..], 0u64, 0u64);
+                            match append_newline {
+                                true -> {
+                                    vm.out_buf[binding.len] = 10u8;
+                                },
+                                false -> {}
+                            };
+                            vm.out_len = total;
+                            true
+                        }
+                    }
+                },
+                binding.kind == PLACE_BYTES_ARENA -> {
+                    transition binding.offset <= MAX_BYTE_ARENA && binding.len <= MAX_BYTE_ARENA - binding.offset {
+                        false -> false,
+                        true -> {
+                            copy_arena_to_out(vm, binding.offset, binding.len, 0u64, 0u64);
+                            match append_newline {
+                                true -> {
+                                    vm.out_buf[binding.len] = 10u8;
+                                },
+                                false -> {}
+                            };
+                            vm.out_len = total;
+                            true
+                        }
+                    }
+                },
+                binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME -> {
+                    stage_elem_view_loop(vm, binding.root_id, binding.path, binding.offset, binding.len, 0u64);
+                    match append_newline {
+                        true -> {
+                            vm.out_buf[binding.len] = 10u8;
+                        },
+                        false -> {}
+                    };
+                    vm.out_len = total;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine read_place_byte_at(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    binding: PlaceBinding,
+    idx: u64
+) -> ScalarLookupResult {
+    transition idx < binding.len {
+        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        true -> {
+            transition {
+                binding.kind == PLACE_BYTES_SEMANTIC -> {
+                    transition binding.offset <= semantic.length && idx < semantic.length - binding.offset {
+                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                        true -> ScalarLookupResult {
+                                found: true,
+                                val: |vals|::u8_val(semantic[binding.offset + idx])
+                            }
+                    }
+                },
+                binding.kind == PLACE_BYTES_ARENA -> {
+                    transition binding.offset <= MAX_BYTE_ARENA && idx < MAX_BYTE_ARENA - binding.offset {
+                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                        true -> ScalarLookupResult {
+                                found: true,
+                                val: |vals|::u8_val(vm.byte_arena[binding.offset + idx])
+                            }
+                    }
+                },
+                binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME -> {
+                    let elem_idx: u64 = |vals|::wadd64(binding.offset, idx);
+                    let p: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
+                    let cell: ScalarLookupResult = cell_get(vm, binding.root_id, p);
+                    match cell.found {
+                        true -> cell,
+                        false -> ScalarLookupResult { found: true, val: |vals|::u8_val(0u8) }
+                    }
+                },
+                _ -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+            }
+        }
+    }
+}
+
+public machine write_place_byte_at(
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    idx: u64,
+    byte: u8
+) -> bool {
+    transition {
+        binding.kind == PLACE_BYTES_ARENA && idx < binding.len && binding.offset <= MAX_BYTE_ARENA && idx < MAX_BYTE_ARENA - binding.offset -> {
+            vm.byte_arena[binding.offset + idx] = byte;
+            true
+        },
+        (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && idx < binding.len -> {
+            let elem_idx: u64 = |vals|::wadd64(binding.offset, idx);
+            let p: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
+            cell_set(vm, binding.root_id, p, |vals|::u8_val(byte))
+        },
+        _ -> false
+    }
+}
+
+// ============================================================================
+// Structural field-identity & fixed-array extent tables
+// ============================================================================
+
+public machine register_field_map(
+    vm: @mutable InterpreterState,
+    owner_type_id: u64,
+    field_id: u64,
+    identity: u32,
+    target_type: u64
+) -> bool {
+    let cnt: u64 = vm.field_map_count;
+    transition cnt < MAX_FIELD_MAP {
+        false -> false,
+        true -> {
+            vm.field_owner_types[cnt] = owner_type_id;
+            vm.field_ids[cnt] = field_id;
+            vm.field_identities[cnt] = identity;
+            vm.field_target_types[cnt] = target_type;
+            vm.field_map_count = cnt + 1u64;
+            true
+        }
+    }
+}
+
+machine resolve_field_identity_loop(
+    vm: @InterpreterState,
+    field_id: u64,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= count && count <= MAX_FIELD_MAP
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> field_id,
+        false ->
+            match vm.field_ids[idx] == field_id {
+                true -> vm.field_identities[idx] as u64,
+                false -> resolve_field_identity_loop(vm, field_id, idx + 1u64, count)
+            }
+    }
+}
+
+public machine resolve_field_identity(
+    vm: @InterpreterState,
+    field_id: u64
+) -> u64 {
+    let cnt: u64 = vm.field_map_count;
+    transition cnt <= MAX_FIELD_MAP {
+        false -> field_id,
+        true -> resolve_field_identity_loop(vm, field_id, 0u64, cnt)
+    }
+}
+
+machine lookup_field_target_loop(
+    vm: @InterpreterState,
+    owner_type_id: u64,
+    identity: u32,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= count && count <= MAX_FIELD_MAP
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> 0u64,
+        false ->
+            match vm.field_owner_types[idx] == owner_type_id && vm.field_identities[idx] == identity {
+                true -> vm.field_target_types[idx],
+                false -> lookup_field_target_loop(vm, owner_type_id, identity, idx + 1u64, count)
+            }
+    }
+}
+
+public machine lookup_field_target_type(
+    vm: @InterpreterState,
+    owner_type_id: u64,
+    identity: u32
+) -> u64 {
+    let cnt: u64 = vm.field_map_count;
+    transition cnt <= MAX_FIELD_MAP {
+        false -> 0u64,
+        true -> lookup_field_target_loop(vm, owner_type_id, identity, 0u64, cnt)
+    }
+}
+
+public machine register_array_extent(
+    vm: @mutable InterpreterState,
+    type_id: u64,
+    extent: u64
+) -> bool {
+    let cnt: u64 = vm.array_map_count;
+    transition cnt < MAX_ARRAY_MAP {
+        false -> false,
+        true -> {
+            vm.array_type_ids[cnt] = type_id;
+            vm.array_extents[cnt] = extent;
+            vm.array_map_count = cnt + 1u64;
+            true
+        }
+    }
+}
+
+machine lookup_array_extent_loop(
+    vm: @InterpreterState,
+    type_id: u64,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= count && count <= MAX_ARRAY_MAP
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> 0u64,
+        false ->
+            match vm.array_type_ids[idx] == type_id {
+                true -> vm.array_extents[idx],
+                false -> lookup_array_extent_loop(vm, type_id, idx + 1u64, count)
+            }
+    }
+}
+
+public machine lookup_array_extent(
+    vm: @InterpreterState,
+    type_id: u64
+) -> u64 {
+    let cnt: u64 = vm.array_map_count;
+    transition cnt <= MAX_ARRAY_MAP {
+        false -> 0u64,
+        true -> lookup_array_extent_loop(vm, type_id, 0u64, cnt)
+    }
+}
+
+machine place_bytes_equal_loop(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    a: PlaceBinding,
+    b: PlaceBinding,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false -> {
+            let ba: ScalarLookupResult = read_place_byte_at(semantic, vm, a, idx);
+            let bb: ScalarLookupResult = read_place_byte_at(semantic, vm, b, idx);
+            match ba.found && bb.found && ba.val.lo == bb.val.lo {
+                false -> false,
+                true -> place_bytes_equal_loop(semantic, vm, a, b, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine place_bytes_equal(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    a: PlaceBinding,
+    a_len: u64,
+    b: PlaceBinding,
+    b_len: u64
+) -> bool {
+    match a_len != b_len {
+        true -> false,
+        false -> place_bytes_equal_loop(semantic, vm, a, b, 0u64, a_len)
+    }
+}

@@ -1,0 +1,488 @@
+// Hosted console adapter for `omega run <program.psi>`.
+// Reads a saved `.psi` artifact bounded by `--max-psi-input-bytes`, validates
+// the closed module and `PSIOEVD\0` proof seals, optionally verifies the
+// BLAKE3 manifest identity against `--trusted-artifact <64-hex>`, and executes
+// the module in an off-stack `omega_interpreter` workspace under
+// `--psi-work-budget` (default 10,000,000) so it runs cleanly under Linux's
+// default 8 MiB stack limit (`ulimit -s 8192`).
+
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/storage.omg as vmst;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg as env;
+use {psi_artifact_codec}/module_inspection.omg as mi;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_publication_records}/published_entry.omg as publication;
+use {system}/arguments.omg as argv;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+use {wire}/digest_encoder.omg as digest;
+
+public const DEFAULT_PSI_WORK_BUDGET: u64 = 10000000u64;
+const MAX_RUN_ARTIFACT_BYTES: u64 = 8388608u64;
+
+public domain RunScratch::RunMemory;
+
+public data RunScratch {
+    artifact_bytes: [u8; 8388608];
+    identities: [|prefix|::IdentitySlot; 16384];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    dec_scratch: [u8; 1048576];
+    vm: |vmst|::InterpreterState;
+}
+
+data ReadOutcome [copy] {
+    case Ok(length: u64);
+    case InvalidPath;
+    case OpenFailed;
+    case ReadFailed;
+    case ExceedsLimit;
+}
+
+machine chunk_len(
+    rem: u64,
+    cap: u64
+) -> u64
+    requires rem > 0u64, cap > 0u64
+    ensures result > 0u64, result <= rem, result <= cap
+{
+    transition rem > cap {
+        true -> cap,
+        false -> rem
+    }
+}
+
+machine read_all_bounded(
+    file: |fs|::File,
+    buf: @mutable [u8],
+    limit: u64,
+    pos: u64
+) -> ReadOutcome
+    reaches |fsauth|::FilesystemContentRead
+    blocks?
+    terminates?
+    requires limit <= buf.length, pos <= limit
+{
+    transition pos == limit {
+        true -> {
+            mutable probe: [u8; 1];
+            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
+                |fs|::IoResult::Ok { count } ->
+                    match count == 0u64 {
+                        true -> ReadOutcome::Ok { length: pos },
+                        false -> ReadOutcome::ExceedsLimit
+                    },
+                |fs|::IoResult::Error { kind as _ } -> ReadOutcome::ReadFailed
+            }
+        },
+        false -> {
+            let remaining: u64 = limit - pos;
+            let step: u64 = chunk_len(remaining, 65536u64);
+            match blocks? |fs|::Filesystem::read(file, @mutable buf[pos..pos + step], step) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0u64 -> ReadOutcome::Ok { length: pos },
+                        count <= step && count <= remaining -> blocks? read_all_bounded(file, buf, limit, pos + count),
+                        _ -> ReadOutcome::ReadFailed
+                    }
+                },
+                |fs|::IoResult::Error { kind as _ } -> ReadOutcome::ReadFailed
+            }
+        }
+    }
+}
+
+machine open_and_read(
+    path: @[u8],
+    buf: @mutable [u8],
+    limit: u64
+) -> ReadOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path), limit <= buf.length
+{
+    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> ReadOutcome::OpenFailed,
+        |fs|::OpenResult::Ok { file } -> {
+            let result: ReadOutcome = blocks? read_all_bounded(file, buf, limit, 0u64);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
+machine read_file_bounded(
+    path: @[u8],
+    buf: @mutable [u8],
+    limit: u64
+) -> ReadOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires limit <= buf.length
+{
+    transition |bytes|::no_nul(path) {
+        false -> ReadOutcome::InvalidPath,
+        true -> blocks? open_and_read(path, buf, limit)
+    }
+}
+
+machine hex_nibble(
+    ch: u8
+) -> u8 {
+    transition {
+        ch >= 48u8 && ch <= 57u8 -> ch - 48u8,
+        ch >= 97u8 && ch <= 102u8 -> ch - 87u8,
+        ch >= 65u8 && ch <= 70u8 -> ch - 55u8,
+        _ -> 255u8
+    }
+}
+
+machine digest_matches_hex_loop(
+    digest_bytes: @[u8; 32],
+    hex: @[u8],
+    idx: u64
+) -> bool
+    requires hex.length == 64u64, idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx >= 32u64 {
+        true -> true,
+        false -> {
+            let hi: u8 = hex_nibble(hex[idx * 2u64]);
+            let lo: u8 = hex_nibble(hex[idx * 2u64 + 1u64]);
+            match hi < 16u8 && lo < 16u8 && ((hi << 4u8) | lo) == digest_bytes[idx] {
+                false -> false,
+                true -> digest_matches_hex_loop(digest_bytes, hex, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_trusted_manifest(
+    artifact: @[u8],
+    summary: @|mi|::ModuleSummary,
+    trusted_arg_index: u64
+) -> bool
+    reaches |process|::ProcessArguments
+{
+    mutable hex_buf: [u8; 128];
+    match |argv|::ProcessArgumentReader::read_argument(trusted_arg_index, @mutable hex_buf[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length == 64u64 {
+                false -> false,
+                true -> {
+                    mutable enc: |digest|::DomainDigestEncoder;
+                    let empty_slice: [u8; 1] = [0u8];
+                    let sem_id: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+                        vocabulary_marker: summary.identity.vocabulary_marker,
+                        program_fingerprint: summary.identity.program_fingerprint
+                    };
+                    let base: |env|::TerminalArtifactManifest = |env|::manifest_build(
+                        @mutable enc,
+                        sem_id,
+                        summary.optimization_identity,
+                        false,
+                        @empty_slice[..0],
+                        false,
+                        @empty_slice[..0]
+                    );
+                    let at: |env|::EnvelopeSlices = summary.sections;
+                    let final_manifest: |env|::TerminalArtifactManifest = match at.has_publication && at.publication_start <= artifact.length
+                            && at.publication_len <= artifact.length - at.publication_start {
+                        true -> |env|::manifest_with_publication(@mutable enc, base, @artifact[at.publication_start..at.publication_start + at.publication_len]),
+                        false -> base
+                    };
+                    digest_matches_hex_loop(@final_manifest.identity, @hex_buf[0u64..64u64], 0u64)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine drive_execution(
+    sem_start: u64,
+    sem_len: u64,
+    summary: @|mi|::ModuleSummary,
+    scratch: @mutable RunScratch
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError
+    terminates?
+    requires sem_start <= MAX_RUN_ARTIFACT_BYTES, sem_len <= MAX_RUN_ARTIFACT_BYTES - sem_start
+{
+    let ev: |engine|::RunEvent = |engine|::step_until_event(
+        @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+        @scratch.identities[..],
+        summary,
+        @scratch.tables,
+        @mutable scratch.vm
+    );
+    transition ev {
+        |engine|::RunEvent::WriteStdout { length } -> {
+            transition length <= |vmst|::MAX_OUT_BUF {
+                false -> {
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: output chunk exceeds buffer");
+                    200i32
+                },
+                true -> {
+                    |console|::Console::write(@scratch.vm.out_buf[0u64..length]);
+                    drive_execution(sem_start, sem_len, summary, scratch)
+                }
+            }
+        },
+        |engine|::RunEvent::WriteStderr { length } -> {
+            transition length <= |vmst|::MAX_OUT_BUF {
+                false -> {
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: stderr chunk exceeds buffer");
+                    200i32
+                },
+                true -> {
+                    |err|::ErrorConsole::write(@scratch.vm.out_buf[0u64..length]);
+                    drive_execution(sem_start, sem_len, summary, scratch)
+                }
+            }
+        },
+        |engine|::RunEvent::CompleteUnit -> 0i32,
+        |engine|::RunEvent::ExternalExit { code } -> code,
+        |engine|::RunEvent::Crashed { cause } -> {
+            match cause == 2u8 {
+                true -> {
+                    |err|::ErrorConsole::write_line("Psi crash: Abort");
+                },
+                false -> {
+                    |err|::ErrorConsole::write_line("Psi crash: Trap");
+                }
+            };
+            203i32
+        },
+        |engine|::RunEvent::CompleteNonUnit -> {
+            |err|::ErrorConsole::write_line("Psi: program entry returned a non-process result");
+            200i32
+        },
+        |engine|::RunEvent::WorkExhausted -> {
+            |err|::ErrorConsole::write_line("Psi: work budget exhausted; raise --psi-work-budget to permit more work");
+            200i32
+        },
+        |engine|::RunEvent::Unavailable -> {
+            |err|::ErrorConsole::write_line("Psi: UNAVAILABLE (unsupported host operation or boundary)");
+            200i32
+        },
+        |engine|::RunEvent::Malformed { code as _ } -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: malformed or unsupported Psi execution state");
+            200i32
+        }
+    }
+}
+
+machine run_in_scratch(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    has_work_budget: bool,
+    work_budget: u64,
+    has_trusted_artifact: bool,
+    trusted_arg_index: u64,
+    scratch: @mutable RunScratch
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let effective_limit: u64 = match has_max_bytes && max_bytes < MAX_RUN_ARTIFACT_BYTES {
+        true -> max_bytes,
+        false -> MAX_RUN_ARTIFACT_BYTES
+    };
+    let read_res: ReadOutcome = blocks? read_file_bounded(path, @mutable scratch.artifact_bytes[..], effective_limit);
+    match read_res {
+        ReadOutcome::InvalidPath -> {
+            |err|::ErrorConsole::write_line("compilation failed");
+            |err|::ErrorConsole::write_line("  error: cannot read Psi artifact: path contains a NUL byte");
+            200i32
+        },
+        ReadOutcome::OpenFailed -> {
+            |err|::ErrorConsole::write_line("compilation failed");
+            |err|::ErrorConsole::write_line("  error: cannot read Psi artifact: could not open file");
+            200i32
+        },
+        ReadOutcome::ReadFailed -> {
+            |err|::ErrorConsole::write_line("compilation failed");
+            |err|::ErrorConsole::write_line("  error: cannot read Psi artifact: could not read file");
+            200i32
+        },
+        ReadOutcome::ExceedsLimit -> {
+            |err|::ErrorConsole::write_line("compilation failed");
+            |err|::ErrorConsole::write_line("  error: saved Psi exceeds the host input limit");
+            200i32
+        },
+        ReadOutcome::Ok { length } -> {
+            transition length <= MAX_RUN_ARTIFACT_BYTES {
+                false -> {
+                    |err|::ErrorConsole::write_line("compilation failed");
+                    |err|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
+                    200i32
+                },
+                true -> {
+                    let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+                    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
+                        true -> |closed|::PsiLoadLimits {
+                                has_max_input_bytes: true,
+                                max_input_bytes: max_bytes,
+                                work_units: base_limits.work_units
+                            },
+                        false -> base_limits
+                    };
+                    match |mi|::read(
+                            @scratch.artifact_bytes[0u64..length],
+                            limits,
+                            @mutable scratch.identities[..],
+                            @mutable scratch.dec_scratch[..],
+                            @mutable scratch.metadata,
+                            @mutable scratch.tables
+                        ) {
+                        |mi|::ModuleInspection::Module { summary } -> {
+                            let sem_start: u64 = summary.sections.semantic_start;
+                            let sem_len: u64 = summary.sections.semantic_len;
+                            transition summary.matched_seal_count == summary.seal_count && sem_start <= length && sem_len <= length - sem_start
+                                    && sem_start <= MAX_RUN_ARTIFACT_BYTES && sem_len <= MAX_RUN_ARTIFACT_BYTES - sem_start {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("compilation failed");
+                                    |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
+                                    200i32
+                                },
+                                true -> {
+                                    let trust_ok: bool = match has_trusted_artifact {
+                                        false -> true,
+                                        true -> verify_trusted_manifest(@scratch.artifact_bytes[0u64..length], @summary, trusted_arg_index)
+                                    };
+                                    transition trust_ok {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("compilation failed");
+                                            |err|::ErrorConsole::write_line("  error: saved Psi manifest differs from the artifact authorized by this host");
+                                            200i32
+                                        },
+                                        true -> {
+                                            let budget: u64 = match has_work_budget {
+                                                true -> work_budget,
+                                                false -> DEFAULT_PSI_WORK_BUDGET
+                                            };
+                                            let init_status: u8 = |engine|::init(
+                                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                                                @summary,
+                                                @scratch.tables,
+                                                budget,
+                                                @mutable scratch.vm
+                                            );
+                                            transition init_status == |engine|::INIT_OK {
+                                                false -> {
+                                                    |err|::ErrorConsole::write_line("Psi execution FAILED: could not initialize saved Psi program entry");
+                                                    200i32
+                                                },
+                                                true -> drive_execution(sem_start, sem_len, @summary, scratch)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write_line("compilation failed");
+                            |err|::ErrorConsole::write_line("  error: cannot inspect Psi artifact: invalid or rejected PSIART module");
+                            200i32
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_in_scratch_slots(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    has_work_budget: bool,
+    work_budget: u64,
+    has_trusted_artifact: bool,
+    trusted_arg_index: u64,
+    slots: @mutable [RunScratch]
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
+            200i32
+        },
+        true ->
+            blocks? run_in_scratch(path, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index, @mutable slots[0u64])
+    }
+}
+
+public machine run_artifact(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    has_work_budget: bool,
+    work_budget: u64,
+    has_trusted_artifact: bool,
+    trusted_arg_index: u64
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let raw_size: u64 = size_of::<RunScratch>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: failed to size execution workspace");
+            |process_exit|::ProcessExit::exit_process(200);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<RunScratch in RunScratch::RunMemory, RunScratch> in |run|::Run::Live<RunScratch in RunScratch::RunMemory, RunScratch> = |run|::Run::initialize_zeroed::<RunScratch in RunScratch::RunMemory, RunScratch>(move extent);
+                    let exit_code: i32 = blocks? run_in_scratch_slots(
+                        path,
+                        has_max_bytes,
+                        max_bytes,
+                        has_work_budget,
+                        work_budget,
+                        has_trusted_artifact,
+                        trusted_arg_index,
+                        |run|::Run::as_mut_slice::<RunScratch in RunScratch::RunMemory, RunScratch>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RunScratch in RunScratch::RunMemory, RunScratch>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                    match exit_code == 0i32 {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(exit_code);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(200);
+                }
+            }
+        }
+    }
+}
