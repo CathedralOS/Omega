@@ -295,4 +295,13 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
     require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 4u32, 5u32, true, true, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_ENTRY_SOURCE_MISMATCH);
     require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, false, false, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_MISSING_SELECTIONS);
     require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, true, true, true, 0u64, false) == |checking_and_admission|::CHECK_ERR_ARTIFACT_ONLY_CONTRACT);
+
+    // 5. Canonical BuildSubjectValidation numbering (EntryOnly=0, NeedsOwnerCheck=1, Checked=2) & invalid tag rejection.
+    require_true(|checking_and_admission|::SUBJECT_VAL_ENTRY_ONLY == 0u8 && |checking_and_admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK == 1u8 && |checking_and_admission|::SUBJECT_VAL_CHECKED == 2u8);
+    require_true(|checking_and_admission|::precheck_rejoined_build_slice(false, 99u8, @empty_reads[0u64..0u64]).status == |checking_and_admission|::CHECK_ERR_INVALID_SUBJECT_VALIDATION);
+
+    // 6. Positive twin: SourceId(0) original source is recognized as rejoined (no zero-sentinel collision).
+    let unowned_zero: [|checking_and_admission|::SourceIdentityRow; 1] = [|checking_and_admission|::SourceIdentityRow { source_id: 0u32, content_hash: 777u64, has_package_owner: false, package_owner_id: 0u64 }];
+    let rejoins_zero: [|checking_and_admission|::SourceRejoinEdge; 1] = [|checking_and_admission|::SourceRejoinEdge { original_id: 0u32, selected_id: 2u32 }];
+    require_true(|checking_and_admission|::check_unbind_provisional_owner(true, checked_src, @rejoins_zero[..], @unowned_zero[..], @unowned_zero[..], 50u64) == |checking_and_admission|::CHECK_OK);
 }

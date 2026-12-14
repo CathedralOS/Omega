@@ -225,8 +225,7 @@ machine reverse_spans_loop(
             spans[right] = tmp;
             reverse_spans_loop(spans, left + 1u64, right - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -246,7 +245,7 @@ machine walk_catalog_loop(
         true -> {
             let m: WorkspaceMemberEntry = members[cur_idx];
             let sp: PathSpan = PathSpan { offset: m.path_offset, len: m.path_len };
-            match sp.len == 0u64 {
+            match sp.len == 0u64 || sp.offset > pool.length || sp.len > pool.length - sp.offset {
                 true -> CatalogResolveResult { status: CATALOG_ERR_INVALID_PATH, count: 0u64 },
                 false ->
                     match span_in_list_loop(pool, @out_spans[..], out_count, sp, 0u64) {

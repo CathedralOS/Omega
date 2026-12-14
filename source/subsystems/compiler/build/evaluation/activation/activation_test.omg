@@ -15,8 +15,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -149,6 +148,105 @@ public machine test_dependency_source_join_and_demanded_lookup()
         @mutable build_packages[..]
     );
     require_true(bad_demanded_status == |source_join|::SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH);
+
+    // Positive twin: package with name_hash == 0 is admitted (no zero-sentinel collision).
+    let zero_packages: [|source_join|::PackageEntry; 2] = [
+        |source_join|::PackageEntry { package_identity: 10u64, name_hash: 0u64 },
+        |source_join|::PackageEntry { package_identity: 20u64, name_hash: 600u64 }
+    ];
+    let zero_edges: [|source_join|::DirectDependencyEdge; 2] = [
+        |source_join|::DirectDependencyEdge {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_PRODUCT,
+            alias_hash: 0u64,
+            target_package_identity: 10u64,
+            max_reach_mask: 3u64
+        },
+        direct_edges[1u64]
+    ];
+    require_true(|source_join|::validate_dependency_sources(
+        |source_join|::BUILD_DECLARATION_APPLICATION,
+        42u64,
+        @requests[..],
+        3u64,
+        @matching_demanded[..],
+        1u64,
+        graph,
+        @zero_packages[..],
+        2u64,
+        @zero_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    ) == |source_join|::SOURCE_JOIN_OK);
+
+    // Negative twins: unknown request purpose, unknown demanded purpose, and unknown declaration_kind fail closed.
+    mutable bad_req: [|source_join|::DependencyRequestSummary; 3] = requests;
+    bad_req[2u64].purpose = 99u8;
+    require_true(|source_join|::validate_dependency_sources(
+        |source_join|::BUILD_DECLARATION_APPLICATION,
+        42u64,
+        @bad_req[..],
+        3u64,
+        @matching_demanded[..],
+        1u64,
+        graph,
+        @packages[..],
+        2u64,
+        @direct_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    ) == |source_join|::SOURCE_JOIN_ALIAS_OR_PURPOSE_MISMATCH);
+
+    let bad_demanded_purpose: [|source_join|::BuildDependencySelection; 1] = [|source_join|::BuildDependencySelection { purpose: 99u8, request_ordinal: 0u64, package_identity: 20u64 }];
+    require_true(|source_join|::validate_dependency_sources(
+        |source_join|::BUILD_DECLARATION_APPLICATION,
+        42u64,
+        @requests[..],
+        3u64,
+        @bad_demanded_purpose[..],
+        1u64,
+        graph,
+        @packages[..],
+        2u64,
+        @direct_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    ) == |source_join|::SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH);
+
+    require_true(|source_join|::validate_dependency_sources(
+        99u8,
+        42u64,
+        @requests[..],
+        3u64,
+        @matching_demanded[..],
+        1u64,
+        graph,
+        @packages[..],
+        2u64,
+        @direct_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    ) == |source_join|::SOURCE_JOIN_ROOT_MISMATCH);
+    require_true(|source_join|::validate_source_join_completion(99u8, false, 0u64, false, 0u64, false, 0u64, 0u64, false, false) == |source_join|::SOURCE_JOIN_ROOT_MISMATCH);
 
     let workspace_status: u8 = |source_join|::validate_dependency_sources(
         |source_join|::BUILD_DECLARATION_WORKSPACE,

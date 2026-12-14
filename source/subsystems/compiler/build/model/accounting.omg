@@ -151,19 +151,27 @@ public machine invocation_charge_work(
     inv: @mutable EvaluationInvocationAccount,
     units: u64
 ) -> AccountingResult {
-    let agg: CheckedU64 = checked_add_u64(sponsor.work_units, units);
-    let loc: CheckedU64 = checked_add_u64(inv.work_units, units);
-    match agg.ok && loc.ok {
-        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_WORK },
-        _ ->
-            match agg.value > sponsor.limits.work_budget || loc.value > inv.work_budget {
-                true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_WORK },
-                _ -> {
-                    sponsor.work_units = agg.value;
-                    inv.work_units = loc.value;
-                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_WORK }
-                }
+    match inv.sponsor_id == sponsor.sponsor_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
+                resource: |c|::RES_WORK
+            },
+        true -> {
+            let agg: CheckedU64 = checked_add_u64(sponsor.work_units, units);
+            let loc: CheckedU64 = checked_add_u64(inv.work_units, units);
+            match agg.ok && loc.ok {
+                false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_WORK },
+                _ ->
+                    match agg.value > sponsor.limits.work_budget || loc.value > inv.work_budget {
+                        true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_WORK },
+                        _ -> {
+                            sponsor.work_units = agg.value;
+                            inv.work_units = loc.value;
+                            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_WORK }
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -172,19 +180,27 @@ public machine invocation_charge_build_log_bytes(
     inv: @mutable EvaluationInvocationAccount,
     bytes: u64
 ) -> AccountingResult {
-    let agg: CheckedU64 = checked_add_u64(sponsor.build_log_bytes, bytes);
-    let loc: CheckedU64 = checked_add_u64(inv.build_log_bytes, bytes);
-    match agg.ok && loc.ok {
-        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_BUILD_LOG },
-        _ ->
-            match agg.value > sponsor.limits.maximum_build_log_bytes {
-                true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_BUILD_LOG },
-                _ -> {
-                    sponsor.build_log_bytes = agg.value;
-                    inv.build_log_bytes = loc.value;
-                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_BUILD_LOG }
-                }
+    match inv.sponsor_id == sponsor.sponsor_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
+                resource: |c|::RES_BUILD_LOG
+            },
+        true -> {
+            let agg: CheckedU64 = checked_add_u64(sponsor.build_log_bytes, bytes);
+            let loc: CheckedU64 = checked_add_u64(inv.build_log_bytes, bytes);
+            match agg.ok && loc.ok {
+                false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_BUILD_LOG },
+                _ ->
+                    match agg.value > sponsor.limits.maximum_build_log_bytes {
+                        true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_BUILD_LOG },
+                        _ -> {
+                            sponsor.build_log_bytes = agg.value;
+                            inv.build_log_bytes = loc.value;
+                            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_BUILD_LOG }
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -192,22 +208,30 @@ public machine invocation_charge_fs_attempt(
     sponsor: @mutable BuildEvaluationSponsor,
     inv: @mutable EvaluationInvocationAccount
 ) -> AccountingResult {
-    let agg: CheckedU64 = checked_add_u64(sponsor.filesystem_operation_attempts, 1u64);
-    let loc: CheckedU64 = checked_add_u64(inv.filesystem_operation_attempts, 1u64);
-    match agg.ok && loc.ok {
-        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_FS_ATTEMPTS },
-        _ ->
-            match agg.value > sponsor.limits.maximum_filesystem_operation_attempts {
-                true -> AccountingResult {
-                        error: |c|::ACC_ERR_EXHAUSTED,
-                        resource: |c|::RES_FS_ATTEMPTS
-                    },
-                _ -> {
-                    sponsor.filesystem_operation_attempts = agg.value;
-                    inv.filesystem_operation_attempts = loc.value;
-                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_FS_ATTEMPTS }
-                }
+    match inv.sponsor_id == sponsor.sponsor_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
+                resource: |c|::RES_FS_ATTEMPTS
+            },
+        true -> {
+            let agg: CheckedU64 = checked_add_u64(sponsor.filesystem_operation_attempts, 1u64);
+            let loc: CheckedU64 = checked_add_u64(inv.filesystem_operation_attempts, 1u64);
+            match agg.ok && loc.ok {
+                false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_FS_ATTEMPTS },
+                _ ->
+                    match agg.value > sponsor.limits.maximum_filesystem_operation_attempts {
+                        true -> AccountingResult {
+                                error: |c|::ACC_ERR_EXHAUSTED,
+                                resource: |c|::RES_FS_ATTEMPTS
+                            },
+                        _ -> {
+                            sponsor.filesystem_operation_attempts = agg.value;
+                            inv.filesystem_operation_attempts = loc.value;
+                            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_FS_ATTEMPTS }
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -218,15 +242,23 @@ machine increase_site(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    let agg_w: CheckedU64 = checked_add_u64(sponsor.work_units, work_units);
-    let loc_w: CheckedU64 = checked_add_u64(inv.work_units, work_units);
-    match agg_w.ok && loc_w.ok {
-        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_WORK },
-        _ ->
-            match agg_w.value > sponsor.limits.work_budget || loc_w.value > inv.work_budget {
-                true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_WORK },
-                _ -> check_storage_and_commit(sponsor, inv, agg_w.value, loc_w.value, cells, payload_bytes)
+    match inv.sponsor_id == sponsor.sponsor_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
+                resource: |c|::RES_LIVE_STORAGE
+            },
+        true -> {
+            let agg_w: CheckedU64 = checked_add_u64(sponsor.work_units, work_units);
+            let loc_w: CheckedU64 = checked_add_u64(inv.work_units, work_units);
+            match agg_w.ok && loc_w.ok {
+                false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_WORK },
+                _ ->
+                    match agg_w.value > sponsor.limits.work_budget || loc_w.value > inv.work_budget {
+                        true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_WORK },
+                        _ -> check_storage_and_commit(sponsor, inv, agg_w.value, loc_w.value, cells, payload_bytes)
+                    }
             }
+        }
     }
 
     machine check_storage_and_commit(
@@ -306,22 +338,25 @@ machine release_storage_amounts(
     inv: @mutable EvaluationInvocationAccount,
     cells: u64,
     payload_bytes: u64
-) {
-    match cells == 0u64 && payload_bytes == 0u64 {
-        true -> {
-        },
-        _ -> {
-            match sponsor.live_storage_cells >= cells && sponsor.live_payload_bytes >= payload_bytes && inv.live_storage_cells >= cells && inv.live_payload_bytes >= payload_bytes {
-                true -> {
-                    sponsor.live_storage_cells = sponsor.live_storage_cells - cells;
-                    sponsor.live_payload_bytes = sponsor.live_payload_bytes - payload_bytes;
-                    inv.live_storage_cells = inv.live_storage_cells - cells;
-                    inv.live_payload_bytes = inv.live_payload_bytes - payload_bytes;
-                },
-                _ -> {
-                }
+) -> bool {
+    match inv.sponsor_id == sponsor.sponsor_id {
+        false -> false,
+        true ->
+            match cells == 0u64 && payload_bytes == 0u64 {
+                true -> true,
+                _ ->
+                    match sponsor.live_storage_cells >= cells && sponsor.live_payload_bytes >= payload_bytes && inv.live_storage_cells >= cells
+                            && inv.live_payload_bytes >= payload_bytes {
+                        true -> {
+                            sponsor.live_storage_cells = sponsor.live_storage_cells - cells;
+                            sponsor.live_payload_bytes = sponsor.live_payload_bytes - payload_bytes;
+                            inv.live_storage_cells = inv.live_storage_cells - cells;
+                            inv.live_payload_bytes = inv.live_payload_bytes - payload_bytes;
+                            true
+                        },
+                        _ -> false
+                    }
             }
-        }
     }
 }
 
@@ -330,9 +365,17 @@ public machine lease_release(
     inv: @mutable EvaluationInvocationAccount,
     lease: @mutable EvaluationStorageLease
 ) {
-    release_storage_amounts(sponsor, inv, lease.cells, lease.payload_bytes);
-    lease.cells = 0u64;
-    lease.payload_bytes = 0u64;
+    match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
+        true ->
+            match release_storage_amounts(sponsor, inv, lease.cells, lease.payload_bytes) {
+                true -> {
+                    lease.cells = 0u64;
+                    lease.payload_bytes = 0u64;
+                },
+                false -> {}
+            },
+        false -> {}
+    }
 }
 
 public machine lease_grow(
@@ -342,29 +385,36 @@ public machine lease_grow(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    match cells == 0u64 && payload_bytes == 0u64 {
-        true -> AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE },
-        _ -> {
-            let new_c: CheckedU64 = checked_add_u64(lease.cells, cells);
-            let new_b: CheckedU64 = checked_add_u64(lease.payload_bytes, payload_bytes);
-            match new_c.ok && new_b.ok {
-                false -> AccountingResult {
-                        error: |c|::ACC_ERR_OVERFLOW,
-                        resource: |c|::RES_LIVE_STORAGE
-                    },
+    match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
+                resource: |c|::RES_LIVE_STORAGE
+            },
+        true ->
+            match cells == 0u64 && payload_bytes == 0u64 {
+                true -> AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE },
                 _ -> {
-                    let res: AccountingResult = increase_site(sponsor, inv, 0u64, cells, payload_bytes);
-                    match res.error == |c|::ACC_OK {
-                        true -> {
-                            lease.cells = new_c.value;
-                            lease.payload_bytes = new_b.value;
-                            res
-                        },
-                        _ -> res
+                    let new_c: CheckedU64 = checked_add_u64(lease.cells, cells);
+                    let new_b: CheckedU64 = checked_add_u64(lease.payload_bytes, payload_bytes);
+                    match new_c.ok && new_b.ok {
+                        false -> AccountingResult {
+                                error: |c|::ACC_ERR_OVERFLOW,
+                                resource: |c|::RES_LIVE_STORAGE
+                            },
+                        _ -> {
+                            let res: AccountingResult = increase_site(sponsor, inv, 0u64, cells, payload_bytes);
+                            match res.error == |c|::ACC_OK {
+                                true -> {
+                                    lease.cells = new_c.value;
+                                    lease.payload_bytes = new_b.value;
+                                    res
+                                },
+                                _ -> res
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -375,17 +425,30 @@ public machine lease_shrink(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    match cells > lease.cells || payload_bytes > lease.payload_bytes {
-        true -> AccountingResult {
-                error: |c|::ACC_ERR_LEASE_RELEASE_EXCEEDS,
+    match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_LIVE_STORAGE
             },
-        _ -> {
-            release_storage_amounts(sponsor, inv, cells, payload_bytes);
-            lease.cells = lease.cells - cells;
-            lease.payload_bytes = lease.payload_bytes - payload_bytes;
-            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
-        }
+        true ->
+            match cells > lease.cells || payload_bytes > lease.payload_bytes {
+                true -> AccountingResult {
+                        error: |c|::ACC_ERR_LEASE_RELEASE_EXCEEDS,
+                        resource: |c|::RES_LIVE_STORAGE
+                    },
+                _ ->
+                    match release_storage_amounts(sponsor, inv, cells, payload_bytes) {
+                        false -> AccountingResult {
+                                error: |c|::ACC_ERR_LEASE_RELEASE_EXCEEDS,
+                                resource: |c|::RES_LIVE_STORAGE
+                            },
+                        true -> {
+                            lease.cells = lease.cells - cells;
+                            lease.payload_bytes = lease.payload_bytes - payload_bytes;
+                            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
+                        }
+                    }
+            }
     }
 }
 
@@ -395,13 +458,19 @@ public machine lease_truncate_cells(
     lease: @mutable EvaluationStorageLease,
     retained: u64
 ) {
-    match retained >= lease.cells {
-        true -> {
-        },
-        _ -> {
-            release_storage_amounts(sponsor, inv, lease.cells - retained, 0u64);
-            lease.cells = retained;
-        }
+    match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
+        true ->
+            match retained >= lease.cells {
+                true -> {},
+                _ ->
+                    match release_storage_amounts(sponsor, inv, lease.cells - retained, 0u64) {
+                        true -> {
+                            lease.cells = retained;
+                        },
+                        false -> {}
+                    }
+            },
+        false -> {}
     }
 }
 
@@ -440,29 +509,37 @@ public machine invocation_charge_result_custody(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    let agg_c: CheckedU64 = checked_add_u64(sponsor.result_storage_cells, cells);
-    let agg_b: CheckedU64 = checked_add_u64(sponsor.result_payload_bytes, payload_bytes);
-    let loc_c: CheckedU64 = checked_add_u64(inv.result_storage_cells, cells);
-    let loc_b: CheckedU64 = checked_add_u64(inv.result_payload_bytes, payload_bytes);
-    match agg_c.ok && agg_b.ok && loc_c.ok && loc_b.ok {
+    match inv.sponsor_id == sponsor.sponsor_id {
         false -> AccountingResult {
-                error: |c|::ACC_ERR_OVERFLOW,
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_RESULT_CUSTODY
             },
-        _ ->
-            match agg_c.value > sponsor.limits.maximum_result_storage_cells || agg_b.value > sponsor.limits.maximum_result_payload_bytes {
-                true -> AccountingResult {
-                        error: |c|::ACC_ERR_EXHAUSTED,
+        true -> {
+            let agg_c: CheckedU64 = checked_add_u64(sponsor.result_storage_cells, cells);
+            let agg_b: CheckedU64 = checked_add_u64(sponsor.result_payload_bytes, payload_bytes);
+            let loc_c: CheckedU64 = checked_add_u64(inv.result_storage_cells, cells);
+            let loc_b: CheckedU64 = checked_add_u64(inv.result_payload_bytes, payload_bytes);
+            match agg_c.ok && agg_b.ok && loc_c.ok && loc_b.ok {
+                false -> AccountingResult {
+                        error: |c|::ACC_ERR_OVERFLOW,
                         resource: |c|::RES_RESULT_CUSTODY
                     },
-                _ -> {
-                    sponsor.result_storage_cells = agg_c.value;
-                    sponsor.result_payload_bytes = agg_b.value;
-                    inv.result_storage_cells = loc_c.value;
-                    inv.result_payload_bytes = loc_b.value;
-                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_RESULT_CUSTODY }
-                }
+                _ ->
+                    match agg_c.value > sponsor.limits.maximum_result_storage_cells || agg_b.value > sponsor.limits.maximum_result_payload_bytes {
+                        true -> AccountingResult {
+                                error: |c|::ACC_ERR_EXHAUSTED,
+                                resource: |c|::RES_RESULT_CUSTODY
+                            },
+                        _ -> {
+                            sponsor.result_storage_cells = agg_c.value;
+                            sponsor.result_payload_bytes = agg_b.value;
+                            inv.result_storage_cells = loc_c.value;
+                            inv.result_payload_bytes = loc_b.value;
+                            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_RESULT_CUSTODY }
+                        }
+                    }
             }
+        }
     }
 }
 
