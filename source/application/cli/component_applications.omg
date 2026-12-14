@@ -1,0 +1,329 @@
+// Native composition of independently selected providers. Build source
+// windows are transient. Keep resident declaration IDs, never source offsets
+// or hashes of the names, when comparing two activations.
+use cli/build_imports.omg;
+use cli/standalone_core.omg as core;
+use cli/standalone_build.omg as build_scan;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as index;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+
+public data Applications {
+    independent: [bool; |arena|::MAX_DECLS];
+    consumer: [u16; |arena|::MAX_DECLS];
+    mismatch: [bool; |arena|::MAX_DECLS];
+    has_independent: bool;
+    has_mismatch: bool;
+}
+
+public machine collect(
+    build_src: @[u8],
+    cfg: @|core|::BuildConfig,
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    providers: @|ptab|::ProviderTable,
+    apps: @mutable Applications
+)
+    terminates?
+{
+    match cfg.owner_pkg_id == |arena|::PKG_ROOT && cfg.representation_count > 0 {
+        true -> select_components(build_src, cfg, src, prog, providers, apps, 0),
+        _ -> {}
+    };
+    match apps.has_independent {
+        true -> choices(build_src, cfg, src, prog, apps, 0),
+        _ -> {}
+    };
+}
+
+machine select_components(
+    build_src: @[u8],
+    cfg: @|core|::BuildConfig,
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    providers: @|ptab|::ProviderTable,
+    apps: @mutable Applications,
+    i: u64
+)
+    terminates?
+{
+    transition i < cfg.selection_count && i < |core|::MAX_BUILD_SEL_PROV {
+        true -> {
+            let row: |core|::ProviderSelection = cfg.selections[i];
+            match row.independent && !row.test_only && |core|::is_m_reachable(cfg, row.owner) && (row.target == 0 || row.target == providers.active_target) {
+                true -> {
+                    let selection: u64 = |build_imports|::find(build_src, @cfg.imports, row.slot.alias_start, row.slot.alias_len);
+                    let slot: |build_scan|::SlotLookup = |build_scan|::lookup_slot(build_src, cfg, @row.slot, selection, src, prog, true);
+                    match slot.unique > 0 && slot.unique < |arena|::MAX_DECLS {
+                        true -> {
+                            let provider: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, providers, slot.unique, 0);
+                            match provider.found && !provider.ambiguous && provider.prov_kind == |arena|::PROV_CHECKED && provider.prov_decl > 0
+                                    && provider.prov_decl < |arena|::MAX_DECLS {
+                                true -> {
+                                    apps.independent[provider.prov_decl] = true;
+                                    apps.has_independent = true;
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            select_components(build_src, cfg, src, prog, providers, apps, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine choices(
+    build_src: @[u8],
+    cfg: @|core|::BuildConfig,
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    apps: @mutable Applications,
+    i: u64
+)
+    terminates?
+{
+    transition i < cfg.representation_count && i < |core|::MAX_BUILD_REPRESENTATIONS {
+        true -> {
+            let row: |core|::RepresentationSelection = cfg.representations[i];
+            match |core|::is_m_reachable(cfg, row.owner) {
+                true -> {
+                    let subject: u64 = resolve(build_src, cfg, src, prog, row.subject, |arena|::DECL_DATA);
+                    let choice: u64 = resolve(build_src, cfg, src, prog, row.conformance, |arena|::DECL_SATISFIES);
+                    match subject > 0 && subject < |arena|::MAX_DECLS && choice > 0 && choice < |arena|::MAX_DECLS {
+                        true -> {
+                            match {
+                                cfg.owner_pkg_id == |arena|::PKG_ROOT -> {
+                                    apps.consumer[subject] = choice as u16;
+                                },
+                                apps.consumer[subject] != 0 && (apps.consumer[subject] as u64) != choice ->
+                                    compare_operations(src, prog, cfg.owner_pkg_id, subject, apps, 1),
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            choices(build_src, cfg, src, prog, apps, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine resolve(
+    build_src: @[u8],
+    cfg: @|core|::BuildConfig,
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    name: |core|::SelectionName,
+    kind: u8
+) -> u64
+    terminates?
+{
+    let binding: u64 = |build_imports|::find(build_src, @cfg.imports, name.alias_start, name.alias_len);
+    walk(build_src, cfg, src, prog, name, kind, binding, 1, 0)
+    machine walk(
+        build_src: @[u8],
+        cfg: @|core|::BuildConfig,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        name: |core|::SelectionName,
+        kind: u8,
+        binding: u64,
+        id: u64,
+        found: u64
+    ) -> u64
+        terminates?
+    {
+        transition id <= prog.decl_count && id < |arena|::MAX_DECLS {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[id];
+                let local: bool = name.alias_len == 0 || (binding < |arena|::MAX_IMPORTS && cfg.imports.entries[binding].root_len == 0);
+                let hit: bool = d.kind == kind && d.file_id < |arena|::MAX_FILES && (prog.mods.file_pkg_id[d.file_id] == cfg.owner_pkg_id) == local
+                    && |core|::spans_eq2(build_src, name.name_start, name.name_len, src, d.name_start, d.name_len) && |build_scan|::pol_decl_in_ref_scope(
+                    build_src,
+                    cfg,
+                    name.alias_len,
+                    binding,
+                    src,
+                    prog,
+                    d.file_id
+                );
+                transition hit && found != 0 {
+                    true -> 0,
+                    _ ->
+                        walk(
+                            build_src,
+                            cfg,
+                            src,
+                            prog,
+                            name,
+                            kind,
+                            binding,
+                            id + 1,
+                            match hit {
+                                true -> id,
+                                _ -> found
+                            }
+                        )
+                }
+            },
+            _ -> found
+        }
+    }
+}
+
+// A dependency's choices only matter for by-value occurrences on operations
+// supplied by that dependency. A reference to the subject is not a demand.
+machine compare_operations(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    owner: u16,
+    subject: u64,
+    apps: @mutable Applications,
+    i: u64
+)
+    terminates?
+{
+    transition i <= prog.sat_row_count && i < |arena|::MAX_SAT_ROWS {
+        true -> {
+            let row: |ptab|::SatisfiesRow = prog.sat_rows[i];
+            match row.sat_decl < |arena|::MAX_DECLS && apps.independent[row.sat_decl] && row.impl_decl > 0 && row.impl_decl < |arena|::MAX_DECLS
+                    && row.trait_op_decl > 0 && row.trait_op_decl < |arena|::MAX_DECLS {
+                true -> {
+                    let file: u64 = prog.decls[row.sat_decl].file_id;
+                    let sig: |ptab|::Decl = prog.decls[row.trait_op_decl];
+                    match file < |arena|::MAX_FILES && prog.mods.file_pkg_id[file] == owner && (by_value(
+                            src,
+                            prog,
+                            sig.file_id,
+                            sig.ret_type_start,
+                            sig.ret_type_len,
+                            subject
+                        ) || parameters(src, prog, sig.file_id, sig.first_param, sig.param_count, subject)) {
+                        true -> {
+                            apps.mismatch[row.impl_decl] = true;
+                            apps.has_mismatch = true;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            compare_operations(src, prog, owner, subject, apps, i + 1)
+        },
+        _ -> {}
+    }
+    machine by_value(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        start: u64,
+        length: u64,
+        subject: u64
+    ) -> bool
+        terminates?
+    {
+        length > 0 && start < src.length && length <= src.length - start && src[start] != 64 && |index|::lookup_decl_qual_or_scoped(
+            src,
+            prog,
+            file,
+            |arena|::DECL_DATA,
+            start,
+            length
+        ) == subject
+    }
+    machine parameters(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        first: u64,
+        remaining: u64,
+        subject: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && first < |arena|::MAX_PARAMS {
+            true -> {
+                let p: |ptab|::Param = prog.params[first];
+                transition by_value(src, prog, file, p.type_start, p.type_len, subject) {
+                    true -> true,
+                    _ -> parameters(src, prog, file, first + 1, remaining - 1, subject)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Inspect unlinked calls while their targets are still declaration IDs.
+// A different choice in a producer with no imported operation is harmless.
+public machine conflicts(
+    prog: @|pops|::ProgramArena,
+    apps: @Applications,
+    out: @|obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
+    apps.has_mismatch && bodies(prog, apps, out, 1)
+    machine bodies(
+        prog: @|pops|::ProgramArena,
+        apps: @Applications,
+        out: @|obuf|::OutputBuffer,
+        id: u64
+    ) -> bool
+        terminates?
+    {
+        transition id <= prog.decl_count && id < |arena|::MAX_DECLS {
+            true -> {
+                let file: u64 = prog.decls[id].file_id;
+                transition out.decl_emitted[id] != 0 && file < |arena|::MAX_FILES && calls(
+                        prog,
+                        apps,
+                        out,
+                        prog.mods.file_pkg_id[file],
+                        out.decl_fixup_first[id] as u64,
+                        out.decl_fixup_end[id] as u64
+                    ) {
+                    true -> true,
+                    _ -> bodies(prog, apps, out, id + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine calls(
+        prog: @|pops|::ProgramArena,
+        apps: @Applications,
+        out: @|obuf|::OutputBuffer,
+        caller: u16,
+        i: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end && i < out.fixup_count && i < |obuf|::OUT_MAX_FIXUPS {
+            true -> {
+                let f: |obuf|::Fixup = out.fixups[i];
+                let target: u64 = f.target_id as u64;
+                let file: u64 = match f.kind == |obuf|::FIXUP_CALL && target > 0 && target < |arena|::MAX_DECLS && apps.mismatch[target] {
+                    true -> prog.decls[target].file_id,
+                    _ -> |arena|::MAX_FILES
+                };
+                transition file < |arena|::MAX_FILES && prog.mods.file_pkg_id[file] != caller {
+                    true -> true,
+                    _ -> calls(prog, apps, out, caller, i + 1, end)
+                }
+            },
+            _ -> false
+        }
+    }
+}
