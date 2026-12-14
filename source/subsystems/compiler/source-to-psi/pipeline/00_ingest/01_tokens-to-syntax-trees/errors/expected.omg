@@ -98,6 +98,8 @@ data Reason [copy] {
     case RetiredBoundaryRequirement;
     case RetiredBoundaryOperator;
     case RetiredCapabilityEntry;
+    case ExpectedCapabilityContract;
+    case RetiredCapabilityBoundary;
     case PublicUnsupported;
     case UntypedAnonymousConstant;
 }
@@ -227,6 +229,17 @@ public machine packed(
     end: u64
 ) -> ParseError {
     ParseError { start: start, end: end, reason: Reason::Packed, .. }
+}
+
+public machine capability_contract(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    retired_boundary: bool
+) -> ParseError {
+    transition retired_boundary {
+        true -> here(stream, cursor, Reason::RetiredCapabilityBoundary),
+        false -> here(stream, cursor, Reason::ExpectedCapabilityContract)
+    }
 }
 
 public machine retired_capability_entry(
@@ -821,6 +834,13 @@ public machine error_message(
                 false -> 0
             }
         },
+        Reason::ExpectedCapabilityContract -> |src|::append_bytes(out, 0, "expected capability contract"),
+        Reason::RetiredCapabilityBoundary ->
+            |src|::append_bytes(
+                out,
+                0,
+                "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`"
+            ),
         Reason::RetiredCapabilityEntry ->
             |src|::append_bytes(
                 out,

@@ -1,4 +1,4 @@
-// Stage 01 unary prefix parsing, capability member and contract dispatch,
+// Stage 01 unary prefix parsing, capability member dispatch,
 // and import fast paths. Constant typing lives in the declaration scanner.
 
 use {psi_tokens}/token_stream.omg as text;
@@ -18,7 +18,6 @@ const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
 const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
 const PIPE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
 const COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
-const RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
 
 const OTHER: u8 = 0u8;
 const SUSPEND: u8 = 1u8;
@@ -54,11 +53,6 @@ public const MODALITY_MUST: u8 = 2u8;
 public const CAP_MEMBER_FIELD: u32 = 0u32;
 public const CAP_MEMBER_STATE: u32 = 1u32;
 public const CAP_MEMBER_ERR_REMOVED_ENTRY: u32 = 2u32;
-
-public const CAP_CONTRACT_REQUIRES: u32 = 0u32;
-public const CAP_CONTRACT_ENSURES: u32 = 1u32;
-public const CAP_CONTRACT_ERR_REMOVED_BOUNDARY: u32 = 2u32;
-public const CAP_CONTRACT_ERR_EXPECTED: u32 = 3u32;
 
 public data UnaryPrefixResult [copy] {
     status: u8;
@@ -330,25 +324,6 @@ public machine classify_capability_member_head(
         kind == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry") && |tokens|::code_at(following_kinds, |tokens|::next_semantic(following_kinds, 0u64)) != COLON ->
             CAP_MEMBER_ERR_REMOVED_ENTRY,
         _ -> CAP_MEMBER_FIELD
-    }
-}
-
-public machine stops_unbraced_capability_state(
-    word: @[u8],
-    kind: u8
-) -> bool {
-    kind == |tokens|::TAG_INVALID || kind == RIGHT_BRACE || kind == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE || (kind == |tokens|::KIND_IDENTIFIER
-        && |keywords|::lexeme_equals(word, "entry"))
-}
-
-public machine classify_capability_contract_kind(
-    word: @[u8]
-) -> u32 {
-    transition {
-        |keywords|::lexeme_equals(word, "requires") -> CAP_CONTRACT_REQUIRES,
-        |keywords|::lexeme_equals(word, "ensures") -> CAP_CONTRACT_ENSURES,
-        |keywords|::lexeme_equals(word, "boundary") -> CAP_CONTRACT_ERR_REMOVED_BOUNDARY,
-        _ -> CAP_CONTRACT_ERR_EXPECTED
     }
 }
 
