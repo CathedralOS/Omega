@@ -9,7 +9,7 @@ use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/machine_declarations.omg as syntax;
 use {syntax_trees_text}/relocation.omg as spans;
-use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_expressions}/parse.omg as expressions;
 use facts.omg;
 use ranking.omg;
@@ -60,7 +60,7 @@ public machine parse_machine_clauses(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
-    table: @mutable |values|::ExpressionTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
 {
@@ -79,7 +79,7 @@ machine scan(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
-    table: @mutable |values|::ExpressionTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     first: u32,
     index: u32,
     explicit_reach: bool
@@ -184,7 +184,7 @@ machine take_clause(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
-    table: @mutable |values|::ExpressionTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     first: bool
 ) -> Step
     crashes? Trap

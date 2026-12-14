@@ -15,6 +15,7 @@ use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use type_reference_dispatch.omg as dispatch;
 use static_names.omg as names;
 use arguments.omg as args;
+use casts.omg;
 
 const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
@@ -27,14 +28,7 @@ public data TypePosition [copy] {
 
 public data TypeError [copy] {
     case Expected(code: u8);
-    case ExpectedStaticArgument;
-    case LateLifetime;
-    case MisplacedOpening;
-    case RetiredJoin;
-    case RetiredDyn;
-    case InlineCallable;
-    case RetiredRelaxed;
-    case RetiredBrackets;
+    case Invalid(issue: |expressions|::TypeIssue);
     case Expression(issue: |expressions|::ExpressionError);
 }
 
@@ -42,14 +36,7 @@ public machine error_message(
     problem: TypeError
 ) -> @[u8] {
     match problem {
-        TypeError::ExpectedStaticArgument -> "expected static argument expression",
-        TypeError::LateLifetime -> "lifetime arguments precede type, const, and machine arguments",
-        TypeError::MisplacedOpening -> "a `some` opening belongs to a parameter or local annotation",
-        TypeError::RetiredJoin -> "`Join<T>` is retired: task activation returns a linear `Task<T>`; settle it with `finish()` or transfer it to another owner",
-        TypeError::RetiredDyn -> "`dyn` types are retired; use machine values and `some` packages",
-        TypeError::InlineCallable -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
-        TypeError::RetiredRelaxed -> "`@relaxed` is retired: invariant windows (ch11) supersede the relax surface -- take the ordinary reference",
-        TypeError::RetiredBrackets -> "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead",
+        TypeError::Invalid { issue } -> |expressions|::type_message(issue),
         TypeError::Expression { issue } -> |expressions|::error_message(issue),
         TypeError::Expected { code } -> "expected token"
     }
@@ -61,13 +48,36 @@ public data TypeResult [copy] {
     case Incomplete;
 }
 
+data Embedded [copy] {
+    case Length(element: |spans|::PageHandle);
+    case Argument(required: bool, first: u64);
+}
+
+data Probe [copy] {
+    request: Embedded;
+    constraints: u64;
+    cursor: |input|::ParserCursor;
+    types_before: |types|::TypeCheckpoint;
+    values_before: |values|::ExpressionCheckpoint;
+    base: u64;
+    goal: |expressions|::Goal;
+    fields: |expressions|::ExpressionLists;
+    matches: u64;
+    lists: |expressions|::ExpressionLists;
+}
+
 data TypeFrame [copy] {
+    case Constant(probe: Probe);
+    case CastTarget(site: |casts|::Site);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
     case Application(call: |args|::Application);
     case BracketElement;
 }
 
 data Step [copy] {
+    case Expression(next: |expressions|::Step);
+    case Evaluate(request: Embedded, cursor: |input|::ParserCursor);
+    case Cast(action: |casts|::Action);
     case Domain(base: |spans|::PageHandle, first: u64, rest: |input|::ParserCursor);
     case Enter(frame: TypeFrame, rest: |input|::ParserCursor);
     case Emit(node: |types|::TypeReferenceNode, rest: |input|::ParserCursor);
@@ -240,11 +250,19 @@ machine finish_generic(
                 false -> |dispatch|::GENERIC_COMPLETION_GENERIC
             };
             transition {
-                kind == |dispatch|::GENERIC_COMPLETION_RETIRED_JOIN -> Step::Stop {
-                        result: TypeResult::Refused { error: TypeError::RetiredJoin, site: rest }
+                kind == |dispatch|::GENERIC_COMPLETION_RETIRED_JOIN ->
+                    Step::Stop {
+                        result: TypeResult::Refused {
+                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredJoin },
+                            site: rest
+                        }
                     },
-                next == |input|::PUNCT_LEFT_BRACKET -> Step::Stop {
-                        result: TypeResult::Refused { error: TypeError::RetiredBrackets, site: rest }
+                next == |input|::PUNCT_LEFT_BRACKET ->
+                    Step::Stop {
+                        result: TypeResult::Refused {
+                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
+                            site: rest
+                        }
                     },
                 next == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON -> Step::Stop { result: TypeResult::Incomplete },
                 kind == |dispatch|::GENERIC_COMPLETION_SLICE && first > 0 && first == table.argument_count && first <= table.arguments.length -> {
@@ -288,13 +306,21 @@ machine enter_argument(
         false -> |dispatch|::STATIC_ARGUMENT_ORDINARY_TYPE
     };
     transition {
-        generic && head == APOSTROPHE -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::LateLifetime, site: cursor }
+        generic && head == APOSTROPHE ->
+            Step::Stop {
+                result: TypeResult::Refused {
+                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::LateLifetime },
+                    site: cursor
+                }
             },
         generic && |keywords|::lexeme_equals(word, "some") && |tokens|::compact_is_identifier_for_parser(next) -> {
             transition call.allows_some {
-                false -> Step::Stop {
-                        result: TypeResult::Refused { error: TypeError::MisplacedOpening, site: cursor }
+                false ->
+                    Step::Stop {
+                        result: TypeResult::Refused {
+                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::MisplacedOpening },
+                            site: cursor
+                        }
                     },
                 true -> {
                     transition |input|::take_identifier(stream, after, generation) {
@@ -308,57 +334,50 @@ machine enter_argument(
                 }
             }
         },
-        kind == |dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION -> static_argument_expression(source, stream, cursor, generation, start, true, tables),
+        kind == |dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION -> Step::Evaluate {
+                request: Embedded::Argument { required: true, first: start },
+                cursor: cursor
+            },
         kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && head == |tokens|::KIND_IDENTIFIER && next != |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR && !|tokens|::compact_is_identifier_for_parser(next) ->
-            static_argument_expression(source, stream, cursor, generation, start, false, tables),
+            Step::Evaluate {
+                request: Embedded::Argument { required: false, first: start },
+                cursor: cursor
+            },
         _ -> enter_type(source, stream, cursor, generation, @mutable tables.type_references, start, false)
     }
 }
 
 // expressions/static_arguments.rs. Only a non-name expression ending at
 // the list delimiter wins the path probe. A plain name stays a type.
-machine static_argument_expression(
-    source: @[u8],
+machine committed_argument(
     stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    start: u64,
-    required: bool,
-    tables: @mutable |trees|::SyntaxTreeTables
-) -> Step {
-    let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
-    mutable expression: |input|::ParserCursor = cursor;
-    expression.constant_position = true;
-    let result: |expressions|::ExpressionResult = |expressions|::parse_expression_handle(
-        source,
-        stream,
-        expression,
-        generation,
-        |expressions|::Goal::ConstInteger,
-        @mutable tables.expressions
-    );
+    table: @|values|::ExpressionTable,
+    result: |expressions|::ExpressionResult
+) -> bool {
     transition result {
-        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             let index: u64 = handle.arena_index as u64;
-            transition {
-                index == 0 || index > tables.expressions.nodes.length -> Step::Stop { result: TypeResult::Incomplete },
-                (next == GREATER || next == |input|::PUNCT_COMMA) && !(tables.expressions.nodes[index - 1] in |values|::ExpressionNode::Name) -> {
-                    mutable after: |input|::ParserCursor = rest;
-                    after.constant_position = cursor.constant_position;
-                    Step::Emit {
-                        node: |types|::TypeReferenceNode::ConstExpression { expression: handle },
-                        rest: after
-                    }
-                },
-                _ -> {
-                    |values|::rewind(@mutable tables.expressions, saved);
-                    argument_fallback(source, stream, cursor, generation, start, required, @mutable tables.type_references)
-                }
+            index > 0 && index <= table.nodes.length && (next == GREATER || next == |input|::PUNCT_COMMA) && !(table.nodes[index - 1] in |values|::ExpressionNode::Name)
+        },
+        _ -> false
+    }
+}
+
+machine static_argument_expression(
+    cursor: |input|::ParserCursor,
+    result: |expressions|::ExpressionResult
+) -> Step {
+    transition result {
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            mutable after: |input|::ParserCursor = rest;
+            after.constant_position = cursor.constant_position;
+            Step::Emit {
+                node: |types|::TypeReferenceNode::ConstExpression { expression: handle },
+                rest: after
             }
         },
-        _ -> argument_fallback(source, stream, cursor, generation, start, required, @mutable tables.type_references)
+        _ -> Step::Stop { result: TypeResult::Incomplete }
     }
 }
 
@@ -372,8 +391,12 @@ machine argument_fallback(
     table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     transition required {
-        true -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::ExpectedStaticArgument, site: cursor }
+        true ->
+            Step::Stop {
+                result: TypeResult::Refused {
+                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::ExpectedStaticArgument },
+                    site: cursor
+                }
             },
         false -> enter_type(source, stream, cursor, generation, table, start, false)
     }
@@ -403,6 +426,13 @@ machine finish_argument(
                 false -> {
                     transition call.target {
                         |args|::Target::Generic { lifetimes } -> finish_generic(source, stream, cursor, call.name, lifetimes, range, table),
+                        |args|::Target::Cast { site } -> {
+                            mutable cast: |casts|::Site = site;
+                            cast.node.semantic_domain = |types|::DomainConstraint { name: call.name, arguments: range };
+                            Step::Cast {
+                                action: |casts|::Action::Ready { site: cast, rest: |input|::cursor_advance(stream, cursor) }
+                            }
+                        },
                         |args|::Target::Domain { base, first } -> {
                             let domain: |types|::DomainConstraint = |types|::DomainConstraint { name: call.name, arguments: range };
                             finish_domain(stream, |input|::cursor_advance(stream, cursor), base, first, domain, table, pending)
@@ -445,7 +475,10 @@ machine access_mode(
     let rest: |input|::ParserCursor = parsed.rest;
     transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "relaxed") {
         true -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::RetiredRelaxed, site: rest }
+                result: TypeResult::Refused {
+                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredRelaxed },
+                    site: rest
+                }
             },
         false -> Step::Enter {
                 frame: TypeFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some },
@@ -478,11 +511,19 @@ machine enter_type(
                 false -> expected(after, |input|::PUNCT_RIGHT_PAREN)
             }
         },
-        kind == |dispatch|::ENTER_TYPE_RETIRED_DYN -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::RetiredDyn, site: cursor }
+        kind == |dispatch|::ENTER_TYPE_RETIRED_DYN ->
+            Step::Stop {
+                result: TypeResult::Refused {
+                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredDyn },
+                    site: cursor
+                }
             },
-        kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::InlineCallable, site: cursor }
+        kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE ->
+            Step::Stop {
+                result: TypeResult::Refused {
+                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::InlineCallable },
+                    site: cursor
+                }
             },
         _ -> {
             transition |names|::parse_static_name(stream, cursor, generation, table) {
@@ -491,8 +532,12 @@ machine enter_type(
                 |names|::NameResult::Parsed { name, rest } -> {
                     let next: u8 = |input|::cursor_code(stream, rest);
                     transition {
-                        next == |input|::PUNCT_LEFT_BRACKET -> Step::Stop {
-                                result: TypeResult::Refused { error: TypeError::RetiredBrackets, site: rest }
+                        next == |input|::PUNCT_LEFT_BRACKET ->
+                            Step::Stop {
+                                result: TypeResult::Refused {
+                                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
+                                    site: rest
+                                }
                             },
                         |dispatch|::requires_named_post_check(next) -> {
                             let first: u64 = table.lifetime_count;
@@ -529,6 +574,15 @@ machine unwind(
     current: |spans|::PageHandle
 ) -> Step {
     transition frame {
+        TypeFrame::Constant { .. } -> Step::Stop { result: TypeResult::Incomplete },
+        TypeFrame::CastTarget { site } -> {
+            transition cursor.pos > 0 {
+                true -> Step::Cast {
+                        action: |casts|::target (source, stream, site, current, cursor)
+                    },
+                false -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        },
         TypeFrame::Application { call } -> finish_argument(source, stream, cursor, call, current, pending, @mutable tables.type_references),
         TypeFrame::Borrow { access, lifetime,.. } ->
             Step::Emit {
@@ -543,7 +597,10 @@ machine unwind(
                         node: |types|::TypeReferenceNode::Slice { element_type: current },
                         rest: after
                     },
-                code == |input|::PUNCT_SEMICOLON -> fixed_array(source, stream, after, tables, current),
+                code == |input|::PUNCT_SEMICOLON -> Step::Evaluate {
+                        request: Embedded::Length { element: current },
+                        cursor: after
+                    },
                 _ -> expected(cursor, |input|::PUNCT_RIGHT_BRACKET)
             }
         }
@@ -554,15 +611,13 @@ machine unwind(
 // Only a canonical decimal spelling that fits usize is a literal length.
 // Other values retain the expression through a ConstExpression type.
 machine fixed_array(
-    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     tables: @mutable |trees|::SyntaxTreeTables,
-    element: |spans|::PageHandle
+    element: |spans|::PageHandle,
+    result: |expressions|::ExpressionResult
 ) -> Step {
-    mutable start: |input|::ParserCursor = cursor;
-    start.constant_position = true;
-    transition |expressions|::parse_expression_handle(source, stream, start, element.generation, |expressions|::Goal::Expression, @mutable tables.expressions) {
+    transition result {
         |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
         |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
         |expressions|::ExpressionResult::Refused { error, site } ->
@@ -632,6 +687,16 @@ machine emit_array(
     }
 }
 
+// A type may contain an expression and a cast may contain a type. Both
+// use this one loop. The suspended cursor occupies a frame, never a
+// recursive machine call or a second copy of the file tables.
+data Stack {
+    pending: |args|::Pending;
+    frames: [TypeFrame; 128];
+    depth: u64;
+    expressions: |expressions|::ExpressionStack;
+}
+
 public machine parse_type_reference_handle(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -640,99 +705,352 @@ public machine parse_type_reference_handle(
     position: TypePosition,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> TypeResult {
-    mutable stack: [TypeFrame; 128];
-    mutable pending: |args|::Pending;
-    pending.argument_count = 0;
-    pending.constraint_count = 0;
+    parse(source, stream, cursor, generation, Start::Type { position: position }, tables)
+}
+
+public machine parse_expression_handle(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    goal: |expressions|::Goal,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> |expressions|::ExpressionResult {
+    let result: TypeResult = parse(source, stream, cursor, generation, Start::Expression { goal: goal }, tables);
+    expression_result(result)
+}
+
+machine expression_result(
+    result: TypeResult
+) -> |expressions|::ExpressionResult {
+    transition result {
+        TypeResult::Parsed { handle, rest } -> |expressions|::ExpressionResult::Parsed { handle: handle, rest: rest },
+        TypeResult::Incomplete -> |expressions|::ExpressionResult::Incomplete,
+        TypeResult::Refused { error, site } -> {
+            transition error {
+                TypeError::Expected { code } -> |expressions|::ExpressionResult::Expected { code: code, site: site },
+                TypeError::Invalid { issue } ->
+                    |expressions|::ExpressionResult::Refused {
+                        error: |expressions|::ExpressionError::CastTarget { issue: issue },
+                        site: site
+                    },
+                TypeError::Expression { issue } -> |expressions|::ExpressionResult::Refused { error: issue, site: site }
+            }
+        }
+    }
+}
+
+data Start [copy] {
+    case Type(position: TypePosition);
+    case Expression(goal: |expressions|::Goal);
+}
+
+machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    start: Start,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> TypeResult {
+    mutable stack: Stack;
+    stack.depth = 0;
+    stack.pending.argument_count = 0;
+    stack.pending.constraint_count = 0;
+    stack.expressions.base = 0;
+    stack.expressions.matches.used = 0;
+    stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: tables.expressions.field_count, .. };
+    stack.expressions.lists = |expressions|::ExpressionLists { .. };
+    stack.expressions.goal = |expressions|::Goal::Expression;
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
-    let expressions: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
-    let first: Step = enter_type(source, stream, cursor, generation, @mutable tables.type_references, 0, position in TypePosition::BindingAnnotation);
-    let result: TypeResult = run_type_parser(
-        source,
-        stream,
-        generation,
-        tables,
-        @mutable pending,
-        @mutable stack[..],
-        0,
-        first,
-        2 * |tokens|::COMPACT_MAX_TOKENS
-    );
+    let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
+    let first: Step = match start {
+        Start::Type { position } ->
+            enter_type(source, stream, cursor, generation, @mutable tables.type_references, 0, position in TypePosition::BindingAnnotation),
+        Start::Expression { goal } -> {
+            stack.expressions.goal = goal;
+            Step::Expression {
+                next: |expressions|::Step::Operand { cursor: cursor, depth: 0 }
+            }
+        }
+    };
+    let result: TypeResult = run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2);
     match result {
-        TypeResult::Parsed { handle, rest } -> {},
+        TypeResult::Parsed { .. } -> {},
         _ -> {
-            |values|::rewind(@mutable tables.expressions, expressions);
+            |values|::rewind(@mutable tables.expressions, values_before);
             |types|::rewind(@mutable tables.type_references, types_before);
         }
     };
     result
 }
 
-// Each token can open at most one frame and emit at most one node.
-machine run_type_parser(
+machine evaluate(
+    stack: @mutable Stack,
+    tables: @|trees|::SyntaxTreeTables,
+    request: Embedded,
+    cursor: |input|::ParserCursor
+) -> Step {
+    let slot: u64 = stack.depth;
+    transition slot < stack.frames.length && stack.expressions.base < stack.expressions.starts.length {
+        false -> Step::Stop { result: TypeResult::Incomplete },
+        true -> {
+            let probe: Probe = Probe {
+                request: request,
+                constraints: stack.pending.constraint_count,
+                cursor: cursor,
+                types_before: |types|::checkpoint(@tables.type_references),
+                values_before: |values|::checkpoint(@tables.expressions),
+                base: stack.expressions.base,
+                goal: stack.expressions.goal,
+                fields: stack.expressions.field_lists,
+                matches: stack.expressions.matches.used,
+                lists: stack.expressions.lists
+            };
+            stack.frames[slot] = TypeFrame::Constant { probe: probe };
+            stack.depth = slot + 1;
+            stack.expressions.goal = match request {
+                Embedded::Argument { .. } -> |expressions|::Goal::ConstInteger,
+                Embedded::Length { .. } -> |expressions|::Goal::Expression
+            };
+            mutable start: |input|::ParserCursor = cursor;
+            start.constant_position = true;
+            Step::Expression {
+                next: |expressions|::Step::Operand { cursor: start, depth: stack.expressions.base }
+            }
+        }
+    }
+}
+
+machine finish_expression(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    pending: @mutable |args|::Pending,
-    stack: @mutable [TypeFrame],
-    depth: u64,
-    step: Step,
-    remaining: u64
-) -> TypeResult
-    terminates by remaining
-{
-    transition step {
-        Step::Stop { result } -> result,
-        Step::Domain { base, first, rest } -> {
-            transition remaining > 0 {
-                false -> TypeResult::Incomplete,
-                true -> {
-                    let next: Step = next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, pending);
-                    run_type_parser(source, stream, generation, tables, pending, stack, depth, next, remaining - 1)
+    stack: @mutable Stack,
+    result: |expressions|::ExpressionResult
+) -> Step {
+    let depth: u64 = stack.depth;
+    transition {
+        depth == 0 -> {
+            transition result {
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: rest } },
+                |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
+                |expressions|::ExpressionResult::Refused { error, site } ->
+                    Step::Stop {
+                        result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
+                    },
+                |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        },
+        depth <= stack.frames.length -> {
+            transition stack.frames[depth - 1] {
+                TypeFrame::Constant { probe } -> {
+                    stack.depth = depth - 1;
+                    stack.expressions.goal = probe.goal;
+                    stack.expressions.base = probe.base;
+                    transition probe.request {
+                        Embedded::Length { element } -> fixed_array(stream, probe.cursor, tables, element, result),
+                        Embedded::Argument { required, first } -> {
+                            transition result {
+                                |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+                                _ -> {
+                                    transition committed_argument(stream, @tables.expressions, result) {
+                                        true -> static_argument_expression(probe.cursor, result),
+                                        false -> {
+                                            |values|::rewind(@mutable tables.expressions, probe.values_before);
+                                            |types|::rewind(@mutable tables.type_references, probe.types_before);
+                                            stack.pending.argument_count = first;
+                                            stack.pending.constraint_count = probe.constraints;
+                                            stack.expressions.field_lists = probe.fields;
+                                            stack.expressions.matches.used = probe.matches;
+                                            stack.expressions.lists = probe.lists;
+                                            argument_fallback(source, stream, probe.cursor, generation, first, required, @mutable tables.type_references)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        },
+        _ -> Step::Stop { result: TypeResult::Incomplete }
+    }
+}
+
+machine cast_step(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
+    action: |casts|::Action
+) -> Step {
+    transition action {
+        |casts|::Action::Full -> Step::Stop { result: TypeResult::Incomplete },
+        |casts|::Action::Expected { code, cursor } -> expected(cursor, code),
+        |casts|::Action::Refused { issue, cursor } -> Step::Stop {
+                result: TypeResult::Refused { error: TypeError::Expression { issue: issue }, site: cursor }
+            },
+        |casts|::Action::Target { site, cursor } -> Step::Enter { frame: TypeFrame::CastTarget { site: site }, rest: cursor },
+        |casts|::Action::Domain { site, cursor } -> {
+            transition |names|::parse_static_name(stream, cursor, generation, @mutable tables.type_references) {
+                |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
+                |names|::NameResult::Expected { site as failure, code } -> expected(failure, code),
+                |names|::NameResult::Parsed { name, rest } -> {
+                    transition |input|::cursor_code(stream, rest) == LESS {
+                        true -> {
+                            let call: |args|::Application = |args|::Application {
+                                name: name,
+                                target: |args|::Target::Cast { site: site },
+                                start: stack.pending.argument_count,
+                                allows_some: false
+                            };
+                            Step::Enter {
+                                frame: TypeFrame::Application { call: call },
+                                rest: |input|::cursor_advance(stream, rest)
+                            }
+                        },
+                        false -> {
+                            mutable cast: |casts|::Site = site;
+                            cast.node.semantic_domain = |types|::DomainConstraint { name: name, .. };
+                            Step::Cast { action: |casts|::Action::Ready { site: cast, rest: rest } }
+                        }
+                    }
                 }
             }
         },
+        |casts|::Action::Ready { site, rest } -> Step::Cast { action: |casts|::publish(stream, site, rest, tables) },
+        |casts|::Action::Resume { base, depth, value, rest } -> {
+            stack.expressions.base = base;
+            let result: |expressions|::ExpressionResult = |expressions|::ExpressionResult::Parsed { handle: value, rest: rest };
+            Step::Expression {
+                next: |expressions|::Step::Value { result: result, depth: depth }
+            }
+        }
+    }
+}
+
+machine advance_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
+    step: Step
+) -> Step {
+    let depth: u64 = stack.depth;
+    transition step {
+        Step::Expression { next } -> {
+            transition next {
+                |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
+                |expressions|::Step::Cast { value, cursor, depth as level } -> {
+                    let base: u64 = stack.expressions.base;
+                    transition level <= stack.expressions.frames.length {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.expressions.base = level + 1;
+                            Step::Cast {
+                                action: |casts|::begin(source, stream, cursor, value, level, base)
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    Step::Expression {
+                        next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
+                    }
+            }
+        },
+        Step::Evaluate { request, cursor } -> evaluate(stack, tables, request, cursor),
+        Step::Cast { action } -> cast_step(stream, generation, tables, stack, action),
+        Step::Domain { base, first, rest } -> next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, @mutable stack.pending),
         Step::Enter { frame, rest } -> {
-            transition depth < stack.length && remaining > 0 {
-                false -> TypeResult::Incomplete,
+            transition depth < stack.frames.length {
+                false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
-                    stack[depth] = frame;
-                    let start: u64 = pending.argument_count;
-                    let next: Step = match frame {
+                    stack.frames[depth] = frame;
+                    stack.depth = depth + 1;
+                    let start: u64 = stack.pending.argument_count;
+                    transition frame {
                         TypeFrame::Application { call } -> enter_argument(source, stream, rest, call, start, tables),
                         TypeFrame::Borrow { allows_some,.. } ->
                             enter_type(source, stream, rest, generation, @mutable tables.type_references, start, allows_some),
-                        TypeFrame::BracketElement -> enter_type(source, stream, rest, generation, @mutable tables.type_references, start, false)
-                    };
-                    run_type_parser(source, stream, generation, tables, pending, stack, depth + 1, next, remaining - 1)
+                        _ -> enter_type(source, stream, rest, generation, @mutable tables.type_references, start, false)
+                    }
                 }
             }
         },
         Step::Emit { node, rest } -> {
             let slot: u64 = tables.type_references.count;
             transition slot < tables.type_references.nodes.length {
-                false -> TypeResult::Incomplete,
+                false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
                     tables.type_references.nodes[slot] = node;
                     tables.type_references.count = slot + 1;
                     let current: |spans|::PageHandle = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
+                    // WithoutDomainSuffix applies only to the outer target.
+                    let target: bool = depth > 0 && depth <= stack.frames.length && (stack.frames[depth - 1] in TypeFrame::CastTarget);
                     transition {
-                        at_domain_suffix(source, stream, node, rest) && remaining > 0 -> {
-                            let next: Step = Step::Domain {
+                        !target && at_domain_suffix(source, stream, node, rest) ->
+                            Step::Domain {
                                 base: current,
-                                first: pending.constraint_count,
+                                first: stack.pending.constraint_count,
                                 rest: |input|::cursor_advance(stream, rest)
-                            };
-                            run_type_parser(source, stream, generation, tables, pending, stack, depth, next, remaining - 1)
+                            },
+                        depth == 0 -> Step::Stop { result: TypeResult::Parsed { handle: current, rest: rest } },
+                        depth > 0 && depth <= stack.frames.length -> {
+                            let frame: TypeFrame = stack.frames[depth - 1];
+                            stack.depth = depth - 1;
+                            unwind(source, tables, stream, rest, frame, @mutable stack.pending, current)
                         },
-                        depth == 0 -> TypeResult::Parsed { handle: current, rest: rest },
-                        depth > 0 && depth <= stack.length && remaining > 0 -> {
-                            let next: Step = unwind(source, tables, stream, rest, stack[depth - 1], pending, current);
-                            run_type_parser(source, stream, generation, tables, pending, stack, depth - 1, next, remaining - 1)
-                        },
-                        _ -> TypeResult::Incomplete
+                        _ -> Step::Stop { result: TypeResult::Incomplete }
                     }
+                }
+            }
+        },
+        Step::Stop { .. } -> step
+    }
+}
+
+machine run(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
+    step: Step,
+    remaining: u64
+) -> TypeResult
+    terminates by remaining
+{
+    transition step {
+        Step::Stop { result } -> {
+            // A malformed cast target can be nested inside a speculative
+            // argument. Return its refusal through the enclosing expression
+            // so the probe applies its usual fallback and rollback.
+            let depth: u64 = stack.depth;
+            transition (result in TypeResult::Refused) && depth > 0 && depth <= stack.frames.length && remaining > 0 {
+                false -> result,
+                true -> {
+                    let next: Step = match stack.frames[depth - 1] {
+                        TypeFrame::Constant { .. } -> finish_expression(source, stream, generation, tables, stack, expression_result(result)),
+                        _ -> {
+                            stack.depth = depth - 1;
+                            step
+                        }
+                    };
+                    run(source, stream, generation, tables, stack, next, remaining - 1)
+                }
+            }
+        },
+        _ -> {
+            transition remaining > 0 {
+                false -> TypeResult::Incomplete,
+                true -> {
+                    let next: Step = advance_type(source, stream, generation, tables, stack, step);
+                    run(source, stream, generation, tables, stack, next, remaining - 1)
                 }
             }
         }

@@ -1,0 +1,198 @@
+// expressions/postfix.rs::parse_cast_suffix. A carrier reads a type,
+// an entry reads a static name with optional arguments. Both resume
+// the expression at the depth at which the suffix was encountered.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/expressions/values.omg;
+use {source_parser_expressions}/parse.omg as expressions;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as domain;
+use cast_entries_and_suffixes.omg as suffix;
+
+public data Site [copy] {
+    depth: u64;
+    base: u64;
+    node: |values|::TableCastExpression;
+    span: |spans|::SyntaxSourceSpan;
+}
+
+public data Action [copy] {
+    case Target(site: Site, cursor: |input|::ParserCursor);
+    case Domain(site: Site, cursor: |input|::ParserCursor);
+    case Ready(site: Site, rest: |input|::ParserCursor);
+    case Resume(base: u64, depth: u64, value: |spans|::PageHandle, rest: |input|::ParserCursor);
+    case Refused(issue: |expressions|::ExpressionError, cursor: |input|::ParserCursor);
+    case Expected(code: u8, cursor: |input|::ParserCursor);
+    case Full;
+}
+
+machine location(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |spans|::SyntaxSourceSpan {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    |spans|::SyntaxSourceSpan {
+        source_id: cursor.source_id as u64,
+        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    }
+}
+
+public machine begin(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    value: |spans|::PageHandle,
+    depth: u64,
+    base: u64
+) -> Action {
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let head: |suffix|::CastSuffixHead = match after.pos < after.end && after.end <= stream.kinds.length {
+        true -> |suffix|::classify_cast_suffix_head(@stream.kinds[after.pos..after.end]),
+        false -> |suffix|::CastSuffixHead::ValueType
+    };
+    mutable site: Site = Site { depth: depth, base: base, span: location(stream, cursor), .. };
+    site.node.value = value;
+    site.node.domain = |domain|::ARITH_EXACT;
+    transition head {
+        |suffix|::CastSuffixHead::Entry { kind, slice_element } -> {
+            let sign: |input|::ParserCursor = match slice_element {
+                true -> |input|::cursor_advance(stream, after),
+                false -> after
+            };
+            entry(stream, sign, site, |semantics|::CastEntry { kind: kind, first: true, slice_element: slice_element,.. })
+        },
+        |suffix|::CastSuffixHead::Recast -> {
+            let access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, |input|::cursor_advance(stream, after));
+            site.node.form = |semantics|::cast_form_recast(access.mode);
+            site.node.target_label.start = location(stream, access.rest).span.start;
+            Action::Target { site: site, cursor: access.rest }
+        },
+        |suffix|::CastSuffixHead::ValueType -> {
+            site.node.form = |semantics|::cast_form_value();
+            site.node.target_label.start = location(stream, after).span.start;
+            Action::Target { site: site, cursor: after }
+        }
+    }
+}
+
+machine entry(
+    stream: @|tokens|::CompactTokenStream,
+    sign: |input|::ParserCursor,
+    previous: Site,
+    item: |semantics|::CastEntry
+) -> Action {
+    let name: |input|::ParserCursor = |input|::cursor_advance(stream, sign);
+    let code: u8 = |input|::cursor_code(stream, name);
+    let path: bool = |tokens|::compact_is_identifier_for_parser(code) || code == |input|::PUNCT_PIPE;
+    transition |suffix|::validate_cast_entry(item.kind, item.after_carrier, path) {
+        |suffix|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD ->
+            Action::Refused {
+                issue: |expressions|::ExpressionError::CarrierEntry { kind: item.kind },
+                cursor: sign
+            },
+        |suffix|::CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH ->
+            Action::Refused {
+                issue: |expressions|::ExpressionError::MissingDomain { kind: item.kind },
+                cursor: name
+            },
+        _ -> {
+            mutable site: Site = previous;
+            site.span = location(stream, sign);
+            site.node.target_label.start = site.span.span.start;
+            site.node.form = |semantics|::cast_form_entry(item);
+            Action::Domain { site: site, cursor: name }
+        }
+    }
+}
+
+public machine target(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    previous: Site,
+    handle: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> Action
+    requires rest.pos > 0
+{
+    mutable site: Site = previous;
+    site.node.target_type = handle;
+    site.node.target_label.end = (|tokens|::stream_span(stream, rest.pos - 1)).end as u64;
+    let recast: bool = |semantics|::cast_form_is_recast(site.node.form);
+    let trailing: bool = |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in");
+    transition {
+        !trailing -> Action::Ready { site: site, rest: rest },
+        !recast -> Action::Refused {
+                issue: |expressions|::ExpressionError::RetiredCastDomain,
+                cursor: rest
+            },
+        _ -> Action::Domain { site: site, cursor: |input|::cursor_advance(stream, rest) }
+    }
+}
+
+public machine publish(
+    stream: @|tokens|::CompactTokenStream,
+    previous: Site,
+    rest: |input|::ParserCursor,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Action {
+    let form: |semantics|::CastForm = previous.node.form;
+    let is_entry: bool = form.tag == |semantics|::CAST_FORM_ENTRY;
+    let slot: u64 = tables.type_references.count;
+    let generation: u32 = previous.node.value.generation;
+    mutable site: Site = previous;
+    match is_entry && slot < tables.type_references.nodes.length && rest.pos > 0 {
+        true -> {
+            // Typing supplies the operand's carrier for a domain-only cast.
+            tables.type_references.nodes[slot] = |types|::TypeReferenceNode::Unit;
+            tables.type_references.count = slot + 1;
+            site.node.target_type = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
+            site.node.target_label.end = (|tokens|::stream_span(stream, rest.pos - 1)).end as u64;
+        },
+        false -> {}
+    };
+    let code: u8 = |input|::cursor_code(stream, rest);
+    let next: |suffix|::CastEntryMatch = |suffix|::cast_entry_kind(code);
+    let slice: bool = is_entry && form.entry.slice_element;
+    transition {
+        is_entry && (slot >= tables.type_references.nodes.length || rest.pos == 0) -> Action::Full,
+        |semantics|::cast_form_is_recast(form) && next.found -> Action::Refused {
+                issue: |expressions|::ExpressionError::RecastEntries,
+                cursor: rest
+            },
+        !next.found && slice && code != |input|::PUNCT_RIGHT_BRACKET -> Action::Expected { code: |input|::PUNCT_RIGHT_BRACKET, cursor: rest },
+        _ -> {
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::Cast { expression: site.node };
+            let value: |spans|::PageHandle = |values|::insert(@mutable tables.expressions, generation, site.span, node);
+            transition {
+                value.arena_index == 0 -> Action::Full,
+                next.found -> {
+                    site.node.value = value;
+                    let item: |semantics|::CastEntry = |semantics|::CastEntry {
+                        kind: next.kind,
+                        first: !is_entry,
+                        after_carrier: !is_entry || form.entry.after_carrier,
+                        slice_element: slice
+                    };
+                    entry(stream, rest, site, item)
+                },
+                _ -> {
+                    let after: |input|::ParserCursor = match slice {
+                        true -> |input|::cursor_advance(stream, rest),
+                        false -> rest
+                    };
+                    Action::Resume {
+                        base: site.base,
+                        depth: site.depth,
+                        value: value,
+                        rest: after
+                    }
+                }
+            }
+        }
+    }
+}

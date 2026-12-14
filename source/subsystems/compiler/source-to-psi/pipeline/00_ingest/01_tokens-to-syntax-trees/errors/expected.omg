@@ -726,6 +726,28 @@ public machine error_message(
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
             transition issue {
+                |expressions|::ExpressionError::CarrierEntry { kind } -> {
+                    let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let first: u64 = |src|::append_bytes(out, prefix, sign);
+                    let suggestion: u64 = |src|::append_bytes(
+                        out,
+                        first,
+                        "` in a domain cast first (`value as -D as T +D`), or parenthesize arithmetic: `(value as T) "
+                    );
+                    let last: u64 = |src|::append_bytes(out, suggestion, sign);
+                    |src|::append_bytes(out, last, " ...`")
+                },
+                |expressions|::ExpressionError::MissingDomain { kind } -> {
+                    let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let first: u64 = |src|::append_bytes(out, prefix, sign);
+                    let example: u64 = |src|::append_bytes(out, first, "` after a cast starts a domain entry like `");
+                    let name: u64 = |src|::append_bytes(out, example, sign);
+                    let suggestion: u64 = |src|::append_bytes(out, name, "Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) ");
+                    let last: u64 = |src|::append_bytes(out, suggestion, sign);
+                    |src|::append_bytes(out, last, " ...`")
+                },
                 |expressions|::ExpressionError::ConstantPolicy { span, spelling_end } -> {
                     let first: u64 = |src|::append_bytes(out, 0, "the policy operator `");
                     let after: u64 = match span.start <= spelling_end && spelling_end <= source.length {

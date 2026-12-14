@@ -2,13 +2,14 @@
 // the final semicolon belong to the machine. Only commas separate facts.
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 use {syntax_trees_text}/machine_declarations.omg as syntax;
-use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/relocation.omg as spans;
 
 public data Result [copy] {
@@ -94,7 +95,7 @@ public machine parse_machine_facts(
     kind: |syntax|::ClauseKind,
     generation: u32,
     page: @mutable |syntax|::ClausePage,
-    table: @mutable |values|::ExpressionTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
 {
@@ -122,7 +123,7 @@ machine parse_fact_list(
     cursor: |input|::ParserCursor,
     generation: u32,
     page: @mutable |syntax|::ClausePage,
-    table: @mutable |values|::ExpressionTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     index: u32
 ) -> Result
     terminates by 4294967295u32 - index
@@ -131,7 +132,7 @@ machine parse_fact_list(
     transition (index as u64) < page.facts.length && index < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
-            transition |expressions|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact, table) {
+            transition |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact, table) {
                 |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,

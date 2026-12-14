@@ -9,6 +9,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use compound_assignment.omg as compound;
 use {source_parser_expressions}/operators.omg;
 use {source_parser_expressions}/parse.omg as expressions;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 use {source_parser_token_input}/token_input.omg as input;
@@ -302,7 +303,7 @@ machine expression_statement(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> ExpressionStep {
-    transition |expressions|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::Expression, @mutable table.expressions) {
+    transition |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::Expression, table) {
         |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
         |expressions|::ExpressionResult::Expected { code, site } ->
             ExpressionStep::Stop {
@@ -380,7 +381,7 @@ machine assignment(
     form: Assignment
 ) -> ExpressionStep {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, equal);
-    transition |expressions|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, @mutable table.expressions) {
+    transition |refs|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, table) {
         |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
         |expressions|::ExpressionResult::Expected { code, site } ->
             ExpressionStep::Stop {

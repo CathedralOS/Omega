@@ -20,7 +20,38 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
+public data TypeIssue [copy] {
+    case ExpectedStaticArgument;
+    case LateLifetime;
+    case MisplacedOpening;
+    case RetiredJoin;
+    case RetiredDyn;
+    case InlineCallable;
+    case RetiredRelaxed;
+    case RetiredBrackets;
+}
+
+public machine type_message(
+    issue: TypeIssue
+) -> @[u8] {
+    match issue {
+        TypeIssue::ExpectedStaticArgument -> "expected static argument expression",
+        TypeIssue::LateLifetime -> "lifetime arguments precede type, const, and machine arguments",
+        TypeIssue::MisplacedOpening -> "a `some` opening belongs to a parameter or local annotation",
+        TypeIssue::RetiredJoin -> "`Join<T>` is retired: task activation returns a linear `Task<T>`; settle it with `finish()` or transfer it to another owner",
+        TypeIssue::RetiredDyn -> "`dyn` types are retired; use machine values and `some` packages",
+        TypeIssue::InlineCallable -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
+        TypeIssue::RetiredRelaxed -> "`@relaxed` is retired: invariant windows (ch11) supersede the relax surface -- take the ordinary reference",
+        TypeIssue::RetiredBrackets -> "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead"
+    }
+}
+
 public data ExpressionError [copy] {
+    case CastTarget(issue: TypeIssue);
+    case RetiredCastDomain;
+    case RecastEntries;
+    case CarrierEntry(kind: u8);
+    case MissingDomain(kind: u8);
     case ExpectedExpression;
     case EmptyMatch;
     case ArmComma;
@@ -50,6 +81,11 @@ public machine error_message(
     issue: ExpressionError
 ) -> @[u8] {
     match issue {
+        ExpressionError::CastTarget { issue as problem } -> type_message(problem),
+        ExpressionError::RetiredCastDomain -> "cast syntax `as T in D` has been removed; use `as +D` to add a domain, or `as T +D` to also change the base type",
+        ExpressionError::RecastEntries -> "a recast re-views a place's bytes and takes no domain entries",
+        ExpressionError::CarrierEntry { .. } -> "type cast `as T` can only add domains; put `",
+        ExpressionError::MissingDomain { .. } -> "`",
         ExpressionError::ChainedComparison -> "comparison operators cannot be chained without parentheses",
         ExpressionError::GenericCall -> "comparison operators cannot be chained without parentheses; use `name::<T>(...)` for a generic call",
         ExpressionError::ConstantPolicy { .. } -> "` is not available in a constant expression yet; use it in executable machine code",
@@ -99,7 +135,8 @@ data IndexSite [copy] {
 
 // Each nested list saves its base in pending. Completed expression nodes
 // belong to the syntax tree, only unfinished operands live on this stack.
-data ExpressionStack {
+public data ExpressionStack {
+    base: u64;
     goal: Goal;
     matches: |arms|::Pending;
     // A suffix chain starts at the operand, including a possible grouping
@@ -123,7 +160,8 @@ data Frame [copy] {
     case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, span: |rel|::SyntaxSourceSpan);
 }
 
-data Step [copy] {
+public data Step [copy] {
+    case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
     case Value(result: ExpressionResult, depth: u64);
     case Stop(result: ExpressionResult);
@@ -136,110 +174,85 @@ public data Goal [copy] {
     case NoStructLiteral;
 }
 
-public machine parse_expression_handle(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    goal: Goal,
-    table: @mutable |values|::ExpressionTable
-) -> ExpressionResult {
-    mutable stack: ExpressionStack;
-    stack.matches.used = 0;
-    stack.field_lists = ExpressionLists { page_used: table.field_count, .. };
-    stack.lists = ExpressionLists { .. };
-    stack.goal = goal;
-    let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
-    let first: Step = Step::Operand { cursor: cursor, depth: 0 };
-    let result: ExpressionResult = run(source, stream, generation, table, @mutable stack, first, 3 * |tokens|::COMPACT_MAX_TOKENS + 2);
-    match result {
-        ExpressionResult::Parsed { .. } -> {},
-        _ -> {
-            |values|::rewind(table, saved);
-        }
-    };
-    result
+// A suffix cast applies to the completed operand, including its borrow.
+// The enclosing cursor owns the type stack for a cast target.
+machine prefixes_complete(
+    stack: @ExpressionStack,
+    depth: u64
+) -> bool {
+    depth == stack.base || (depth > stack.base && depth <= stack.frames.length && !(stack.frames[depth - 1] in Frame::Prefix))
 }
 
-// Each token accounts for at most an operand, a push, and a pop.
-machine run(
+public machine advance(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
-    step: Step,
-    remaining: u64
-) -> ExpressionResult
-    terminates by remaining
-{
-    transition remaining > 0 {
-        false -> ExpressionResult::Incomplete,
-        true -> {
-            transition step {
-                Step::Stop { result } -> result,
-                Step::Operand { cursor, depth } -> {
-                    match depth < stack.starts.length {
-                        true -> {
-                            stack.starts[depth] = |tokens|::stream_span(stream, cursor.pos).start as u64;
-                        },
-                        false -> {}
-                    };
-                    let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-                        true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, false),
-                        false -> |lookahead|::PRIMARY_DISPATCH_ERR
-                    };
-                    let next: Step = match head {
-                        |lookahead|::PRIMARY_DISPATCH_ERR -> {
-                            match |unary|::take_unary_prefix(source, stream, cursor) {
-                                |unary|::Take::Absent -> refuse(ExpressionError::ExpectedExpression, cursor),
-                                |unary|::Take::Taken { prefix, location, rest } ->
-                                    descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest)
-                            }
-                        },
-                        |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
-                        |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
-                        |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
-                        |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
-                        |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
-                        _ -> Step::Value {
-                                result: primary(source, stream, cursor, generation, table, head),
-                                depth: depth
-                            }
-                    };
-                    run(source, stream, generation, table, stack, next, remaining - 1)
+    step: Step
+) -> Step {
+    transition step {
+        Step::Stop { .. } -> step,
+        Step::Cast { .. } -> step,
+        Step::Operand { cursor, depth } -> {
+            match depth < stack.starts.length {
+                true -> {
+                    stack.starts[depth] = |tokens|::stream_span(stream, cursor.pos).start as u64;
                 },
-                Step::Value { result, depth } -> {
-                    transition result {
-                        ExpressionResult::Parsed { handle, rest } -> {
-                            let code: u8 = |input|::cursor_code(stream, rest);
-                            let next: Step = match {
-                                |generic|::at_expression_arguments(stream, rest) -> {
-                                    match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
-                                        |generic|::Result::Call { items, opening } ->
-                                            begin_arguments(source, stream, table, stack, depth, handle, items, opening),
-                                        |generic|::Result::Uninvoked { application, end, after } -> {
-                                            match starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
-                                                true -> Step::Stop { result: ExpressionResult::Incomplete },
-                                                false -> try_uninvoked_application(table, stack, depth, handle, rest, application, end, after)
-                                            }
-                                        },
-                                        |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
-                                        |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
+                false -> {}
+            };
+            let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
+                true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, false),
+                false -> |lookahead|::PRIMARY_DISPATCH_ERR
+            };
+            let next: Step = match head {
+                |lookahead|::PRIMARY_DISPATCH_ERR -> {
+                    match |unary|::take_unary_prefix(source, stream, cursor) {
+                        |unary|::Take::Absent -> refuse(ExpressionError::ExpectedExpression, cursor),
+                        |unary|::Take::Taken { prefix, location, rest } -> descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest)
+                    }
+                },
+                |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
+                |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
+                |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
+                |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
+                |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
+                _ -> Step::Value {
+                        result: primary(source, stream, cursor, generation, table, head),
+                        depth: depth
+                    }
+            };
+            next
+        },
+        Step::Value { result, depth } -> {
+            transition result {
+                ExpressionResult::Parsed { handle, rest } -> {
+                    let code: u8 = |input|::cursor_code(stream, rest);
+                    let next: Step = match {
+                        |generic|::at_expression_arguments(stream, rest) -> {
+                            match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
+                                |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, depth, handle, items, opening),
+                                |generic|::Result::Uninvoked { application, end, after } -> {
+                                    match starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
+                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        false -> try_uninvoked_application(table, stack, depth, handle, rest, application, end, after)
                                     }
                                 },
-                                code == |input|::PUNCT_LEFT_PAREN ->
-                                    begin_arguments(source, stream, table, stack, depth, handle, |generic|::StaticCallArguments { .. }, rest),
-                                code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
-                                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT ->
-                                    Step::Value { result: member(stream, table, handle, rest), depth: depth },
-                                _ -> chain_operand(source, stream, generation, table, stack, depth, handle, rest)
-                            };
-                            run(source, stream, generation, table, stack, next, remaining - 1)
+                                |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
+                                |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
+                            }
                         },
-                        _ -> result
-                    }
-                }
+                        code == |input|::PUNCT_LEFT_PAREN ->
+                            begin_arguments(source, stream, table, stack, depth, handle, |generic|::StaticCallArguments { .. }, rest),
+                        code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
+                        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT -> Step::Value { result: member(stream, table, handle, rest), depth: depth },
+                        code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS && prefixes_complete(stack, depth) ->
+                            Step::Cast { value: handle, cursor: rest, depth: depth },
+                        _ -> chain_operand(source, stream, generation, table, stack, depth, handle, rest)
+                    };
+                    next
+                },
+                _ -> Step::Stop { result: result }
             }
         }
     }
@@ -331,8 +344,8 @@ machine outer_chain(
     terminates by depth
 {
     transition {
-        depth == 0 -> true,
-        depth <= stack.frames.length && ((stack.frames[depth - 1] in Frame::Binary) || (stack.frames[depth - 1] in Frame::Prefix)) ->
+        depth == stack.base -> true,
+        depth > stack.base && depth <= stack.frames.length && ((stack.frames[depth - 1] in Frame::Binary) || (stack.frames[depth - 1] in Frame::Prefix)) ->
             outer_chain(stack, depth - 1),
         _ -> false
     }
@@ -355,7 +368,7 @@ machine chain_operand(
         false -> found
     };
     let code: u8 = |input|::cursor_code(stream, rest);
-    transition depth > 0 && depth <= stack.frames.length {
+    transition depth > stack.base && depth <= stack.frames.length {
         true -> {
             let frame: Frame = stack.frames[depth - 1];
             // Prefixes reduce after postfixes and before any infix.
@@ -375,9 +388,9 @@ machine chain_operand(
                             }
                         },
                         Frame::Match { state } -> {
-                            // An unconsumed cast or membership suffix still belongs to
+                            // A membership suffix still belongs to
                             // the operand, not to the separator between match arms.
-                            transition code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+                            transition (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
                                     |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
                                     "in"
                                 )) {
@@ -468,7 +481,7 @@ machine chain_operand(
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW || range_separator(code));
-            transition depth == 0 && (stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
+            transition depth == stack.base && (stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
                 true -> Step::Stop {
                         result: ExpressionResult::Parsed { handle: right, rest: rest }
@@ -1253,7 +1266,7 @@ machine allows_constructor(
 ) -> bool
     terminates by depth
 {
-    transition depth > 0 && depth <= stack.frames.length {
+    transition depth > stack.base && depth <= stack.frames.length {
         false -> !before_body(stack.goal),
         true -> {
             transition stack.frames[depth - 1] {

@@ -2,6 +2,7 @@
 // The statement sequence owns rollback of speculative selectors and calls.
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -80,15 +81,7 @@ machine proofs(
             transition {
                 count == 0 || |input|::cursor_code(stream, equal) != |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> Result::NoMatch,
                 count > 4294967295u64 - (base as u64) -> Result::Incomplete,
-                _ ->
-                    parse_call(
-                        source,
-                        stream,
-                        |input|::cursor_advance(stream, equal),
-                        generation,
-                        @mutable table.expressions,
-                        |values|::appended_span(base, generation, count)
-                    )
+                _ -> parse_call(source, stream, |input|::cursor_advance(stream, equal), generation, table, |values|::appended_span(base, generation, count))
             }
         },
         false -> {
@@ -144,14 +137,17 @@ machine parse_call(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |values|::ExpressionTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     bindings: |spans|::PageHandleSpan
 ) -> Result {
-    transition |expressions|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, table) {
+    transition |refs|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, table) {
         |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let id: u64 = handle.arena_index as u64;
-            transition id > 0 && id <= table.nodes.length && (table.nodes[id - 1] in |values|::ExpressionNode::Call) && |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
+            transition id > 0 && id <= table.expressions.nodes.length && (table.expressions.nodes[id - 1] in |values|::ExpressionNode::Call) && |input|::cursor_code(
+                    stream,
+                    rest
+                ) == |input|::PUNCT_SEMICOLON {
                 false -> Result::NoMatch,
                 true -> Result::Parsed {
                         value: |flow|::TableProofOutputBindingStatement { bindings: bindings, call: handle },
