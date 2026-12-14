@@ -520,6 +520,9 @@ pub(crate) struct Program<'t> {
         Option<terminal_psi::StructuralAccess>,
         StructuralTypeId,
     )>,
+    /// Intermediate `ElementView` rows synthesized between removal and addition
+    /// in a simultaneous slice-element domain cast (`as [-A +B]`).
+    intermediate_element_views: arena::IdSet<StructuralTypeId>,
     /// Synthetic `StorageShape::FixedArray` records.
     fixed_array_records: Vec<(
         StructuralTypeId,
@@ -1054,6 +1057,7 @@ impl<'t> Program<'t> {
             byte_sequence_records: Vec::new(),
             activation_backings: Vec::new(),
             element_view_records: Vec::new(),
+            intermediate_element_views: arena::IdSet::new(),
             fixed_array_records: Vec::new(),
             package_witnesses: Default::default(),
             package_schemas: Vec::new(),

@@ -158,7 +158,7 @@ fn package_field_paths(
         }
         // A reference stores its descriptor. Its pointee is separate storage.
         (StructuralTypeShape::Reference { .. }, StructuralTypeShape::Reference { .. }) => {
-            paths.push((Vec::new(), Vec::new()))
+            paths.push((prefix_a.clone(), prefix_b.clone()))
         }
         _ => return None,
     }

@@ -935,6 +935,7 @@ impl Program<'_> {
             ..base_record
         };
         let new_id = self.push_record_row(new_record, base_source);
+        self.intermediate_element_views.insert(new_id);
         Ok(ValueType::Record(new_id, slice_qualification, regions))
     }
 

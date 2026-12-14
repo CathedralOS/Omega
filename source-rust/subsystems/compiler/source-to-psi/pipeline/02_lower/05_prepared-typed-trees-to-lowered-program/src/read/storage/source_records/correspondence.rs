@@ -554,6 +554,7 @@ impl Program<'_> {
         mut source: SourceTypeApplication,
         mut element: StructuralTypeId,
         mut qualification: crate::body::Qualification,
+        intermediate_element_view: bool,
     ) -> Checked<bool> {
         for _ in 0..self.records.len() {
             let Some(row) = self.records.get(element) else {
@@ -562,7 +563,13 @@ impl Program<'_> {
             let Some(view) =
                 crate::read::source_views::source_view(self.typed, source.clone(), owner, machine)?
             else {
-                if !qualification.is_none() {
+                let plain_intermediate = intermediate_element_view
+                    && !matches!(
+                        row.shape,
+                        crate::StorageShape::PrimitiveScalar { qualification, .. }
+                            if !qualification.is_none()
+                    );
+                if !qualification.is_none() || plain_intermediate {
                     source.reference = self
                         .typed
                         .type_reference_table
@@ -902,6 +909,7 @@ impl Program<'_> {
                     slice_element,
                     element,
                     qualification,
+                    self.intermediate_element_views.contains(record),
                 )? {
                     return Err(malformed(
                         machine,
