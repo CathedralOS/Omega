@@ -172,7 +172,16 @@ public machine test_single_file_lexical_refusals_and_reuse()
         }
     };
     check(!parsed.tokens.finished && parsed.tokens.token_len == 0);
-    check(|syntax|::parse_text("machine", @mutable parsed) in |syntax|::ParseResult::Incomplete);
+    match |syntax|::parse_text("machine", @mutable parsed) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 7 && error.end == 7);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(parsed.tokens.finished && parsed.tokens.token_len == 1);
+    check(parsed.roots.count == 0 && parsed.roots.used == 0);
     check(|syntax|::parse_text("", @mutable parsed) in |syntax|::ParseResult::Complete);
     check(parsed.tokens.finished && parsed.tokens.token_len == 0);
 }
