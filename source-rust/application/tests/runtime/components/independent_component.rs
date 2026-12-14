@@ -448,15 +448,12 @@ fn selected_component_wait_needs_progress_for_the_receivers_actual_input() {
 public TwoWaits satisfies Wait {
     machine until_clear(signal: @Signal) terminates? { wait_for_clear(signal); wait_for_clear(signal); }
 }
-machine loop_wait(signal: @Signal, remaining: u32) terminates? {
-    transition remaining > 0 {
-        true -> { wait_for_clear(signal); loop_wait(signal, remaining - 1) },
-        false -> done()
-    }
-    machine done() {}
-}
 public UnprojectedWait satisfies Wait {
-    machine until_clear(signal: @Signal) terminates? { loop_wait(signal, 2); }
+    machine until_clear(signal: @Signal) terminates? {
+        mutable local: Signal;
+        local.word.store(signal.word.load(Receive), Publish);
+        wait_for_clear(@local);
+    }
 }",
     );
     let build = read("application/build.omg");
@@ -471,7 +468,7 @@ public UnprojectedWait satisfies Wait {
     ] {
         let mut work = application
             .replace("machine main()", "public machine work(input: u32)")
-            .replace("{", &format!("{requires} {{"))
+            .replace("terminates? {", &format!("{requires} terminates? {{"))
             .replace("store(0, Publish)", "store(input, Publish)");
         work.push_str("machine main() reaches |signals|::Wait terminates? { work(2); }");
         if lend_before_wait {
@@ -490,8 +487,8 @@ public UnprojectedWait satisfies Wait {
             );
             work.push_str(
                 "
-data Action = machine(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait;
-machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait {
+data Action = machine(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait terminates?;
+machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait terminates? {
     |signals|::Wait::until_clear(signal);
 }",
             );
@@ -545,11 +542,23 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
                 |_| None,
             );
             if components::is_provider(provider, "UnprojectedWait") {
-                let failure =
-                    failure.expect("an unprojected or unvisited input obligation stays open");
-                assert_eq!(failure.cause, ProgressFailure::UnprovedImport);
+                let failure = failure
+                    .expect("an unprojected local wait cannot be proved from receiver input");
+                assert_eq!(failure.cause, ProgressFailure::Unproved);
                 if !use_descriptor {
                     assert_eq!(failure.machine, entry);
+                }
+                let ambiguous = invocation_progress_failure(
+                    receiver.view(),
+                    entry,
+                    ProgressScope::Executable,
+                    [&admitted, &admitted],
+                    |_| None,
+                )
+                .expect("a duplicate import selection must stay unresolved");
+                assert_eq!(ambiguous.cause, ProgressFailure::UnprovedImport);
+                if !use_descriptor {
+                    assert_eq!(ambiguous.machine, entry);
                 }
             } else if (components::is_provider(provider, "ObservedWait")
                 || components::is_provider(provider, "TwoWaits"))
@@ -568,7 +577,16 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
                     .find(|op| op.id == failure.operation)
                     .unwrap();
                 if use_descriptor {
-                    assert!(call.kind.callable_invocation().is_some(), "{call:?}");
+                    assert!(
+                        call.kind.callable_invocation().is_some()
+                            || call.declared_invocation().is_some_and(|inv| {
+                                inv.callee
+                                    == terminal_psi::TargetMachineCallable::Boundary(
+                                        admitted.receiving_boundary(),
+                                    )
+                            }),
+                        "{call:?}"
+                    );
                 } else {
                     assert_eq!(
                         call.declared_invocation().unwrap().callee,
