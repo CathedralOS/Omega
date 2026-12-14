@@ -557,8 +557,7 @@ machine copy_bytes_loop(
     terminates by source.length - source_index
 {
     transition source_index >= source.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             destination[destination_offset + source_index] = source[source_index];
             copy_bytes_loop(source, source_index + 1u64, destination, destination_offset)
@@ -642,69 +641,81 @@ public machine encode_publication_journal(
     maximum_journal_bytes: u64,
     output: @mutable [u8]
 ) -> JournalEncodeResult {
-    match proposal_digest_hex.length != 64u64 || !verify_hex_digest_loop(proposal_digest_hex, 0u64, 0u64) {
-        true -> JournalEncodeResult { status: JOURNAL_ERR_INVALID_DIGEST, bytes_written: 0u64 },
+    match command_kind != COMMAND_INSTALL && command_kind != COMMAND_UPDATE {
+        true -> JournalEncodeResult { status: JOURNAL_ERR_UNEXPECTED_ROW, bytes_written: 0u64 },
         false ->
-            match before_build.length > maximum_file_bytes || after_build.length > maximum_file_bytes || (has_before_lock && before_lock.length > maximum_file_bytes)
-                    || after_lock.length > maximum_file_bytes {
-                true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
-                false -> {
-                    let command_length: u64 = match command_kind == COMMAND_INSTALL {
-                        true -> 8u64,
-                        false -> 7u64
-                    };
-                    let before_build_digits: u64 = decimal_digit_count(before_build.length);
-                    let after_build_digits: u64 = decimal_digit_count(after_build.length);
-                    let after_lock_digits: u64 = decimal_digit_count(after_lock.length);
-                    let before_lock_body_length: u64 = match has_before_lock {
-                        true ->
-                            match before_lock.length <= 1048576u64 && decimal_digit_count(before_lock.length) <= 20u64 {
-                                true -> before_lock.length + decimal_digit_count(before_lock.length) + 2u64,
-                                false -> maximum_journal_bytes
-                            },
-                        false -> 7u64
-                    };
-                    let lengths_bounded: bool = before_build.length <= 1048576u64 && after_build.length <= 1048576u64 && after_lock.length <= 1048576u64
-                        && before_build_digits <= 20u64 && after_build_digits <= 20u64 && after_lock_digits <= 20u64 && before_lock_body_length <= 1048600u64;
-                    match !lengths_bounded {
+            match proposal_digest_hex.length != 64u64 || !verify_hex_digest_loop(proposal_digest_hex, 0u64, 0u64) {
+                true -> JournalEncodeResult { status: JOURNAL_ERR_INVALID_DIGEST, bytes_written: 0u64 },
+                false ->
+                    match before_build.length > maximum_file_bytes || after_build.length > maximum_file_bytes || (has_before_lock && before_lock.length > maximum_file_bytes)
+                            || after_lock.length > maximum_file_bytes || output.length > MAX_SAFE_BUFFER_BYTES {
                         true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
                         false -> {
-                            let total_bytes: u64 = 28u64 + command_length + 65u64 + 13u64 + before_build_digits + 2u64 + before_build.length + 12u64 + after_build_digits + 2u64 + after_build.length + 12u64 + before_lock_body_length + 11u64 + after_lock_digits + 2u64 + after_lock.length;
-                            match total_bytes > maximum_journal_bytes || total_bytes > output.length {
+                            let command_length: u64 = match command_kind == COMMAND_INSTALL {
+                                true -> 8u64,
+                                false -> 7u64
+                            };
+                            let before_build_digits: u64 = decimal_digit_count(before_build.length);
+                            let after_build_digits: u64 = decimal_digit_count(after_build.length);
+                            let after_lock_digits: u64 = decimal_digit_count(after_lock.length);
+                            let before_lock_body_length: u64 = match has_before_lock {
+                                true ->
+                                    match before_lock.length <= 1048576u64 && decimal_digit_count(before_lock.length) <= 20u64 {
+                                        true -> before_lock.length + decimal_digit_count(before_lock.length) + 2u64,
+                                        false -> maximum_journal_bytes
+                                    },
+                                false -> 7u64
+                            };
+                            let lengths_bounded: bool = before_build.length <= 1048576u64 && after_build.length <= 1048576u64 && after_lock.length <= 1048576u64
+                                && before_build_digits <= 20u64 && after_build_digits <= 20u64 && after_lock_digits <= 20u64 && before_lock_body_length <= 1048600u64;
+                            match !lengths_bounded {
                                 true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
                                 false -> {
-                                    let header: [u8; 28] = header_bytes();
-                                    let install_prefix: [u8; 8] = install_prefix_bytes();
-                                    let update_prefix: [u8; 7] = update_prefix_bytes();
-                                    let newline_slice: [u8; 1] = [NEWLINE_BYTE];
-                                    let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
-                                    let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
-                                    let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
-                                    let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
-                                    let absent_line: [u8; 7] = absent_line_bytes();
-                                    let cursor_after_header: u64 = append_bytes(output, 0u64, @header[..]);
-                                    let cursor_after_cmd: u64 = match command_kind == COMMAND_INSTALL {
-                                        true -> append_bytes(output, cursor_after_header, @install_prefix[..]),
-                                        false -> append_bytes(output, cursor_after_header, @update_prefix[..])
-                                    };
-                                    let cursor_after_digest: u64 = append_bytes(output, cursor_after_cmd, proposal_digest_hex);
-                                    let cursor_after_digest_nl: u64 = append_bytes(output, cursor_after_digest, @newline_slice[..]);
-                                    let cursor_after_bb: u64 = append_payload_row(output, cursor_after_digest_nl, @before_build_prefix[..], before_build);
-                                    let cursor_after_ab: u64 = append_payload_row(output, cursor_after_bb, @after_build_prefix[..], after_build);
-                                    let cursor_after_bl: u64 = match has_before_lock {
-                                        true -> append_payload_row(output, cursor_after_ab, @before_lock_prefix[..], before_lock),
+                                    let total_bytes: u64 = 28u64 + command_length + 65u64 + 13u64 + before_build_digits + 2u64 + before_build.length + 12u64 + after_build_digits + 2u64 + after_build.length + 12u64 + before_lock_body_length + 11u64 + after_lock_digits + 2u64 + after_lock.length;
+                                    match total_bytes > maximum_journal_bytes || total_bytes > output.length {
+                                        true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
                                         false -> {
-                                            let cursor_bl_label: u64 = append_bytes(output, cursor_after_ab, @before_lock_prefix[..]);
-                                            append_bytes(output, cursor_bl_label, @absent_line[..])
+                                            let header: [u8; 28] = header_bytes();
+                                            let install_prefix: [u8; 8] = install_prefix_bytes();
+                                            let update_prefix: [u8; 7] = update_prefix_bytes();
+                                            let newline_slice: [u8; 1] = [NEWLINE_BYTE];
+                                            let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
+                                            let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
+                                            let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
+                                            let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
+                                            let absent_line: [u8; 7] = absent_line_bytes();
+                                            let cursor_after_header: u64 = append_bytes(output, 0u64, @header[..]);
+                                            let cursor_after_cmd: u64 = match command_kind == COMMAND_INSTALL {
+                                                true -> append_bytes(output, cursor_after_header, @install_prefix[..]),
+                                                false -> append_bytes(output, cursor_after_header, @update_prefix[..])
+                                            };
+                                            let cursor_after_digest: u64 = append_bytes(output, cursor_after_cmd, proposal_digest_hex);
+                                            let cursor_after_digest_nl: u64 = append_bytes(output, cursor_after_digest, @newline_slice[..]);
+                                            let cursor_after_bb: u64 = append_payload_row(
+                                                output,
+                                                cursor_after_digest_nl,
+                                                @before_build_prefix[..],
+                                                before_build
+                                            );
+                                            let cursor_after_ab: u64 = append_payload_row(output, cursor_after_bb, @after_build_prefix[..], after_build);
+                                            let cursor_after_bl: u64 = match has_before_lock {
+                                                true -> append_payload_row(output, cursor_after_ab, @before_lock_prefix[..], before_lock),
+                                                false -> {
+                                                    let cursor_bl_label: u64 = append_bytes(output, cursor_after_ab, @before_lock_prefix[..]);
+                                                    append_bytes(output, cursor_bl_label, @absent_line[..])
+                                                }
+                                            };
+                                            let cursor_end: u64 = append_payload_row(output, cursor_after_bl, @after_lock_prefix[..], after_lock);
+                                            match cursor_end != total_bytes {
+                                                true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
+                                                false -> JournalEncodeResult { status: JOURNAL_OK, bytes_written: cursor_end }
+                                            }
                                         }
-                                    };
-                                    let cursor_end: u64 = append_payload_row(output, cursor_after_bl, @after_lock_prefix[..], after_lock);
-                                    JournalEncodeResult { status: JOURNAL_OK, bytes_written: cursor_end }
+                                    }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }
