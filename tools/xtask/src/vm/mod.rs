@@ -84,7 +84,10 @@ report() {
   printf 'path %s\n' "$d"
   printf 'now %s\n' "$(date +%s)"
   for f in started running exit; do
-    if [ -f "$d/$f" ]; then printf '%s %s\n' "$f" "$(cat "$d/$f")"; fi
+    if [ -s "$d/$f" ]; then
+      value=$(cat "$d/$f" 2> /dev/null)
+      if [ -n "$value" ]; then printf '%s %s\n' "$f" "$value"; fi
+    fi
   done
   r=$(cat "$d/runner" 2> /dev/null) && [ -n "$r" ] && kill -0 "$r" 2> /dev/null && printf 'alive\n'
   if [ "$2" = full ]; then printf 'log\n'; cat "$d/log" 2> /dev/null; fi
@@ -531,19 +534,31 @@ fn parse_reports(text: &str) -> Result<(Option<String>, Vec<Report>), String> {
         match key {
             "path" => value.clone_into(&mut report.path),
             "now" => report.now = parse_number(key, value)?,
-            "started" => report.started = Some(parse_number(key, value)?),
-            "running" => report.running = Some(parse_number(key, value)?),
+            "started" => {
+                if !value.trim().is_empty() {
+                    report.started = Some(parse_number(key, value)?);
+                }
+            }
+            "running" => {
+                if !value.trim().is_empty() {
+                    report.running = Some(parse_number(key, value)?);
+                }
+            }
             "exit" => {
                 let trimmed = value.trim();
-                let (code_text, ended) = match trimmed.split_once(' ') {
-                    Some((code_text, ended_text)) => (code_text, parse_number(key, ended_text)?),
-                    // Older hand-written VM jobs recorded only the exit code without a timestamp.
-                    None => (trimmed, report.now),
-                };
-                let code = code_text
-                    .parse()
-                    .map_err(|_| format!("bad exit code `{code_text}` from the VM"))?;
-                report.exit = Some((code, ended));
+                if !trimmed.is_empty() {
+                    let (code_text, ended) = match trimmed.split_once(' ') {
+                        Some((code_text, ended_text)) => {
+                            (code_text, parse_number(key, ended_text)?)
+                        }
+                        // Older hand-written VM jobs recorded only the exit code without a timestamp.
+                        None => (trimmed, report.now),
+                    };
+                    let code = code_text
+                        .parse()
+                        .map_err(|_| format!("bad exit code `{code_text}` from the VM"))?;
+                    report.exit = Some((code, ended));
+                }
             }
             "alive" => report.alive = true,
             "log" => {
@@ -628,10 +643,13 @@ fn duration(seconds: u64) -> String {
 
 /// One line saying what the job is doing and for how long.
 fn headline(host: &str, report: &Report) -> String {
-    let elapsed = report.elapsed().map(duration).unwrap_or_default();
+    let elapsed = report.elapsed().map(duration);
     let state = match report.state() {
         State::Starting => "starting: vm-heavy has not taken the lock yet".to_owned(),
-        State::Running => format!("running for {elapsed}"),
+        State::Running => match elapsed {
+            Some(elapsed) => format!("running for {elapsed}"),
+            None => "running".to_owned(),
+        },
         State::Refused => "refused by vm-heavy: another heavy job holds this machine".to_owned(),
         State::Finished(code) => {
             let ago = report
@@ -639,11 +657,19 @@ fn headline(host: &str, report: &Report) -> String {
                 .map(|(_, ended)| duration(report.now.saturating_sub(ended)))
                 .unwrap_or_default();
             let outcome = if code == 0 { "finished" } else { "failed" };
-            format!("{outcome}, exit {code}, after {elapsed}, {ago} ago")
+            match elapsed {
+                Some(elapsed) => format!("{outcome}, exit {code}, after {elapsed}, {ago} ago"),
+                None => format!("{outcome}, exit {code}, {ago} ago"),
+            }
         }
-        State::Lost => format!(
-            "lost after {elapsed}: its runner is gone without an exit record (VM restart or kill?)"
-        ),
+        State::Lost => match elapsed {
+            Some(elapsed) => format!(
+                "lost after {elapsed}: its runner is gone without an exit record (VM restart or kill?)"
+            ),
+            None => {
+                "lost: its runner is gone without an exit record (VM restart or kill?)".to_owned()
+            }
+        },
     };
     format!("{host} {}: {state}", report.label)
 }

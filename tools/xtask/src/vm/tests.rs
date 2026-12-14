@@ -154,6 +154,41 @@ fn states_follow_the_runner_and_its_exit_record() {
 }
 
 #[test]
+fn empty_metadata_fields_do_not_break_status_parsing() {
+    let text = "lock\n\
+                label partial-exit\npath /j/partial-exit\nnow 50\nstarted \nexit 143\n\
+                label partial-lost\npath /j/partial-lost\nnow 50\nstarted   \nrunning \nexit \n";
+    let (lock, reports) = parse_reports(text).unwrap();
+    assert_eq!(lock, None);
+    assert_eq!(reports.len(), 2);
+
+    assert_eq!(reports[0].started, None);
+    assert_eq!(reports[0].state(), State::Finished(143));
+    assert_eq!(reports[0].elapsed(), None);
+    assert_eq!(
+        headline("omega-mac", &reports[0]),
+        "omega-mac partial-exit: failed, exit 143, 0s ago"
+    );
+
+    assert_eq!(reports[1].started, None);
+    assert_eq!(reports[1].running, None);
+    assert_eq!(reports[1].exit, None);
+    assert_eq!(reports[1].state(), State::Lost);
+    assert_eq!(
+        headline("omega-mac", &reports[1]),
+        "omega-mac partial-lost: lost: its runner is gone without an exit record (VM restart or kill?)"
+    );
+
+    // Non-empty invalid values still fail closed.
+    assert!(parse_reports("label a\nstarted nope\n").is_err());
+    assert!(parse_reports("label a\nrunning nope\n").is_err());
+
+    let script = status_script(None);
+    assert!(script.contains("if [ -s \"$d/$f\" ]; then"));
+    assert!(script.contains("if [ -n \"$value\" ]; then"));
+}
+
+#[test]
 fn the_summary_counts_test_lines_and_groups_divergence_and_error_lines() {
     let log = "\
 running 3 tests
