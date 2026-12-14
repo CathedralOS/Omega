@@ -996,6 +996,9 @@ fn compile_target(
                 .filter(|row| row.profile() == profile)
                 .cloned()
                 .collect();
+            let events = report_requested
+                .then(worker_budget::begin_event_report)
+                .flatten();
             let native_rules = report_requested
                 .then(|| deployment.stage().optimizations().project_post_terminal());
             let compiled = observer.record_timeline("compile_native", || {
@@ -1038,6 +1041,15 @@ fn compile_target(
                         psi_statistics(program.psi_artifact()),
                         rules.len()
                     );
+                    if let Some(events) = &events {
+                        use std::fmt::Write as _;
+                        for ((machine, event), count) in events.counts() {
+                            let _ = write!(
+                                report,
+                                "\noptimizer: machine={machine} {event} count={count}"
+                            );
+                        }
+                    }
                     if observer.wants_optimization_report() {
                         memory::append(&mut report, &product);
                     }

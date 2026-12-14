@@ -372,6 +372,12 @@ pub(super) fn schedule_with_policy(
     // Revisit earlier consumers even when the last copy has disappeared.
     // Both passes spend the same search budget and require strict savings.
     for revisit in [false, true] {
+        if revisit && policy.revisit {
+            super::graph_event(format_args!(
+                "revisit {}",
+                if changed { "attempt" } else { "no_repair" }
+            ));
+        }
         if revisit && (!policy.revisit || !changed) {
             break;
         }
@@ -471,6 +477,9 @@ pub(super) fn schedule_with_policy(
                     && let Some(next) = place(&actions, required)
                     && next.cost(architecture, vectors).0 < old_bytes - new_bytes
                 {
+                    if revisit {
+                        super::graph_event(format_args!("revisit improved"));
+                    }
                     changed = true;
                     best = next;
                     pending = required;

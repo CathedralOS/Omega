@@ -54,33 +54,50 @@ pub(crate) fn apply(
     let mut candidates = budget.candidates().min(256);
     let mut checks = budget.validation_steps().min(65_536);
     for original in functions {
+        let record = |reason: &str| {
+            worker_budget::record_event(
+                original.machine.get(),
+                format_args!(
+                    "{} {reason} blocks={} calls={}",
+                    if mode.schedule { "schedule" } else { "reduce" },
+                    original.blocks.len(),
+                    original.calls.len()
+                ),
+            )
+        };
         if remaining == 0 || candidates == 0 || visits == 0 {
             break;
         }
         visits -= 1;
         if original.blocks.len() != 1 || original.calls.len() < 2 || original.calls.len() > 128 {
+            record("shape");
             continue;
         }
         let length = original.blocks[0].instructions.len();
         let extent = (length + original.virtual_registers.len()) as u64;
         if length > 1024 || extent > 4096 || extent > visits || extent > checks {
+            record("size_or_budget");
             continue;
         }
         visits -= extent;
         candidates -= 1;
         let Some((mut candidate, _, _, regrouped, _)) = plan(original, mode) else {
+            record("no_plan");
             continue;
         };
         checks -= extent;
         // This checker observes unrenumbered IDs, including every frozen row.
         if !certificate::valid(original, &candidate, regrouped, mode.schedule) {
+            record("invalid");
             continue;
         }
         let old = cost(original);
         let new = cost(&candidate);
         if new.peak > old.peak || new.crossings > old.crossings {
+            record("pressure");
             continue;
         }
+        record("accepted");
         renumber_function(&mut candidate);
         *original = candidate;
         remaining -= 1;

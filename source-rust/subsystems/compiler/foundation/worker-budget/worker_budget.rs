@@ -151,7 +151,52 @@ struct QueueState {
     shutdown: bool,
 }
 
+/// Counts are scoped to one invocation and sorted independently of worker order.
+type EventCounts = std::collections::BTreeMap<(u64, String), usize>;
+
+pub struct EventReport(Arc<PoolState>);
+
+pub fn begin_event_report() -> Option<EventReport> {
+    let pool = current_pool()?;
+    pool.reporting
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .ok()?;
+    Some(EventReport(pool))
+}
+
+impl EventReport {
+    pub fn counts(&self) -> EventCounts {
+        std::mem::take(&mut *self.0.events.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl Drop for EventReport {
+    fn drop(&mut self) {
+        self.0
+            .events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.0.reporting.store(false, Ordering::Release);
+    }
+}
+
+pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
+    CURRENT_POOL.with(|cell| {
+        let pool = cell.borrow();
+        if let Some(pool) = pool
+            .as_ref()
+            .filter(|p| p.reporting.load(Ordering::Relaxed))
+        {
+            let mut events = pool.events.lock().unwrap_or_else(|e| e.into_inner());
+            *events.entry((id, event.to_string())).or_default() += 1;
+        }
+    });
+}
+
 pub(crate) struct PoolState {
+    reporting: AtomicBool,
+    events: Mutex<EventCounts>,
     workers: usize,
     queued: AtomicUsize,
     push_epoch: AtomicU64,
@@ -163,6 +208,8 @@ impl PoolState {
     fn new(workers: usize) -> Self {
         Self {
             workers,
+            reporting: AtomicBool::new(false),
+            events: Mutex::default(),
             queued: AtomicUsize::new(0),
             push_epoch: AtomicU64::new(1),
             state: Mutex::new(QueueState {

@@ -23,6 +23,13 @@ fn prepare_shift_count(
     if let Some((c_slot, c_int)) = e.builder.resolve_wide(count_value) {
         // Wide shift count: check or reduce modulo `width` (which fits in u16 <= 4096).
         let c_ptr = e.slot_addr(c_slot)?;
+        // A power-of-two modulus depends only on the low bits, including
+        // for a negative two's-complement count.
+        if width.is_power_of_two() && matches!(policy, WidePolicy::Wrapping) {
+            let low = e.load_u64(c_ptr, 0)?;
+            let mask = e.const_u64(width - 1)?;
+            return e.bin(SelectedInstructionKind::BitwiseAndI64, low, mask);
+        }
         let c_limbs = limbs(c_int);
         let c_signed = c_int.sign() == IntegerSign::Signed;
         match policy {
