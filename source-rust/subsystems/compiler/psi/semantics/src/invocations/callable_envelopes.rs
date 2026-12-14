@@ -381,6 +381,23 @@ pub fn validate_callable_operational_refinements(
     check_callable_descriptor_refinements(module).map_err(|(_, _, reason)| reason)
 }
 
+// Validation establishes Parameter < Service < ProjectedParameter. Skip
+// the parameter prefix and stop at the first projected invocation.
+fn published_services_match(
+    invocations: &[TerminalCallableInvocation],
+    published: &[ServiceId],
+) -> bool {
+    let start = invocations
+        .partition_point(|entry| matches!(entry, TerminalCallableInvocation::Parameter(_)));
+    invocations[start..]
+        .iter()
+        .map_while(|entry| match entry {
+            TerminalCallableInvocation::Service(service) => Some(*service),
+            _ => None,
+        })
+        .eq(published.iter().copied())
+}
+
 /// Validate the structural integrity of every published callable envelope and
 /// descriptor link in `module`, without judging whether each selected machine
 /// fits its destination contract's operational ceilings.
@@ -434,17 +451,10 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
             contract.parameters.iter().map(|formal| formal.scalar_type),
             &contract.structural_parameters,
         )?;
-        let entries = row
-            .envelope
-            .invocations
-            .iter()
-            .filter_map(|entry| match entry {
-                TerminalCallableInvocation::Service(service) => Some(*service),
-                TerminalCallableInvocation::Parameter(_)
-                | TerminalCallableInvocation::ProjectedParameter { .. } => None,
-            });
-        if !entries.eq(contract.published_synchronous_entries.iter().copied())
-            || row.envelope.service_reach != contract.published_service_ceiling
+        if !published_services_match(
+            &row.envelope.invocations,
+            &contract.published_synchronous_entries,
+        ) || row.envelope.service_reach != contract.published_service_ceiling
             || row.envelope.suspends != contract.published_may_suspend
             || row.envelope.blocks != contract.published_may_block
             || row.envelope.suspends != declaration.published_may_suspend
@@ -476,16 +486,10 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
             .declaration
             .as_ref()
             .ok_or("named callable envelope lost its checked declaration")?;
-        let entries = row
-            .envelope
-            .invocations
-            .iter()
-            .filter_map(|entry| match entry {
-                TerminalCallableInvocation::Service(service) => Some(*service),
-                TerminalCallableInvocation::Parameter(_)
-                | TerminalCallableInvocation::ProjectedParameter { .. } => None,
-            });
-        if !entries.eq(machine.published_synchronous_entries.iter().copied()) {
+        if !published_services_match(
+            &row.envelope.invocations,
+            &machine.published_synchronous_entries,
+        ) {
             return Err("named callable invocation envelope differs from its checked publication");
         }
         if row.envelope.service_reach != machine.published_service_ceiling
@@ -814,6 +818,57 @@ mod tests {
         assert_eq!(check(ordered, &[7, 7], 1), authority_error);
         assert_eq!(check(ordered, &[19, 7], 1), authority_error);
         assert_eq!(check(&[], &[], 1), invocation_error);
+        let high = (1_u64 << 32) + 7;
+        let services = [u64::MAX, high, 1];
+        assert_eq!(check(&services, &[1, high, u64::MAX], high), Ok(()));
+        assert_eq!(check(&services, &[7], high), authority_error);
+        assert_eq!(check(&services, &[high], 7), invocation_error);
+        assert_eq!(check(&[7], &[7], high), invocation_error);
+        assert_eq!(check(&[7, high], &[7, high], high), Ok(()));
+    }
+
+    #[test]
+    fn service_publication_and_refinement_keep_full_width_identities() {
+        use semantic_vocabulary::SynchronousInvocation::{Parameter, ProjectedParameter, Service};
+        let low = ServiceId::new(7).unwrap();
+        let high = ServiceId::new((1_u64 << 32) + 7).unwrap();
+        let last = ServiceId::new(u64::MAX).unwrap();
+        let invocations = [
+            Parameter(7),
+            Service(high),
+            Service(last),
+            ProjectedParameter {
+                parameter: 7,
+                path: vec![NamedStep::Referent],
+            },
+        ];
+        assert!(published_services_match(&invocations, &[high, last]));
+        assert!(published_services_match(&invocations[..1], &[]));
+        assert!(published_services_match(&invocations[3..], &[]));
+        assert!(!published_services_match(&invocations, &[low, last]));
+        assert!(!published_services_match(&invocations, &[high]));
+        assert!(!published_services_match(&invocations, &[high, last, low]));
+
+        let envelope = |reach: &[ServiceId], target| TerminalCallableEnvelope {
+            service_reach: reach.to_vec(),
+            invocations: vec![Service(target)],
+            suspends: false,
+            blocks: false,
+            termination: TerminalCallableTermination::NotGuaranteed,
+        };
+        let required = envelope(&[high, last], high);
+        assert_eq!(
+            callable_envelope_refines(&required, &envelope(&[last, high], high)),
+            Ok(())
+        );
+        assert_eq!(
+            callable_envelope_refines(&required, &envelope(&[low], high)),
+            Err("selected machine exceeds the callable service ceiling")
+        );
+        assert_eq!(
+            callable_envelope_refines(&required, &envelope(&[high], low)),
+            Err("selected machine exceeds the callable invocation ceiling")
+        );
     }
 
     #[test]
