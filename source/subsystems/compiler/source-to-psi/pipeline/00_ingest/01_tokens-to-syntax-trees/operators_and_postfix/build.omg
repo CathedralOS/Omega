@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_operators_and_postfix" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
     _ = builder.tests.group::<|test|::Stage01OperatorsAndPostfixTests::run>();
 }

@@ -1,6 +1,8 @@
 // Stage 01 operator-spelling scanning, range separators, and test-group facet rewriting.
 // Mirrors `01_tokens-to-syntax-trees/src/{declarations/operators.rs,expressions/postfix.rs}`.
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 
 public const OPERATOR_KIND_UNKNOWN: u8 = 0u8;
@@ -11,18 +13,13 @@ public const RANGE_SEP_NONE: u8 = 0u8;
 public const RANGE_SEP_EXCLUSIVE: u8 = 1u8;
 public const RANGE_SEP_INCLUSIVE: u8 = 2u8;
 
-public data SourcePunctuationToken [copy] {
-    is_punctuation: bool;
-    punctuation_kind: u8;
-    byte_start: u64;
-    byte_end: u64;
-}
-
 public data OperatorSliceResult [copy] {
     byte_start: u64;
     byte_end: u64;
     tokens_consumed: u64;
     classification: u8;
+    // Valid only for OPERATOR_KIND_VALID. Addition has spelling zero.
+    spelling: u8;
 }
 
 public data TestGroupFacetCheck [copy] {
@@ -34,130 +31,97 @@ public data TestGroupFacetCheck [copy] {
     last_member_is_tests: bool;
 }
 
-machine bytes_equal_two(
-    slice: @[u8],
-    first: u8,
-    second: u8
+machine is_policy_base(
+    symbol: @[u8]
 ) -> bool {
-    match slice.length == 2u64 {
+    let base: |semantics|::OperatorSpellingResult = |semantics|::operator_from_symbol(symbol);
+    base.found && (base.op == |semantics|::OP_ADD || base.op == |semantics|::OP_SUBTRACT || base.op == |semantics|::OP_MULTIPLY || base.op == |semantics|::OP_DIVIDE
+        || base.op == |semantics|::OP_MODULO || base.op == |semantics|::OP_SHIFT_LEFT || base.op == |semantics|::OP_SHIFT_RIGHT)
+}
+
+machine has_policy_suffix(
+    symbol: @[u8]
+) -> bool {
+    match symbol.length > 1u64 {
         false -> false,
-        true -> (slice[0u64] == first && slice[1u64] == second)
-    }
-}
-
-machine is_arithmetic_or_shift_base(
-    slice: @[u8]
-) -> bool {
-    match {
-        slice.length == 1u64 -> {
-            let b0: u8 = slice[0u64];
-            b0 == 43u8 || b0 == 45u8 || b0 == 42u8 || b0 == 47u8 || b0 == 37u8
-        },
-        slice.length == 2u64 -> (bytes_equal_two(slice, 60u8, 60u8) || bytes_equal_two(slice, 62u8, 62u8)),
-        _ -> false
-    }
-}
-
-machine is_valid_operator_spelling_slice(
-    slice: @[u8]
-) -> bool {
-    match {
-        slice.length == 1u64 -> {
-            let b0: u8 = slice[0u64];
-            b0 == 43u8 || b0 == 45u8 || b0 == 42u8 || b0 == 47u8 || b0 == 37u8 || b0 == 38u8 || b0 == 124u8 || b0 == 94u8 || b0 == 60u8 || b0 == 62u8
-                || b0 == 33u8 || b0 == 126u8
-        },
-        slice.length == 2u64 ->
-            (bytes_equal_two(slice, 61u8, 61u8) || bytes_equal_two(slice, 33u8, 61u8) || bytes_equal_two(slice, 60u8, 61u8) || bytes_equal_two(
-                slice,
-                62u8,
-                61u8
-            ) || bytes_equal_two(slice, 60u8, 60u8) || bytes_equal_two(slice, 62u8, 62u8) || bytes_equal_two(slice, 38u8, 38u8) || bytes_equal_two(
-                slice,
-                124u8,
-                124u8
-            )),
-        _ -> false
-    }
-}
-
-machine is_policy_suffix_byte(
-    byte: u8
-) -> bool {
-    byte == 37u8 || byte == 124u8 || byte == 33u8
-}
-
-machine classify_operator_slice(
-    slice: @[u8]
-) -> u8 {
-    match {
-        is_valid_operator_spelling_slice(slice) -> OPERATOR_KIND_VALID,
-        slice.length > 1u64 -> {
-            let base_end: u64 = slice.length - 1u64;
-            match is_policy_suffix_byte(slice[base_end]) && is_arithmetic_or_shift_base(@slice[0u64..base_end]) {
-                true -> OPERATOR_KIND_POLICY_SUFFIXED,
-                false -> OPERATOR_KIND_UNKNOWN
-            }
-        },
-        _ -> OPERATOR_KIND_UNKNOWN
-    }
-}
-
-machine scan_operator_tokens_loop(
-    source_bytes: @[u8],
-    tokens: @[SourcePunctuationToken],
-    token_index: u64,
-    span_start: u64,
-    span_end: u64
-) -> OperatorSliceResult
-    requires token_index <= tokens.length, span_start <= span_end, span_end <= source_bytes.length
-    terminates by (tokens.length - token_index)
-{
-    transition token_index < tokens.length {
-        false ->
-            OperatorSliceResult {
-                byte_start: span_start,
-                byte_end: span_end,
-                tokens_consumed: token_index,
-                classification: classify_operator_slice(@source_bytes[span_start..span_end])
-            },
         true -> {
-            let token: SourcePunctuationToken = tokens[token_index];
-            match token.is_punctuation && token.punctuation_kind != |punctuation|::PUNCT_SEMICOLON && token.byte_start <= token.byte_end && token.byte_end <= source_bytes.length {
-                false ->
-                    OperatorSliceResult {
-                        byte_start: span_start,
-                        byte_end: span_end,
-                        tokens_consumed: token_index,
-                        classification: classify_operator_slice(@source_bytes[span_start..span_end])
-                    },
-                true ->
-                    match token_index == 0u64 {
-                        true -> scan_operator_tokens_loop(source_bytes, tokens, 1u64, token.byte_start, token.byte_end),
-                        false ->
-                            match token.byte_start == span_end && token.punctuation_kind != |punctuation|::PUNCT_LEFT_PAREN && !(token.punctuation_kind == |punctuation|::PUNCT_PIPE
-                                    && !is_arithmetic_or_shift_base(@source_bytes[span_start..span_end])) {
-                                false ->
-                                    OperatorSliceResult {
-                                        byte_start: span_start,
-                                        byte_end: span_end,
-                                        tokens_consumed: token_index,
-                                        classification: classify_operator_slice(@source_bytes[span_start..span_end])
-                                    },
-                                true -> scan_operator_tokens_loop(source_bytes, tokens, token_index + 1u64, span_start, token.byte_end)
-                            }
-                    }
-            }
+            let last: u64 = symbol.length - 1u64;
+            let suffix: u8 = symbol[last];
+            (suffix == 37u8 || suffix == 124u8 || suffix == 33u8) && is_policy_base(@symbol[..last])
         }
     }
 }
 
-// Mirrors `parse_operator_spelling` without heap-allocating a `String`: slices directly into `source_bytes`.
+// The cursor supplies raw kinds starting at the first semantic token and
+// their absolute byte offsets, including the end offset. Trivia ends the run.
 public machine scan_operator_spelling(
     source_bytes: @[u8],
-    tokens: @[SourcePunctuationToken]
+    kinds: @[u8],
+    starts: @[u32]
 ) -> OperatorSliceResult {
-    scan_operator_tokens_loop(source_bytes, tokens, 0u64, 0u64, 0u64)
+    match kinds.length == 0u64 || starts.length <= kinds.length {
+        true -> OperatorSliceResult { .. },
+        false -> {
+            let start: u64 = starts[0u64] as u64;
+            match start < source_bytes.length {
+                true -> scan(source_bytes, kinds, starts, start, start, 0u64),
+                false -> OperatorSliceResult { .. }
+            }
+        }
+    }
+
+    machine scan(
+        source: @[u8],
+        codes: @[u8],
+        offsets: @[u32],
+        start: u64,
+        end: u64,
+        count: u64
+    ) -> OperatorSliceResult
+        requires count <= codes.length, codes.length < offsets.length, start <= end, end <= source.length
+        terminates by codes.length - count
+    {
+        let code: u8 = |tokens|::code_at(codes, count);
+        let symbol: @[u8] = @source[start..end];
+        transition count < codes.length && continues_operator(code, symbol) {
+            true -> {
+                let next: u64 = offsets[count + 1u64] as u64;
+                match start <= next && next > end && next <= source.length {
+                    true -> scan(source, codes, offsets, start, next, count + 1u64),
+                    false -> OperatorSliceResult { .. }
+                }
+            },
+            false -> {
+                let spelling: |semantics|::OperatorSpellingResult = |semantics|::operator_from_symbol(symbol);
+                let classification: u8 = match {
+                    spelling.found -> OPERATOR_KIND_VALID,
+                    has_policy_suffix(symbol) -> OPERATOR_KIND_POLICY_SUFFIXED,
+                    _ -> OPERATOR_KIND_UNKNOWN
+                };
+                OperatorSliceResult {
+                    byte_start: start,
+                    byte_end: end,
+                    tokens_consumed: count,
+                    classification: classification,
+                    spelling: spelling.op
+                }
+            }
+        }
+    }
+
+    machine continues_operator(
+        code: u8,
+        symbol: @[u8]
+    ) -> bool {
+        match {
+            !|tokens|::compact_is_punctuation(code) -> false,
+            code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON -> false,
+            symbol.length == 0u64 -> true,
+            code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN -> false,
+            code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> is_policy_base(symbol),
+            _ -> true
+        }
+    }
 }
 
 // Mirrors `range_separator`.

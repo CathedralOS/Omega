@@ -1,5 +1,7 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
-use operators_and_postfix.omg as op;
+use operators_and_postfix.omg as operators;
 
 public data Trap {}
 
@@ -21,100 +23,125 @@ machine assert_true(
     };
 }
 
+// Tokenize short punctuation fixtures with the same longest-match scanner
+// as the lexer. Multi-token spellings include >>, [] and [..].
+machine scan_punctuation(
+    source: @[u8]
+) -> |operators|::OperatorSliceResult
+    crashes? Trap
+{
+    mutable kinds: [u8; 4];
+    mutable starts: [u32; 5];
+    match source.length <= 4u64 {
+        true -> scan(source, @mutable kinds, @mutable starts, 0u64, 0u64),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine scan(
+        text: @[u8],
+        codes: @mutable [u8; 4],
+        offsets: @mutable [u32; 5],
+        index: u64,
+        count: u64
+    ) -> |operators|::OperatorSliceResult
+        requires index <= text.length, text.length <= 4u64, count <= 4u64
+        crashes? Trap
+        terminates by 4u64 - count
+    {
+        offsets[count] = index as u32;
+        transition {
+            index == text.length -> |operators|::scan_operator_spelling(text, @codes[..count], @offsets[..count + 1u64]),
+            count == 4u64 -> {
+                crash Trap;
+            },
+            _ -> {
+                let token: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(@text[index..]);
+                match token.found && token.len <= text.length - index {
+                    true -> {
+                        codes[count] = |tokens|::compact_encode_punctuation(token.kind);
+                        scan(text, codes, offsets, index + token.len, count + 1u64)
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_operator_spelling_catalog()
+    satisfies Stage01OperatorsAndPostfixTests::run
+    crashes? Trap
+{
+    check_catalog(0u64);
+    assert_true(scan_punctuation("!").classification == |operators|::OPERATOR_KIND_UNKNOWN);
+    assert_true(scan_punctuation("&&").classification == |operators|::OPERATOR_KIND_UNKNOWN);
+    assert_true(scan_punctuation("||").classification == |operators|::OPERATOR_KIND_UNKNOWN);
+    assert_true(scan_punctuation("+=").classification == |operators|::OPERATOR_KIND_UNKNOWN);
+    assert_true(scan_punctuation("()").classification == |operators|::OPERATOR_KIND_UNKNOWN);
+
+    machine check_catalog(
+        index: u64
+    )
+        requires index <= |semantics|::OP_COUNT
+        crashes? Trap
+        terminates by |semantics|::OP_COUNT - index
+    {
+        transition index < |semantics|::OP_COUNT {
+            false -> {},
+            true -> {
+                let spelling: u8 = index as u8;
+                let symbol: @[u8] = |semantics|::operator_symbol(spelling);
+                let result: |operators|::OperatorSliceResult = scan_punctuation(symbol);
+                assert_true(result.classification == |operators|::OPERATOR_KIND_VALID && result.spelling == spelling);
+                assert_true(result.byte_start == 0u64 && result.byte_end == symbol.length);
+                check_catalog(index + 1u64)
+            }
+        }
+    }
+}
+
 public machine test_operator_spelling_zero_alloc_scanning()
     satisfies Stage01OperatorsAndPostfixTests::run
     crashes? Trap
 {
-    // Source: ">>| (x)" -> bytes: 62='>', 62='>', 124='|', 32=' ', 40='('
-    let policy_source: [u8; 5] = [62u8, 62u8, 124u8, 32u8, 40u8];
-    let policy_tokens: [|op|::SourcePunctuationToken; 4] = [
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_GREATER,
-            byte_start: 0u64,
-            byte_end: 1u64
-        },
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_GREATER,
-            byte_start: 1u64,
-            byte_end: 2u64
-        },
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_PIPE,
-            byte_start: 2u64,
-            byte_end: 3u64
-        },
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_LEFT_PAREN,
-            byte_start: 4u64,
-            byte_end: 5u64
-        }
-    ];
-    let policy_result: |op|::OperatorSliceResult = |op|::scan_operator_spelling(@policy_source[..], @policy_tokens[..]);
-    assert_true(policy_result.classification == |op|::OPERATOR_KIND_POLICY_SUFFIXED);
-    assert_true(policy_result.tokens_consumed == 3u64);
-    assert_true(policy_result.byte_start == 0u64 && policy_result.byte_end == 3u64);
+    let policy: |operators|::OperatorSliceResult = scan_punctuation(">>|");
+    assert_true(policy.classification == |operators|::OPERATOR_KIND_POLICY_SUFFIXED);
+    assert_true(policy.tokens_consumed == 3u64 && policy.byte_start == 0u64 && policy.byte_end == 3u64);
+    assert_true(scan_punctuation("+!").classification == |operators|::OPERATOR_KIND_POLICY_SUFFIXED);
+    assert_true(scan_punctuation("<<%").classification == |operators|::OPERATOR_KIND_POLICY_SUFFIXED);
 
-    // Source: ">>(" -> contiguous shift operator stops before `(`!
-    let shift_source: [u8; 3] = [62u8, 62u8, 40u8];
-    let shift_tokens: [|op|::SourcePunctuationToken; 3] = [
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_GREATER,
-            byte_start: 0u64,
-            byte_end: 1u64
-        },
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_GREATER,
-            byte_start: 1u64,
-            byte_end: 2u64
-        },
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_LEFT_PAREN,
-            byte_start: 2u64,
-            byte_end: 3u64
-        }
-    ];
-    let shift_result: |op|::OperatorSliceResult = |op|::scan_operator_spelling(@shift_source[..], @shift_tokens[..]);
-    assert_true(shift_result.classification == |op|::OPERATOR_KIND_VALID);
-    assert_true(shift_result.tokens_consumed == 2u64);
-    assert_true(shift_result.byte_start == 0u64 && shift_result.byte_end == 2u64);
+    let shift: |operators|::OperatorSliceResult = scan_punctuation(">>(");
+    assert_true(shift.classification == |operators|::OPERATOR_KIND_VALID && shift.spelling == |semantics|::OP_SHIFT_RIGHT);
+    assert_true(shift.tokens_consumed == 2u64 && shift.byte_start == 0u64 && shift.byte_end == 2u64);
+    let equal: |operators|::OperatorSliceResult = scan_punctuation("==|");
+    assert_true(equal.classification == |operators|::OPERATOR_KIND_VALID && equal.spelling == |semantics|::OP_EQUAL);
+    assert_true(equal.tokens_consumed == 1u64 && equal.byte_end == 2u64);
+    assert_true(scan_punctuation("+;").tokens_consumed == 1u64);
+    assert_true(scan_punctuation("").classification == |operators|::OPERATOR_KIND_UNKNOWN);
 
-    // Source: "==|" -> `==` is NOT arithmetic/shift base, so `|` terminates before consuming `|`.
-    let eq_pipe_source: [u8; 3] = [61u8, 61u8, 124u8];
-    let eq_pipe_tokens: [|op|::SourcePunctuationToken; 2] = [
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_EQUAL_EQUAL,
-            byte_start: 0u64,
-            byte_end: 2u64
-        },
-        |op|::SourcePunctuationToken {
-            is_punctuation: true,
-            punctuation_kind: |punctuation|::PUNCT_PIPE,
-            byte_start: 2u64,
-            byte_end: 3u64
-        }
-    ];
-    let eq_pipe_result: |op|::OperatorSliceResult = |op|::scan_operator_spelling(@eq_pipe_source[..], @eq_pipe_tokens[..]);
-    assert_true(eq_pipe_result.classification == |op|::OPERATOR_KIND_VALID);
-    assert_true(eq_pipe_result.tokens_consumed == 1u64);
+    let greater: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER);
+    let kinds: [u8; 3] = [greater, |tokens|::KIND_WHITESPACE, greater];
+    let starts: [u32; 4] = [2u32, 3u32, 4u32, 5u32];
+    let spaced: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling("  > >", @kinds[..], @starts[..]);
+    assert_true(spaced.classification == |operators|::OPERATOR_KIND_VALID && spaced.spelling == |semantics|::OP_GREATER);
+    assert_true(spaced.tokens_consumed == 1u64 && spaced.byte_start == 2u64 && spaced.byte_end == 3u64);
+    assert_true(|operators|::scan_operator_spelling("  > >", @kinds[..], @starts[..3u64]).tokens_consumed == 0u64);
+    assert_true(|operators|::scan_operator_spelling("  ", @kinds[..], @starts[..]).tokens_consumed == 0u64);
 }
 
 public machine test_ranges_and_test_group_facet()
     satisfies Stage01OperatorsAndPostfixTests::run
     crashes? Trap
 {
-    assert_true(|op|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT) == |op|::RANGE_SEP_EXCLUSIVE);
-    assert_true(|op|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT_EQUAL) == |op|::RANGE_SEP_INCLUSIVE);
-    assert_true(|op|::classify_range_separator(|punctuation|::PUNCT_PLUS) == |op|::RANGE_SEP_NONE);
+    assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT) == |operators|::RANGE_SEP_EXCLUSIVE);
+    assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT_EQUAL) == |operators|::RANGE_SEP_INCLUSIVE);
+    assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_PLUS) == |operators|::RANGE_SEP_NONE);
 
-    let facet_hit: |op|::TestGroupFacetCheck = |op|::TestGroupFacetCheck {
+    let facet_hit: |operators|::TestGroupFacetCheck = |operators|::TestGroupFacetCheck {
         target_is_group: true,
         has_machine_arguments: true,
         receiver_is_valid: true,
@@ -122,13 +149,13 @@ public machine test_ranges_and_test_group_facet()
         receiver_path_length: 2u64,
         last_member_is_tests: true
     };
-    assert_true(|op|::should_rewrite_test_group_facet(facet_hit));
+    assert_true(|operators|::should_rewrite_test_group_facet(facet_hit));
 
-    mutable no_static_args: |op|::TestGroupFacetCheck = facet_hit;
+    mutable no_static_args: |operators|::TestGroupFacetCheck = facet_hit;
     no_static_args.has_machine_arguments = false;
-    assert_true(!|op|::should_rewrite_test_group_facet(no_static_args));
+    assert_true(!|operators|::should_rewrite_test_group_facet(no_static_args));
 
-    mutable single_member_path: |op|::TestGroupFacetCheck = facet_hit;
+    mutable single_member_path: |operators|::TestGroupFacetCheck = facet_hit;
     single_member_path.receiver_path_length = 1u64;
-    assert_true(!|op|::should_rewrite_test_group_facet(single_member_path));
+    assert_true(!|operators|::should_rewrite_test_group_facet(single_member_path));
 }
