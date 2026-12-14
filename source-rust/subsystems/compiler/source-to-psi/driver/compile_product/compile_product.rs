@@ -1258,29 +1258,34 @@ fn has_unsafe_atom_service_reach(trees: &crate::source_state::FrozenTypedTrees) 
 /// identities resolved by the Product, and refuse any non-root edge whose
 /// requester handoff left a deferred service unresolved.
 fn resolve_deferred_services(
-    policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
+    mut policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     resolved: &[(String, Vec<String>)],
 ) -> Result<Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>, Vec<Diagnostic>> {
-    if !policy
+    let Some(first_edge) = policy
         .edges
         .iter()
-        .any(|edge| edge.max_reach.deferred_service_paths().next().is_some())
-    {
+        .position(|edge| edge.max_reach.deferred_service_paths().next().is_some())
+    else {
         return Ok(policy);
-    }
-    let mut policy = Arc::unwrap_or_clone(policy);
+    };
+
+    // Keep an owned policy in its original allocation and leave a shared
+    // policy untouched when no edge needs a replacement.
     let root = policy.root;
-    for edge in &mut policy.edges {
-        let Some(first_deferred) = edge.max_reach.deferred_service_paths().next() else {
+    for edge in &mut Arc::make_mut(&mut policy).edges[first_edge..] {
+        let Some(first_path) = edge.max_reach.deferred_service_paths().next() else {
             continue;
+        };
+        let unresolved = |path: &str| {
+            format!(
+                "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                edge.alias
+            )
         };
         if edge.requester != root {
             return Err(vec![
-                Diagnostic::error(format!(
-                    "dependency `{}` ceiling names Build service `{first_deferred}`, which the Product did not resolve",
-                    edge.alias
-                ))
-                .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                Diagnostic::error(unresolved(first_path))
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
             ]);
         }
         edge.max_reach = edge
@@ -1290,12 +1295,7 @@ fn resolve_deferred_services(
                     .iter()
                     .find(|(authored, _)| authored == path)
                     .map(|(_, identities)| identities.clone())
-                    .ok_or_else(|| {
-                        format!(
-                            "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
-                            edge.alias
-                        )
-                    })
+                    .ok_or_else(|| unresolved(path))
             })
             .map_err(|reason| {
                 vec![
@@ -1304,7 +1304,7 @@ fn resolve_deferred_services(
                 ]
             })?;
     }
-    Ok(Arc::new(policy))
+    Ok(policy)
 }
 
 #[doc(hidden)]
@@ -1409,5 +1409,60 @@ mod tests {
             non_root_err[0].refusal_kind,
             Some(DriverRefusalKind::BuildRequestOperandInvalid.into())
         );
+    }
+
+    #[test]
+    fn deferred_services_keep_each_edges_normalized_ceiling_past_sixteen_edges() {
+        let child = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let mut edges = (0..17)
+            .map(|index| DependencyServiceEdge {
+                requester: None,
+                package: child,
+                alias: format!("child{index}"),
+                max_reach: DependencyReach::from_checked_services([
+                    DependencyReach::deferred_service("dep::Log"),
+                ]),
+            })
+            .collect::<Vec<_>>();
+        edges[16].max_reach = DependencyReach::from_checked_services([
+            "app::clock".to_owned(),
+            DependencyReach::deferred_service("dep::Log"),
+            DependencyReach::deferred_service("dep::Read"),
+        ]);
+        let policy = Arc::new(ExecutionReachPolicy {
+            edges,
+            ..Default::default()
+        });
+        let services = [
+            (
+                "dep::Read".to_owned(),
+                vec!["app::io".to_owned(), "app::read".to_owned()],
+            ),
+            (
+                "dep::Log".to_owned(),
+                vec!["app::io".to_owned(), "app::log".to_owned()],
+            ),
+        ];
+        let missing = resolve_deferred_services(Arc::clone(&policy), &services[1..])
+            .expect_err("a missing service on the last edge must refuse the whole policy");
+        assert!(missing[0].message.contains("child16"));
+        assert!(missing[0].message.contains("dep::Read"));
+        assert_eq!(
+            policy.edges[0].max_reach.deferred_service_paths().next(),
+            Some("dep::Log")
+        );
+
+        let allocation = Arc::as_ptr(&policy);
+        let resolved = resolve_deferred_services(policy, &services).unwrap();
+        assert_eq!(Arc::as_ptr(&resolved), allocation);
+        for edge in &resolved.edges[..16] {
+            assert!(edge.max_reach.services().eq(["app::io", "app::log"]));
+        }
+        assert!(resolved.edges[16].max_reach.services().eq([
+            "app::clock",
+            "app::io",
+            "app::log",
+            "app::read"
+        ]));
     }
 }

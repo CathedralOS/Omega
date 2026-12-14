@@ -3,7 +3,6 @@
 
 public const MAX_REVIEW_SUPPLIES: u64 = 16u64;
 public const MAX_SELECTED_SYMBOLS: u64 = 32u64;
-public const MAX_REACH_EDGES: u64 = 16u64;
 
 public const DEPENDENCY_USE_ACTION_SKIP: u64 = 0u64;
 public const DEPENDENCY_USE_ACTION_CHECK_DEFAULT: u64 = 1u64;
@@ -24,11 +23,6 @@ public const LOWERED_LOOP_PROPAGATE_ERROR: u64 = 5u64;
 public const CONFIRM_LOOP_ACCEPT_JUDGED: u64 = 0u64;
 public const CONFIRM_LOOP_REJUDGE_PROVIDERS: u64 = 1u64;
 public const CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS: u64 = 2u64;
-
-public const DEFERRED_STATUS_UNCHANGED: u64 = 0u64;
-public const DEFERRED_STATUS_RESOLVED: u64 = 1u64;
-public const DEFERRED_STATUS_MISSING_ROOT_SERVICE: u64 = 2u64;
-public const DEFERRED_STATUS_UNRESOLVED_NON_ROOT: u64 = 3u64;
 
 public data FrontendDropPolicyInput [copy] {
     check_only: bool;
@@ -73,22 +67,40 @@ public data SelectedSymbolList [copy] {
     symbol_count: u64;
 }
 
-public data DeferredReachEdge [copy] {
-    requester_package_id: u64;
-    deferred_service_id: u64;
-    has_deferred_service: bool;
+// Spans are half-open. Each edge names its existing service identities
+// and its unresolved Build paths separately. An anonymous root has ID zero.
+public data ServiceSpan [copy] {
+    start: u64;
+    end: u64;
 }
 
-public data ResolvedDeferredService [copy] {
-    authored_service_id: u64;
-    resolved_identity_id: u64;
+public data DependencyServiceEdge [copy] {
+    requester_package_id: u64;
+    identities: ServiceSpan;
+    deferred_paths: ServiceSpan;
+}
+
+public data ResolvedDependencyEdge [copy] {
+    edge_index: u64;
+    identities: ServiceSpan;
+}
+
+public data DeferredResolutionStatus [copy] {
+    case InsufficientStorage;
+    case Unchanged;
+    case Resolved;
+    case MissingRootService;
+    case UnresolvedNonRoot;
+    case InvalidSpan;
+    case InvalidIdentity;
 }
 
 public data DeferredResolutionOutcome [copy] {
-    status: u64;
-    resolved_identities: [u64; 16];
+    status: DeferredResolutionStatus;
     resolved_edge_count: u64;
+    identity_count: u64;
     failing_edge_index: u64;
+    failing_path_id: u64;
 }
 
 public machine can_drop_frontend_before_check(
@@ -267,8 +279,7 @@ public machine retain_package_review_bindings(
                 retained.supply_ids[current_count] = supply_id;
                 retained.supply_count = current_count + 1u64;
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -286,8 +297,7 @@ public machine retain_package_review_bindings(
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let supply: ReviewNativeSupply = entries[entry_index];
                 let should_keep: bool = match supply.target_id == selected_target_id {
@@ -302,8 +312,7 @@ public machine retain_package_review_bindings(
                     true -> {
                         push_retained_supply(supply.supply_id, retained);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 collect_target_supplies(entries, requirements, package_id, selected_target_id, fast_path, entry_index + 1u64, retained)
             }
@@ -327,8 +336,7 @@ public machine collect_demanded_selection(
         true -> {
             push_symbol_unique(inspection_root, output);
         },
-        false -> {
-        }
+        false -> {}
     };
 
     machine contains_symbol(
@@ -368,8 +376,7 @@ public machine collect_demanded_selection(
                 list.symbols[bounded_count] = symbol;
                 list.symbol_count = bounded_count + 1u64;
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -383,8 +390,7 @@ public machine collect_demanded_selection(
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let current_count: u64 = list.symbol_count;
                 match current_count < MAX_SELECTED_SYMBOLS {
@@ -392,8 +398,7 @@ public machine collect_demanded_selection(
                         list.symbols[current_count] = entries[entry_index];
                         list.symbol_count = current_count + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 copy_initial_selected(entries, entry_index + 1u64, list)
             }
@@ -410,8 +415,7 @@ public machine collect_demanded_selection(
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 push_symbol_unique(entries[entry_index], list);
                 append_unique_symbols(entries, entry_index + 1u64, list)
@@ -420,122 +424,256 @@ public machine collect_demanded_selection(
     }
 }
 
-public machine resolve_deferred_services_policy(
+// A nonzero path handle names its resolution at path_id - 1. Both existing
+// services and resolved services (including parents) refer into identities.
+// Identity handles follow canonical service order. Publish only changed edges,
+// with one sorted, unique ceiling per edge. Failures publish neither prefix.
+public machine resolve_deferred_services(
     root_package_id: u64,
-    edges: @[DeferredReachEdge],
-    resolved_services: @[ResolvedDeferredService],
-    output: @mutable DeferredResolutionOutcome
-)
+    edges: @[DependencyServiceEdge],
+    path_ids: @[u64],
+    resolutions: @[ServiceSpan],
+    identities: @[u64],
+    resolved_edges: @mutable [ResolvedDependencyEdge],
+    resolved_identities: @mutable [u64]
+) -> DeferredResolutionOutcome
     reaches none
+    ensures result.resolved_edge_count <= resolved_edges.length, result.identity_count <= resolved_identities.length
 {
-    output.resolved_edge_count = 0u64;
-    output.failing_edge_index = 0u64;
-    match any_edge_deferred(edges, 0u64) {
-        false -> {
-            output.status = DEFERRED_STATUS_UNCHANGED;
-        },
-        true -> {
-            output.status = DEFERRED_STATUS_RESOLVED;
-            walk_edges(root_package_id, edges, resolved_services, 0u64, output);
-        }
-    };
+    walk_edges(root_package_id, edges, path_ids, resolutions, identities, resolved_edges, resolved_identities, 0, 0, 0)
 
-    machine any_edge_deferred(
-        edge_list: @[DeferredReachEdge],
-        edge_index: u64
-    ) -> bool
-        reaches none
-        requires edge_index <= edge_list.length
-        terminates by edge_list.length - edge_index
+    machine walk_edges(
+        root_package_id: u64,
+        edges: @[DependencyServiceEdge],
+        path_ids: @[u64],
+        resolutions: @[ServiceSpan],
+        identities: @[u64],
+        resolved_edges: @mutable [ResolvedDependencyEdge],
+        resolved_identities: @mutable [u64],
+        edge_index: u64,
+        changed: u64,
+        written: u64
+    ) -> DeferredResolutionOutcome
+        requires edge_index <= edges.length, changed <= resolved_edges.length, written <= resolved_identities.length
+        ensures result.resolved_edge_count <= resolved_edges.length, result.identity_count <= resolved_identities.length
+        terminates by edges.length - edge_index
     {
-        match edge_index < edge_list.length {
-            false -> false,
-            true ->
-                match edge_list[edge_index].has_deferred_service {
-                    true -> true,
-                    false -> any_edge_deferred(edge_list, edge_index + 1u64)
-                }
-        }
-    }
-
-    machine lookup_resolved_identity(
-        entries: @[ResolvedDeferredService],
-        authored_service_id: u64,
-        entry_index: u64,
-        found_flag: @mutable bool,
-        resolved_id: @mutable u64
-    )
-        reaches none
-        requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
-        match entry_index < entries.length {
-            false -> {
-                $found_flag = false;
-                $resolved_id = 0u64;
-            },
+        transition edge_index < edges.length {
+            false ->
+                match changed == 0 {
+                    true -> DeferredResolutionOutcome { status: DeferredResolutionStatus::Unchanged, .. },
+                    false -> DeferredResolutionOutcome {
+                            status: DeferredResolutionStatus::Resolved,
+                            resolved_edge_count: changed,
+                            identity_count: written,
+                            ..
+                        }
+                },
             true -> {
-                let row: ResolvedDeferredService = entries[entry_index];
-                match row.authored_service_id == authored_service_id {
-                    true -> {
-                        $found_flag = true;
-                        $resolved_id = row.resolved_identity_id;
-                    },
-                    false -> lookup_resolved_identity(entries, authored_service_id, entry_index + 1u64, found_flag, resolved_id)
+                let edge: DependencyServiceEdge = edges[edge_index];
+                let paths: ServiceSpan = edge.deferred_paths;
+                transition {
+                    paths.start > paths.end || paths.end > path_ids.length -> failure(DeferredResolutionStatus::InvalidSpan, edge_index, 0),
+                    paths.start == paths.end ->
+                        walk_edges(
+                            root_package_id,
+                            edges,
+                            path_ids,
+                            resolutions,
+                            identities,
+                            resolved_edges,
+                            resolved_identities,
+                            edge_index + 1,
+                            changed,
+                            written
+                        ),
+                    edge.requester_package_id != root_package_id -> failure(DeferredResolutionStatus::UnresolvedNonRoot, edge_index, path_ids[paths.start]),
+                    changed >= resolved_edges.length -> failure(DeferredResolutionStatus::InsufficientStorage, edge_index, 0),
+                    _ -> {
+                        let deferred: @[u64] = @path_ids[paths.start..paths.end];
+                        let base: DeferredResolutionOutcome = append_span(edge.identities, identities, resolved_identities, written, written, edge_index, 0);
+                        let ceiling: DeferredResolutionOutcome = resolve_paths(
+                            deferred,
+                            0,
+                            resolutions,
+                            identities,
+                            resolved_identities,
+                            written,
+                            base,
+                            edge_index
+                        );
+                        match ceiling.status in DeferredResolutionStatus::Resolved {
+                            false -> ceiling,
+                            true -> {
+                                resolved_edges[changed] = ResolvedDependencyEdge {
+                                    edge_index: edge_index,
+                                    identities: ServiceSpan { start: written, end: ceiling.identity_count }
+                                };
+                                walk_edges(
+                                    root_package_id,
+                                    edges,
+                                    path_ids,
+                                    resolutions,
+                                    identities,
+                                    resolved_edges,
+                                    resolved_identities,
+                                    edge_index + 1,
+                                    changed + 1,
+                                    ceiling.identity_count
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    machine walk_edges(
-        root_id: u64,
-        edge_list: @[DeferredReachEdge],
-        entries: @[ResolvedDeferredService],
+    machine failure(
+        status: DeferredResolutionStatus,
         edge_index: u64,
-        result: @mutable DeferredResolutionOutcome
-    )
-        reaches none
-        requires edge_index <= edge_list.length
-        terminates by edge_list.length - edge_index
+        path_id: u64
+    ) -> DeferredResolutionOutcome
+        ensures result.resolved_edge_count == 0, result.identity_count == 0
     {
-        match edge_index < edge_list.length {
-            false -> {
-            },
+        DeferredResolutionOutcome {
+            status: status,
+            failing_edge_index: edge_index,
+            failing_path_id: path_id,
+            ..
+        }
+    }
+
+    machine resolve_paths(
+        paths: @[u64],
+        index: u64,
+        resolutions: @[ServiceSpan],
+        identities: @[u64],
+        output: @mutable [u64],
+        start: u64,
+        ceiling: DeferredResolutionOutcome,
+        edge_index: u64
+    ) -> DeferredResolutionOutcome
+        requires index <= paths.length, start <= output.length, ceiling.identity_count <= output.length, ceiling.resolved_edge_count == 0
+        ensures result.identity_count <= output.length, result.resolved_edge_count == 0
+        terminates by paths.length - index
+    {
+        transition index < paths.length && ceiling.status in DeferredResolutionStatus::Resolved {
+            false -> ceiling,
             true -> {
-                let edge: DeferredReachEdge = edge_list[edge_index];
-                match edge.has_deferred_service {
-                    false -> walk_edges(root_id, edge_list, entries, edge_index + 1u64, result),
-                    true ->
-                        match edge.requester_package_id != root_id {
-                            true -> {
-                                result.status = DEFERRED_STATUS_UNRESOLVED_NON_ROOT;
-                                result.failing_edge_index = edge_index;
-                            },
+                let path_id: u64 = paths[index];
+                match path_id > 0 && path_id - 1 < resolutions.length {
+                    false -> failure(DeferredResolutionStatus::MissingRootService, edge_index, path_id),
+                    true -> {
+                        let span: ServiceSpan = resolutions[path_id - 1];
+                        match span.start == span.end {
+                            true -> failure(DeferredResolutionStatus::MissingRootService, edge_index, path_id),
                             false -> {
-                                mutable found: bool = false;
-                                mutable identity: u64 = 0u64;
-                                lookup_resolved_identity(entries, edge.deferred_service_id, 0u64, @mutable found, @mutable identity);
-                                match found {
-                                    false -> {
-                                        result.status = DEFERRED_STATUS_MISSING_ROOT_SERVICE;
-                                        result.failing_edge_index = edge_index;
-                                    },
-                                    true -> {
-                                        let slot_index: u64 = result.resolved_edge_count;
-                                        match slot_index < MAX_REACH_EDGES {
-                                            true -> {
-                                                result.resolved_identities[slot_index] = identity;
-                                                result.resolved_edge_count = slot_index + 1u64;
-                                            },
-                                            false -> {
-                                            }
-                                        };
-                                        walk_edges(root_id, edge_list, entries, edge_index + 1u64, result)
-                                    }
-                                }
+                                let next: DeferredResolutionOutcome = append_span(span, identities, output, start, ceiling.identity_count, edge_index, path_id);
+                                resolve_paths(paths, index + 1, resolutions, identities, output, start, next, edge_index)
                             }
                         }
+                    }
                 }
+            }
+        }
+    }
+
+    machine append_span(
+        span: ServiceSpan,
+        identities: @[u64],
+        output: @mutable [u64],
+        start: u64,
+        written: u64,
+        edge_index: u64,
+        path_id: u64
+    ) -> DeferredResolutionOutcome
+        requires start <= output.length, written <= output.length
+        ensures result.identity_count <= output.length, result.resolved_edge_count == 0
+    {
+        match span.start <= span.end && span.end <= identities.length && start <= written {
+            false -> failure(DeferredResolutionStatus::InvalidSpan, edge_index, path_id),
+            true -> insert_all(identities[span.start..span.end], 0, output, start, written, edge_index, path_id)
+        }
+    }
+
+    // Lookup before reserving a slot so repeated parents still fit an exact
+    // output buffer. Only move entries within the current edge's ceiling.
+    machine insert_all(
+        incoming: @[u64],
+        index: u64,
+        output: @mutable [u64],
+        start: u64,
+        written: u64,
+        edge_index: u64,
+        path_id: u64
+    ) -> DeferredResolutionOutcome
+        requires index <= incoming.length, start <= written, written <= output.length
+        ensures result.identity_count <= output.length, result.resolved_edge_count == 0
+        terminates by incoming.length - index
+    {
+        transition index < incoming.length {
+            false -> DeferredResolutionOutcome {
+                    status: DeferredResolutionStatus::Resolved,
+                    identity_count: written,
+                    ..
+                },
+            true -> {
+                let identity: u64 = incoming[index];
+                let position: u64 = lower_bound(@output[..], start, written, identity);
+                transition {
+                    identity == 0 -> failure(DeferredResolutionStatus::InvalidIdentity, edge_index, path_id),
+                    position < written && output[position] == identity -> insert_all(incoming, index + 1, output, start, written, edge_index, path_id),
+                    written < output.length -> {
+                        shift_right(output, position, written);
+                        output[position] = identity;
+                        insert_all(incoming, index + 1, output, start, written + 1, edge_index, path_id)
+                    },
+                    _ -> failure(DeferredResolutionStatus::InsufficientStorage, edge_index, path_id)
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        values: @[u64],
+        start: u64,
+        end: u64,
+        identity: u64
+    ) -> u64
+        requires start <= end, end <= values.length
+        ensures start <= result, result <= end
+        terminates by end - start
+    {
+        transition start < end {
+            false -> start,
+            true -> {
+                let middle: u64 = start + (end - start) / 2;
+                transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1) < end - start {
+                    false -> start,
+                    true ->
+                        match values[middle] < identity {
+                            true -> lower_bound(values, middle + 1, end, identity),
+                            false -> lower_bound(values, start, middle, identity)
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        output: @mutable [u64],
+        position: u64,
+        end: u64
+    )
+        requires position <= end, end < output.length
+        terminates by end - position
+    {
+        transition position < end {
+            false -> {},
+            true -> {
+                output[end] = output[end - 1];
+                shift_right(output, position, end - 1)
             }
         }
     }
