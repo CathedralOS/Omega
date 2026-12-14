@@ -1265,6 +1265,41 @@ fn a_const_array_argument_uses_a_machine_length() {
 }
 
 #[test]
+fn constant_arguments_acknowledge_only_the_cast_operand() {
+    let package = PackageKeyIdentity::from_digest([0x7d; 32]).unwrap();
+    let valid = "machine take<const A: [u64; 9]>() {}
+    public machine published() {
+        take::<([((5 / 2) * 2) as u64, (5u64 / 2) * 2, (3 / 2 + 1 / 2) as u64, (3 / 2 / (1 / 2)) as u64, (255u8 as u64) + 1, (5 as u64) / 2, (18446744073709551615 / 2 * 2) as u64, ((1 / 2 - 1) * 2 + 3) as u64, (5 / 2 * 2) as u64 % 2])>();
+    }";
+    let (files, root) = captured(package, valid);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    for (expression, reason) in [
+        ("1u8 as bool as u64", "no exact conversion"),
+        ("(5 / 2) * 2 as u64", "exact value 5/2"),
+        ("(5 / 2) as u64", "exact value 5/2"),
+        ("((5 / 2) as u64) * 2", "exact value 5/2"),
+        ("(5 / 0 * 0) as u64", "no exact rational meaning"),
+        ("(256 / 2 * 2) as u8", "does not fit in `u8`"),
+        ("(5 / 2 * 2u64) as u64", "exact value 5/2"),
+        ("(5 / 2 * 2) as u8", "no implicit scalar conversion"),
+        ("(255u8 + 1) as u64", "may overflow `u8`"),
+        ("((5 / 2) * 2 + 0u64) as u64", "calculation is fractional"),
+    ] {
+        let invalid = format!(
+            "machine take<const A: [u64; 1]>() {{}}
+            public machine published() {{ take::<([{expression}])>(); }}"
+        );
+        let (files, root) = captured(package, &invalid);
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{expression}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn constant_arguments_distinguish_exact_and_typed_division() {
     let package = PackageKeyIdentity::from_digest([0x7c; 32]).unwrap();
     let valid = "machine take<const A: [u64; 6]>() {}

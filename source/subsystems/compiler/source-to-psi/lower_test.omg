@@ -3409,6 +3409,26 @@ machine lower_const_array_division(
     let array: |pops|::StaticAggregate = program.static_aggregates[1];
     require_true(array.values[0] == 3 && array.values[1] == 3 && array.values[2] == 3 && array.values[3] == 1 && array.values[4] == 6 && array.values[5] == 6148914691236517205u64);
 
+    let casts: @[u8] = "machine take<const A: [u64; 9]>() {} public machine published() { take::<([((5 / 2) * 2) as u64, (5u64 / 2) * 2, (3 / 2 + 1 / 2) as u64, (3 / 2 / (1 / 2)) as u64, (255u8 as u64) + 1, (5 as u64) / 2, (18446744073709551615 / 2 * 2) as u64, ((1 / 2 - 1) * 2 + 3) as u64, (5 / 2 * 2) as u64 % 2])>(); }";
+    require_true(|index|::scan_file(casts, tokens, program));
+    let cast_caller: u64 = find_last_machine_did(program);
+    require_true(lower_plain(casts, program, specializations, cast_caller, tokens, machine_ir) && machine_ir.ok);
+    require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].count == 9);
+    let results: |pops|::StaticAggregate = program.static_aggregates[1];
+    require_true(results.values[0] == 5 && results.values[1] == 4 && results.values[2] == 2 && results.values[3] == 3);
+    require_true(results.values[4] == 256 && results.values[5] == 2 && results.values[6] == 18446744073709551615u64 && results.values[7] == 2
+        && results.values[8] == 1);
+
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([1u8 as bool as u64])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2) * 2 as u64])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2) as u64])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([((5 / 2) as u64) * 2])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 0 * 0) as u64])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(256 / 2 * 2) as u8])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2 * 2u64) as u64])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2 * 2) as u8])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(255u8 + 1) as u64])>(); }", tokens, program, specializations, machine_ir);
+    refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([((5 / 2) * 2 + 0u64) as u64])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([7 / 2])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(7 / 2) * 2])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([6 % 2])>(); }", tokens, program, specializations, machine_ir);
