@@ -1428,7 +1428,7 @@ public machine report_build_policy_error(
         pol.err_msg_kind == 1 -> report_err_simple("build", path, "InterpretedBuild chain exceeded depth 16"),
         pol.err_msg_kind == 2 -> report_err_simple("build", path, "build path contains NUL"),
         pol.err_msg_kind == 3 -> report_err_simple("build", path, "cannot read build.omg"),
-        pol.err_msg_kind == 4 -> report_err_simple("build", path, "build.omg exceeds 64 KiB buffer"),
+        pol.err_msg_kind == 4 -> report_err_simple("build", path, "cannot read a complete, nonempty Build source within the project size limit"),
         pol.err_msg_kind == 5 || pol.unsafe_parent_rejected ->
             report_err_policy_chk(
                 path,

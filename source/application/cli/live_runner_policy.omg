@@ -1054,26 +1054,27 @@ public machine load_build_policies_leaf(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        mutable b_buf: [u8; 65536];
-        let io_res: |fs|::IoResult = match inventory.active {
-            true -> {
-                mutable input: |inv|::Input = |inv|::lookup(inventory, cur_path);
-                blocks? |inv|::read(inventory, @mutable input, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP)
+        let input: |inv|::Input = blocks? |inv|::open_source(inventory, true, cur_path);
+        transition input {
+            |inv|::Input::Captured { offset, remaining } -> {
+                let source: @[u8] = |inv|::captured_bytes(inventory, offset, remaining);
+                parse_buf(cur_path, source, remaining, prog_src, prog, sidx, active_target, ts, pol, next_buf, next_len)
             },
-            _ -> blocks? |cli|::cli_host_read_file(cur_path as + |fshost|::Path, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP)
-        };
-        transition io_res {
-            |fs|::IoResult::Ok { count } -> parse_buf(cur_path, @b_buf[..], count, prog_src, prog, sidx, active_target, ts, pol, next_buf, next_len),
+            |inv|::Input::Host { file } -> {
+                mutable buffer: [u8; |pl_pool|::BUILD_BUFFER_SIZE];
+                let count: u64 = blocks? |pl_pool|::read_open_build_source(file, @mutable buffer[..]);
+                parse_buf(cur_path, @buffer[..], count, prog_src, prog, sidx, active_target, ts, pol, next_buf, next_len)
+            },
             _ ->
-                match !required {
+                match required {
                     true -> {
-                        $missing_optional = true;
-                        true
-                    },
-                    _ -> {
                         pol.ok = false;
                         pol.err_msg_kind = 3;
                         false
+                    },
+                    _ -> {
+                        $missing_optional = true;
+                        true
                     }
                 }
         }
@@ -1094,7 +1095,7 @@ public machine load_build_policies_leaf(
     ) -> bool
         terminates?
     {
-        transition count <= |lr_hlp|::CLI_SRC_CAP && count <= b_buf.length {
+        transition count > 0 && count < |pl_pool|::BUILD_BUFFER_SIZE && count <= b_buf.length {
             true -> run_parse(cur_path, @b_buf[0..count], prog_src, prog, sidx, active_target, ts, pol, next_buf, next_len),
             _ -> {
                 pol.ok = false;

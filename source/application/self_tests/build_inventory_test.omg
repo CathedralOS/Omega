@@ -245,3 +245,17 @@ machine inventory_before_test_selection()
         }
     }
 }
+
+machine complete_inventory_source()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable view: |inventory|::Inventory;
+    view.snapshot.files.end = 65548;
+    view.snapshot.pool[10] = 65;
+    view.snapshot.pool[65547] = 90;
+    let source: @[u8] = |inventory|::captured_bytes(@view, 10, 65538);
+    |fix|::require_true(source.length == 65538 && source[0] == 65 && source[65537] == 90);
+    |fix|::require_true(|inventory|::captured_bytes(@view, 10, 65539).length == 0 && |inventory|::captured_bytes(@view, 65549, 1).length == 0);
+}

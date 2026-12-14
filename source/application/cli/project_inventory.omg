@@ -95,6 +95,20 @@ public machine available(
     }
 }
 
+// A captured file occupies one contiguous range. A consumer that needs
+// the complete source can borrow it without copying through a read buffer.
+public machine captured_bytes(
+    inventory: @Inventory,
+    offset: u64,
+    length: u64
+) -> @[u8] {
+    let end: u64 = inventory.snapshot.files.end;
+    match end <= inventory.snapshot.pool.length && offset <= end && length <= end - offset {
+        true -> @inventory.snapshot.pool[offset..offset + length],
+        _ -> @inventory.snapshot.pool[0..0]
+    }
+}
+
 public machine read(
     inventory: @Inventory,
     cursor: @mutable Input,

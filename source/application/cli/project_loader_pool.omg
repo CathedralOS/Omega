@@ -541,27 +541,29 @@ public machine read_complete_build_source(
     {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
         transition opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file, buffer),
+            |fs|::OpenResult::Ok { file } -> blocks? read_open_build_source(file, buffer),
             _ -> 0
         }
     }
+}
 
-    machine read_and_close(
-        file: |fs|::File,
-        buffer: @mutable [u8]
-    ) -> u64
-        blocks?
-        reaches |fsauth|::FilesystemContentRead
-        terminates?
-    {
-        let count: u64 = blocks? read_source(file, buffer, 0);
-        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-        match closed {
-            |fs|::UnitResult::Ok -> count,
-            _ -> 0
-        }
+// The root policy pass has already opened the host cursor to distinguish
+// an absent optional Build from a read failure. Use the same EOF check for
+// those files and dependency Builds and close the handle on every path.
+public machine read_open_build_source(
+    file: |fs|::File,
+    buffer: @mutable [u8]
+) -> u64
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+    terminates?
+{
+    let count: u64 = blocks? read_source(file, buffer, 0);
+    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+    match closed {
+        |fs|::UnitResult::Ok -> count,
+        _ -> 0
     }
-
     machine read_source(
         file: |fs|::File,
         buffer: @mutable [u8],
