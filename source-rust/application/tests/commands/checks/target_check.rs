@@ -114,11 +114,23 @@ fn a_data_predicate_keeps_its_own_carrier_beside_the_target_contract() {
 
 #[test]
 fn a_layout_dependent_subtraction_must_fit_its_carrier() {
-    let directory = "samples/spec/layouts/size_align_layout_geometry";
-    let positive = check(format!("{directory}/local/main.omg"), "linux_x86_64");
+    let sample_root =
+        support::repository_root().join("samples/spec/layouts/size_align_layout_geometry");
+    let scratch =
+        platform_custody::temporary_directory::TemporaryDirectory::create("layout-sub", false)
+            .unwrap();
+    for variant in ["local", "invalid_local"] {
+        let source_dir = sample_root.join(variant);
+        let destination_dir = scratch.path().join(variant);
+        std::fs::create_dir_all(&destination_dir).unwrap();
+        for file_name in ["build.omg", "main.omg"] {
+            std::fs::copy(source_dir.join(file_name), destination_dir.join(file_name)).unwrap();
+        }
+    }
+    let positive = check(scratch.path().join("local/main.omg"), "linux_x86_64");
     assert!(positive.status.success(), "{positive:?}");
     let negative = check(
-        format!("{directory}/invalid_local/main.omg"),
+        scratch.path().join("invalid_local/main.omg"),
         "linux_x86_64",
     );
     assert_eq!(negative.status.code(), Some(1), "{negative:?}");
