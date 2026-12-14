@@ -543,6 +543,7 @@ fn execute_installed_with_analysis_mode<'program>(
         instance,
         request.artifact,
         cohort_entry,
+        installed_entry.machine,
         &adapters,
         strict_serial,
     )?;

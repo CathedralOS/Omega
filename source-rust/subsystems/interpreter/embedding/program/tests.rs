@@ -320,13 +320,85 @@ mod instance_containment_tests {
     }
 
     #[test]
-    fn a_trusted_fence_cannot_start_directly_or_through_an_instance() {
+    fn empty_dormant_body_cannot_start_while_ordinary_fences_execute() {
         use crate::engine::calls::frames::tests::empty_program;
         use semantic_vocabulary::OperationId;
         use terminal_psi::{Operation, OperationKind, OperationResult};
 
-        let mut module = (**empty_program().catalogs).clone();
-        module.machines[0].blocks[0]
+        // Negative: a structurally malformed dormant body (empty blocks -> tag
+        // 255) is refused on direct execution and through an instance.
+        let mut malformed_module = (**empty_program().catalogs).clone();
+        let mut dormant = malformed_module.machines[0].clone();
+        dormant.id = MachineId::new(2).unwrap();
+        dormant.blocks.clear();
+        malformed_module.machines.push(dormant);
+        let malformed_record =
+            terminal_codec::build_identity_optimization_execution_record(&malformed_module)
+                .unwrap();
+        let malformed_artifact = terminal_codec::CanonicalTerminalArtifact::from_parts(
+            malformed_module,
+            malformed_record,
+            None,
+        )
+        .unwrap();
+        let malformed_program = TerminalProgram::borrow(malformed_artifact.view()).unwrap();
+        let start_result = malformed_program.start_execution(&[], Default::default(), None);
+        assert!(
+            matches!(
+                start_result,
+                Err(TerminalArtifactInterpretError::Execution(
+                    TerminalInterpretError::UnsupportedSemanticVariant(
+                        "unreviewed synchronization in executable Psi"
+                    )
+                ))
+            ),
+            "unexpected start_execution result: {:?}",
+            start_result.err()
+        );
+        let host = psi_authorization::HostProducerTrust::accept("containment test host");
+        let malformed_authorized = psi_authorization::authorize_terminal_artifact(
+            std::sync::Arc::new(malformed_artifact),
+            Some(&host),
+        )
+        .unwrap();
+        let artifact_result = crate::TerminalExecution::start_artifact(
+            &malformed_authorized,
+            &[],
+            Default::default(),
+        );
+        assert!(
+            matches!(
+                artifact_result,
+                Err(TerminalArtifactInterpretError::Execution(
+                    TerminalInterpretError::UnsupportedSemanticVariant(
+                        "unreviewed synchronization in executable Psi"
+                    )
+                ))
+            ),
+            "unexpected start_artifact result: {:?}",
+            artifact_result.err()
+        );
+        let mut malformed_instance = instantiate(&malformed_authorized);
+        for _ in 0..2 {
+            let invoke_result =
+                malformed_instance.invoke(&mut terminal_work::WorkMeter::with_budget(1));
+            assert!(
+                matches!(
+                    invoke_result,
+                    Err(TerminalInstanceError::Execution(
+                        TerminalInterpretError::UnsupportedSemanticVariant(
+                            "unreviewed synchronization in executable Psi"
+                        )
+                    ))
+                ),
+                "unexpected invoke result: {invoke_result:?}"
+            );
+        }
+
+        // Positive: an ordinary AtomicFence executes cleanly outside strict-serial
+        // synchronization admission.
+        let mut fence_module = (**empty_program().catalogs).clone();
+        fence_module.machines[0].blocks[0]
             .operations
             .push(Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -335,46 +407,34 @@ mod instance_containment_tests {
                     ordering: language_core::atomic::FenceOrdering::ReceivePublish,
                 },
             ));
-        let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
-        let artifact =
-            terminal_codec::CanonicalTerminalArtifact::from_parts(module, record, None).unwrap();
-        let program = TerminalProgram::borrow(artifact.view()).unwrap();
-        assert!(matches!(
-            program.start_execution(&[], Default::default(), None),
-            Err(TerminalArtifactInterpretError::Execution(
-                TerminalInterpretError::UnsupportedSemanticVariant(
-                    "unreviewed synchronization in executable Psi"
-                )
-            ))
-        ));
-        let host = psi_authorization::HostProducerTrust::accept("containment test host");
-        let authorized = psi_authorization::authorize_terminal_artifact(
+        let fence_record =
+            terminal_codec::build_identity_optimization_execution_record(&fence_module).unwrap();
+        let fence_artifact =
+            terminal_codec::CanonicalTerminalArtifact::from_parts(fence_module, fence_record, None)
+                .unwrap();
+        let fence_program = TerminalProgram::borrow(fence_artifact.view()).unwrap();
+        assert!(
+            fence_program
+                .start_execution(&[], Default::default(), None)
+                .is_ok()
+        );
+        let fence_authorized = psi_authorization::authorize_terminal_artifact(
             std::sync::Arc::new(
-                terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes())
+                terminal_codec::CanonicalTerminalArtifact::from_bytes(&fence_artifact.to_bytes())
                     .unwrap(),
             ),
             Some(&host),
         )
         .unwrap();
+        assert!(
+            crate::TerminalExecution::start_artifact(&fence_authorized, &[], Default::default())
+                .is_ok()
+        );
+        let mut fence_instance = instantiate(&fence_authorized);
         assert!(matches!(
-            crate::TerminalExecution::start_artifact(&authorized, &[], Default::default()),
-            Err(TerminalArtifactInterpretError::Execution(
-                TerminalInterpretError::UnsupportedSemanticVariant(
-                    "unreviewed synchronization in executable Psi"
-                )
-            ))
+            fence_instance.invoke(&mut terminal_work::WorkMeter::unbounded()),
+            Ok(TerminalExecutionStatus::Complete(_))
         ));
-        let mut instance = instantiate(&authorized);
-        for _ in 0..2 {
-            assert!(matches!(
-                instance.invoke(&mut terminal_work::WorkMeter::with_budget(1)),
-                Err(TerminalInstanceError::Execution(
-                    TerminalInterpretError::UnsupportedSemanticVariant(
-                        "unreviewed synchronization in executable Psi"
-                    )
-                ))
-            ));
-        }
     }
 
     // A work-budget pause keeps the activation and its custody: the

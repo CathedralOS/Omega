@@ -392,6 +392,7 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
         instance: TerminalInstance<'host, 'artifact>,
         artifact: &terminal_codec::CanonicalTerminalArtifact,
         cohort: Option<semantic_vocabulary::MachineId>,
+        installed_entry: semantic_vocabulary::MachineId,
         adapters: &InstalledAdapters,
         strict_serial: bool,
     ) -> Result<Self, TerminalRuntimeError> {
@@ -407,7 +408,10 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
             ));
         }
         let closed_module = artifact.closed_module().module();
-        if strict_serial || module_requires_serial_admission(closed_module, cohort) {
+        let ordinary_root = Some(terminal_psi::TargetMachineCallable::Machine(
+            installed_entry,
+        ));
+        if strict_serial || module_requires_serial_admission(closed_module, ordinary_root) {
             return Self::prepare(instance, artifact, cohort, adapters);
         }
         let Some(projection) = Projection::capture(&instance, cohort, adapters) else {
@@ -449,28 +453,16 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
     }
 }
 
-/// Synchronization programs (atomic operations, fences, activation claims,
-/// suspensions, callbacks, interrupts, or global synchronization rows) always
-/// require strict closed serial admission. Ordinary hosted programs without
-/// synchronization rows only require strict admission when requested by the host.
+/// Structural invalidity (`255`: missing/unknown entry, empty body, illegal
+/// atomic ordering) and closed-worker synchronization tags (`170..=176`) always
+/// force strict closed serial admission (which fails closed). Ordinary hosted
+/// programs outside the Lean-checked `PSISYNC-V6.2` closed-serial fragment
+/// require strict admission only when requested by the host (`strict_serial`).
 pub(super) fn module_requires_serial_admission(
     module: &terminal_psi::TerminalModule,
-    cohort: Option<semantic_vocabulary::MachineId>,
+    root: Option<terminal_psi::TargetMachineCallable>,
 ) -> bool {
-    use terminal_codec::SynchronizationRow as Row;
-    let root = cohort
-        .map(terminal_psi::TargetMachineCallable::Machine)
-        .or(module.entry);
-    let mut required = false;
-    terminal_codec::visit_synchronization_rows_at(module, root, |owner, row| {
-        if owner.is_none()
-            || matches!(row, Row::Atomic(_))
-            || matches!(row, Row::Other(tag) if tag != 0)
-        {
-            required = true;
-        }
-    });
-    required
+    terminal_codec::first_disallowed_ordinary_row(module, root).is_some()
 }
 
 #[cfg(test)]
@@ -645,18 +637,24 @@ mod tests {
     }
 
     #[test]
-    fn serial_admission_gate_triggers_for_synchronization_rows_only() {
+    fn serial_admission_gate_triggers_for_disallowed_ordinary_rows_only() {
         let fixture_bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(fixture_bytes)
             .expect("decode scalar fixture");
         let base_module = artifact.semantic_module().clone();
-        assert!(!module_requires_serial_admission(&base_module, None));
+        assert!(!module_requires_serial_admission(
+            &base_module,
+            base_module.entry
+        ));
 
-        // An atomic fence triggers mandatory strict serial admission.
-        let mut atomic_module = base_module.clone();
-        atomic_module.machines[0].blocks[0]
+        // Ordinary Omega features outside PSISYNC-V6.2 (atomic fences,
+        // suspension plans) do not force strict serial refusal on ordinary
+        // hosted runs; explicit strict-serial invocations still refuse them
+        // through `allowed`/`Projection::check`.
+        let mut fence_module = base_module.clone();
+        fence_module.machines[0].blocks[0]
             .operations
             .push(terminal_psi::Operation::unsuspended(
                 semantic_vocabulary::OperationId::new(9001).unwrap(),
@@ -665,11 +663,40 @@ mod tests {
                     ordering: language_core::atomic::FenceOrdering::ReceivePublish,
                 },
             ));
-        assert!(module_requires_serial_admission(&atomic_module, None));
+        assert!(!module_requires_serial_admission(
+            &fence_module,
+            fence_module.entry
+        ));
+        assert!(!allowed(76, 255, true));
 
-        // A global suspension obligation also triggers mandatory strict serial admission.
-        let mut suspension_module = base_module;
+        let mut suspension_module = base_module.clone();
         suspension_module.execution.suspension_call_plan_count = 1;
-        assert!(module_requires_serial_admission(&suspension_module, None));
+        assert!(!module_requires_serial_admission(
+            &suspension_module,
+            suspension_module.entry
+        ));
+
+        // Structural invalidity (missing entry, empty machine, illegal atomic
+        // ordering -> tag 255) always triggers fail-closed serial admission.
+        assert!(module_requires_serial_admission(&base_module, None));
+        let mut illegal_atomic_module = base_module;
+        illegal_atomic_module.machines[0].blocks[0].operations.push(
+            terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(9002).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                terminal_psi::OperationKind::AtomicAccess {
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    path: Vec::new(),
+                    event: terminal_psi::AtomicAccessEvent::Load {
+                        ordering: terminal_psi::MemoryOrdering::Publish,
+                    },
+                    resident_obligation: None,
+                },
+            ),
+        );
+        assert!(module_requires_serial_admission(
+            &illegal_atomic_module,
+            illegal_atomic_module.entry
+        ));
     }
 }
