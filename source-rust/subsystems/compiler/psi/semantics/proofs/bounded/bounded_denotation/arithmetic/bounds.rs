@@ -97,7 +97,7 @@ impl Denotation {
         lower: bool,
         ity: &IntegerType,
     ) -> Result<Option<(ScalarTerm, TermHandle)>, BoundedDenotationError> {
-        if op.integer_value().is_some() {
+        if op.integer_big().is_some() {
             if prop != &Proposition::Truth {
                 return Ok(None);
             }
@@ -116,7 +116,7 @@ impl Denotation {
                 } else {
                     return Ok(None);
                 };
-                if !matches!(lit.integer_value(), Some((t, _)) if t == *ity) {
+                if !matches!(lit.integer_big(), Some((t, _)) if t == *ity) {
                     return Ok(None);
                 }
                 let (ot, lt) = (self.fixed_scalar_term(op)?, self.fixed_scalar_term(lit)?);
@@ -134,7 +134,7 @@ impl Denotation {
                 } else {
                     return Ok(None);
                 };
-                if !matches!(bd.integer_value(), Some((t, _)) if t == *ity) {
+                if !matches!(bd.integer_big(), Some((t, _)) if t == *ity) {
                     return Ok(None);
                 }
                 Ok(Some((bd.clone(), ev)))

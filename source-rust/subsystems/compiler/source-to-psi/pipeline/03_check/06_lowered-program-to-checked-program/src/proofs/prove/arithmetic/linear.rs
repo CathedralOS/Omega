@@ -182,14 +182,6 @@ impl Form {
         Some(form)
     }
 
-    /// Build a form using only atoms already present in `interner`.
-    /// Returns `None` immediately if any atom is absent from `interner`.
-    fn of_existing(interner: &AtomInterner, term: &IntegerMathTerm) -> Option<Self> {
-        let mut form = Self::default();
-        form.add_existing_term(interner, term, 1)?;
-        Some(form)
-    }
-
     fn add_term<T: AtomTable>(
         &mut self,
         interner: &mut T,
@@ -231,60 +223,6 @@ impl Form {
             }
             _ => {
                 let id = interner.intern(term);
-                self.add_atom(id, factor)?;
-            }
-        }
-        Some(())
-    }
-
-    fn add_existing_term(
-        &mut self,
-        interner: &AtomInterner,
-        term: &IntegerMathTerm,
-        factor: i128,
-    ) -> Option<()> {
-        match term {
-            IntegerMathTerm::IntegerLiteral(literal) => {
-                self.constant = self
-                    .constant
-                    .checked_add(literal_value(*literal)?.checked_mul(factor)?)?;
-            }
-            IntegerMathTerm::Add(left, right) => {
-                self.add_existing_term(interner, left, factor)?;
-                self.add_existing_term(interner, right, factor)?;
-            }
-            IntegerMathTerm::Subtract(left, right) => {
-                self.add_existing_term(interner, left, factor)?;
-                self.add_existing_term(interner, right, factor.checked_neg()?)?;
-            }
-            IntegerMathTerm::Multiply(left, right) => {
-                let (left_res, right_res) = (
-                    Self::of_existing(interner, left),
-                    Self::of_existing(interner, right),
-                );
-                match (left_res, right_res) {
-                    (Some(left), Some(right)) if left.atoms.is_empty() => {
-                        self.add_scaled_in_place(&right, left.constant.checked_mul(factor)?)?;
-                    }
-                    (Some(left), Some(right)) if right.atoms.is_empty() => {
-                        self.add_scaled_in_place(&left, right.constant.checked_mul(factor)?)?;
-                    }
-                    _ => {
-                        let id = interner.lookup(term)?;
-                        self.add_atom(id, factor)?;
-                    }
-                }
-            }
-            IntegerMathTerm::Embed(scalar) => {
-                if let Some(sub) = Self::of_existing_scalar(interner, scalar) {
-                    self.add_scaled_in_place(&sub, factor)?;
-                } else {
-                    let id = interner.lookup(term)?;
-                    self.add_atom(id, factor)?;
-                }
-            }
-            _ => {
-                let id = interner.lookup(term)?;
                 self.add_atom(id, factor)?;
             }
         }
@@ -905,6 +843,19 @@ impl CachedLinearSystem {
         Some(residual)
     }
 
+    /// Build `left - right` allowing atoms absent from `self.interner` to cancel
+    /// between `left` and `right`, and reject immediately if any unknown atom survives.
+    fn difference_form(&self, left: &IntegerMathTerm, right: &IntegerMathTerm) -> Option<Form> {
+        let mut overlay = OverlayInterner::new(&self.interner);
+        let mut target = Form::of(&mut overlay, left)?;
+        target.add_term(&mut overlay, right, -1)?;
+        let known_atoms = self.interner.atoms.len() as u32;
+        if target.atoms.iter().any(|&(id, _)| id.0 >= known_atoms) {
+            return None;
+        }
+        Some(target)
+    }
+
     fn solve_equality(
         &self,
         context: &PropositionContext,
@@ -936,8 +887,7 @@ impl CachedLinearSystem {
             Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
             _ => return None,
         };
-        let mut target = Form::of_existing(&self.interner, &left)?;
-        target.add_existing_term(&self.interner, &right, -1)?;
+        let target = self.difference_form(&left, &right)?;
         if target.is_zero() {
             return None;
         }
@@ -997,8 +947,7 @@ impl CachedLinearSystem {
             | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
             _ => return None,
         };
-        let mut target = Form::of_existing(&self.interner, &left)?;
-        target.add_existing_term(&self.interner, &right, -1)?;
+        let target = self.difference_form(&left, &right)?;
         let (coefficients, residual) = self.reduce_target(target)?;
         if strict {
             if residual >= 0 {

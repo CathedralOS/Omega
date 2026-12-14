@@ -1940,6 +1940,21 @@ impl<'a> Prover<'a> {
                     .or_else(|| self.landed_transport(&opposite, true))
                     .is_some()
             }
+            Proposition::Equal(left, right)
+                if left.scalar_type() == right.scalar_type()
+                    && left.scalar_type().as_integer().is_some() =>
+            {
+                [
+                    Proposition::LessThan(left.clone(), right.clone()),
+                    Proposition::LessThan(right.clone(), left.clone()),
+                ]
+                .into_iter()
+                .any(|opposite| {
+                    self.closed(opposite.clone())
+                        .or_else(|| self.landed_transport(&opposite, true))
+                        .is_some()
+                })
+            }
             Proposition::Conjunction(parts) => parts
                 .iter()
                 .any(|part| self.has_structurally_false_order(part)),
