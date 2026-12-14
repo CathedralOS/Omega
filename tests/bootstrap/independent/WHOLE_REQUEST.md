@@ -564,8 +564,8 @@ approval, and the 8 MiB boundary. These are observations of the payload
 check.
 
 The capture adapter and the independent Omega deployment reader accept up to
-512 packages, 1,024 direct dependencies and 4,096 combined Product and Build
-source descriptors. The reader accepts at most 512 Build files and checks
+1,024 packages, 2,048 direct dependencies and 8,192 combined Product and Build
+source descriptors. The reader accepts at most 1,024 Build files and checks
 every package's selected Build file, including whether a local root prevents
 fallback to the core default. It checks these limits before publishing rows.
 
