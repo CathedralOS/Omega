@@ -168,6 +168,69 @@ public machine copy_match_captures(
     }
 }
 
+// One destination pattern span per source arm, after copying its components.
+// A failed lookup leaves the caller's committed arm count unchanged.
+public machine copy_match_arms(
+    source: @[|values|::TableMatchArm],
+    destination: @mutable [|values|::TableMatchArm],
+    used: u32,
+    generation: u32,
+    copied_patterns: @[|rel|::PageHandleSpan],
+    expression_copies: @[ExpressionCopy]
+) -> |rel|::PageHandleSpan {
+    let span: |rel|::PageHandleSpan = destination_span(used, destination.length, source.length, generation);
+    transition {
+        copied_patterns.length != source.length -> |rel|::PageHandleSpan { .. },
+        span.count == 0u32 -> span,
+        _ -> {
+            let row: @mutable [|values|::TableMatchArm] = @mutable destination[(used as u64)..];
+            transition write_arms(source, row, copied_patterns, expression_copies, 0u64) {
+                false -> |rel|::PageHandleSpan { .. },
+                true -> span
+            }
+        }
+    }
+
+    machine write_arms(
+        source: @[|values|::TableMatchArm],
+        row: @mutable [|values|::TableMatchArm],
+        copied_patterns: @[|rel|::PageHandleSpan],
+        expression_copies: @[ExpressionCopy],
+        index: u64
+    ) -> bool
+        requires index <= source.length && source.length <= row.length && source.length == copied_patterns.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> true,
+            true -> {
+                let arm: |values|::TableMatchArm = source[index];
+                let patterns: |rel|::PageHandleSpan = copied_patterns[index];
+                let guard: |rel|::PageHandle = copied_expression(expression_copies, arm.guard);
+                let value: |rel|::PageHandle = copied_expression(expression_copies, arm.value);
+                transition {
+                    patterns.count != arm.patterns.count -> false,
+                    patterns.count != 0u32 && patterns.start.arena_index == 0u32 -> false,
+                    arm.guard.arena_index != 0u32 && guard.arena_index == 0u32 -> false,
+                    arm.value.arena_index != 0u32 && value.arena_index == 0u32 -> false,
+                    _ -> {
+                        row[index] = |values|::TableMatchArm {
+                            patterns: match patterns.count == 0u32 {
+                                true -> |rel|::PageHandleSpan { .. },
+                                false -> patterns
+                            },
+                            guard: guard,
+                            value: value,
+                            source_span: arm.source_span
+                        };
+                        write_arms(source, row, copied_patterns, expression_copies, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The caller retains the identifier text and supplies the expression copies
 // for this row. Only a complete span advances the caller's field frontier.
 public machine copy_match_fields(
@@ -223,20 +286,20 @@ public machine copy_match_fields(
             }
         }
     }
+}
 
-    machine copied_expression(
-        copies: @[ExpressionCopy],
-        value: |rel|::PageHandle
-    ) -> |rel|::PageHandle {
-        let slot: u64 = value.arena_index as u64;
-        transition {
-            slot == 0u64 || slot >= copies.length -> |rel|::PageHandle { .. },
-            _ -> {
-                let entry: ExpressionCopy = copies[slot];
-                match entry.source.arena_index == value.arena_index && entry.source.generation == value.generation {
-                    true -> entry.copied,
-                    false -> |rel|::PageHandle { .. }
-                }
+machine copied_expression(
+    copies: @[ExpressionCopy],
+    value: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    let slot: u64 = value.arena_index as u64;
+    transition {
+        slot == 0u64 || slot >= copies.length -> |rel|::PageHandle { .. },
+        _ -> {
+            let entry: ExpressionCopy = copies[slot];
+            match entry.source.arena_index == value.arena_index && entry.source.generation == value.generation {
+                true -> entry.copied,
+                false -> |rel|::PageHandle { .. }
             }
         }
     }

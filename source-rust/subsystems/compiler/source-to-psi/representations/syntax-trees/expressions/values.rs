@@ -68,6 +68,10 @@ impl ExpressionTable {
         self.match_arms.span_or_empty(arms)
     }
 
+    pub(crate) fn set_match_arm(&mut self, slot: Handle<TableMatchArm>, arm: TableMatchArm) {
+        *self.match_arms.get_mut(slot) = arm;
+    }
+
     pub fn insert_match_patterns(
         &mut self,
         patterns: impl IntoIterator<Item = MatchPattern>,
@@ -77,6 +81,10 @@ impl ExpressionTable {
 
     pub fn match_patterns(&self, patterns: HandleSpan<MatchPattern>) -> &[MatchPattern] {
         self.match_patterns.span_or_empty(patterns)
+    }
+
+    pub(crate) fn set_match_pattern(&mut self, slot: Handle<MatchPattern>, pattern: MatchPattern) {
+        *self.match_patterns.get_mut(slot) = pattern;
     }
 
     pub fn insert_match_captures(

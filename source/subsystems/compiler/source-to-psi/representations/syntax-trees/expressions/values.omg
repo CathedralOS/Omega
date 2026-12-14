@@ -2,6 +2,15 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
 use relocation.omg as rel;
 
+// The arm owns its guard. Subjectless arms and whole-row wildcards have
+// an empty component pattern span.
+public data TableMatchArm [copy] {
+    patterns: |rel|::PageHandleSpan;
+    guard: |rel|::PageHandle;
+    value: |rel|::PageHandle;
+    source_span: |rel|::SyntaxSourceSpan;
+}
+
 public data MatchFieldAction [copy] {
     case Waive;
     case Bind(binding: |identifiers|::Identifier);

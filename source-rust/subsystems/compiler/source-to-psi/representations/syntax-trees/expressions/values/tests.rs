@@ -150,6 +150,90 @@ fn copying_tuple_subjects_keeps_nested_captures_separate_and_reuses_aliases() {
 }
 
 #[test]
+fn copied_match_arms_keep_pattern_order_and_shared_nested_values() {
+    use crate::expression::{MatchPattern, TableMatchArm, TableMatchExpression};
+    use source_text::{SourceId, SourceSpan, Span};
+
+    let mut source = crate::SyntaxTrees::default();
+    let table = &mut source.expressions;
+    let condition = table.insert(ExpressionNode::Boolean(true));
+    let inner_patterns = table.insert_match_patterns([MatchPattern::Value(condition)]);
+    let inner_arms = table.insert_match_arms([TableMatchArm {
+        patterns: inner_patterns,
+        value: condition,
+        ..Default::default()
+    }]);
+    let nested = table.insert(ExpressionNode::Match(TableMatchExpression {
+        arms: inner_arms,
+        ..Default::default()
+    }));
+    let patterns = table.insert_match_patterns([
+        MatchPattern::Value(condition),
+        MatchPattern::Value(nested),
+        MatchPattern::Wildcard,
+    ]);
+    let span = SourceSpan::new(SourceId(7), Span::new(14, 61));
+    let arms = table.insert_match_arms([
+        TableMatchArm {
+            value: condition,
+            ..Default::default()
+        },
+        TableMatchArm {
+            patterns,
+            guard: condition,
+            value: nested,
+            source_span: span,
+        },
+        TableMatchArm {
+            value: nested,
+            ..Default::default()
+        },
+    ]);
+    let root = table.insert(ExpressionNode::Match(TableMatchExpression {
+        arms,
+        ..Default::default()
+    }));
+
+    let mut destination = crate::SyntaxTrees::default();
+    destination
+        .expressions
+        .insert(ExpressionNode::Boolean(false));
+    let copied = destination.copy_expression_from(&source, root);
+    let table = &destination.expressions;
+    let ExpressionNode::Match(dispatch) = table.expression(copied) else {
+        panic!("expected outer match");
+    };
+    let [first, middle, last] = table.match_arms(dispatch.arms) else {
+        panic!("expected three outer arms");
+    };
+    assert!(first.patterns.is_empty() && last.patterns.is_empty());
+    assert!(!first.guard.is_valid() && !last.guard.is_valid());
+    assert_eq!(middle.source_span, span);
+    assert_eq!(middle.guard, first.value);
+    assert_eq!(middle.value, last.value);
+    assert_ne!(middle.value, nested);
+    assert_eq!(
+        table.match_patterns(middle.patterns),
+        &[
+            MatchPattern::Value(first.value),
+            MatchPattern::Value(last.value),
+            MatchPattern::Wildcard,
+        ]
+    );
+    let ExpressionNode::Match(inner) = table.expression(middle.value) else {
+        panic!("expected nested match");
+    };
+    let [only] = table.match_arms(inner.arms) else {
+        panic!("expected one inner arm");
+    };
+    assert_eq!(only.value, first.value);
+    assert_eq!(
+        table.match_patterns(only.patterns),
+        &[MatchPattern::Value(first.value)]
+    );
+}
+
+#[test]
 fn match_arms_preserve_order_source_and_nonnumeric_values() {
     use crate::expression::{MatchPattern, TableMatchArm, TableMatchExpression};
     let mut syntax = crate::SyntaxTrees::default();
