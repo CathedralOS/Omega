@@ -423,3 +423,149 @@ public machine parse_use_item(
         }
     }
 }
+
+// parser.rs checks written imports before checking effective aliases.
+// Read the actual syntax page, not the path's original punctuation or
+// whitespace. A root may be explicit or the first logical component.
+public data FileImportCheck [copy] {
+    case InvalidPage;
+    case Valid;
+    case PackedContract(site: |page|::SyntaxSourceSpan);
+    case Duplicate(conflict: DuplicateAlias);
+}
+
+machine belongs_to_file(
+    id: |ids|::Identifier,
+    source_id: u64,
+    generation: u32,
+    length: u64
+) -> bool {
+    id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
+        && id.source_span.span.end <= length
+}
+
+machine spells(
+    source: @[u8],
+    id: |ids|::Identifier,
+    word: @[u8]
+) -> bool {
+    let start: u64 = id.source_span.span.start;
+    let end: u64 = id.source_span.span.end;
+    start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
+}
+
+machine check_path(
+    source: @[u8],
+    item: UseItem,
+    members: @[|ids|::Identifier],
+    generation: u32
+) -> FileImportCheck {
+    let first: u64 = item.components.start.arena_index as u64;
+    let count: u64 = item.components.count as u64;
+    let explicit: bool = item.root.kind != |ids|::IDENT_KIND_MISSING;
+    transition {
+        first == 0 || item.components.start.generation != generation || count == 0 -> FileImportCheck::InvalidPage,
+        first - 1 > members.length || count > members.length - (first - 1) -> FileImportCheck::InvalidPage,
+        explicit && !belongs_to_file(item.root, item.span.source_id, generation, source.length) -> FileImportCheck::InvalidPage,
+        _ -> {
+            let path: @[|ids|::Identifier] = @members[first - 1..first - 1 + count];
+            let root_matches: bool = !explicit || spells(source, item.root, |inline_assembly|::asm_packed_integer_contracts_root());
+            check_members(source, item, path, generation, 0, explicit, root_matches)
+        }
+    }
+
+    machine check_members(
+        source: @[u8],
+        item: UseItem,
+        path: @[|ids|::Identifier],
+        generation: u32,
+        index: u64,
+        explicit: bool,
+        matches: bool
+    ) -> FileImportCheck
+        requires index <= path.length
+        terminates by path.length - index
+    {
+        let depth: u64 = match !explicit && index > 0 {
+            true -> index - 1,
+            false -> index
+        };
+        let required: u64 = |inline_assembly|::asm_packed_integer_contracts_component_count();
+        transition {
+            index == path.length ->
+                match matches && depth == required {
+                    true -> FileImportCheck::PackedContract { site: item.span },
+                    false -> FileImportCheck::Valid
+                },
+            !belongs_to_file(path[index], item.span.source_id, generation, source.length) -> FileImportCheck::InvalidPage,
+            _ -> {
+                let same: bool = match !explicit && index == 0 {
+                    true -> matches && spells(source, path[index], |inline_assembly|::asm_packed_integer_contracts_root()),
+                    false -> matches && depth < required && spells(source, path[index], |inline_assembly|::asm_packed_integer_contracts_component_at(depth))
+                };
+                check_members(source, item, path, generation, index + 1, explicit, same)
+            }
+        }
+    }
+}
+
+// Scratch columns have one row per import. Check the complete file before
+// looking for conflicts so an earlier duplicate cannot hide a forbidden path.
+public machine check_parsed_imports(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[UseItem],
+    members: @[|ids|::Identifier],
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> FileImportCheck
+    requires starts.length == items.length, lengths.length == items.length
+{
+    collect(source, source_id, generation, items, members, starts, lengths, 0)
+
+    machine collect(
+        source: @[u8],
+        source_id: u64,
+        generation: u32,
+        items: @[UseItem],
+        members: @[|ids|::Identifier],
+        starts: @mutable [u64],
+        lengths: @mutable [u64],
+        index: u64
+    ) -> FileImportCheck
+        requires starts.length == items.length, lengths.length == items.length, index <= items.length
+        terminates by items.length - index
+    {
+        transition index == items.length {
+            true -> {
+                let conflict: DuplicateAlias = check_file_aliases(source, starts, lengths);
+                match conflict.length > 0 {
+                    true -> FileImportCheck::Duplicate { conflict: conflict },
+                    false -> FileImportCheck::Valid
+                }
+            },
+            false -> {
+                let item: UseItem = items[index];
+                let start: u64 = item.alias.source_span.span.start;
+                let end: u64 = item.alias.source_span.span.end;
+                transition {
+                    item.span.source_id != source_id || item.span.span.end > source.length || item.span.span.start > start || end > item.span.span.end ->
+                        FileImportCheck::InvalidPage,
+                    !belongs_to_file(item.alias, source_id, generation, source.length) || start >= end -> FileImportCheck::InvalidPage,
+                    _ -> {
+                        let path: FileImportCheck = check_path(source, item, members, generation);
+                        transition path in FileImportCheck::Valid {
+                            false -> path,
+                            true -> {
+                                starts[index] = start;
+                                lengths[index] = end - start;
+                                collect(source, source_id, generation, items, members, starts, lengths, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
