@@ -362,6 +362,16 @@ public data NativeCodeLayout [copy] {
     region_length: u64;
 }
 
+// In-process evidence for one source borrow upgrade. A zero owner means
+// there is no checked occurrence. This record never crosses the wire.
+public data CheckedUpgrade [copy] {
+    owner: u16;
+    block_slot: u16;
+    place: u16;
+    destination: u16;
+    element: u16;
+}
+
 public data PsiModule {
     synchronization: |pops|::SynchronizationReport;
     build_invocation: bool;
@@ -390,6 +400,7 @@ public data PsiModule {
     // Checked boundary requirement and explicitly installed Build request, indexed by emitted operation.
     // These belong to this in-process module and have no portable wire representation.
     op_source_boundary: [u16; 4096];
+    op_upgrade: [CheckedUpgrade; 4096];
     op_build_request: [u8; 4096];
     op_res_ty: [u16; 4096];
     op_dst: [u64; 4096];

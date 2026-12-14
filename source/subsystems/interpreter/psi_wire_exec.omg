@@ -316,6 +316,12 @@ machine eval_simple_inner(
             read_layout_field(m, st, f, dst, layout_handle, imm)
         },
         |pw_cod|::is_sync_op(tag) -> false,
+        tag == |pw_cod|::P_OP_UPGRADE_MUT -> {
+            let row: |pw_cod|::CheckedUpgrade = m.op_upgrade[oidx];
+            let end: u64 = st.frame_mem_end[f] as u64;
+            st.frame_mid[f] == row.owner as u64 && st.frame_blk[f] == row.block_slot as u64 && |pw_cod|::get_place_ptr(st, f, a0) == 1 && pv >= 64
+                && pv <= end && end <= |pw_cod|::PSI_MAX_MEM && |psi|::scalar_byte_size(row.element) <= end - pv && do_set_ptr(st, f, dst, pv, 1)
+        },
         tag <= 95 -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
         _ -> eval_hi(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv)
     }
@@ -497,10 +503,6 @@ machine eval_simple_inner(
             },
             145 -> {
                 v0 >= 64 && v0 < |pw_cod|::PSI_MAX_MEM && do_set_ptr(st, f, dst, v0, 1)
-            },
-            146 -> {
-                let pf: u8 = |pw_cod|::get_place_ptr(st, f, a0);
-                do_set_ptr(st, f, dst, pv, pf)
             },
             99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
             |pw_cod|::P_OP_FSQRT -> {

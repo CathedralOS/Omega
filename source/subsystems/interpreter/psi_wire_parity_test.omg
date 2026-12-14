@@ -4,6 +4,8 @@
 // frame reuse.
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as ptab;
+use psi_wire_progress.omg as progress;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
@@ -196,6 +198,82 @@ public machine add_v(
         _ -> 1
     };
     |psi|::push_val(ir, |psi|::Val { kind: kind, type_id: ty, def_inst: nxt, src_tok: 0 }, 0)
+}
+
+machine checked_upgrade_requires_live_evidence(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, module, 1, |psi|::TY_U64);
+    prog.decl_count = 1;
+    let owner: u64 = |psi|::push_place(ir, |psi|::Place { type_id: |psi|::TY_U64,.. }, 0);
+    let shared: u64 = |psi|::push_place(ir, |psi|::Place { type_id: |psi|::TY_BORROW, elem_type: |psi|::TY_U64,.. }, 0);
+    let writer: u64 = |psi|::push_place(ir, |psi|::Place { type_id: |psi|::TY_BORROW_MUT, elem_type: |psi|::TY_U64,.. }, 0);
+    let original: u64 = add_c(ir, |psi|::TY_U64, 37);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: owner, arg0: original,.. }, 0);
+    let pointer: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_BORROW);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_BORROW, dst: pointer, arg0: owner,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BORROW, dst: shared, arg0: pointer,.. }, 0);
+    let upgraded: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_BORROW_MUT);
+    ir.val_elem_types[3] = |psi|::TY_U64;
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_NATIVE_UPGRADE_MUT,
+            type_id: |psi|::TY_BORROW_MUT,
+            dst: upgraded,
+            arg0: shared,
+            arg1: |psi|::TY_U64 as u64,
+            imm: |psi|::ACCESS_MUT,
+            ..
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BORROW_MUT, dst: writer, arg0: upgraded,.. }, 0);
+    let read: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_READ, type_id: |psi|::TY_U64, dst: read, arg0: writer,.. }, 0);
+    let terminal: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, arg0: read,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+    cs.derived_reaches = |ptab|::REACH_BIT_BORROW_UPGRADE | |ptab|::REACH_BIT_UNSAFE;
+    cs.admitted_unsafe_mask = |ptab|::REACH_BIT_BORROW_UPGRADE;
+    cs.edge_unsafe_ceiling = 0;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    module.entry_machine_id = 1;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    require_true(!|progress|::ordinary_execution(module));
+
+    |pw_cod|::reset_psi_module(module);
+    module.entry_machine_id = 1;
+    cs.edge_unsafe_ceiling = |ptab|::REACH_BIT_BORROW_UPGRADE;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
+    let observed: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+    require_true(observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == 37);
+    require_true(!|wire_exec|::eval_simple_op(module, state, 0, 5));
+
+    module.op_arg0[5] = owner;
+    require_true(!|progress|::ordinary_execution(module));
+    module.op_arg0[5] = shared;
+    module.op_arg1[5] = |psi|::TY_U32 as u64;
+    require_true(!|progress|::ordinary_execution(module));
+    module.op_arg1[5] = |psi|::TY_U64 as u64;
+    module.op_dst[5] = pointer;
+    require_true(!|progress|::ordinary_execution(module));
+    module.op_dst[5] = upgraded;
+    require_true(|progress|::ordinary_execution(module));
+
+    mutable bytes: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, module, @mutable bytes));
+    require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+    require_true(module.op_tag[5] == |pw_cod|::P_OP_UPGRADE_MUT && !|progress|::ordinary_execution(module));
+    cs.derived_reaches = 0;
+    cs.admitted_unsafe_mask = 0;
+    cs.edge_unsafe_ceiling = 0;
 }
 
 machine process_exit_has_no_continuation(

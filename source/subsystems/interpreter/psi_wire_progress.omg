@@ -3,6 +3,7 @@
 // entry. Pure computation can loop. A block pays for every call and for the
 // more expensive branch. Neither a work budget nor a single terminating
 // schedule proves that a retry can make progress.
+use {compiler_psi}/psi.omg;
 use psi_wire_sync.omg as sync_wire;
 use psi_wire_codec.omg as wire;
 use {compiler_psi}/sync-executable/report.omg as sync_report;
@@ -390,6 +391,24 @@ machine local_descriptors(
     }
 }
 
+// The checker established the borrow atom and the scalar pointee at
+// publication. Check the exact operation again on entry and resume.
+machine checked_upgrade(
+    module: @|wire|::PsiModule,
+    slot: u64
+) -> bool
+    requires slot < |wire|::PSI_MAX_OPS
+{
+    let row: |wire|::CheckedUpgrade = module.op_upgrade[slot];
+    let owner: u64 = row.owner as u64;
+    let block_slot: u64 = row.block_slot as u64;
+    owner > 0 && owner <= module.machine_count && owner < |wire|::PSI_MAX_MACHINES && block_slot > 0 && block_slot <= module.blk_count && block_slot < |wire|::PSI_MAX_BLKS
+        && block_slot >= module.machine_first_blk[owner] && block_slot - module.machine_first_blk[owner] < module.machine_blk_count[owner] && slot >= module.blk_first_op[block_slot]
+        && slot - module.blk_first_op[block_slot] < module.blk_op_count[block_slot] && module.op_tag[slot] == |wire|::P_OP_UPGRADE_MUT && module.op_res_ty[slot] == |psi|::TY_BORROW_MUT
+        && module.op_imm[slot] == |psi|::ACCESS_MUT && module.op_arg0[slot] == row.place as u64 && module.op_dst[slot] == row.destination as u64
+        && module.op_arg1[slot] == row.element as u64
+}
+
 // Only saved opcode 126 is a register observation with a constant true
 // evaluator. Other hardware operations can share its reporting tag.
 machine reviewed(
@@ -409,6 +428,8 @@ machine reviewed(
     {
         transition {
             slot == 0 -> !indirect || local_descriptors(module, module.op_count, false),
+            (module.op_tag[slot] == |wire|::P_OP_UPGRADE_MUT || module.op_upgrade[slot].owner != 0) && !checked_upgrade(module, slot) -> false,
+            module.op_tag[slot] == |wire|::P_OP_UPGRADE_MUT -> operations(module, slot - 1, indirect),
             module.op_tag[slot] == |wire|::P_OP_CALL_MACHINE -> operations(module, slot - 1, true),
             module.op_tag[slot] != 126 && !|sync_report|::executable_tag(|sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot])) -> false,
             _ -> operations(module, slot - 1, indirect)
