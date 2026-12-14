@@ -71,13 +71,17 @@ def selected_imports(plan, revision, packages):
     return imports
 
 
-def missing_import(diagnostic, relative):
-    # The Build loader may include the local binding in the quoted target.
-    target = rf'no admitted logical file `{re.escape(relative)}(?: as [A-Za-z_][A-Za-z_0-9]*)?`'
-    return 'SourceImportInvalid' in diagnostic and re.search(target, diagnostic) is not None
+def missing_import(diagnostic, relative, package=None):
+    # A requester outside the owning package names its supplier in braces.
+    # Accept only the withheld path, optionally followed by the local binding.
+    targets = (relative, f'{{{package}}}/{relative}') if package else (relative,)
+    return 'SourceImportInvalid' in diagnostic and any(
+        re.search(rf'no admitted logical file `{re.escape(target)}(?: as [A-Za-z_][A-Za-z_0-9]*)?`', diagnostic)
+        for target in targets)
 
 
-def verify_load_inputs(imported, declared, runner, frozen, work, library):
+def verify_load_inputs(imported, declared, packages, runner, frozen, work, library):
+    owners = {package['root'].encode('ascii'): package['name'] for package in packages}
     # Test imports are resolved before the Product selection. For any extra
     # file in the constructor input, require a specific missing-import refusal
     # when that file alone is withheld from the private replay tree.
@@ -90,7 +94,7 @@ def verify_load_inputs(imported, declared, runner, frozen, work, library):
             try:
                 observe(runner, frozen, work, library)
             except ValueError as error:
-                if not missing_import(str(error), relative):
+                if not missing_import(str(error), relative, owners[root]):
                     raise
                 imported.setdefault(root, set()).add(path)
             else:
@@ -219,7 +223,7 @@ def main():
     check_deployment(reference_plan, packet, manifest)
     imported = selected_imports(reference_plan, args.revision, manifest['packages'])
     declared = deployment_origins.hosted_imports(construct.ROOT, args.revision)
-    verify_load_inputs(imported, declared, runner, frozen, work, library)
+    verify_load_inputs(imported, declared, manifest['packages'], runner, frozen, work, library)
     observed = work / 'hosted-imports.sources'
     observed.write_bytes(b''.join(root + b' ' + path + b'\n' for root, paths in sorted(imported.items())
                                   for path in sorted(paths)))
