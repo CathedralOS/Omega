@@ -99,30 +99,6 @@ machine prefix_error(
     }
 }
 
-// Keep raw token indices in results and diagnostics. Only the current
-// cursor range participates in lookahead.
-machine code_at(
-    kinds: @[u8],
-    index: u64
-) -> u8 {
-    match index < kinds.length {
-        true -> kinds[index],
-        false -> |tokens|::TAG_INVALID
-    }
-}
-
-machine following(
-    kinds: @[u8],
-    index: u64
-) -> u64
-    ensures result <= kinds.length
-{
-    match index < kinds.length {
-        true -> |tokens|::next_semantic(kinds, index + 1u64),
-        false -> kinds.length
-    }
-}
-
 // Resolve contextual words only where needed, without a per-token word table.
 machine word_at(
     source: @[u8],
@@ -130,7 +106,7 @@ machine word_at(
     kinds: @[u8],
     index: u64
 ) -> u8 {
-    transition code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
+    transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
         false -> OTHER,
         true -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
@@ -200,7 +176,7 @@ machine starts_parenthesized_call(
         true -> {
             let body: @[u8] = @group[1u64..];
             let close: u64 = |delimiters|::scan_top_level(body, RIGHT_PAREN, |delimiters|::ScanScope::Input);
-            code_at(body, following(body, close)) == LEFT_PAREN
+            |tokens|::code_at(body, |tokens|::following(body, close)) == LEFT_PAREN
         }
     }
 }
@@ -211,7 +187,7 @@ machine starts_non_clause_call_target(
     kinds: @[u8],
     index: u64
 ) -> bool {
-    let kind: u8 = code_at(kinds, index);
+    let kind: u8 = |tokens|::code_at(kinds, index);
     transition {
         kind == LEFT_PAREN && index < kinds.length -> starts_parenthesized_call(@kinds[index..]),
         kind == |tokens|::KIND_IDENTIFIER -> {
@@ -238,30 +214,30 @@ public machine classify_unary_prefix(
 {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let index: u64 = |tokens|::next_semantic(kinds, start);
-    let kind: u8 = code_at(kinds, index);
+    let kind: u8 = |tokens|::code_at(kinds, index);
     transition {
         kind == AT -> {
-            let next: u64 = following(kinds, index);
+            let next: u64 = |tokens|::following(kinds, index);
             let access: u8 = word_at(source, stream, kinds, next);
             match {
-                allows_type_expression && code_at(kinds, next) == APOSTROPHE -> prefix_none(index),
-                access == MUTABLE -> prefix_simple(PREFIX_BORROW_MUTABLE, following(kinds, next)),
-                access == WRITE -> prefix_simple(PREFIX_BORROW_WRITE_ONLY, following(kinds, next)),
+                allows_type_expression && |tokens|::code_at(kinds, next) == APOSTROPHE -> prefix_none(index),
+                access == MUTABLE -> prefix_simple(PREFIX_BORROW_MUTABLE, |tokens|::following(kinds, next)),
+                access == WRITE -> prefix_simple(PREFIX_BORROW_WRITE_ONLY, |tokens|::following(kinds, next)),
                 _ -> prefix_simple(PREFIX_BORROW_SHARED, next)
             }
         },
-        kind == EXCLAMATION -> prefix_simple(PREFIX_LOGICAL_NOT, following(kinds, index)),
-        kind == TILDE -> prefix_simple(PREFIX_BITWISE_NOT, following(kinds, index)),
-        kind == DOLLAR -> prefix_simple(PREFIX_DEREFERENCE, following(kinds, index)),
-        kind == MINUS -> prefix_simple(PREFIX_NEGATE, following(kinds, index)),
+        kind == EXCLAMATION -> prefix_simple(PREFIX_LOGICAL_NOT, |tokens|::following(kinds, index)),
+        kind == TILDE -> prefix_simple(PREFIX_BITWISE_NOT, |tokens|::following(kinds, index)),
+        kind == DOLLAR -> prefix_simple(PREFIX_DEREFERENCE, |tokens|::following(kinds, index)),
+        kind == MINUS -> prefix_simple(PREFIX_NEGATE, |tokens|::following(kinds, index)),
         kind == |tokens|::KIND_IDENTIFIER -> {
             let word: u8 = word_at(source, stream, kinds, index);
             match {
                 word == SUSPEND || word == BLOCK -> {
-                    let next: u64 = following(kinds, index);
+                    let next: u64 = |tokens|::following(kinds, index);
                     let second: u8 = word_at(source, stream, kinds, next);
                     let target: u64 = match second == SUSPEND || second == BLOCK {
-                        true -> following(kinds, next),
+                        true -> |tokens|::following(kinds, next),
                         false -> next
                     };
                     match starts_non_clause_call_target(source, stream, kinds, target) {
@@ -271,8 +247,8 @@ public machine classify_unary_prefix(
                 },
                 word == SUSPENDS || word == BLOCKS -> classify_acknowledgement(source, stream, kinds, index, word),
                 word == MOVE -> {
-                    let next: u64 = following(kinds, index);
-                    let follower: u8 = code_at(kinds, next);
+                    let next: u64 = |tokens|::following(kinds, index);
+                    let follower: u8 = |tokens|::code_at(kinds, next);
                     match |tokens|::compact_is_identifier_for_parser(follower) || follower == DOLLAR {
                         true -> prefix_simple(PREFIX_MOVE, next),
                         false -> prefix_none(index)
@@ -291,7 +267,7 @@ public machine starts_named_transition_target(
 ) -> bool
     requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length
 {
-    let head: u8 = code_at(kinds, prefix.next_index);
+    let head: u8 = |tokens|::code_at(kinds, prefix.next_index);
     |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && head != |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
         && head != |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE))
 }
@@ -303,21 +279,21 @@ machine classify_acknowledgement(
     index: u64,
     first_word: u8
 ) -> UnaryPrefixResult {
-    let after_first: u64 = following(kinds, index);
-    let first_optional: bool = code_at(kinds, after_first) == QUESTION;
+    let after_first: u64 = |tokens|::following(kinds, index);
+    let first_optional: bool = |tokens|::code_at(kinds, after_first) == QUESTION;
     let second_index: u64 = match first_optional {
-        true -> following(kinds, after_first),
+        true -> |tokens|::following(kinds, after_first),
         false -> after_first
     };
     let second_word: u8 = word_at(source, stream, kinds, second_index);
     let has_second: bool = second_word == SUSPENDS || second_word == BLOCKS;
     let after_second: u64 = match has_second {
-        true -> following(kinds, second_index),
+        true -> |tokens|::following(kinds, second_index),
         false -> second_index
     };
-    let second_optional: bool = has_second && code_at(kinds, after_second) == QUESTION;
+    let second_optional: bool = has_second && |tokens|::code_at(kinds, after_second) == QUESTION;
     let target: u64 = match second_optional {
-        true -> following(kinds, after_second),
+        true -> |tokens|::following(kinds, after_second),
         false -> after_second
     };
     transition {
@@ -358,7 +334,7 @@ public machine classify_capability_member_head(
 ) -> u32 {
     transition {
         kind == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE -> CAP_MEMBER_STATE,
-        kind == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry") && code_at(following_kinds, |tokens|::next_semantic(following_kinds, 0u64)) != COLON ->
+        kind == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry") && |tokens|::code_at(following_kinds, |tokens|::next_semantic(following_kinds, 0u64)) != COLON ->
             CAP_MEMBER_ERR_REMOVED_ENTRY,
         _ -> CAP_MEMBER_FIELD
     }

@@ -51,40 +51,17 @@ public data CallDescriptor [copy] {
     receiver_is_roots_member: bool;
 }
 
-// End of input cannot be confused with the compact identifier code (zero).
-machine code_at(
-    kinds: @[u8],
-    index: u64
-) -> u8 {
-    match index < kinds.length {
-        true -> kinds[index],
-        false -> |cm|::TAG_INVALID
-    }
-}
-
-machine following(
-    kinds: @[u8],
-    index: u64
-) -> u64
-    ensures result <= kinds.length
-{
-    match index < kinds.length {
-        true -> |cm|::next_semantic(kinds, index + 1u64),
-        false -> kinds.length
-    }
-}
-
 // Only a semicolon after zero or one name opens a proof-output binding.
 public machine opens_proof_output_binding(
     kinds: @[u8],
     opening: u64
 ) -> bool {
-    let first: u64 = following(kinds, opening);
-    let separator: u64 = match |cm|::compact_is_identifier_for_parser(code_at(kinds, first)) {
-        true -> following(kinds, first),
+    let first: u64 = |cm|::following(kinds, opening);
+    let separator: u64 = match |cm|::compact_is_identifier_for_parser(|cm|::code_at(kinds, first)) {
+        true -> |cm|::following(kinds, first),
         false -> first
     };
-    code_at(kinds, opening) == PUNCT_LEFT_PAREN && code_at(kinds, separator) == PUNCT_SEMICOLON
+    |cm|::code_at(kinds, opening) == PUNCT_LEFT_PAREN && |cm|::code_at(kinds, separator) == PUNCT_SEMICOLON
 }
 
 // A path may start with a file qualifier such as |env|::Pair.
@@ -94,14 +71,16 @@ public machine names_pattern_head(
 ) -> bool
     requires start <= kinds.length
 {
-    match code_at(kinds, start) == PUNCT_PIPE {
+    match |cm|::code_at(kinds, start) == PUNCT_PIPE {
         false -> scan(kinds, start, true),
         true -> {
-            let alias: u64 = following(kinds, start);
-            let closing: u64 = following(kinds, alias);
-            let separator: u64 = following(kinds, closing);
-            |cm|::compact_is_identifier_for_parser(code_at(kinds, alias)) && code_at(kinds, closing) == PUNCT_PIPE && code_at(kinds, separator) == PUNCT_COLON_COLON
-                && scan(kinds, following(kinds, separator), true)
+            let alias: u64 = |cm|::following(kinds, start);
+            let closing: u64 = |cm|::following(kinds, alias);
+            let separator: u64 = |cm|::following(kinds, closing);
+            |cm|::compact_is_identifier_for_parser(|cm|::code_at(kinds, alias)) && |cm|::code_at(kinds, closing) == PUNCT_PIPE && |cm|::code_at(
+                kinds,
+                separator
+            ) == PUNCT_COLON_COLON && scan(kinds, |cm|::following(kinds, separator), true)
         }
     }
 
@@ -135,8 +114,8 @@ machine is_binding_mutability(
     kinds: @[u8],
     index: u64
 ) -> bool {
-    let next: u8 = code_at(kinds, following(kinds, index));
-    match code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next) || next == PUNCT_AT) {
+    let next: u8 = |cm|::code_at(kinds, |cm|::following(kinds, index));
+    match |cm|::code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next) || next == PUNCT_AT) {
         false -> false,
         true -> {
             let span: |cm|::TokenSpan = |cm|::stream_span(stream, index);
@@ -159,19 +138,19 @@ public machine classify_let_statement_head(
 {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let first: u64 = |cm|::next_semantic(kinds, start);
-    match code_at(kinds, first) == KW_LET {
+    match |cm|::code_at(kinds, first) == KW_LET {
         false ->
             match is_binding_mutability(source, stream, kinds, first) {
                 true -> LET_FORM_ORDINARY_LOCAL,
                 false -> LET_FORM_NONE
             },
         true -> {
-            let head: u64 = following(kinds, first);
-            let code: u8 = code_at(kinds, head);
+            let head: u64 = |cm|::following(kinds, first);
+            let code: u8 = |cm|::code_at(kinds, head);
             match {
                 code == PUNCT_LEFT_BRACE -> {
-                    let field: u64 = following(kinds, head);
-                    match |cm|::compact_is_identifier_for_parser(code_at(kinds, field)) && code_at(kinds, following(kinds, field)) == PUNCT_COLON {
+                    let field: u64 = |cm|::following(kinds, head);
+                    match |cm|::compact_is_identifier_for_parser(|cm|::code_at(kinds, field)) && |cm|::code_at(kinds, |cm|::following(kinds, field)) == PUNCT_COLON {
                         true -> LET_FORM_RETIRED_PROOF_PACKAGE,
                         false -> LET_FORM_NAMED_DESTRUCTURE
                     }

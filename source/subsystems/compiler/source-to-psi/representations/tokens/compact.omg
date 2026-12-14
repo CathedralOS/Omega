@@ -182,6 +182,30 @@ public machine next_semantic(
     }
 }
 
+// A bounded lookahead at the end must not look like an identifier (zero).
+public machine code_at(
+    kinds: @[u8],
+    index: u64
+) -> u8 {
+    match index < kinds.length {
+        true -> kinds[index],
+        false -> TAG_INVALID
+    }
+}
+
+// Move past one token and its trailing trivia, preserving the range end.
+public machine following(
+    kinds: @[u8],
+    index: u64
+) -> u64
+    ensures result <= kinds.length
+{
+    match index < kinds.length {
+        true -> next_semantic(kinds, index + 1u64),
+        false -> kinds.length
+    }
+}
+
 public machine compact_is_identifier_for_parser(
     code: u8
 ) -> bool {
