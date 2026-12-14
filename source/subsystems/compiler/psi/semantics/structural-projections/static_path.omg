@@ -1,5 +1,9 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/projections/static_path.rs`.
 
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/integer_types.omg as integers;
+use {compiler_foundation}/semantic-records/scalars.omg;
+
 public const SP_SEG_FIELD: u8 = 0u8;
 public const SP_SEG_CASE: u8 = 1u8;
 public const SP_SEG_FIXED_INDEX: u8 = 2u8;
@@ -17,6 +21,134 @@ public const SP_SHAPE_REFERENCE: u8 = 4u8;
 public const SP_SHAPE_LEAF: u8 = 5u8;
 public const SP_SHAPE_MIXED: u8 = 6u8;
 public const SP_SHAPE_TARGET_SUM: u8 = 7u8;
+
+// These are the only proposition shapes for a literal extent. The
+// conjunction publishes 0 <= index before index < extent.
+public data RuntimeIndexBound [copy] {
+    case Invalid;
+    case Truth;
+    case Nonnegative(index: u64, integer: |integers|::IntegerType);
+    case LessThan(index: u64, integer: |integers|::IntegerType, extent: u64);
+    case Conjunction(index: u64, integer: |integers|::IntegerType, extent: u64);
+}
+
+public machine runtime_index_bound(
+    index: u64,
+    index_type: |integers|::OptIntegerType,
+    extent: u64
+) -> RuntimeIndexBound {
+    let integer: |integers|::IntegerType = index_type.value;
+    let signed: bool = integer.sign == |carrier|::SIGN_SIGNED;
+    transition {
+        index == 0u64 || !index_type.some || !|integers|::int_type_is_computational(integer) -> RuntimeIndexBound::Invalid,
+        !signed && integer.sign != |carrier|::SIGN_UNSIGNED -> RuntimeIndexBound::Invalid,
+        |integers|::int_type_is_unbounded(integer) -> upper_bound(index, integer, extent, signed),
+        // Rust cannot construct a typed zero or extent at a symbolic width.
+        integer.width.is_param && signed -> RuntimeIndexBound::Invalid,
+        integer.width.is_param -> RuntimeIndexBound::Truth,
+        integer.width.bits == 0u16 || integer.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> RuntimeIndexBound::Invalid,
+        _ -> {
+            let fixed: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: integer.sign, width: integer.width.bits as u64 };
+            transition {
+                |carrier|::fixed_int_admits_u64(fixed, extent) -> upper_bound(index, integer, extent, signed),
+                signed -> RuntimeIndexBound::Nonnegative { index: index, integer: integer },
+                _ -> RuntimeIndexBound::Truth
+            }
+        }
+    }
+
+    machine upper_bound(
+        index: u64,
+        integer: |integers|::IntegerType,
+        extent: u64,
+        signed: bool
+    ) -> RuntimeIndexBound {
+        match signed {
+            true -> RuntimeIndexBound::Conjunction { index: index, integer: integer, extent: extent },
+            false -> RuntimeIndexBound::LessThan { index: index, integer: integer, extent: extent }
+        }
+    }
+}
+
+// Signed and unsigned 128-bit constants fit u64 under the same condition.
+// Every negative two's-complement value has a nonzero high word.
+public data IntegerBits [copy] {
+    low: u64;
+    high: u64;
+}
+
+public data RuntimeIndex [copy] {
+    case Invalid;
+    case Selected(value: u64);
+}
+
+machine runtime_index_value(
+    value: IntegerBits
+) -> RuntimeIndex {
+    match value.high == 0u64 {
+        true -> RuntimeIndex::Selected { value: value.low },
+        false -> RuntimeIndex::Invalid
+    }
+}
+
+public machine runtime_index_selects(
+    value: IntegerBits,
+    extent: u64
+) -> RuntimeIndex {
+    match value.low < extent {
+        true -> runtime_index_value(value),
+        false -> RuntimeIndex::Invalid
+    }
+}
+
+// Retain other scalar producers so a duplicate result cannot appear unique.
+public data ScalarProducer [copy] {
+    case Other(result_id: u64);
+    case IntegerConstant(result_id: u64, value: IntegerBits);
+}
+
+public machine constant_runtime_index(
+    producers: @[ScalarProducer],
+    index: u64
+) -> RuntimeIndex {
+    let handle: u64 = unique_producer_handle(producers, index, 0u64, 0u64);
+    transition {
+        handle == 0u64 || handle > producers.length -> RuntimeIndex::Invalid,
+        _ -> {
+            let producer: ScalarProducer = producers[handle - 1u64];
+            match producer {
+                ScalarProducer::IntegerConstant { result_id as _id, value } -> runtime_index_value(value),
+                _ -> RuntimeIndex::Invalid
+            }
+        }
+    }
+
+    machine unique_producer_handle(
+        producers: @[ScalarProducer],
+        index: u64,
+        position: u64,
+        selected: u64
+    ) -> u64
+        requires position <= producers.length
+        terminates by producers.length - position
+    {
+        transition {
+            index == 0u64 || position == producers.length -> selected,
+            _ -> {
+                let producer: ScalarProducer = producers[position];
+                let result: u64 = match producer {
+                    ScalarProducer::Other { result_id } -> result_id,
+                    ScalarProducer::IntegerConstant { result_id, value as _value } -> result_id
+                };
+                transition {
+                    result != index -> unique_producer_handle(producers, index, position + 1u64, selected),
+                    selected != 0u64 -> 0u64,
+                    _ -> unique_producer_handle(producers, index, position + 1u64, position + 1u64)
+                }
+            }
+        }
+    }
+}
 
 public data PathSegment [copy] {
     kind: u8;

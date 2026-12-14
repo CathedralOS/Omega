@@ -1,3 +1,5 @@
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/integer_types.omg as integers;
 use static_path.omg as sp;
 use structural_window.omg as sw;
 use record_field_and_storage.omg as rfs;
@@ -16,6 +18,147 @@ machine expect(
         true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+machine runtime_index_selection_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let maximum: u64 = 18446744073709551615u64;
+    let zero: |sp|::IntegerBits = |sp|::IntegerBits { low: 0u64, high: 0u64 };
+    let wide: |sp|::IntegerBits = |sp|::IntegerBits { low: 0u64, high: 1u64 };
+    let negative: |sp|::IntegerBits = |sp|::IntegerBits { low: 0u64, high: maximum };
+    let large: |sp|::IntegerBits = |sp|::IntegerBits { low: 9223372036854775808u64, high: 0u64 };
+    let last: |sp|::IntegerBits = |sp|::IntegerBits { low: maximum, high: 0u64 };
+    expect(invalid_index(|sp|::runtime_index_selects(negative, maximum)));
+    expect(invalid_index(|sp|::runtime_index_selects(zero, 0u64)));
+    expect(selected_index(|sp|::runtime_index_selects(zero, 1u64), 0u64));
+    expect(invalid_index(|sp|::runtime_index_selects(wide, 1u64)));
+    expect(selected_index(|sp|::runtime_index_selects(large, maximum), large.low));
+    expect(invalid_index(|sp|::runtime_index_selects(last, maximum)));
+
+    let index: u64 = 4294967303u64;
+    let constant: |sp|::ScalarProducer = |sp|::ScalarProducer::IntegerConstant { result_id: index, value: last };
+    let other: |sp|::ScalarProducer = |sp|::ScalarProducer::Other { result_id: index };
+    let producers: [|sp|::ScalarProducer; 6] = [
+        |sp|::ScalarProducer::IntegerConstant { result_id: 7u64, value: zero },
+        constant,
+        constant,
+        other,
+        |sp|::ScalarProducer::IntegerConstant { result_id: index, value: wide },
+        |sp|::ScalarProducer::IntegerConstant { result_id: 0u64, value: zero }
+    ];
+    expect(selected_index(|sp|::constant_runtime_index(@producers[..2u64], index), maximum));
+    expect(selected_index(|sp|::constant_runtime_index(@producers[..], 7u64), 0u64));
+    expect(invalid_index(|sp|::constant_runtime_index(@producers[..1u64], index)));
+    expect(invalid_index(|sp|::constant_runtime_index(@producers[..3u64], index)));
+    expect(invalid_index(|sp|::constant_runtime_index(@producers[2u64..4u64], index)));
+    expect(invalid_index(|sp|::constant_runtime_index(@producers[3u64..4u64], index)));
+    expect(invalid_index(|sp|::constant_runtime_index(@producers[4u64..], index)));
+    expect(invalid_index(|sp|::constant_runtime_index(@producers[..], 0u64)));
+
+    machine invalid_index(
+        result: |sp|::RuntimeIndex
+    ) -> bool {
+        match result {
+            |sp|::RuntimeIndex::Invalid -> true,
+            _ -> false
+        }
+    }
+
+    machine selected_index(
+        result: |sp|::RuntimeIndex,
+        expected: u64
+    ) -> bool {
+        match result {
+            |sp|::RuntimeIndex::Selected { value } -> value == expected,
+            _ -> false
+        }
+    }
+}
+
+machine runtime_index_bounds_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let subject: u64 = 4294967303u64;
+    let maximum: u64 = 18446744073709551615u64;
+    let byte: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16);
+    let bit: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 1u16);
+    let word: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 64u16);
+    let wide: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 65u16);
+    let unbounded: |integers|::OptIntegerType = present(|integers|::int_type_unbounded(|carrier|::SIGN_SIGNED));
+    let upper: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, byte, 255u64);
+    expect(
+        match upper {
+            |sp|::RuntimeIndexBound::LessThan { index, integer, extent } -> index == subject && |integers|::int_type_eq(integer, byte.value) && extent == 255u64,
+            _ -> false
+        }
+    );
+    expect(truth(|sp|::runtime_index_bound(subject, byte, 256u64)));
+    expect(both(subject, bit, 0u64));
+    expect(nonnegative(subject, bit, 1u64));
+    expect(nonnegative(subject, word, 9223372036854775808u64));
+    expect(both(subject, wide, maximum));
+    expect(both(subject, unbounded, maximum));
+
+    let width: |integers|::WidthParameter = |integers|::WidthParameter { owner: 1u64, value: subject };
+    let unsigned: |integers|::OptIntegerType = present(|integers|::int_type_parameterized(|carrier|::SIGN_UNSIGNED, width));
+    let signed: |integers|::OptIntegerType = present(|integers|::int_type_parameterized(|carrier|::SIGN_SIGNED, width));
+    expect(truth(|sp|::runtime_index_bound(subject, unsigned, 8u64)));
+    expect(invalid(|sp|::runtime_index_bound(subject, signed, 8u64)));
+    expect(invalid(|sp|::runtime_index_bound(subject, |integers|::int_type_address(64u16), 8u64)));
+    expect(invalid(|sp|::runtime_index_bound(subject, zero_value::<|integers|::OptIntegerType>(), 8u64)));
+    expect(invalid(|sp|::runtime_index_bound(0u64, byte, 8u64)));
+
+    machine present(
+        integer: |integers|::IntegerType
+    ) -> |integers|::OptIntegerType {
+        |integers|::OptIntegerType { some: true, value: integer }
+    }
+
+    machine invalid(
+        bound: |sp|::RuntimeIndexBound
+    ) -> bool {
+        match bound {
+            |sp|::RuntimeIndexBound::Invalid -> true,
+            _ -> false
+        }
+    }
+
+    machine truth(
+        bound: |sp|::RuntimeIndexBound
+    ) -> bool {
+        match bound {
+            |sp|::RuntimeIndexBound::Truth -> true,
+            _ -> false
+        }
+    }
+
+    machine nonnegative(
+        subject: u64,
+        selector: |integers|::OptIntegerType,
+        limit: u64
+    ) -> bool {
+        let bound: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, selector, limit);
+        match bound {
+            |sp|::RuntimeIndexBound::Nonnegative { index, integer } -> index == subject && |integers|::int_type_eq(integer, selector.value),
+            _ -> false
+        }
+    }
+
+    machine both(
+        subject: u64,
+        selector: |integers|::OptIntegerType,
+        limit: u64
+    ) -> bool {
+        let bound: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, selector, limit);
+        match bound {
+            |sp|::RuntimeIndexBound::Conjunction { index, integer, extent } ->
+                index == subject && |integers|::int_type_eq(integer, selector.value) && extent == limit,
+            _ -> false
         }
     }
 }
