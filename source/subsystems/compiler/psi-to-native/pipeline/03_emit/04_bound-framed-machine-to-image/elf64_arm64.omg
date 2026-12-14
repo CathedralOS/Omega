@@ -233,7 +233,7 @@ public machine emit_elf64_arm64_linked(
         b: @mutable [u8]
     ) -> |elf64|::Elf64LinkedLayout {
         let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
-        let m_ok: bool = z_ok && |elf64|::write_elf64_linked_metadata(spec, lay, img, b);
+        let m_ok: bool = z_ok && |elf64|::write_elf64_linked_metadata(spec, lay, lay.data_file_off, img, b);
         let s_ok: bool = m_ok && match spec.is_shared {
             true -> true,
             _ -> write_a64_start(lay, main_off, img, b)
