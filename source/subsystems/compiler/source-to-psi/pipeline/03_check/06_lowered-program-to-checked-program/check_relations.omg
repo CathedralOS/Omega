@@ -3697,8 +3697,21 @@ public machine has_rel_lt(
     idx_v: u64,
     len_v: u64
 ) -> bool {
-    let num_lt: bool = idx_v > 0 && idx_v < |psi|::MAX_VALS && len_v > 0 && len_v < |psi|::MAX_VALS && cs.val_known[idx_v] == 1 && cs.val_known[len_v] == 1
-        && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo_neg[len_v] == 0 && cs.val_hi[idx_v] < cs.val_lo[len_v];
+    // A short-circuit guard can retain p <= length - width after the
+    // interval for width has left scope. A literal definition still proves
+    // that a smaller offset is strictly inside the reserved bytes.
+    let num_lt: bool = match idx_v > 0 && idx_v < |psi|::MAX_VALS && len_v > 0 && len_v < |psi|::MAX_VALS && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0
+            && cs.val_hi_neg[idx_v] == 0 {
+        true ->
+            match cs.val_known[len_v] == 1 {
+                true -> cs.val_lo_neg[len_v] == 0 && cs.val_hi[idx_v] < cs.val_lo[len_v],
+                false -> {
+                    let width: |cint|::SmOpt = integer_term(ir, cs, len_v, |psi|::MAX_INSTS, |psi|::TY_NONE);
+                    width.ok && width.val.neg == 0 && cs.val_hi[idx_v] < width.val.mag
+                }
+            },
+        false -> false
+    };
     transition num_lt || exact_lt_hit(cs, idx_v, len_v, 0) {
         true -> true,
         _ -> check_decomp_lt(ir, cs, idx_v, len_v)

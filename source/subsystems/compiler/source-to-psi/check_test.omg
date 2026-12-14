@@ -5105,6 +5105,31 @@ machine check_independent_contract_guards_neg(
     require_true(test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs));
 }
 
+machine check_guarded_slice_offsets(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let read: @[u8] = "machine read(b:@[u8],p:u64)->u8 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> b[p+1u64], _ -> 0u8 } }";
+    let reversed: @[u8] = "machine read(b:@[u8],p:u64)->u8 { match b.length >= 4u64 && b.length - 4u64 >= p { true -> b[3u64+p], _ -> 0u8 } }";
+    let write: @[u8] = "machine write(b:@mutable [u8],p:u64)->u64 { match b.length >= 8u64 && p <= b.length - 8u64 { true -> { b[p]=1u8; b[p+7u64]=2u8; p+8u64 }, _ -> p } }";
+    let end: @[u8] = "machine read(b:@[u8],p:u64)->u8 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> b[p+2u64], _ -> 0u8 } }";
+    let beyond: @[u8] = "machine read(b:@[u8],p:u64)->u64 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> p+3u64, _ -> p } }";
+    let other: @[u8] = "machine read(b:@[u8],c:@[u8],p:u64)->u8 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> c[p+1u64], _ -> 0u8 } }";
+    require_true(compile_and_check_mono(read, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(reversed, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(write, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(end, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(!compile_and_check_mono(beyond, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
 machine check_long_short_circuit_slice_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
