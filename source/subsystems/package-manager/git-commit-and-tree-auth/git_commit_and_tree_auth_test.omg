@@ -12,8 +12,7 @@ machine assert_eq(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -108,8 +107,7 @@ machine fill_hex64_loop(
             buf[idx] = ch;
             fill_hex64_loop(buf, ch, idx + 1u64, end)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -227,8 +225,7 @@ machine make_commit_payload(
             let nl_pos: u64 = 5u64 + oid_len;
             buf[nl_pos] = 10u8;
         },
-        false -> {
-        }
+        false -> {}
     };
     buf
 }
@@ -247,8 +244,7 @@ machine fill_payload_oid_loop(
             buf[idx] = ch;
             fill_payload_oid_loop(buf, ch, idx + 1u64, end)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -329,6 +325,11 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::Tree, 3u64, |auth|::ALG_SHA1), 30u64);
     // "100644 main.omg\0" (16) + 32-byte SHA-256 = 48
     assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::FileReadOnly, 8u64, |auth|::ALG_SHA256), 48u64);
+    // Unknown algorithm, empty name, or oversized name (> 1 MiB) fails closed with 0.
+    assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::FileReadOnly, 8u64, |auth|::ALG_INVALID), 0u64);
+    assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::FileReadOnly, 8u64, 99u64), 0u64);
+    assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::FileReadOnly, 0u64, |auth|::ALG_SHA1), 0u64);
+    assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::FileReadOnly, 1048577u64, |auth|::ALG_SHA1), 0u64);
 
     // 2. Sorted ascending inserts take O(1) fast-append path (zero binary searches).
     let t0: |auth|::DirectoryTable = |auth|::empty_directory_table();
@@ -379,6 +380,17 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     // Missing parent-tree edge refused.
     let missing: |auth|::InsertOutcome = |auth|::resolve_parent_directory(fast_desc.table, 99u64);
     assert_eq(missing.err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
+
+    // Out-of-bounds DirectoryTable.len (> 8) fails closed instead of wrapping onto slots[0].
+    let corrupt_table: |auth|::DirectoryTable = |auth|::DirectoryTable {
+        slots: fast_desc.table.slots,
+        len: 9u64,
+        fast_append_hits: 0u64,
+        fast_parent_hits: 0u64,
+        binary_search_hits: 0u64
+    };
+    let oob_desc: |auth|::InsertOutcome = |auth|::resolve_parent_directory(corrupt_table, 10u64);
+    assert_eq(oob_desc.err, |auth|::INSERT_ERR_CAPACITY_FULL);
 
     // 7. Two-phase directory auth verifies children first with 1 shared scratch buffer.
     let plan_ok: |auth|::DirectoryAuthSummary = |auth|::authenticate_directory_plan(3u64, false, false, false, 128u64);

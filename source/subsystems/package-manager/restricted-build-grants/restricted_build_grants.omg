@@ -101,8 +101,7 @@ machine shift_rows_right(
             rows[cur] = rows[cur - 1u64];
             shift_rows_right(rows, pos, cur - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -370,8 +369,7 @@ public machine build_phase_scope_context(
         true -> {
             |de|::dde_bytes(enc, target1);
         },
-        false -> {
-        }
+        false -> {}
     };
     |de|::dde_finish(enc)
 }
@@ -392,8 +390,7 @@ public machine build_phase_request_key(
             |de|::dde_bytes(enc, "dependency");
             |de|::dde_bytes(enc, @dep_digest[..]);
         },
-        false -> {
-        }
+        false -> {}
     };
     |de|::dde_bytes(enc, entry);
     |de|::dde_bytes(enc, @program[..]);
@@ -486,14 +483,19 @@ machine all_deployments_admit_loop(
     requires dep_len <= dep_masks.length, idx <= dep_len
     terminates by dep_len - idx
 {
-    transition idx < dep_len {
+    transition req_bit == 0u64 {
+        true -> false,
         false -> {
-            dep_len > 0u64
-        },
-        true -> {
-            match (dep_masks[idx] & req_bit) == req_bit {
-                true -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, idx + 1u64),
-                false -> false
+            transition idx < dep_len {
+                false -> {
+                    dep_len > 0u64
+                },
+                true -> {
+                    match (dep_masks[idx] & req_bit) == req_bit {
+                        true -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, idx + 1u64),
+                        false -> false
+                    }
+                }
             }
         }
     }
@@ -507,9 +509,14 @@ public machine occurrence_build_grants_admits(
 ) -> bool
     requires dep_len <= dep_masks.length
 {
-    transition phase_admitted {
-        true -> true,
-        false -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, 0u64)
+    transition req_bit == 0u64 {
+        true -> false,
+        false -> {
+            transition phase_admitted {
+                true -> true,
+                false -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, 0u64)
+            }
+        }
     }
 }
 

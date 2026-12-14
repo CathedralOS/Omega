@@ -409,15 +409,24 @@ public machine test_security_git_exec_and_buffer_consolidation_twins()
     require_true(|security|::check_git_executable("C:\\tools\\git.cmd", true, false) == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_git_executable("1:\\tools\\git.exe", true, false) == |security|::CHK_RESOLVER_SECURITY);
 
-    // Transport locator fail-closed checks: case-insensitive schemes, SSH passwords, leading-dash SCP, query/fragment.
+    // Transport locator fail-closed checks: case-insensitive schemes, SSH user/password/port, leading-dash SCP, query/fragment, path traversal.
     require_true(|security|::check_transport_locator("https://github.com/omega/core.git") == 0);
-    require_true(|security|::check_transport_locator("HTTPS://github.com/omega/core.git") == 0);
+    require_true(|security|::check_transport_locator("HTTPS://github.com:443/omega/core.git") == 0);
     require_true(|security|::check_transport_locator("ssh://git@github.com/omega/core.git") == 0);
+    require_true(|security|::check_transport_locator("ssh://git@github.com:2222/omega/core.git") == 0);
     require_true(|security|::check_transport_locator("git@github.com:omega/core.git") == 0);
     require_true(|security|::check_transport_locator("HTTP://github.com/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_transport_locator("FILE:///etc/passwd") == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_transport_locator("EXT::sh -c id") == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_transport_locator("ssh://user:pass@github.com/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("ssh://github.com/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://:443/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://github.com:0/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://github.com:65536/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://github.com/omega/../core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://github.com/omega//core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("git@github.com:/etc/passwd") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("git@github.com:omega/../core.git") == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_transport_locator("-oProxyCommand=pwn@host:repo") == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_transport_locator("https://github.com/omega/core.git?x=1") == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_transport_locator("git@github.com:") == |security|::CHK_RESOLVER_SECURITY);
@@ -437,6 +446,9 @@ public machine test_security_git_exec_and_buffer_consolidation_twins()
     require_true(|security|::path_has_escape_hazard("/abs/path"));
     require_true(|fetch_git|::path_has_escape_hazard("C:drive"));
     require_true(|security|::check_snapshot_entry(".gitmodules", 33188) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_snapshot_entry(".gitmodules/payload", 33188) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_snapshot_entry("pkg/.GITMODULES/config", 33188) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_snapshot_entry("src/my.gitmodules", 33188) == 0);
 
     // Hardened git args builder via canonical `append_bytes`.
     mutable hardened_args: |fetch_git|::HardenedGitArgs;

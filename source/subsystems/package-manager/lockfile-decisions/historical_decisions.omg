@@ -236,24 +236,26 @@ public machine decision_subject_lt(
     }
 }
 
+machine decision_row_valid(
+    row: PolicyDecisionRow
+) -> bool {
+    row.subject_kind <= SUBJ_ROW && row.disposition <= DISP_REJECT
+}
+
 machine decision_line_bytes(
     row: PolicyDecisionRow
 ) -> u64 {
     // "decision " (9) + subject + " " (1) + "accept"/"reject" (6) + "\n" (1) = 17 + subject_len
-    transition (row.subject_kind == SUBJ_ROOT_ROLE) {
+    transition (decision_row_valid(row)) {
         true -> {
-            17u64 + 9u64
-        },
-        false -> {
-            transition (row.subject_kind == SUBJ_SOURCE_REPLACEMENT) {
-                true -> {
-                    17u64 + 19u64 + 64u64
-                },
-                false -> {
-                    17u64 + 4u64 + 64u64
-                }
+            transition {
+                row.subject_kind == SUBJ_ROOT_ROLE -> 17u64 + 9u64,
+                row.subject_kind == SUBJ_SOURCE_REPLACEMENT -> 17u64 + 19u64 + 64u64,
+                row.subject_kind == SUBJ_ROW -> 17u64 + 4u64 + 64u64,
+                _ -> 0u64
             }
-        }
+        },
+        false -> 0u64
     }
 }
 
@@ -270,11 +272,12 @@ machine measure_decisions_loop(
     transition (idx < count && idx < 16u64) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
-            let order_ok: bool = check_prev_order(decisions, idx, cur);
+            let valid_row: bool = decision_row_valid(cur);
+            let order_ok: bool = valid_row && check_prev_order(decisions, idx, cur);
             transition (order_ok) {
                 true -> {
                     let line_len: u64 = decision_line_bytes(cur);
-                    transition (acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes) {
+                    transition (line_len > 0u64 && acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes) {
                         true -> {
                             measure_decisions_loop(decisions, idx + 1u64, count, acc_bytes + line_len, max_bytes)
                         },
@@ -501,7 +504,7 @@ machine verify_recovered_order_loop(
     transition (idx < count && idx < 16u64) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
-            let ok: bool = check_prev_order(decisions, idx, cur);
+            let ok: bool = decision_row_valid(cur) && check_prev_order(decisions, idx, cur);
             transition (ok) {
                 true -> {
                     verify_recovered_order_loop(decisions, idx + 1u64, count)

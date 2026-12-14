@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -325,6 +324,17 @@ public machine test_recovery_usage_framing_and_decimal_parser()
     assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 30u64, 2u64, @decs, true, limits, 128u64).status == |hd|::ERR_INVALID_FRAMING);
     // Missing exact "end\n" rejected.
     assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @decs, false, limits, 128u64).status == |hd|::ERR_INVALID_FRAMING);
+
+    // Unknown subject_kind and disposition tags fail closed in both canonical_text_length and recover_decisions_framing.
+    mutable bad_subj: [|hd|::PolicyDecisionRow; 16] = decs;
+    bad_subj[1].subject_kind = 9u64;
+    assert_true(|hd|::canonical_text_length(77u64, 77u64, false, @bad_subj, 2u64, limits).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+    assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @bad_subj, true, limits, 128u64).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+
+    mutable bad_disp: [|hd|::PolicyDecisionRow; 16] = decs;
+    bad_disp[1].disposition = 5u64;
+    assert_true(|hd|::canonical_text_length(77u64, 77u64, false, @bad_disp, 2u64, limits).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+    assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @bad_disp, true, limits, 128u64).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
 }
 
 public machine test_direct_hex_digest_and_decimal_formatting()
