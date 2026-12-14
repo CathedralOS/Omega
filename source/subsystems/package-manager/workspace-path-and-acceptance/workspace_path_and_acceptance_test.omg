@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -151,6 +150,32 @@ public machine test_normalize_member_path_sibling_and_escape_rules()
     loc[2u64] = 98u8;
     let bs: |wpa|::MemberPathResult = |wpa|::normalize_member_path(false, @req, 0u64, @loc, 3u64);
     assert_true(bs.err == |wpa|::PATH_NOT_PORTABLE);
+
+    // Requester exceeding 8 segments ("a/b/c/d/e/f/g/h/i" = 17 bytes) or > 64 bytes fails closed.
+    mutable deep_req: [u8; 64] = zero64();
+    deep_req[0u64] = 97u8;
+    deep_req[1u64] = 47u8;
+    deep_req[2u64] = 98u8;
+    deep_req[3u64] = 47u8;
+    deep_req[4u64] = 99u8;
+    deep_req[5u64] = 47u8;
+    deep_req[6u64] = 100u8;
+    deep_req[7u64] = 47u8;
+    deep_req[8u64] = 101u8;
+    deep_req[9u64] = 47u8;
+    deep_req[10u64] = 102u8;
+    deep_req[11u64] = 47u8;
+    deep_req[12u64] = 103u8;
+    deep_req[13u64] = 47u8;
+    deep_req[14u64] = 104u8;
+    deep_req[15u64] = 47u8;
+    deep_req[16u64] = 105u8;
+    loc[0u64] = 46u8;
+    loc[1u64] = 46u8;
+    let deep_res: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @deep_req, 17u64, @loc, 2u64);
+    assert_true(deep_res.err == |wpa|::PATH_NOT_PORTABLE);
+    let too_long_req: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @deep_req, 65u64, @loc, 2u64);
+    assert_true(too_long_req.err == |wpa|::PATH_NOT_PORTABLE);
 }
 
 public machine test_require_current_acceptance_aligned_fast_path_and_staleness()

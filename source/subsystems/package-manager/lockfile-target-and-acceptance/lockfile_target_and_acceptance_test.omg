@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -202,6 +201,34 @@ public machine test_policy_occurrence_and_acceptance_projection()
         semantic_binding_count: 0u64
     };
     assert_true(|oa|::validate_policy_occurrence(bad_build_exec, @nbs) == |oa|::ERR_TARGET_MISMATCH);
+
+    // Out-of-bounds native binding offset/count and unknown purpose fail closed.
+    let oob_nb_prod: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: |oa|::PURPOSE_PRODUCT,
+        context_target_id: 7u64,
+        has_build_exec_profile: 0u64,
+        build_exec_profile_id: 0u64,
+        native_binding_offset: 20u64,
+        native_binding_count: 1u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|oa|::validate_policy_occurrence(oob_nb_prod, @nbs) == |oa|::ERR_OCCURRENCE_COVERAGE);
+    let bad_purpose: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: 99u64,
+        context_target_id: 7u64,
+        has_build_exec_profile: 0u64,
+        build_exec_profile_id: 0u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 0u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|oa|::validate_policy_occurrence(bad_purpose, @nbs) == |oa|::ERR_OCCURRENCE_COVERAGE);
 }
 
 public machine test_lock_target_validation_and_lazy_identity_index()
