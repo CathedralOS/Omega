@@ -367,6 +367,87 @@ impl<'a> Prover<'a> {
         Ok((interval, related))
     }
 
+    /// Scalar order facts that can share a value with `target_values` either
+    /// directly or through one value-definition axiom, in original fact order.
+    fn related_order_candidates(&self, target_values: &[ValueId]) -> Vec<usize> {
+        let all_scalar_orders = || {
+            self.facts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, fact)| {
+                    matches!(
+                        fact.proposition(),
+                        Proposition::LessOrEqual(..) | Proposition::LessThan(..)
+                    )
+                    .then_some(index)
+                })
+                .collect()
+        };
+        if target_values.is_empty()
+            || target_values
+                .iter()
+                .any(|&value| !self.bound_facts.tracks_value(value))
+        {
+            return all_scalar_orders();
+        }
+        let mut candidates: Vec<usize> = Vec::new();
+        let mut related_defined: Vec<ValueId> = Vec::new();
+        let mut inspect_fact = |fact_index: usize| -> bool {
+            match self.facts[fact_index].proposition() {
+                Proposition::LessOrEqual(..) | Proposition::LessThan(..) => {
+                    candidates.push(fact_index);
+                }
+                Proposition::Equal(eq_left, eq_right) if self.facts[fact_index].axiom.is_some() => {
+                    for side in [eq_left, eq_right] {
+                        if let ScalarTerm::Value { id, .. } = side
+                            && !target_values.contains(id)
+                            && !related_defined.contains(id)
+                            && self
+                                .definitions
+                                .get(*id)
+                                .and_then(|slot| *slot)
+                                .is_some_and(|definition| self.equations[definition] == fact_index)
+                        {
+                            if !self.bound_facts.tracks_value(*id) {
+                                return false;
+                            }
+                            related_defined.push(*id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            true
+        };
+        for &fact_index in &self.bound_facts.fallback {
+            if !inspect_fact(fact_index) {
+                return all_scalar_orders();
+            }
+        }
+        for &value in target_values {
+            for &fact_index in self.bound_facts.value_facts(value) {
+                if !inspect_fact(fact_index) {
+                    return all_scalar_orders();
+                }
+            }
+        }
+        for def_id in related_defined {
+            for &fact_index in self.bound_facts.value_facts(def_id) {
+                if matches!(
+                    self.facts[fact_index].proposition(),
+                    Proposition::LessOrEqual(..) | Proposition::LessThan(..)
+                ) {
+                    candidates.push(fact_index);
+                }
+            }
+        }
+        if candidates.len() > 1 {
+            candidates.sort_unstable();
+            candidates.dedup();
+        }
+        candidates
+    }
+
     /// Separate operand ranges lose constraints such as an addition's remaining
     /// capacity. Offer the retained relations and their exact definitions to the
     /// existing affine checker; it alone decides which bound follows.
@@ -394,67 +475,63 @@ impl<'a> Prover<'a> {
                 .or(direct);
         };
         let mut fallback = None;
-        let order_facts: Vec<_> = self
-            .facts
-            .iter()
-            .filter_map(|fact| match fact.proposition() {
-                Proposition::LessOrEqual(left, right) => Some((fact, left, right, false)),
-                Proposition::LessThan(left, right) => Some((fact, left, right, true)),
-                _ => None,
-            })
-            .collect();
-        if !order_facts.is_empty() {
+        if self.bound_facts.has_scalar_order() {
             let mut target_values = Vec::new();
             collect_term_values(target, &mut target_values);
-            let mut transport = None;
-            let mut checked_roots: CandidateMap<&ScalarTerm, Option<usize>> =
-                CandidateMap::default();
-            let mut witnesses: Vec<(IntegerAffineWitness, _)> = Vec::new();
-            for pass in 0..2 {
-                let exchanged;
-                let active_target = if pass == 0 {
-                    target
-                } else {
-                    exchanged = match target {
-                        ScalarTerm::ExactIntegerAdd {
-                            scalar_type,
-                            left,
-                            right,
-                        } if left != right => ScalarTerm::exact_integer_add(
-                            *scalar_type,
-                            right.as_ref().clone(),
-                            left.as_ref().clone(),
-                        )
-                        .ok(),
-                        ScalarTerm::ExactIntegerMultiply {
-                            scalar_type,
-                            left,
-                            right,
-                        } if left != right => ScalarTerm::exact_integer_multiply(
-                            *scalar_type,
-                            right.as_ref().clone(),
-                            left.as_ref().clone(),
-                        )
-                        .ok(),
-                        _ => None,
+            let order_fact_indices = self.related_order_candidates(&target_values);
+            if !order_fact_indices.is_empty() {
+                let mut transport = None;
+                let mut checked_roots: CandidateMap<&ScalarTerm, Option<usize>> =
+                    CandidateMap::default();
+                let mut witnesses: Vec<(IntegerAffineWitness, _)> = Vec::new();
+                for pass in 0..2 {
+                    let exchanged;
+                    let active_target = if pass == 0 {
+                        target
+                    } else {
+                        exchanged = match target {
+                            ScalarTerm::ExactIntegerAdd {
+                                scalar_type,
+                                left,
+                                right,
+                            } if left != right => ScalarTerm::exact_integer_add(
+                                *scalar_type,
+                                right.as_ref().clone(),
+                                left.as_ref().clone(),
+                            )
+                            .ok(),
+                            ScalarTerm::ExactIntegerMultiply {
+                                scalar_type,
+                                left,
+                                right,
+                            } if left != right => ScalarTerm::exact_integer_multiply(
+                                *scalar_type,
+                                right.as_ref().clone(),
+                                left.as_ref().clone(),
+                            )
+                            .ok(),
+                            _ => None,
+                        };
+                        let Some(exchanged) = exchanged.as_ref() else {
+                            break;
+                        };
+                        checked_roots.clear();
+                        witnesses.clear();
+                        exchanged
                     };
-                    let Some(exchanged) = exchanged.as_ref() else {
-                        break;
-                    };
-                    checked_roots.clear();
-                    witnesses.clear();
-                    exchanged
-                };
-                for &(fact, left, right, strict) in &order_facts {
-                    for (root_endpoint, root) in [left, right].into_iter().enumerate() {
-                        if !target_values.is_empty()
-                            && matches!(root, semantic_vocabulary::scalar_integer_literal!())
-                        {
-                            continue;
-                        }
-                        let recorded_index = if let Some(&cached) = checked_roots.get(root) {
-                            cached
-                        } else {
+                    for &order_index in order_fact_indices.iter() {
+                        let fact = &self.facts[order_index];
+                        let (left, right, strict) = match fact.proposition() {
+                            Proposition::LessOrEqual(left, right) => (left, right, false),
+                            Proposition::LessThan(left, right) => (left, right, true),
+                            _ => continue,
+                        };
+                        for (root_endpoint, root) in [left, right].into_iter().enumerate() {
+                            if !target_values.is_empty()
+                                && matches!(root, semantic_vocabulary::scalar_integer_literal!())
+                            {
+                                continue;
+                            }
                             let def_fact_and_axiom = match root {
                                 ScalarTerm::Value { id, .. } => {
                                     self.definitions.get(*id).and_then(|slot| *slot).and_then(
@@ -479,170 +556,184 @@ impl<'a> Prover<'a> {
                                     )
                                 })
                             {
-                                checked_roots.insert(root, None);
                                 continue;
                             }
-                            let mut witness = IntegerAffineWitness {
-                                root: root.clone(),
-                                target: active_target.clone(),
-                                definition_axioms: Vec::new(),
-                                literal_axioms: Vec::new(),
-                            };
-                            if let Some((_, index)) = def_fact_and_axiom {
-                                witness.definition_axioms.push(index);
-                                witness.literal_axioms.push(None);
-                            }
-                            let entry =
-                                check_integer_affine_witness(self.context, self.axioms, &witness)
-                                    .ok()
-                                    .map(|form| {
-                                        let index = witnesses.len();
-                                        witnesses.push((witness, form));
-                                        index
-                                    });
-                            checked_roots.insert(root, entry);
-                            entry
-                        };
-                        let Some(witness_index) = recorded_index else {
-                            continue;
-                        };
-                        let (witness, form) = &witnesses[witness_index];
-                        let order = Proposition::LessOrEqual(left.clone(), right.clone());
-                        let (conclusion, transported) = match map_integer_affine_bound(form, &order)
-                        {
-                            Ok(conclusion) => (conclusion, None),
-                            Err(_) => {
-                                let ScalarTerm::ExactIntegerAdd { left: operand, .. } =
-                                    active_target
-                                else {
-                                    continue;
+                            let recorded_index = if let Some(&found) = checked_roots.get(root) {
+                                found
+                            } else {
+                                let mut witness = IntegerAffineWitness {
+                                    root: root.clone(),
+                                    target: active_target.clone(),
+                                    definition_axioms: Vec::new(),
+                                    literal_axioms: Vec::new(),
                                 };
-                                let other = if root_endpoint == 0 { right } else { left };
-                                let is_undefined_value = |term: &ScalarTerm| {
-                                    matches!(
-                                        term,
-                                        ScalarTerm::Value { id, .. }
-                                            if self.definitions.get(*id).copied().flatten().is_none()
-                                    )
-                                };
-                                if other != operand.as_ref()
-                                    && ((matches!(
-                                        other,
-                                        semantic_vocabulary::scalar_integer_literal!()
-                                    ) && is_undefined_value(operand))
-                                        || (matches!(
-                                            operand.as_ref(),
-                                            semantic_vocabulary::scalar_integer_literal!()
-                                        ) && is_undefined_value(other))
-                                        || (is_undefined_value(other)
-                                            && is_undefined_value(operand)))
-                                {
-                                    continue;
+                                if let Some((_, index)) = def_fact_and_axiom {
+                                    witness.definition_axioms.push(index);
+                                    witness.literal_axioms.push(None);
                                 }
-                                let aligned = if root_endpoint == 0 {
-                                    Proposition::LessOrEqual(root.clone(), operand.as_ref().clone())
-                                } else {
-                                    Proposition::LessOrEqual(operand.as_ref().clone(), root.clone())
-                                };
-                                let Ok(conclusion) = map_integer_affine_bound(form, &aligned)
-                                else {
-                                    continue;
-                                };
-                                let scratch = transport.get_or_insert_with(|| {
-                                    crate::known::TransportInputs::new(self.equations.len())
+                                let entry = check_integer_affine_witness(
+                                    self.context,
+                                    self.axioms,
+                                    &witness,
+                                )
+                                .ok()
+                                .map(|form| {
+                                    let index = witnesses.len();
+                                    witnesses.push((witness, form));
+                                    index
                                 });
-                                let Some(equalities) =
-                                    self.order_transport(&order, &aligned, scratch)
-                                else {
-                                    continue;
-                                };
-                                (conclusion, Some((aligned, equalities)))
-                            }
-                        };
-                        let (actual, limit, endpoint) = match (&conclusion, direction) {
-                            (
-                                Proposition::IntegerMathLessOrEqual(actual, limit),
-                                Direction::Upper,
-                            ) => (actual, limit, 0),
-                            (
-                                Proposition::IntegerMathLessOrEqual(limit, actual),
-                                Direction::Lower,
-                            ) => (actual, limit, 1),
-                            _ => continue,
-                        };
-                        let goal = match direction {
-                            Direction::Upper => {
-                                Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone())
-                            }
-                            Direction::Lower => {
-                                Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone())
-                            }
-                        };
-                        // Commuting the operands must itself have checked evidence.
-                        // This also rejects an image for a different expression.
-                        let (first, second) = if actual <= term {
-                            (actual, term)
-                        } else {
-                            (term, actual)
-                        };
-                        let Some(equality) = self
-                            .closed(Proposition::IntegerMathEqual(first.clone(), second.clone()))
-                        else {
-                            continue;
-                        };
-                        let mut premise = fact.proof(&self.facts);
-                        if strict {
-                            premise = node(
-                                order.clone(),
-                                ProofRule::IntegerOrderWeakening {
-                                    relation: Arc::new(premise),
-                                },
-                            );
-                        }
-                        if let Some((aligned, equalities)) = transported {
-                            premise = node(
-                                aligned,
-                                ProofRule::ValueEqualityTransport {
-                                    premise: Arc::new(premise),
-                                    equalities,
-                                },
-                            );
-                        }
-                        let preferred = preferred.map_or_else(
-                            || matches!(limit, IntegerMathTerm::IntegerLiteral(_)),
-                            |preferred| {
-                                if preferred == limit {
-                                    return true;
+                                checked_roots.insert(root, entry);
+                                entry
+                            };
+                            let Some(witness_index) = recorded_index else {
+                                continue;
+                            };
+                            let (witness, form) = &witnesses[witness_index];
+                            let order = Proposition::LessOrEqual(left.clone(), right.clone());
+                            let (conclusion, transported) = match map_integer_affine_bound(
+                                form, &order,
+                            ) {
+                                Ok(conclusion) => (conclusion, None),
+                                Err(_) => {
+                                    let ScalarTerm::ExactIntegerAdd { left: operand, .. } =
+                                        active_target
+                                    else {
+                                        continue;
+                                    };
+                                    let other = if root_endpoint == 0 { right } else { left };
+                                    let is_undefined_value = |term: &ScalarTerm| {
+                                        matches!(
+                                            term,
+                                            ScalarTerm::Value { id, .. }
+                                                if self.definitions.get(*id).copied().flatten().is_none()
+                                        )
+                                    };
+                                    if other != operand.as_ref()
+                                        && ((matches!(
+                                            other,
+                                            semantic_vocabulary::scalar_integer_literal!()
+                                        ) && is_undefined_value(operand))
+                                            || (matches!(
+                                                operand.as_ref(),
+                                                semantic_vocabulary::scalar_integer_literal!()
+                                            ) && is_undefined_value(other))
+                                            || (is_undefined_value(other)
+                                                && is_undefined_value(operand)))
+                                    {
+                                        continue;
+                                    }
+                                    let aligned = if root_endpoint == 0 {
+                                        Proposition::LessOrEqual(
+                                            root.clone(),
+                                            operand.as_ref().clone(),
+                                        )
+                                    } else {
+                                        Proposition::LessOrEqual(
+                                            operand.as_ref().clone(),
+                                            root.clone(),
+                                        )
+                                    };
+                                    let Ok(conclusion) = map_integer_affine_bound(form, &aligned)
+                                    else {
+                                        continue;
+                                    };
+                                    let scratch = transport.get_or_insert_with(|| {
+                                        crate::known::TransportInputs::new(self.equations.len())
+                                    });
+                                    let Some(equalities) =
+                                        self.order_transport(&order, &aligned, scratch)
+                                    else {
+                                        continue;
+                                    };
+                                    (conclusion, Some((aligned, equalities)))
                                 }
-                                compare_integer_math_terms(limit, preferred)
-                                    .ok()
-                                    .flatten()
-                                    .is_some_and(|ordering| match direction {
-                                        Direction::Upper => ordering.is_le(),
-                                        Direction::Lower => ordering.is_ge(),
-                                    })
-                            },
-                        );
-                        let image = node(
-                            conclusion,
-                            ProofRule::IntegerAffineBound {
-                                root_bound: Arc::new(premise),
-                                witness: Box::new(witness.clone()),
-                            },
-                        );
-                        let candidate = node(
-                            goal,
-                            ProofRule::IntegerOrderSubstitution {
-                                relation: Arc::new(image),
-                                equality: Arc::new(equality),
-                                endpoint,
-                            },
-                        );
-                        if preferred {
-                            return Some(candidate);
-                        }
-                        if fallback.is_none() {
-                            fallback = Some(candidate);
+                            };
+                            let (actual, limit, endpoint) = match (&conclusion, direction) {
+                                (
+                                    Proposition::IntegerMathLessOrEqual(actual, limit),
+                                    Direction::Upper,
+                                ) => (actual, limit, 0),
+                                (
+                                    Proposition::IntegerMathLessOrEqual(limit, actual),
+                                    Direction::Lower,
+                                ) => (actual, limit, 1),
+                                _ => continue,
+                            };
+                            let goal = match direction {
+                                Direction::Upper => {
+                                    Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone())
+                                }
+                                Direction::Lower => {
+                                    Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone())
+                                }
+                            };
+                            // Commuting the operands must itself have checked evidence.
+                            // This also rejects an image for a different expression.
+                            let (first, second) = if actual <= term {
+                                (actual, term)
+                            } else {
+                                (term, actual)
+                            };
+                            let Some(equality) = self.closed(Proposition::IntegerMathEqual(
+                                first.clone(),
+                                second.clone(),
+                            )) else {
+                                continue;
+                            };
+                            let mut premise = fact.proof(&self.facts);
+                            if strict {
+                                premise = node(
+                                    order.clone(),
+                                    ProofRule::IntegerOrderWeakening {
+                                        relation: Arc::new(premise),
+                                    },
+                                );
+                            }
+                            if let Some((aligned, equalities)) = transported {
+                                premise = node(
+                                    aligned,
+                                    ProofRule::ValueEqualityTransport {
+                                        premise: Arc::new(premise),
+                                        equalities,
+                                    },
+                                );
+                            }
+                            let preferred = preferred.map_or_else(
+                                || matches!(limit, IntegerMathTerm::IntegerLiteral(_)),
+                                |preferred| {
+                                    if preferred == limit {
+                                        return true;
+                                    }
+                                    compare_integer_math_terms(limit, preferred)
+                                        .ok()
+                                        .flatten()
+                                        .is_some_and(|ordering| match direction {
+                                            Direction::Upper => ordering.is_le(),
+                                            Direction::Lower => ordering.is_ge(),
+                                        })
+                                },
+                            );
+                            let image = node(
+                                conclusion,
+                                ProofRule::IntegerAffineBound {
+                                    root_bound: Arc::new(premise),
+                                    witness: Box::new(witness.clone()),
+                                },
+                            );
+                            let candidate = node(
+                                goal,
+                                ProofRule::IntegerOrderSubstitution {
+                                    relation: Arc::new(image),
+                                    equality: Arc::new(equality),
+                                    endpoint,
+                                },
+                            );
+                            if preferred {
+                                return Some(candidate);
+                            }
+                            if fallback.is_none() {
+                                fallback = Some(candidate);
+                            }
                         }
                     }
                 }

@@ -795,12 +795,15 @@ pub(crate) struct Prover<'a> {
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
     /// For each term asked about, the facts that bound it from above and
     /// from below (`mathematical_relation_image`), by `Direction::index`.
-    facts_bounding: [CandidateMap<IntegerMathTerm, Arc<[usize]>>; 2],
+    facts_bounding: [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
     /// Each fact as a mathematical relation, allocated lazily the first time a
     /// bound image asks for it.
     fact_relations: std::cell::OnceCell<
         Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
     >,
+    /// Integer relation fact indices built lazily only when a math-bound query
+    /// cannot narrow candidates through `BoundFacts::value_facts`.
+    integer_relation_facts: std::cell::OnceCell<Vec<usize>>,
     /// Pre-parsed difference-constraint graph built lazily on first order
     /// search so repeated queries never re-parse facts or fan out through zero.
     order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
@@ -1475,6 +1478,7 @@ impl<'a> Prover<'a> {
             prewarming_bounds: false,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
+            integer_relation_facts: std::cell::OnceCell::new(),
             facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
