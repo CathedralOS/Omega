@@ -1431,7 +1431,8 @@ fn check_inline_eligibility(
             || pred_counts[b_idx] == 0
             || (block_in_cycle[b_idx]
                 && (callee_inst_count > SMALL_LEAF_CALLEE_INSTRUCTIONS
-                    || callee.blocks.len() > SMALL_LEAF_CALLEE_BLOCKS))
+                    || callee.blocks.len() > SMALL_LEAF_CALLEE_BLOCKS
+                    || crate::selected_rewrites::vector_promotion::function_has_packed_op(callee)))
         {
             return None;
         }

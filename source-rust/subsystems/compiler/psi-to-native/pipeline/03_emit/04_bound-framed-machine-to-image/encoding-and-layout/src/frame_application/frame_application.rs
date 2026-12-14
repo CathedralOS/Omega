@@ -67,6 +67,7 @@ pub(crate) fn validate_function_fragment_frame_application(
         &program.protocol,
         &program.control_alternatives,
         Some(&program.frame),
+        Some(&program.context.contracts),
         staged.application(),
     )
 }
