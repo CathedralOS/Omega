@@ -1,3 +1,5 @@
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/explicit_target_set.omg as sets;
 use project_build_and_compile_flags.omg as pb;
 
 public trait ProjectBuildAndCompileFlagsTests {
@@ -116,6 +118,9 @@ public machine test_build_help_and_mode_order()
 {
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions { .. };
     assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+    options.check_only = true;
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::DiscoverRoot);
+    options.check_only = false;
     options.verify = true;
     options.floor_only = true;
     options.help = true;
@@ -125,12 +130,77 @@ public machine test_build_help_and_mode_order()
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::FloorOnly),
         _ -> assert_true(false)
     };
-    options = |pb|::BuildOptions { has_root: true, has_build_dir: true, compare_tests: true, .. };
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Continue);
+    options = |pb|::BuildOptions {
+        verbose: true,
+        offline: true,
+        root_arg_index: 2,
+        directory_arg_index: 4,
+        compare_tests: true,
+        ..
+    };
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> {
+            assert_true(request.root_arg_index == 2 && request.directory_arg_index == 4);
+            assert_true(request.offline && request.verbose && request.tests && request.compare_tests);
+        },
+        _ -> assert_true(false)
+    };
     options.saved = true;
     options.tests = true;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CompareTests),
         _ -> assert_true(false)
     }
+}
+
+public machine test_build_named_targets()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable names: |pb|::TargetNames = |pb|::TargetNames { .. };
+    assert_true(|pb|::resolve_targets(@names) in |pb|::RequestedTargets::Host);
+    |pb|::add_target(@mutable names, "windows_x86_64");
+    |pb|::add_target(@mutable names, "windows_x86_64");
+    match |pb|::resolve_targets(@names) {
+        |pb|::RequestedTargets::Single { profile } -> assert_true(profile == |tp|::PROFILE_WINDOWS_X64),
+        _ -> assert_true(false)
+    };
+    |pb|::add_target(@mutable names, "macos_x86_64");
+    |pb|::add_target(@mutable names, "linux_arm64");
+    match |pb|::resolve_targets(@names) {
+        |pb|::RequestedTargets::Batch { count, profiles } ->
+            assert_true(count == 3 && profiles[0] == |tp|::PROFILE_LINUX_ARM64 && profiles[1] == |tp|::PROFILE_MACOS_X64 && profiles[2] == |tp|::PROFILE_WINDOWS_X64),
+        _ -> assert_true(false)
+    };
+    |pb|::add_target(@mutable names, "all");
+    |pb|::add_target(@mutable names, "bad");
+    match |pb|::resolve_targets(@names) {
+        |pb|::RequestedTargets::Refused { errors, first } -> assert_true(errors == 2 && first == |sets|::TSET_ERR_WILDCARD),
+        _ -> assert_true(false)
+    };
+    mutable one: |pb|::TargetNames = |pb|::TargetNames { .. };
+    |pb|::add_target(@mutable one, "all");
+    |pb|::add_target(@mutable one, "all");
+    match |pb|::resolve_targets(@one) {
+        |pb|::RequestedTargets::Refused { errors, first } -> assert_true(errors == 1 && first == |sets|::TSET_ERR_UNKNOWN_PROFILE),
+        _ -> assert_true(false)
+    };
+    one.used = one.bytes.length;
+    |pb|::add_target(@mutable one, "linux_x86_64");
+    assert_true(|pb|::resolve_targets(@one) in |pb|::RequestedTargets::Unavailable);
+}
+
+public machine test_target_refusal_rendering()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 512];
+    let written: u64 = |pb|::render_target_refusal("*", true, false, @mutable output[..]);
+    assert_true(written <= output.length && |tp|::bytes_eq(
+        @output[..written],
+        "\n  error: target-set input `*` is not an exact target profile; name each requested profile explicitly"
+    ));
+    let escaped: u64 = |pb|::render_target_refusal("foo\tbar", false, true, @mutable output[..]);
+    let prefix: @[u8] = "\n  error: unknown target profile `foo\\tbar`; expected ";
+    assert_true(escaped > prefix.length && prefix.length <= output.length && |tp|::bytes_eq(@output[..prefix.length], prefix));
 }
