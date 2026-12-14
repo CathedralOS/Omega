@@ -644,7 +644,7 @@ fn hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer() {
         row.operands
             .push(register_model::RegisterOperandConstraint {
                 operand: 1,
-                ..row.operands[0].clone()
+                ..row.operands[0]
             });
         row.operands[0].class = RegisterClassId(5);
         load.operands.push(SelectedOperand {

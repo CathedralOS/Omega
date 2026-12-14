@@ -1384,9 +1384,9 @@ fn span_handles_supports_double_ended_nth_back_and_packed_handle_hashing() {
     assert_eq!(overflow.len(), 0);
     assert_eq!(overflow.next(), None);
 
-    let empty = crate::SpanHandles::<u32>::empty();
+    let mut empty = crate::SpanHandles::<u32>::empty();
     assert_eq!(empty.len(), 0);
-    assert_eq!(empty.rev().next(), None);
+    assert_eq!(empty.next_back(), None);
 
     let mut map = crate::HandleKeyMap::default();
     map.insert(Handle::<u32>::from_parts(10, 4), 100);
