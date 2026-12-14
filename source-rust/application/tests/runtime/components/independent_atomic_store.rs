@@ -122,7 +122,7 @@ fn the_selected_stores_transport_an_entry_input_and_its_checked_requirement() {
                 .identities
                 .text(candidate.provider_identity)
                 .unwrap();
-            let expected = if provider.ends_with("::OrderedWrites") {
+            let expected = if components::is_provider(provider, "OrderedWrites") {
                 ordered_failure
             } else {
                 Some(ProgressFailure::Deadlock)

@@ -33,7 +33,7 @@ fn a_parked_call_certifies_only_the_remaining_private_wait() {
                 .semantic_module()
                 .identities
                 .text(row.provider_identity)
-                .is_some_and(|text| text.ends_with("::ObservedWait)"))
+                .is_some_and(|text| components::is_provider(text, "ObservedWait"))
         })
         .unwrap();
     let app = scratch.path().join("application");

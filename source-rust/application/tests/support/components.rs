@@ -56,3 +56,12 @@ pub fn admit(
     };
     admit_component_provider(receiver.view(), slot.id, supplier.view(), &selected).unwrap()
 }
+
+/// Match a provider identity against its unqualified conformance name.
+/// Provider identities may format as `...::Name` or `...conformance(...::Name)`.
+pub fn is_provider(identity: &str, name: &str) -> bool {
+    let trimmed = identity.strip_suffix(')').unwrap_or(identity);
+    trimmed
+        .strip_suffix(name)
+        .is_some_and(|prefix| prefix.ends_with("::"))
+}

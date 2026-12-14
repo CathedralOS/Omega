@@ -265,7 +265,9 @@ pub fn private_wait_failure<'a>(
             }
         };
         let mut enqueue = |next| {
-            if let Err(dropped) = paths.queue(next) {
+            if let Err(dropped) = paths.queue(next)
+                && (paused.is_some() || !dropped.memory.conditions.awaits_provider())
+            {
                 inspect_suffix(&dropped);
             }
         };
@@ -278,7 +280,7 @@ pub fn private_wait_failure<'a>(
             Some(Advance::Blocked(failure)) => {
                 unproved.get_or_insert(failure);
             }
-            Some(Advance::Terminated) => {}
+            Some(Advance::Terminated | Advance::PendingProviderCutoff) => {}
             Some(Advance::OpaqueReturn) | None => inspect_suffix(&path),
         }
     }
@@ -457,7 +459,7 @@ pub(super) fn definite_async_callback_params(
                     return Vec::new();
                 }
             }
-            Some(Advance::Terminated) => {}
+            Some(Advance::Terminated | Advance::PendingProviderCutoff) => {}
             Some(Advance::Blocked(_)) => return Vec::new(),
             Some(Advance::OpaqueReturn) | None => {
                 let shared = path.memory.async_shared_allocations.as_ref();
@@ -484,6 +486,7 @@ pub(super) fn definite_async_callback_params(
 enum Advance {
     Continue,
     Terminated,
+    PendingProviderCutoff,
     OpaqueReturn,
     Fork(std::borrow::Cow<'static, [usize]>),
     Blocked(PrivateWaitFailure),
@@ -621,7 +624,8 @@ fn advance<'m>(
                         if !allow_bounded_recursion
                             && stack.iter().any(|active| active.machine.id == id)
                         {
-                            return None;
+                            return (!from_readiness && memory.conditions.awaits_provider())
+                                .then_some(Advance::PendingProviderCutoff);
                         }
                         Rc::make_mut(stack.last_mut()?).position += 1;
                         stack.push(Rc::new(child));
@@ -735,12 +739,19 @@ fn advance<'m>(
                             .bindings
                             .bind_fact(result.id, memory.observation(result.scalar_type, pending));
                     } else if let Some(result) = op.result.structural() {
-                        // The caller receives a fresh value. Its tag and fields
-                        // are unknown, and its checked type carries no borrowed storage.
-                        frame
-                            .bindings
-                            .places
-                            .insert(result.place, memory.allocate(storage::Stored::Unknown));
+                        let home = if pending
+                            && row
+                                .result_lifetimes
+                                .as_deref()
+                                .is_some_and(|groups| !groups.is_empty())
+                        {
+                            opaque_calls::bind_pending_result(row, call, &frame.bindings, memory)?
+                        } else {
+                            // The caller receives a fresh value. Its tag and fields
+                            // are unknown, and its checked type carries no borrowed storage.
+                            memory.allocate(storage::Stored::Unknown)
+                        };
+                        frame.bindings.places.insert(result.place, home);
                     }
                     return Some(Advance::Continue);
                 }
@@ -781,7 +792,8 @@ fn advance<'m>(
                 && stack.len() < 256;
             if !allow_bounded_recursion && stack.iter().any(|active| active.machine.id == callee.id)
             {
-                return None;
+                return (!from_readiness && memory.conditions.awaits_provider())
+                    .then_some(Advance::PendingProviderCutoff);
             }
             // This terminator has no normal continuation in the caller.
             stack.push(Rc::new(child));

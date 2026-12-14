@@ -155,6 +155,10 @@ impl Assumption {
         self.left == fact || self.right == fact
     }
 
+    pub(in crate::storage::synchronization) fn awaits_provider(self) -> bool {
+        self.left.awaits_provider() || self.right.awaits_provider()
+    }
+
     pub(in crate::storage::synchronization) fn proposition(self) -> Option<Proposition> {
         let (left, right) = (self.left.term()?, self.right.term()?);
         Some(match (self.order, self.positive) {

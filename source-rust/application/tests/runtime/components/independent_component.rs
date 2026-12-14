@@ -290,10 +290,17 @@ fn nested_sources(root: &Path, mode: &str) {
     let root_build = format!(
         r#"use {{omega}}/build/dependency.omg;
 use main.omg as app;
+use {{measurements}}/main.omg as measurements;
 use {{numbers}}/main.omg as numbers;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "reader" }};
-    let number: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "../supplier" }}));
+    let leaf: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../leaf" }});
+    _ = |dependency|::add(builder, leaf);
+    let number_dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../supplier" }});
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|measurements|::Measure>(builder)
+    ];
+    _ = |dependency|::add(builder, number_dep, @allowed[..]);
     Build::select_provider::<|numbers|::Reading, |numbers|::Sensor>(builder, linux_x86_64, CompositionMode::{mode});
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }}"#
@@ -499,7 +506,7 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
         for candidate in &module.interfaces.provider_candidates {
             let provider = module.identities.text(candidate.provider_identity).unwrap();
             let admitted = components::admit(&receiver, &supplier, candidate);
-            if provider.ends_with("::ObservedWait") {
+            if components::is_provider(provider, "ObservedWait") {
                 assert_eq!(
                     invocation_progress_failure(
                         supplier.view(),
@@ -527,14 +534,14 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
                 [&admitted],
                 |_| None,
             );
-            if provider.ends_with("::TwoWaits") {
+            if components::is_provider(provider, "TwoWaits") {
                 let failure =
                     failure.expect("an unprojected or unvisited input obligation stays open");
                 assert_eq!(failure.cause, ProgressFailure::UnprovedImport);
                 if !use_descriptor {
                     assert_eq!(failure.machine, entry);
                 }
-            } else if provider.ends_with("::ObservedWait")
+            } else if components::is_provider(provider, "ObservedWait")
                 && (requires.is_empty() || lend_before_wait)
             {
                 let failure =
