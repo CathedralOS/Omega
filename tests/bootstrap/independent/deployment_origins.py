@@ -4,6 +4,7 @@ import os
 import re
 import struct
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -37,6 +38,34 @@ def build_reader(omega, directory):
 
 def git_object(snapshot, *arguments):
     return subprocess.check_output(['git', '--no-replace-objects', '-C', str(snapshot), *arguments])
+
+
+@contextmanager
+def blob_reader(snapshot):
+    """Read one exact blob at a time from a shared Git process."""
+    command = ['git', '--no-replace-objects', '-C', str(snapshot), 'cat-file', '--batch']
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
+        def read(oid):
+            if not re.fullmatch(rb'[0-9a-f]{40}|[0-9a-f]{64}', oid):
+                raise ValueError('expected a full Git object ID')
+            git.stdin.write(oid + b'\n')
+            git.stdin.flush()
+            fields = git.stdout.readline().split()
+            if len(fields) != 3 or fields[:2] != [oid, b'blob'] or not fields[2].isdigit():
+                raise ValueError(f'expected Git blob {oid!r}')
+            # Blob contents can include NULs, newlines and arbitrary header text.
+            size = int(fields[2])
+            data = git.stdout.read(size)
+            if len(data) != size or git.stdout.read(1) != b'\n':
+                raise ValueError(f'incomplete Git blob {oid!r}')
+            return data
+
+        yield read
+        git.stdin.close()
+        if git.stdout.read(1):
+            raise ValueError('unexpected trailing Git batch output')
+    if git.returncode:
+        raise subprocess.CalledProcessError(git.returncode, command)
 
 
 def check_revision(snapshot, revision):
@@ -158,13 +187,14 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
             raise ValueError(f'nested package lacks an independent Build at {root!r}')
         if inventory.keys() != expected.keys():
             raise ValueError(f'package source inventory differs at {root!r}')
-        for path, oid in inventory.items():
-            physical = root + b'/' + path
-            if physical in claimed:
-                raise ValueError(f'package inventories overlap at {physical!r}')
-            claimed.add(physical)
-            if git_object(snapshot, 'cat-file', 'blob', oid) != expected[path]:
-                raise ValueError(f'package source differs at {root!r}/{path!r}')
+        with blob_reader(snapshot) as read:
+            for path, oid in inventory.items():
+                physical = root + b'/' + path
+                if physical in claimed:
+                    raise ValueError(f'package inventories overlap at {physical!r}')
+                claimed.add(physical)
+                if read(oid) != expected[path]:
+                    raise ValueError(f'package source differs at {root!r}/{path!r}')
     return b''.join(root + b'\0' for root in roots)
 
 

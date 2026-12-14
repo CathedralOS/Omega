@@ -8,7 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from construct import encode
-from deployment_origins import verify
+from deployment_origins import blob_reader, verify
 
 
 def main(reader):
@@ -47,6 +47,20 @@ def main(reader):
         git('update-index', '--chmod=+x', 'dep/lib.omg')
         git('commit', '-qm', 'snapshot')
         commit = git('rev-parse', 'HEAD').decode().strip()
+        binary = b'\0\n' + b'f' * 40 + b' blob 2\nab\n\xff'
+        objects = [(git('hash-object', '-w', '--stdin', data=body).strip(), body)
+                   for body in (main_source, b'', binary, binary, build)]
+        with blob_reader(repo) as read:
+            for oid, body in objects:
+                assert read(oid) == body
+        for invalid in (commit.encode(), b'0' * len(commit), b'HEAD'):
+            try:
+                with blob_reader(repo) as read:
+                    read(invalid)
+            except ValueError:
+                continue
+            raise AssertionError(f'accepted non-blob or invalid ID {invalid!r}')
+
         (repo / 'app/main.omg').write_bytes(b'dirty working tree')
         assert verify(repo, commit, ['app', 'dep'], wire, reader=reader) == b'app\0dep\0'
 
