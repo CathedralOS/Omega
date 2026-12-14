@@ -615,7 +615,8 @@ machine test_group9_enable_unsafe_part2(
     terminates?
 {
     // 7. End-to-end `cli_check_loaded_prog_prov` & `cli_build_loaded_prog_emit_mask_prov` with `upgrade_mutability`
-    let prog_up: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine main(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
+    // ProgramEntry has no arrival parameters. Exercise the reborrow through a helper.
+    let prog_up: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine main() reaches |unsafe|::BorrowMutabilityUpgrade crashes? Trap { mutable n: u64 = 0; let got: u64 = assign(@n); transition got == 7 && n == 7 { true -> done(), false -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } } machine assign(r: @u64) -> u64 reaches |unsafe|::BorrowMutabilityUpgrade { let m: @mutable u64 = |unsafe|::upgrade_mutability::<u64>(r); $m = 7; $r }";
     let b_up_ok: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
     let e2e_pos: bool = |cli|::parse_build_file(b_up_ok, ts, cfg, prov) && |index|::scan_file(prog_up, ts, prog) && |cli|::cli_check_loaded_prog_prov(
         prog_up,
