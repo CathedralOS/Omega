@@ -424,15 +424,23 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
             rest,
         )));
     }
-    let mut path = vec![first];
-    while input.at_path_member() {
-        let after_separator = input.take_path_separator()?;
-        let Ok((member, rest)) = after_separator.take_identifier() else {
-            return Ok(None);
-        };
-        path.push(member);
-        input = rest;
-    }
+    let path: Box<[Identifier]> = if input.at_path_member() {
+        let mut members = Vec::with_capacity(2);
+        members.push(first);
+        loop {
+            let after_separator = input.take_path_separator()?;
+            let Ok((member, rest)) = after_separator.take_identifier() else {
+                return Ok(None);
+            };
+            members.push(member);
+            input = rest;
+            if !input.at_path_member() {
+                break members.into_boxed_slice();
+            }
+        }
+    } else {
+        Box::new([first])
+    };
     let arguments_start = match position {
         SelectionPosition::Expression | SelectionPosition::Argument
             if input.at_expression_arguments() =>
@@ -464,7 +472,7 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
     Ok(Some((
         StaticMachineArgument {
             type_reference: syntax_trees::types::TypeReferenceHandle::invalid(),
-            path: path.into_boxed_slice(),
+            path,
             application,
             const_literal: None,
             evidence_projection: None,
