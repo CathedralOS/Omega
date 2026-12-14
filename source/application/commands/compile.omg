@@ -1,0 +1,147 @@
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {backend_target}/target_profile.omg as profile;
+use {backend_target}/explicit_target_set.omg as sets;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/stderr.omg as err;
+
+// Target selection precedes acquiring output leases and opening the root.
+// Neither operation is available in the hosted compiler yet.
+public machine run_build(
+    request: |compile|::ProjectBuildRequest,
+    names: @|compile|::TargetNames
+)
+    reaches |process|::StandardError
+{
+    match |compile|::resolve_targets(names) {
+        |compile|::RequestedTargets::Refused { errors, first } -> {
+            let wildcards: u64 = count_wildcards(names, 0, 0);
+            let unknown: u64 = match errors >= wildcards {
+                true -> errors - wildcards,
+                false -> 0u64
+            };
+            let wild_first: bool = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
+            report_group(
+                names,
+                request.verbose,
+                wild_first,
+                match wild_first {
+                    true -> wildcards,
+                    false -> unknown
+                },
+                0
+            );
+            report_group(
+                names,
+                request.verbose,
+                !wild_first,
+                match wild_first {
+                    true -> unknown,
+                    false -> wildcards
+                },
+                0
+            );
+            |err|::ErrorConsole::write_line("");
+        },
+        _ -> |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler")
+    }
+}
+
+machine wildcard(
+    name: @[u8]
+) -> bool {
+    |profile|::bytes_eq(name, "all") || |profile|::bytes_eq(name, "*")
+}
+
+machine count_wildcards(
+    names: @|compile|::TargetNames,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= names.ranges.length
+    terminates by names.ranges.length - index
+{
+    transition {
+        names.count < 2 || index >= names.count || index >= names.ranges.length -> found,
+        _ -> {
+            let range: |sets|::NameRange = names.ranges[index];
+            transition found < names.ranges.length && range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && wildcard(@names.bytes[range.start..range.start + range.len]) {
+                true -> count_wildcards(names, index + 1, found + 1),
+                false -> count_wildcards(names, index + 1, found)
+            }
+        }
+    }
+}
+
+// As in the Rust diagnostic renderer, larger groups appear first and
+// --verbose lists each distinct spelling in caller order within its group.
+machine report_group(
+    names: @|compile|::TargetNames,
+    verbose: bool,
+    wild: bool,
+    count: u64,
+    index: u64
+)
+    reaches |process|::StandardError
+    requires index <= names.ranges.length
+    terminates by names.ranges.length - index
+{
+    transition {
+        count == 0 || index >= names.count || index >= names.ranges.length -> {},
+        _ -> {
+            let range: |sets|::NameRange = names.ranges[index];
+            transition range.start <= names.bytes.length && range.len <= names.bytes.length - range.start {
+                false -> {},
+                true -> {
+                    let name: @[u8] = @names.bytes[range.start..range.start + range.len];
+                    transition {
+                        wild != (names.count > 1 && wildcard(name)) || |profile|::profile_from_target_name(name) != |profile|::PROFILE_NONE ->
+                            report_group(names, verbose, wild, count, index + 1),
+                        _ -> {
+                            report_name(name, wild, verbose);
+                            transition {
+                                verbose && count > 1 -> report_group(names, verbose, wild, count - 1, index + 1),
+                                count > 1 -> {
+                                    |err|::ErrorConsole::write("\n    and ");
+                                    write_count(count - 1);
+                                    |err|::ErrorConsole::write(" more with this cause; --verbose lists every one");
+                                },
+                                _ -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_count(
+    count: u64
+)
+    reaches |process|::StandardError
+{
+    // At most 63 additional names fit in TargetNames.
+    let digits: @[u8] = "0123456789";
+    let tens: u64 = count / 10;
+    match tens > 0 && tens < digits.length {
+        true -> |err|::ErrorConsole::write_byte(digits[tens] as i32),
+        false -> {}
+    };
+    |err|::ErrorConsole::write_byte(48 + ((count % 10) as i32));
+}
+
+machine report_name(
+    name: @[u8],
+    wild: bool,
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    // Escaping expands each input byte to at most four output bytes.
+    mutable output: [u8; 18432];
+    let written: u64 = |compile|::render_target_refusal(name, wild, verbose, @mutable output[..]);
+    match written > 0 && written <= output.length {
+        true -> |err|::ErrorConsole::write(@output[..written]),
+        false -> |err|::ErrorConsole::write("\n  error: invalid target profile")
+    }
+}

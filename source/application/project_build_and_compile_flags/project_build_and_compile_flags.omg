@@ -1,3 +1,10 @@
+use {omega_source_text}/source_text.omg as st;
+use {omega_diagnostics}/diagnostic.omg as diag;
+use {omega_diagnostics}/text.omg;
+use {wire}/codec_bytes.omg as wire;
+use {backend_target}/target_profile.omg as profile;
+use {backend_target}/explicit_target_set.omg as sets;
+
 public const MAX_INSTALLATION_ASSUMPTION_BYTES: u64 = 1048576u64;
 
 public data BatchOutcomeKind [copy] {
@@ -207,14 +214,15 @@ public machine validate_compile_flag_combinations(
 // before asking the compiler to prepare a source project.
 public data BuildOptions {
     help: bool;
+    verbose: bool;
     offline: bool;
     check_only: bool;
     floor_only: bool;
     verify: bool;
     tests: bool;
     compare_tests: bool;
-    has_build_dir: bool;
-    has_root: bool;
+    root_arg_index: u64;
+    directory_arg_index: u64;
     saved: bool;
 }
 
@@ -236,7 +244,8 @@ public data BuildRefusal [copy] {
 
 public data BuildDecision [copy] {
     case Help;
-    case Continue;
+    case DiscoverRoot;
+    case Build(request: ProjectBuildRequest);
     case Refused(reason: BuildRefusal);
 }
 
@@ -257,15 +266,15 @@ public machine finish_build_arguments(
         false,
         false,
         options.offline || options.check_only,
-        options.has_build_dir
+        options.directory_arg_index != 0
     );
     transition {
         options.help -> BuildDecision::Help,
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
         mode in CompileFlagValidation::VerifyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::Verify },
         // A pathless check would first run project root discovery.
-        !options.has_root && options.check_only -> BuildDecision::Continue,
-        !options.has_root -> BuildDecision::Refused { reason: BuildRefusal::MissingRoot },
+        options.root_arg_index == 0 && options.check_only -> BuildDecision::DiscoverRoot,
+        options.root_arg_index == 0 -> BuildDecision::Refused { reason: BuildRefusal::MissingRoot },
         mode in CompileFlagValidation::CompareTestsInvalidMode ->
             BuildDecision::Refused {
                 reason: match options.compare_tests {
@@ -276,6 +285,160 @@ public machine finish_build_arguments(
         mode in CompileFlagValidation::SavedPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::SavedFlags },
         options.check_only -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
         options.saved -> BuildDecision::Refused { reason: BuildRefusal::SavedSource },
-        _ -> BuildDecision::Continue
+        _ ->
+            BuildDecision::Build {
+                request: ProjectBuildRequest {
+                    root_arg_index: options.root_arg_index,
+                    directory_arg_index: options.directory_arg_index,
+                    offline: options.offline,
+                    tests: options.tests || options.compare_tests,
+                    compare_tests: options.compare_tests,
+                    verbose: options.verbose
+                }
+            }
+    }
+}
+
+// Process argument zero is the program, so a zero directory index means
+// no --build-dir. Retain indices across reuse of the argument read buffer.
+public data ProjectBuildRequest [copy] {
+    root_arg_index: u64;
+    directory_arg_index: u64;
+    offline: bool;
+    tests: bool;
+    compare_tests: bool;
+    verbose: bool;
+}
+
+// Caller-owned storage keeps the name bytes out of every recursive parse
+// frame. Exhaustion must never turn the request into a shorter target set.
+public data TargetNames {
+    ranges: [|sets|::NameRange; 64];
+    bytes: [u8; 16384];
+    count: u64;
+    used: u64;
+    exhausted: bool;
+}
+
+public machine add_target(
+    names: @mutable TargetNames,
+    name: @[u8]
+) {
+    transition {
+        names.exhausted || contains_name(names, name, 0) -> {},
+        names.count >= names.ranges.length -> {
+            names.exhausted = true;
+        },
+        _ -> {
+            let start: u64 = names.used;
+            let copied: |wire|::WriteResult = |wire|::write_bytes(@mutable names.bytes[..], start, name);
+            match copied.ok {
+                true -> {
+                    names.ranges[names.count] = |sets|::name_range(start, name.length);
+                    names.used = copied.next_pos;
+                    names.count = names.count + 1;
+                },
+                false -> {
+                    names.exhausted = true;
+                }
+            }
+        }
+    }
+
+    machine contains_name(
+        names: @TargetNames,
+        name: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= names.ranges.length
+        terminates by names.ranges.length - index
+    {
+        transition {
+            index >= names.count || index >= names.ranges.length -> false,
+            _ -> {
+                let range: |sets|::NameRange = names.ranges[index];
+                transition {
+                    range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && |profile|::bytes_eq(@names.bytes[range.start..range.start + range.len], name) ->
+                        true,
+                    _ -> contains_name(names, name, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public data RequestedTargets [copy] {
+    case Host;
+    case Single(profile: u8);
+    case Batch(count: u64, profiles: [u8; 15]);
+    case Refused(errors: u64, first: u8);
+    case Unavailable;
+}
+
+// build/build.rs::resolve_targets distinguishes a single name from an
+// explicit set after the CLI has removed repeated spellings.
+public machine resolve_targets(
+    names: @TargetNames
+) -> RequestedTargets {
+    transition {
+        names.exhausted || names.count > names.ranges.length || names.used > names.bytes.length -> RequestedTargets::Unavailable,
+        names.count == 0 -> RequestedTargets::Host,
+        names.count == 1 -> {
+            let range: |sets|::NameRange = names.ranges[0];
+            transition {
+                range.start > names.used || range.len > names.used - range.start -> RequestedTargets::Unavailable,
+                _ -> {
+                    let target: u8 = |profile|::profile_from_target_name(@names.bytes[range.start..range.start + range.len]);
+                    match target == |profile|::PROFILE_NONE {
+                        true -> RequestedTargets::Refused { errors: 1, first: |sets|::TSET_ERR_UNKNOWN_PROFILE },
+                        false -> RequestedTargets::Single { profile: target }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let result: |sets|::ExplicitTargetSetResult = |sets|::explicit_target_set_from_names(@names.ranges[..names.count], @names.bytes[..names.used]);
+            match result.ok {
+                true -> RequestedTargets::Batch { count: result.count, profiles: result.profiles },
+                false -> RequestedTargets::Refused { errors: result.error_count, first: result.first_error }
+            }
+        }
+    }
+}
+
+// Reuse the foundation renderer for literal escaping and the concise
+// message byte limit. A complete process argument occupies at most 4096 bytes.
+public machine render_target_refusal(
+    name: @[u8],
+    wildcard: bool,
+    verbose: bool,
+    output: @mutable [u8]
+) -> u64 {
+    mutable message: [u8; 4608];
+    let prefix: @[u8] = match wildcard {
+        true -> "target-set input `",
+        false -> "unknown target profile `"
+    };
+    let suffix: @[u8] = match wildcard {
+        true -> "` is not an exact target profile; name each requested profile explicitly",
+        false ->
+            "`; expected linux_arm64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
+    };
+    let start: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], 0, prefix);
+    let value: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], start.next_pos, name);
+    let end: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], value.next_pos, suffix);
+    transition start.ok && value.ok && end.ok {
+        false -> 0u64,
+        true -> {
+            let diagnostic: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0, end.next_pos));
+            let result: |text|::FormatOut = match verbose {
+                true -> |text|::write_full_diagnostic(@message[..], @diagnostic, output, 0),
+                false -> |text|::write_one_diagnostic(@message[..], @diagnostic, output, 0)
+            };
+            match result.ok {
+                true -> result.next_pos,
+                false -> 0u64
+            }
+        }
     }
 }
