@@ -1,6 +1,7 @@
 // Stage 00. Fill the parser's compact stream in source order, as in
 // source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs::lex_unit_reusing.
 // Input is admitted UTF-8. The next token start (or EOF) closes each span.
+use {omega_source}/source.omg as src;
 use {omega_source}/lexer.omg as numbers;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/keywords.omg;
@@ -267,5 +268,34 @@ public machine block_comment_end(
                 }
             }
         }
+    }
+}
+
+// Keep the refusal text with the lexer, including the authored escape.
+public machine error_message(
+    source: @[u8],
+    error: LexResult,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    transition {
+        error.status == OUTSIDE_LEXICAL_PROFILE -> |src|::append_bytes(output, 0, "token is not valid in Omega syntax"),
+        error.status == UNTERMINATED_BLOCK_COMMENT -> |src|::append_bytes(output, 0, "unterminated block comment"),
+        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_STRING -> |src|::append_bytes(output, 0, "unterminated string literal"),
+        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_ESCAPE -> |src|::append_bytes(output, 0, "unterminated string escape"),
+        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_HEX_ESCAPE -> |src|::append_bytes(output, 0, "unterminated hex escape"),
+        error.status == |quoted|::QUOTED_ERR_INVALID_HEX_DIGIT -> |src|::append_bytes(output, 0, "invalid hex escape digit"),
+        error.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE -> {
+            let pos: u64 = |src|::append_bytes(output, 0, "unsupported escape sequence `");
+            transition error.span_start <= error.span_end && error.span_end <= source.length {
+                true -> {
+                    let end: u64 = |src|::append_bytes(output, pos, @source[error.span_start..error.span_end]);
+                    |src|::append_bytes(output, end, "`")
+                },
+                false -> 0
+            }
+        },
+        _ -> 0
     }
 }

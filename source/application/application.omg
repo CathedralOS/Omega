@@ -52,15 +52,19 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(1);
         },
         |args|::Invocation::ParseSource { length } -> {
-            match length <= argument.length {
-                true -> {
-                    blocks? |source_command|::parse_file(@argument[0..length]);
-                },
+            let success: bool = match length <= argument.length {
+                true -> blocks? |source_command|::parse_file(@argument[0..length]),
                 false -> {
                     |err|::ErrorConsole::write_line("omega: invalid source path length");
+                    false
                 }
             };
-            |process_exit|::ProcessExit::exit_process(1);
+            match success {
+                true -> {},
+                false -> {
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
+            };
         },
         |args|::Invocation::Unavailable -> {
             |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");

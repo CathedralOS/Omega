@@ -12,12 +12,15 @@ source command selection. [arguments/usage.omg](arguments/usage.omg)
 carries the Rust command synopses.
 
 The hosted entry currently handles top-level help, source help, source
-command errors and `source parse` argument validation. The source command
-reads the complete file into growable pages and reports invalid UTF-8
-with the byte range, line and byte column. A valid parse
-request needs both the lexer and the full Stage 01 parser. Until that
-path is wired, it exits 1, as do other unavailable commands. Help describes
-the target CLI. Each argument currently has 4096 bytes of storage.
+command errors and `source parse`. Each argument has 4096 bytes of storage.
+[commands/source.omg](commands/source.omg) reads through EOF and validates
+UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg)
+then lexes the input into the compact stream and passes it to Stage 01.
+Encoding and lexical errors report the byte range, line and byte column.
+
+Only a complete parse succeeds. The Stage 01 cursor can currently finish
+files with no declarations. Unsupported declarations and exhausted token
+storage return 1. Help describes the target CLI.
 
 ## Linux x86-64 smoke checks
 
