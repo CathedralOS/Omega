@@ -102,14 +102,52 @@ pub fn access_ram_plan_correspondence(
     plan: &terminal_psi::TerminalAccessViewPlan,
     source_schema: StructuralTypeId,
 ) -> Result<AccessRamCorrespondence, String> {
-    let carrier = plan.carrier;
+    validate_ram_source(declarations, plans, plan, source_schema)?;
+    let type_index = StructuralTypeIndex::new(declarations);
+    let mut fields = Vec::with_capacity(plan.fields.len());
+    let (source_byte_length, required_base) =
+        check_ram_placement(&type_index, plan, |field| fields.push(field))?;
+    Ok(AccessRamCorrespondence {
+        schema: source_schema,
+        carrier: plan.carrier,
+        source_byte_length,
+        required_base,
+        fields,
+    })
+}
+
+pub(crate) fn validate_access_ram_plan_correspondence(
+    type_index: &StructuralTypeIndex<'_>,
+    plans: &[terminal_psi::TerminalAccessViewPlan],
+    plan: &terminal_psi::TerminalAccessViewPlan,
+    source_schema: StructuralTypeId,
+) -> Result<(), String> {
+    validate_ram_source(type_index.types(), plans, plan, source_schema)?;
+    check_ram_placement(type_index, plan, |_| ())?;
+    Ok(())
+}
+
+fn validate_ram_source(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    plans: &[terminal_psi::TerminalAccessViewPlan],
+    plan: &terminal_psi::TerminalAccessViewPlan,
+    source_schema: StructuralTypeId,
+) -> Result<(), String> {
     if plan.schema != source_schema
         || crate::contains_access_carrier_in_catalog(declarations, plans, source_schema)
     {
         return Err("RAM interpretation must retain its ordinary source schema".to_owned());
     }
-    let type_index = StructuralTypeIndex::new(declarations);
-    let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |application| {
+    Ok(())
+}
+
+fn check_ram_placement(
+    type_index: &StructuralTypeIndex<'_>,
+    plan: &terminal_psi::TerminalAccessViewPlan,
+    mut emit_field: impl FnMut(AccessRamFieldCorrespondence),
+) -> Result<(u64, access_admission::BaseCongruence), String> {
+    let source_schema = plan.schema;
+    let mut geometry = crate::ReferenceStorageGeometry::new(type_index, |application| {
         Err(crate::StorageGeometryError::UnresolvedExtent(application))
     });
     let (source_byte_length, _) = geometry
@@ -126,7 +164,6 @@ pub fn access_ram_plan_correspondence(
     else {
         return Err("RAM interpretation requires its exact record schema".to_owned());
     };
-    let mut fields = Vec::with_capacity(plan.fields.len());
     for field in &plan.fields {
         let access = plan
             .placement
@@ -162,7 +199,7 @@ pub fn access_ram_plan_correspondence(
                 .as_structural()
                 .ok_or_else(|| "RAM region source is not structural".to_owned())?;
             let (depth, resident) =
-                resolve_region_resident(&type_index, child, region.observation())
+                resolve_region_resident(type_index, child, region.observation())
                     .ok_or_else(|| "RAM region has no supported resident value".to_owned())?;
             let leaf = if depth == 0 {
                 Some(source_region)
@@ -181,7 +218,7 @@ pub fn access_ram_plan_correspondence(
                 if leaf.byte_length != size {
                     return Err("RAM placement changes the resident's representation".to_owned());
                 }
-                fields.push(AccessRamFieldCorrespondence {
+                emit_field(AccessRamFieldCorrespondence {
                     access_slot: field.access_slot,
                     source_field: source_field.id,
                     byte_offset: leaf.byte_offset,
@@ -226,7 +263,7 @@ pub fn access_ram_plan_correspondence(
                 );
             }
         }
-        fields.push(AccessRamFieldCorrespondence {
+        emit_field(AccessRamFieldCorrespondence {
             access_slot: field.access_slot,
             source_field: source_field.id,
             byte_offset: source.byte_offset,
@@ -254,18 +291,125 @@ pub fn access_ram_plan_correspondence(
     .map_err(|reason| reason.to_string())?;
     let resources = validate_access_resources(&plan.placement, &profile)
         .map_err(|reason| reason.to_string())?;
-    Ok(AccessRamCorrespondence {
-        schema: source_schema,
-        carrier,
-        source_byte_length,
-        required_base: resources.base_congruence(),
-        fields,
-    })
+    Ok((source_byte_length, resources.base_congruence()))
+}
+
+#[cfg(test)]
+fn ram_type(
+    id: StructuralTypeId,
+    shape: StructuralTypeShape,
+) -> terminal_psi::StructuralTypeDeclaration {
+    terminal_psi::StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        no_code_affine_cleanup: true,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape,
+    }
+}
+
+#[test]
+fn access_ram_validation_matches_collected_fields_and_failures() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        TerminalAccessFieldPlan, TerminalAccessViewPlan, TerminalIdentityIndex,
+    };
+
+    let schema = StructuralTypeId::new(1).unwrap();
+    let identity = TerminalIdentityIndex(1);
+    let field_id = StructuralFieldId::new(1).unwrap();
+    let declarations = [ram_type(
+        schema,
+        StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::Packed,
+            fields: vec![StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: field_id,
+                identity,
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+                )),
+                storage: None,
+            }],
+        },
+    )];
+    let layout = layout_plans::LayoutPlanReport {
+        schema_report_fingerprint: 1,
+        entries: vec![layout_plans::LayoutFieldEntryReport {
+            field: "word".into(),
+            member_identity: None,
+            placement: layout_plans::LayoutPlacementReport::At { offset: 0 },
+        }],
+        offsets: None,
+        size: Some(4),
+        align: 4,
+    };
+    let mut access = access_admission::AccessFields::inaccessible(&layout).unwrap();
+    access
+        .set(
+            access.key_at(0).unwrap(),
+            access_vocabulary::FieldAccess::Stable {
+                transfer_width_bits: 32,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    ..Default::default()
+                },
+                exposure: access_vocabulary::AccessExposure::Exported,
+            },
+        )
+        .unwrap();
+    let mut plan = TerminalAccessViewPlan {
+        carrier: StructuralTypeId::new(2).unwrap(),
+        schema,
+        view_identity: identity,
+        policy_identity: identity,
+        policy_plan_machine_identity: identity,
+        schema_identity: identity,
+        placement: access_admission::validate_placement(layout, access, BoundaryReach::default())
+            .unwrap(),
+        fields: vec![TerminalAccessFieldPlan {
+            access_slot: 0,
+            view_field: identity,
+            schema_field: identity,
+            accessor: StructuralTypeId::new(3).unwrap(),
+            operations: Vec::new(),
+        }],
+    };
+    let types = StructuralTypeIndex::new(&declarations);
+    let compare = |plan: &TerminalAccessViewPlan, source| {
+        let plans = std::slice::from_ref(plan);
+        let collected = access_ram_plan_correspondence(&declarations, plans, plan, source);
+        assert_eq!(
+            validate_access_ram_plan_correspondence(&types, plans, plan, source),
+            collected.as_ref().map(|_| ()).map_err(Clone::clone)
+        );
+        collected
+    };
+    let result = compare(&plan, schema).unwrap();
+    assert_eq!(result.fields.len(), 1);
+    assert_eq!(result.fields[0].source_field, field_id);
+    assert_eq!(result.fields[0].transfer_width_bits, 32);
+    assert!(compare(&plan, plan.carrier).is_err());
+    plan.fields[0].schema_field = TerminalIdentityIndex(2);
+    assert!(compare(&plan, schema).is_err());
+    plan.fields[0].access_slot = 1;
+    assert!(compare(&plan, schema).is_err());
 }
 
 #[test]
 fn ram_resident_descent_uses_the_catalog_and_preserves_full_ids() {
-    use terminal_psi::{ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration};
+    use terminal_psi::{ArrayExtent, StructuralTypeDeclaration};
     let id = |raw| StructuralTypeId::new(raw).unwrap();
     let array = |element, length| StructuralTypeShape::FixedArray {
         element,
@@ -274,20 +418,11 @@ fn ram_resident_descent_uses_the_catalog_and_preserves_full_ids() {
     let depth = 32;
     let high = (1_u64 << 32) + 1;
     let mut types: Vec<_> = (1..=depth + 1)
-        .map(|number| StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            id: id(if number > depth { high } else { number }),
-            identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            no_code_affine_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: array(id(if number == depth { high } else { number + 1 }), 1),
+        .map(|number| {
+            ram_type(
+                id(if number > depth { high } else { number }),
+                array(id(if number == depth { high } else { number + 1 }), 1),
+            )
         })
         .collect();
     let resolve = |rows: &[StructuralTypeDeclaration], observation| {

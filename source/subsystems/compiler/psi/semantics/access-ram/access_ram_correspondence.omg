@@ -294,12 +294,47 @@ public machine access_ram_plan_correspondence(
     plan_fields: @[PlanFieldRow],
     output: @mutable [FieldCorrRow]
 ) -> PlanCorrResult {
+    check_ram_plan(plan_schema, source_schema, source_contains_access_carrier, types, schema_fields, plan_fields, true, output)
+}
+
+public machine validate_access_ram_plan_correspondence(
+    plan_schema: u64,
+    source_schema: u64,
+    source_contains_access_carrier: bool,
+    types: @[AccessTypeRow],
+    schema_fields: @[SchemaFieldRow],
+    plan_fields: @[PlanFieldRow]
+) -> u8 {
+    mutable no_output: [FieldCorrRow; 0] = [];
+    let result: PlanCorrResult = check_ram_plan(
+        plan_schema,
+        source_schema,
+        source_contains_access_carrier,
+        types,
+        schema_fields,
+        plan_fields,
+        false,
+        @mutable no_output[..]
+    );
+    result.status
+}
+
+machine check_ram_plan(
+    plan_schema: u64,
+    source_schema: u64,
+    source_contains_access_carrier: bool,
+    types: @[AccessTypeRow],
+    schema_fields: @[SchemaFieldRow],
+    plan_fields: @[PlanFieldRow],
+    write_fields: bool,
+    output: @mutable [FieldCorrRow]
+) -> PlanCorrResult {
     transition {
         plan_schema == NO_TYPE_ID || plan_schema != source_schema || source_contains_access_carrier ->
             PlanCorrResult { status: CORR_SCHEMA_MISMATCH, field_count: 0u64 },
         _ -> {
             let dense: bool = has_region(plan_fields, 0u64) && dense_types(types, 0u64);
-            publish(types, dense, schema_fields, plan_fields, output, 0u64, 0u64)
+            check_fields(types, dense, schema_fields, plan_fields, write_fields, output, 0u64, 0u64)
         }
     }
 
@@ -318,11 +353,12 @@ public machine access_ram_plan_correspondence(
         }
     }
 
-    machine publish(
+    machine check_fields(
         types: @[AccessTypeRow],
         dense: bool,
         schema_fields: @[SchemaFieldRow],
         plan_fields: @[PlanFieldRow],
+        write_fields: bool,
         output: @mutable [FieldCorrRow],
         position: u64,
         written: u64
@@ -332,7 +368,7 @@ public machine access_ram_plan_correspondence(
     {
         transition {
             position == plan_fields.length -> PlanCorrResult { status: CORR_OK, field_count: written },
-            plan_fields[position].inaccessible -> publish(types, dense, schema_fields, plan_fields, output, position + 1u64, written),
+            plan_fields[position].inaccessible -> check_fields(types, dense, schema_fields, plan_fields, write_fields, output, position + 1u64, written),
             _ -> {
                 let field: PlanFieldRow = plan_fields[position];
                 let handle: u64 = unique_schema_field(schema_fields, field.schema_field_identity, 0u64, 0u64);
@@ -343,11 +379,12 @@ public machine access_ram_plan_correspondence(
                         transition result {
                             FieldResult::Rejected { status } -> PlanCorrResult { status: status, field_count: 0u64 },
                             FieldResult::Matched { field as matched } -> {
-                                transition written == output.length {
-                                    true -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                    false -> {
+                                transition {
+                                    !write_fields -> check_fields(types, dense, schema_fields, plan_fields, write_fields, output, position + 1u64, written),
+                                    written == output.length -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
+                                    _ -> {
                                         output[written] = matched;
-                                        publish(types, dense, schema_fields, plan_fields, output, position + 1u64, written + 1u64)
+                                        check_fields(types, dense, schema_fields, plan_fields, write_fields, output, position + 1u64, written + 1u64)
                                     }
                                 }
                             }
