@@ -448,7 +448,12 @@ mod tests {
                 "generated proof-output packages were removed",
             ),
         ] {
-            crate::tests::expect_error(&crate::tests::parse_error(source), expected);
+            let error = crate::tests::parse_error(source);
+            assert!(
+                error.message.contains(expected),
+                "{source}: {}",
+                error.message
+            );
         }
     }
 
