@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 use primitive_store_memberships.omg as psm;
 
 public trait PrimitiveStoreMembershipsTests {
@@ -41,7 +42,7 @@ public machine test_intrinsic_plan_and_byte_narrowing()
             has_required_memberships: false,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: true,
             scalar_carrier: 8u64,
             ref_min: 1u64,
@@ -58,7 +59,7 @@ public machine test_intrinsic_plan_and_byte_narrowing()
             has_required_memberships: false,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: true,
             scalar_carrier: 8u64,
             ref_min: 0u64,
@@ -75,7 +76,7 @@ public machine test_intrinsic_plan_and_byte_narrowing()
             has_required_memberships: false,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: true,
             scalar_carrier: 8u64,
             ref_min: 0u64,
@@ -92,7 +93,7 @@ public machine test_intrinsic_plan_and_byte_narrowing()
             has_required_memberships: false,
             has_establishment_routes: true,
             has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: true,
             scalar_carrier: 8u64,
             ref_min: 1u64,
@@ -157,17 +158,22 @@ public machine test_intrinsic_plan_and_byte_narrowing()
     require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 2u64, 1u64, 10u64));
     require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 1u64, 20u64));
 
-    // Byte store narrowing: AsciiOnly -> [0..=127], NoNul -> [1..=255], both -> [1..=127], UTF8-only -> unconstrained, conflict -> err.
-    let r_ascii: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_ASCII);
-    require_true(r_ascii.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && r_ascii.min_byte == 0u64 && r_ascii.max_byte == 127u64);
-    let r_nonul: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_NO_NUL);
-    require_true(r_nonul.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && r_nonul.min_byte == 1u64 && r_nonul.max_byte == 255u64);
-    let r_both: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_ASCII | |psm|::BYTE_PRED_NO_NUL);
-    require_true(r_both.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && r_both.min_byte == 1u64 && r_both.max_byte == 127u64);
-    let r_utf8: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_UTF8);
-    require_true(r_utf8.status == |psm|::STORE_RESTR_OK_UNCONSTRAINED);
-    let r_conflict: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(true, |psm|::BYTE_PRED_ASCII);
-    require_true(r_conflict.status == |psm|::STORE_RESTR_ERR_CONFLICT);
+    let ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_ASCII_ONLY };
+    let utf8: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_VALID_UTF8 };
+    let nonzero_ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet {
+        bits: |predicates|::BP_ASCII_ONLY | |predicates|::BP_NO_NUL
+    };
+    let no_nul: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_NO_NUL };
+    let ascii_store: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, ascii);
+    require_true(ascii_store.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && ascii_store.min_byte == 0u64 && ascii_store.max_byte == 127u64);
+    let nonzero_store: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, no_nul);
+    require_true(nonzero_store.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && nonzero_store.min_byte == 1u64 && nonzero_store.max_byte == 255u64);
+    let nonzero_ascii_store: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, nonzero_ascii);
+    require_true(nonzero_ascii_store.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && nonzero_ascii_store.min_byte == 1u64 && nonzero_ascii_store.max_byte == 127u64);
+    let utf8_store: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, utf8);
+    require_true(utf8_store.status == |psm|::STORE_RESTR_OK_UNCONSTRAINED);
+    let conflicting_store: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(true, ascii);
+    require_true(conflicting_store.status == |psm|::STORE_RESTR_ERR_CONFLICT);
 }
 
 public machine test_required_domains_closure()
@@ -184,7 +190,7 @@ public machine test_required_domains_closure()
             has_required_memberships: true,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: 0u64,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: false,
             scalar_carrier: 0u64,
             ref_min: 0u64,
@@ -201,7 +207,7 @@ public machine test_required_domains_closure()
             has_required_memberships: true,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: 0u64,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: false,
             scalar_carrier: 0u64,
             ref_min: 0u64,
@@ -218,7 +224,7 @@ public machine test_required_domains_closure()
             has_required_memberships: true,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: 0u64,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: false,
             scalar_carrier: 0u64,
             ref_min: 0u64,
@@ -235,7 +241,7 @@ public machine test_required_domains_closure()
             has_required_memberships: false,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: 0u64,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: false,
             scalar_carrier: 0u64,
             ref_min: 0u64,
@@ -338,7 +344,7 @@ public machine test_required_domains_closure()
             has_required_memberships: true,
             has_establishment_routes: false,
             has_content_projection: false,
-            byte_pred_mask: 0u64,
+            byte_pred_mask: 0u8,
             has_scalar_refinement: false,
             scalar_carrier: 0u64,
             ref_min: 0u64,

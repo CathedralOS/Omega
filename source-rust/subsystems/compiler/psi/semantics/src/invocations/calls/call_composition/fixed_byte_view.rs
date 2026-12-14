@@ -305,19 +305,11 @@ pub fn fixed_byte_array_loan<'types, 'domain, 'path>(
     }
     let original = crate::byte_qualification_predicates_in(domains.clone(), carrier, &whole)?;
     let required = crate::byte_parameter_predicates_in(domains, expected)?;
-    let mut offered = original;
-    if window.offset != 0 || window.length != window.backing_length {
-        offered = terminal_psi::ByteSequencePredicateSet::EMPTY;
-        for predicate in original.predicates() {
-            if matches!(
-                predicate,
-                terminal_psi::ByteSequencePredicate::AsciiOnly
-                    | terminal_psi::ByteSequencePredicate::NoNul
-            ) {
-                offered.insert(predicate);
-            }
-        }
-    }
+    let offered = if window.offset != 0 || window.length != window.backing_length {
+        original.subslice()
+    } else {
+        original
+    };
     (offered.implies(required)
         && (argument.access == StructuralAccess::SharedBorrow || required.implies(original)))
     .then_some(window)

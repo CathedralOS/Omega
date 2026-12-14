@@ -192,17 +192,9 @@ pub fn primitive_store_restriction<'types, 'domain>(
         additional_input,
         written,
     )?;
-    if predicates.is_empty() {
-        return Some(scalar);
-    }
-    let mut ascii = ByteSequencePredicateSet::EMPTY;
-    ascii.insert(ByteSequencePredicate::AsciiOnly);
-    let nonzero = predicates
-        .predicates()
-        .any(|p| p == ByteSequencePredicate::NoNul);
-    // UTF-8 validity does not bound each octet to ASCII: a valid scalar
-    // can use several bytes whose values exceed 127.
-    let ascii = predicates.implies(ascii);
+    // UTF-8 alone imposes no ASCII bound on individual bytes.
+    let ascii = predicates.bits() & ByteSequencePredicate::AsciiOnly.mask_bit() != 0;
+    let nonzero = predicates.bits() & ByteSequencePredicate::NoNul.mask_bit() != 0;
     if !ascii && !nonzero {
         return Some(scalar);
     }
