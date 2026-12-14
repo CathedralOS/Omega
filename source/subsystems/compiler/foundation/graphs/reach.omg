@@ -385,22 +385,29 @@ machine dedup_row_deps(
 public machine reach_resolve(
     ws: @mutable ReachWorkspace
 ) -> ReachResult {
-    let count: u64 = match ws.row_count <= REACH_MAX_ROWS {
-        true -> ws.row_count,
-        _ -> REACH_MAX_ROWS
-    };
-    zero_counts(ws, count, 0);
-    ws.ready_len = 0;
-    ws.out_items_len = 0;
+    transition ws.row_count > REACH_MAX_ROWS {
+        true -> ReachResult {
+                status: REACH_ERR_CAPACITY,
+                err_row: ws.row_count,
+                err_dep: 0u64,
+                unresolved_count: 0u64
+            },
+        false -> {
+            let count: u64 = ws.row_count;
+            zero_counts(ws, count, 0);
+            ws.ready_len = 0;
+            ws.out_items_len = 0;
 
-    let preparation: ReachResult = prepare_rows(ws, count, 0);
-    match preparation.status != REACH_OK {
-        true -> preparation,
-        _ ->
-            match ws.ready_len == count {
-                true -> run_worklist(ws, count, 0),
-                _ -> build_csr_and_run(ws, count)
+            let preparation: ReachResult = prepare_rows(ws, count, 0);
+            match preparation.status != REACH_OK {
+                true -> preparation,
+                _ ->
+                    match ws.ready_len == count {
+                        true -> run_worklist(ws, count, 0),
+                        _ -> build_csr_and_run(ws, count)
+                    }
             }
+        }
     }
 
     machine zero_counts(

@@ -90,6 +90,7 @@ public data ProofWorkScratch {
     visited_value_len: u64;
     expr_scratch: |expression_ops|::ExprWorkScratch;
     walk_scratch: |value_ids|::WalkScratch;
+    overflowed: bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -695,13 +696,17 @@ machine push_proof_idx(
             scratch.index_stack[stack_len] = term_index;
             stack_len + 1u64
         },
-        false -> MAX_PROOF_WORK_STACK
+        false -> {
+            scratch.overflowed = true;
+            MAX_PROOF_WORK_STACK
+        }
     }
 }
 
 // Visits every ValueId referenced by `root_term` in `arena` (using `scalars`
 // for embedded scalar terms and mathematical-application arguments).
-// Returns the number of ValueIds collected into `scratch.visited_values`.
+// Returns the number of ValueIds collected into `scratch.visited_values` and
+// sets `scratch.overflowed = true` if stack, output, or step bounds are exceeded.
 public machine proof_term_arena_visit_value_ids(
     arena: @ProofTermArena,
     props_dummy: @|value_ids|::FullPropArena,
@@ -711,6 +716,7 @@ public machine proof_term_arena_visit_value_ids(
     scratch: @mutable ProofWorkScratch
 ) -> u64 {
     scratch.visited_value_len = 0u64;
+    scratch.overflowed = false;
     scratch.index_stack[0u64] = root_term;
     walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, 1u64, MAX_PROOF_WORK_STEPS)
 
@@ -722,11 +728,12 @@ public machine proof_term_arena_visit_value_ids(
         scratch: @mutable ProofWorkScratch
     ) {
         let walked: |value_ids|::WalkResult = |value_ids|::scalar_visit_terms(props_dummy, maths_dummy, scalars, scalar_node, @mutable scratch.walk_scratch);
-        let limit: u64 = match walked.visited_value_count <= |value_ids|::MAX_VALUE_ID_ENTRIES {
-            true -> walked.visited_value_count,
-            false -> |value_ids|::MAX_VALUE_ID_ENTRIES
-        };
-        copy_vals(scratch, 0u64, limit)
+        match walked.status != |value_ids|::WALK_STATUS_COMPLETE || !walked.complete || walked.visited_value_count > |value_ids|::MAX_VALUE_ID_ENTRIES {
+            true -> {
+                scratch.overflowed = true;
+            },
+            false -> copy_vals(scratch, 0u64, walked.visited_value_count)
+        }
     }
 
     machine copy_vals(
@@ -745,10 +752,12 @@ public machine proof_term_arena_visit_value_ids(
                         let slot: u64 = scratch.visited_value_len;
                         scratch.visited_values[slot] = scratch.walk_scratch.visited_values[offset];
                         scratch.visited_value_len = slot + 1u64;
+                        copy_vals(scratch, offset + 1u64, limit)
                     },
-                    false -> {}
-                };
-                copy_vals(scratch, offset + 1u64, limit)
+                    false -> {
+                        scratch.overflowed = true;
+                    }
+                }
             }
         }
         machine done() {
@@ -767,16 +776,26 @@ public machine proof_term_arena_visit_value_ids(
         requires stack_len <= MAX_PROOF_WORK_STACK
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
+        match scratch.overflowed || stack_len == 0u64 {
             true -> scratch.visited_value_len,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let entry_idx: u64 = scratch.index_stack[top_index] as u64;
-                match entry_idx >= arena.entry_len || entry_idx >= MAX_PROOF_TERM_ENTRIES {
-                    true -> walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, top_index, remaining_steps - 1u64),
-                    false -> step_entry(arena, props_dummy, maths_dummy, scalars, entry_idx, scratch, top_index, remaining_steps - 1u64)
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> {
+                        scratch.overflowed = true;
+                        scratch.visited_value_len
+                    },
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let entry_idx: u64 = scratch.index_stack[top_index] as u64;
+                        match entry_idx >= arena.entry_len || entry_idx >= MAX_PROOF_TERM_ENTRIES {
+                            true -> {
+                                scratch.overflowed = true;
+                                scratch.visited_value_len
+                            },
+                            false -> step_entry(arena, props_dummy, maths_dummy, scalars, entry_idx, scratch, top_index, remaining_steps - 1u64)
+                        }
+                    }
                 }
-            }
         }
     }
 
@@ -939,11 +958,16 @@ machine push_proof_step(
             scratch.steps[stack_len] = step;
             stack_len + 1u64
         },
-        false -> MAX_PROOF_WORK_STACK
+        false -> {
+            scratch.overflowed = true;
+            MAX_PROOF_WORK_STACK
+        }
     }
 }
 
 // Mirrors `cmp_proof_term_iterative` in `proof_terms.rs` 1:1.
+// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
+// either index is out of bounds.
 public machine proof_term_arena_cmp(
     left_arena: @ProofTermArena,
     left_scalars: @|scalar_terms|::FullScalarArena,
@@ -953,6 +977,7 @@ public machine proof_term_arena_cmp(
     right_root: u16,
     scratch: @mutable ProofWorkScratch
 ) -> u8 {
+    scratch.overflowed = false;
     scratch.steps[0u64] = ProofWorkStep {
         kind: PROOF_CMP_STEP_TERM,
         order: |expression_ops|::EXPR_CMP_EQ,
@@ -973,28 +998,47 @@ public machine proof_term_arena_cmp(
         requires stack_len <= MAX_PROOF_WORK_STACK
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
-            true -> |expression_ops|::EXPR_CMP_EQ,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let step: ProofWorkStep = scratch.steps[top_index];
-                match step.kind == PROOF_CMP_STEP_ORDER {
-                    true ->
-                        match step.order != |expression_ops|::EXPR_CMP_EQ {
-                            true -> step.order,
-                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, top_index, remaining_steps - 1u64)
-                        },
-                    false -> {
-                        let left_idx: u64 = step.left_index as u64;
-                        let right_idx: u64 = step.right_index as u64;
-                        match left_idx >= left_arena.entry_len || left_idx >= MAX_PROOF_TERM_ENTRIES || right_idx >= right_arena.entry_len || right_idx >= MAX_PROOF_TERM_ENTRIES {
-                            true -> |expression_ops|::cmp_u64(left_idx, right_idx),
-                            false ->
-                                step_pair(left_arena, left_scalars, left_idx, right_arena, right_scalars, right_idx, scratch, top_index, remaining_steps - 1u64)
+        match scratch.overflowed {
+            true -> |expression_ops|::EXPR_CMP_ERROR,
+            false ->
+                match stack_len == 0u64 {
+                    true -> |expression_ops|::EXPR_CMP_EQ,
+                    false ->
+                        match remaining_steps == 0u64 {
+                            true -> |expression_ops|::EXPR_CMP_ERROR,
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let step: ProofWorkStep = scratch.steps[top_index];
+                                match step.kind == PROOF_CMP_STEP_ORDER {
+                                    true ->
+                                        match step.order != |expression_ops|::EXPR_CMP_EQ {
+                                            true -> step.order,
+                                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, top_index, remaining_steps - 1u64)
+                                        },
+                                    false -> {
+                                        let left_idx: u64 = step.left_index as u64;
+                                        let right_idx: u64 = step.right_index as u64;
+                                        match left_idx >= left_arena.entry_len || left_idx >= MAX_PROOF_TERM_ENTRIES || right_idx >= right_arena.entry_len
+                                                || right_idx >= MAX_PROOF_TERM_ENTRIES {
+                                            true -> |expression_ops|::EXPR_CMP_ERROR,
+                                            false ->
+                                                step_pair(
+                                                    left_arena,
+                                                    left_scalars,
+                                                    left_idx,
+                                                    right_arena,
+                                                    right_scalars,
+                                                    right_idx,
+                                                    scratch,
+                                                    top_index,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
                 }
-            }
         }
     }
 

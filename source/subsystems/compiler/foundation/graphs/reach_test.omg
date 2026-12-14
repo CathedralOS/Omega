@@ -247,4 +247,9 @@ machine test_pass_through_chain_aliases_canonical_child_output(
     require_true(row_matches(@bufs.ws, 2, @expected[..]));
     // Pass-through rows alias row 2's canonical slice without duplicating items in `out_items`.
     require_true(bufs.ws.out_items_len == 3u64);
+
+    // Oversized row_count fails closed with REACH_ERR_CAPACITY instead of clamping to 64.
+    bufs.ws.row_count = |rch|::REACH_MAX_ROWS + 1u64;
+    let r_cap: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
+    require_true(r_cap.status == |rch|::REACH_ERR_CAPACITY && r_cap.err_row == |rch|::REACH_MAX_ROWS + 1u64);
 }

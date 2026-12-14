@@ -57,6 +57,7 @@ public data PropWorkScratch {
     comm_frames: [CommutativeFrame; 16];
     expr_scratch: |expression_ops|::ExprWorkScratch;
     math_scratch: |expression_ops|::ExprWorkScratch;
+    overflowed: bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -172,11 +173,16 @@ machine push_prop_step(
             scratch.steps[stack_len] = step;
             stack_len + 1u64
         },
-        false -> MAX_PROP_WORK_STACK
+        false -> {
+            scratch.overflowed = true;
+            MAX_PROP_WORK_STACK
+        }
     }
 }
 
 // Mirrors `cmp_proposition_iterative` in `propositions/value_operations.rs` 1:1.
+// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
+// either index is out of bounds.
 public machine full_prop_cmp(
     left_props: @|value_ids|::FullPropArena,
     left_maths: @|scalar_terms|::MathArena,
@@ -188,6 +194,7 @@ public machine full_prop_cmp(
     right_root: u16,
     scratch: @mutable PropWorkScratch
 ) -> u8 {
+    scratch.overflowed = false;
     scratch.steps[0u64] = PropWorkStep {
         kind: PROP_CMP_STEP_NODE,
         order: |expression_ops|::EXPR_CMP_EQ,
@@ -210,52 +217,60 @@ public machine full_prop_cmp(
         requires stack_len <= MAX_PROP_WORK_STACK
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
-            true -> |expression_ops|::EXPR_CMP_EQ,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let step: PropWorkStep = scratch.steps[top_index];
-                match step.kind == PROP_CMP_STEP_ORDER {
-                    true ->
-                        match step.order != |expression_ops|::EXPR_CMP_EQ {
-                            true -> step.order,
-                            false ->
-                                loop_cmp(
-                                    left_props,
-                                    left_maths,
-                                    left_scalars,
-                                    right_props,
-                                    right_maths,
-                                    right_scalars,
-                                    scratch,
-                                    top_index,
-                                    remaining_steps - 1u64
-                                )
-                        },
-                    false -> {
-                        let left_idx: u64 = step.left_index as u64;
-                        let right_idx: u64 = step.right_index as u64;
-                        match left_idx >= left_props.node_len || left_idx >= |value_ids|::MAX_FULL_PROP_NODES || right_idx >= right_props.node_len
-                                || right_idx >= |value_ids|::MAX_FULL_PROP_NODES {
-                            true -> |expression_ops|::cmp_u64(left_idx, right_idx),
-                            false ->
-                                step_pair(
-                                    left_props,
-                                    left_maths,
-                                    left_scalars,
-                                    left_idx,
-                                    right_props,
-                                    right_maths,
-                                    right_scalars,
-                                    right_idx,
-                                    scratch,
-                                    top_index,
-                                    remaining_steps - 1u64
-                                )
+        match scratch.overflowed {
+            true -> |expression_ops|::EXPR_CMP_ERROR,
+            false ->
+                match stack_len == 0u64 {
+                    true -> |expression_ops|::EXPR_CMP_EQ,
+                    false ->
+                        match remaining_steps == 0u64 {
+                            true -> |expression_ops|::EXPR_CMP_ERROR,
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let step: PropWorkStep = scratch.steps[top_index];
+                                match step.kind == PROP_CMP_STEP_ORDER {
+                                    true ->
+                                        match step.order != |expression_ops|::EXPR_CMP_EQ {
+                                            true -> step.order,
+                                            false ->
+                                                loop_cmp(
+                                                    left_props,
+                                                    left_maths,
+                                                    left_scalars,
+                                                    right_props,
+                                                    right_maths,
+                                                    right_scalars,
+                                                    scratch,
+                                                    top_index,
+                                                    remaining_steps - 1u64
+                                                )
+                                        },
+                                    false -> {
+                                        let left_idx: u64 = step.left_index as u64;
+                                        let right_idx: u64 = step.right_index as u64;
+                                        match left_idx >= left_props.node_len || left_idx >= |value_ids|::MAX_FULL_PROP_NODES || right_idx >= right_props.node_len
+                                                || right_idx >= |value_ids|::MAX_FULL_PROP_NODES {
+                                            true -> |expression_ops|::EXPR_CMP_ERROR,
+                                            false ->
+                                                step_pair(
+                                                    left_props,
+                                                    left_maths,
+                                                    left_scalars,
+                                                    left_idx,
+                                                    right_props,
+                                                    right_maths,
+                                                    right_scalars,
+                                                    right_idx,
+                                                    scratch,
+                                                    top_index,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
                 }
-            }
         }
     }
 
