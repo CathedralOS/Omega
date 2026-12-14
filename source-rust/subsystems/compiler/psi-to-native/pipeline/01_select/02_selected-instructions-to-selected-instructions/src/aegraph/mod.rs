@@ -125,6 +125,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
     proved_value_ranges: Option<EntryRanges<'_>>,
     model: &TargetCostModel,
 ) -> bool {
+    let _scope = GraphScope(GRAPH_MACHINE.replace(Some(function.machine.get())));
+    graph_event(format_args!(
+        "graph exact={} revisit={} extended={} lookback={}",
+        model.search.exact, model.search.revisit, model.search.extended, model.search.lookback
+    ));
     let arch = model.arch;
     if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
         return false;
@@ -527,6 +532,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
                 true,
             );
+            if model.search.lookback && !region_has_select {
+                graph_event(format_args!("lookback eligible"));
+            }
             if model.search.lookback
                 && !region_has_select
                 && let Some(position) = visibility::foldable_tail(
@@ -543,6 +551,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 )
             {
                 let instructions = &function.blocks[block_idx].instructions;
+                graph_event(format_args!("lookback candidate"));
                 let mut combined = Vec::with_capacity(region_slice.len() + 1);
                 combined.push(instructions[position].clone());
                 combined.extend_from_slice(region_slice);
@@ -582,6 +591,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     {
                         capture.joined = true;
                     }
+                    graph_event(format_args!("lookback improved"));
                     selected = Some((folded, saving));
                 }
             }
@@ -6558,5 +6568,18 @@ mod tests {
             last_use_v1 < def_v5,
             "edge-transfer argument v5 (pos {def_v5}) must not be defined before last use of target parameter v1 (pos {last_use_v1})"
         );
+    }
+}
+
+thread_local! { static GRAPH_MACHINE: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)}; }
+struct GraphScope(Option<u64>);
+impl Drop for GraphScope {
+    fn drop(&mut self) {
+        GRAPH_MACHINE.set(self.0);
+    }
+}
+fn graph_event(event: std::fmt::Arguments<'_>) {
+    if let Some(machine) = GRAPH_MACHINE.get() {
+        worker_budget::record_event(machine, event);
     }
 }

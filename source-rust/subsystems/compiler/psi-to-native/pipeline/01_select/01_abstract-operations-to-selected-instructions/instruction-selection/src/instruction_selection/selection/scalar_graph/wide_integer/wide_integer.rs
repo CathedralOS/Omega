@@ -446,7 +446,11 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         dst_ptr: VirtualRegisterId,
         count: u32,
     ) -> Result<(), SelectedInstructionError> {
-        if count == 0 {
+        if count <= 2 {
+            for i in 0..count {
+                let value = self.load_u64(src_ptr, 8 * i)?;
+                self.store_u64(dst_ptr, 8 * i, value)?;
+            }
             return Ok(());
         }
         let (_, idx_ptr) = self.alloc_scratch(8)?;
@@ -483,7 +487,10 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         end: u32,
         fill_val: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
-        if start >= end {
+        if end.saturating_sub(start) <= 2 {
+            for i in start..end {
+                self.store_u64(dst_ptr, 8 * i, fill_val)?;
+            }
             return Ok(());
         }
         let (_, idx_ptr) = self.alloc_scratch(8)?;

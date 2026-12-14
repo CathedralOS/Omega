@@ -72,6 +72,18 @@ fn failed(error: &RegisterHomeError) -> Option<Register> {
     }
 }
 
+// Limit the search roots only. Never discard the backlog used by recovery.
+fn seeds_for_search(
+    first: &RegisterHomeError,
+    pending: &[RegisterHomeError],
+) -> Option<Vec<Register>> {
+    std::iter::once(first)
+        .chain(pending.iter().rev())
+        .take(MAX_STEPS)
+        .map(failed)
+        .collect()
+}
+
 /// Start with the failed values. A greedy extension can miss a witness but
 /// every returned set has an ordinary interference edge for every pair.
 fn clique(adjacency: &[u64], seeds: &[usize], capacity: usize) -> Option<Vec<usize>> {
@@ -136,9 +148,14 @@ fn cover_shortages(
     }
     let mut shortages = Vec::new();
     for &seed in seeds {
-        let Some(members) = clique(adjacency, &[seed], capacity) else {
+        let Some(mut members) = clique(adjacency, &[seed], capacity) else {
             continue;
         };
+        // Two overlapping subcliques may admit a short joint plan even
+        // when a complete clique exceeds the trial budget.
+        if members.len().saturating_sub(capacity) > MAX_STEPS {
+            members.truncate(capacity.saturating_add(MAX_STEPS / 2));
+        }
         let mask = members
             .iter()
             .fold(0u64, |mask, &member| mask | (1 << member));
@@ -204,6 +221,10 @@ fn certify(
             continue;
         };
         if first.candidates.len() > MAX_PEERS || !row.entry_transitions.is_empty() {
+            worker_budget::record_event(
+                function.machine.get(),
+                format_args!("recovery complex_domain"),
+            );
             return None;
         }
         let mut views: Vec<_> = first
@@ -223,6 +244,9 @@ fn certify(
         domains.push((row.virtual_register, views));
     }
     let seed = failures.first()?;
+    let report = |event| {
+        worker_budget::record_event(function.machine.get(), format_args!("recovery {event}"))
+    };
     let palette = &domains.iter().find(|(register, _)| register == seed)?.1;
     // Distinct view IDs give an upper bound even if physical units alias.
     let peers: Vec<_> = domains
@@ -230,7 +254,36 @@ fn certify(
         .filter(|(_, views)| !views.is_empty() && views.iter().all(|view| palette.contains(view)))
         .map(|(register, _)| *register)
         .collect();
-    if peers.len() <= palette.len() || peers.len() > MAX_PEERS {
+    // A clique in an induced subgraph is still a certificate in the full
+    // graph. Retain the failing register and its neighbours before applying
+    // the mask width limit. Full allocation still sees every failure.
+    let peers = if peers.len() > MAX_PEERS {
+        let mut adjacent = vec![false; function.virtual_registers.len()];
+        for edge in &ranges.interference {
+            let other = if edge.lower == *seed {
+                edge.higher
+            } else if edge.higher == *seed {
+                edge.lower
+            } else {
+                continue;
+            };
+            *adjacent.get_mut(other.0 as usize)? = true;
+        }
+        let mut local: Vec<_> = peers
+            .into_iter()
+            .filter(|r| r == seed || adjacent.get(r.0 as usize) == Some(&true))
+            .collect();
+        local.sort_by_key(|r| failures.iter().position(|f| f == r).unwrap_or(MAX_STEPS));
+        local.truncate(MAX_PEERS);
+        local
+    } else {
+        peers
+    };
+    if peers.len() <= palette.len() {
+        worker_budget::record_event(
+            function.machine.get(),
+            format_args!("recovery insufficient_peers"),
+        );
         return None;
     }
     let mut index = vec![None; function.virtual_registers.len()];
@@ -245,19 +298,21 @@ fn certify(
             adjacency[right] |= 1 << left;
         }
     }
-    let seeds = failures
-        .iter()
-        .copied()
-        .map(position)
-        .collect::<Option<Vec<_>>>()?;
-    let members: Vec<_> = witness(&adjacency, &seeds, palette.len())?
+    if position(*seed).is_none() {
+        report("seed_outside_palette");
+        return None;
+    }
+    let seeds: Vec<_> = failures.iter().copied().filter_map(position).collect();
+    let Some(clique) = witness(&adjacency, &seeds, palette.len()) else {
+        report("no_clique");
+        return None;
+    };
+    let members: Vec<_> = clique
         .into_iter()
+        .take(palette.len() + MAX_STEPS)
         .map(|member| peers[member])
         .collect();
     let deficit = members.len() - palette.len();
-    if deficit > MAX_STEPS {
-        return None;
-    }
     let eligible = |register: &Register| {
         function
             .virtual_register(*register)
@@ -270,6 +325,10 @@ fn certify(
         .take(deficit)
         .collect();
     if obstruction.len() != deficit {
+        worker_budget::record_event(
+            function.machine.get(),
+            format_args!("recovery ineligible_members"),
+        );
         return None;
     }
     let mut rematerialize: Vec<_> = members
@@ -325,6 +384,8 @@ fn score(recovered: &SingleFunctionRecovered) -> Option<(usize, usize)> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compare(
     mode: Mode,
+    scope: RewriteScope,
+    allow_shared: bool,
     program: &selected_instructions::SelectedProgram,
     facts: &UnsealedRecoveryFacts,
     failure: &RegisterHomeError,
@@ -335,20 +396,28 @@ pub(super) fn compare(
 ) -> Trial {
     #[cfg(feature = "allocation-research")]
     let start = std::time::Instant::now();
+    let report = |event: std::fmt::Arguments<'_>| {
+        if let Some(function) = program.plan.functions.iter().next() {
+            let scope = match scope {
+                RewriteScope::FailedDomain => "local",
+                RewriteScope::InterferingDomains => "interfering",
+            };
+            worker_budget::record_event(
+                function.machine.get(),
+                format_args!("{event} scope={scope} shared={allow_shared}"),
+            );
+        }
+    };
+    report(format_args!("recovery pending={}", pending.len()));
     let proof = (|| {
         let function = program.plan.functions.iter().next()?;
         let ranges = facts.range_functions().first()?;
         let legality = facts.legality_functions().first()?;
-        if pending.len() >= MAX_STEPS
-            || function.virtual_registers.len() > MAX_REGISTERS
-            || ranges.interference.len() > MAX_EDGES
+        if function.virtual_registers.len() > MAX_REGISTERS || ranges.interference.len() > MAX_EDGES
         {
             return None;
         }
-        let failures = std::iter::once(failure)
-            .chain(pending.iter().rev())
-            .map(failed)
-            .collect::<Option<Vec<_>>>()?;
+        let failures = seeds_for_search(failure, pending)?;
         let refined = callees.map(|(context, summary)| {
             ipra::refine_caller_legality(
                 function,
@@ -371,6 +440,7 @@ pub(super) fn compare(
     #[cfg(feature = "allocation-research")]
     let certify_ns = start.elapsed().as_nanos();
     let Some(proof) = proof else {
+        report(format_args!("recovery no_certificate"));
         return recover(&[]);
     };
     #[cfg(feature = "allocation-research")]
@@ -389,11 +459,28 @@ pub(super) fn compare(
             ),
         );
     }
+    let mut best = None;
+    let mut selected = "ordinary";
     let run = |_name: &str, plan: &[Register]| {
         #[cfg(feature = "allocation-research")]
         let start = std::time::Instant::now();
         let trial = recover(plan);
         let cost = trial.0.as_ref().ok().and_then(score);
+        if let Some(current) = cost
+            && best.is_none_or(|score| current < score)
+        {
+            best = Some(current);
+            selected = match _name {
+                "obstruction" => "obstruction",
+                "rematerialize" => "rematerialize",
+                "simultaneous" => "simultaneous",
+                _ => "ordinary",
+            };
+        }
+        report(format_args!(
+            "recovery {_name} completed={} score={cost:?}",
+            trial.0.is_ok()
+        ));
         #[cfg(feature = "allocation-research")]
         if crate::measurements::enabled() {
             let fields = cost.map_or_else(
@@ -412,7 +499,19 @@ pub(super) fn compare(
         }
         (trial, cost)
     };
-    choose(mode, &proof, run)
+    report(format_args!(
+        "recovery plans obstruction={} rematerialize={} simultaneous={}",
+        proof.obstruction.len(),
+        proof.rematerialize.len(),
+        proof.simultaneous.len()
+    ));
+    let result = choose(mode, &proof, run);
+    if best.is_some() {
+        report(format_args!("recovery selected={selected}"));
+    } else {
+        report(format_args!("recovery unscored"));
+    }
+    result
 }
 
 fn choose<Outcome>(
@@ -474,6 +573,20 @@ fn choose<Outcome>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_backlog_preserves_first_failure_and_bounds_search_in_retry_order() {
+        let failure = |register| RegisterHomeError::NoCompatibleHome {
+            function: 0,
+            register,
+        };
+        let pending: Vec<_> = (1..=368).map(failure).collect();
+        let seeds = seeds_for_search(&failure(0), &pending).unwrap();
+        assert_eq!(seeds.len(), MAX_STEPS);
+        assert_eq!(seeds[0], VirtualRegisterId(0));
+        assert_eq!(seeds[1], VirtualRegisterId(368));
+        assert_eq!(seeds[MAX_STEPS - 1], VirtualRegisterId(362));
+    }
 
     #[test]
     fn obstruction_requires_distinct_pairwise_edges_and_a_shortage() {

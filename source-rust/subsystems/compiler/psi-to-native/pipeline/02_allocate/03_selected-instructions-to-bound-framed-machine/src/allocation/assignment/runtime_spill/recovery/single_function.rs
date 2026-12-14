@@ -214,7 +214,7 @@ pub(super) fn recover_with_callees(
     callees: Callees<'_>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    let try_shared = |scope, priorities: &[VirtualRegisterId]| {
+    let try_pass = |scope, allow_shared, priorities: &[VirtualRegisterId]| {
         let mut spilled = false;
         let result = recover_single_function_pass(
             func_idx,
@@ -227,28 +227,33 @@ pub(super) fn recover_with_callees(
             budget,
             scope,
             callees,
-            true,
+            allow_shared,
             &mut spilled,
             priorities,
         );
         (result, spilled)
     };
-    let try_shared = |scope| {
-        if matches!(scope, RewriteScope::FailedDomain)
+    let try_recovery = |scope, allow_shared| {
+        // Large backlogs often need the interfering-domain retry. Each
+        // scope must score its own ordinary run before considering a plan.
+        if (matches!(scope, RewriteScope::FailedDomain)
+            || pending_pressure.len() >= frontier::MAX_STEPS)
             && let Some(mode) = frontier::Mode::selected(search)
         {
             return frontier::compare(
                 mode,
+                scope,
+                allow_shared,
                 &initial_program,
                 &initial_facts,
                 &initial_failure,
                 &pending_pressure,
                 environment,
                 callees,
-                |priorities| try_shared(scope, priorities),
+                |priorities| try_pass(scope, allow_shared, priorities),
             );
         }
-        try_shared(scope, &[])
+        try_pass(scope, allow_shared, &[])
     };
     // Rewriting neighbors of several failed homes can leave every original
     // failure in place. Try splitting or rematerializing their members first.
@@ -259,11 +264,11 @@ pub(super) fn recover_with_callees(
     let try_local = true;
     if !pending_pressure.is_empty()
         && try_local
-        && let (Ok(recovered), _) = try_shared(RewriteScope::FailedDomain)
+        && let (Ok(recovered), _) = try_recovery(RewriteScope::FailedDomain, true)
     {
         return Ok(recovered);
     }
-    match try_shared(RewriteScope::InterferingDomains) {
+    match try_recovery(RewriteScope::InterferingDomains, true) {
         (Ok(recovered), _) => Ok(recovered),
         (
             Err(RuntimeSpillAllocationError::Homes(
@@ -271,6 +276,13 @@ pub(super) fn recover_with_callees(
             )),
             true,
         ) => {
+            // The final retry disables shared spill slots. Compare like
+            // with like here too, preserving the ordinary result on ties.
+            if pending_pressure.len() >= frontier::MAX_STEPS
+                && frontier::Mode::selected(search).is_some()
+            {
+                return try_recovery(RewriteScope::InterferingDomains, false).0;
+            }
             let mut retry_spilled = false;
             recover_single_function_pass(
                 func_idx,
@@ -394,6 +406,9 @@ fn recover_single_function_pass(
     ));
     let mut home_reuse = FunctionHomeReuse::default();
     let mut recorded = Vec::new();
+    // Allow a trial to resolve the initial backlog, but bound additional
+    // rewrites. The ordinary pass remains the fallback.
+    let trial_limit = frontier::MAX_STEPS + pending_pressure.len().min(512);
     let mut failure = initial_failure;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
@@ -451,7 +466,7 @@ fn recover_single_function_pass(
         })
     };
     loop {
-        if !priorities.is_empty() && recorded.len() >= frontier::MAX_STEPS {
+        if !priorities.is_empty() && recorded.len() >= trial_limit {
             return Err(RuntimeSpillAllocationError::Homes(failure));
         }
         let selected = current.selected();
@@ -1140,7 +1155,7 @@ fn recover_single_function_pass(
             && let Some(domain) = &domain
             && domain.direct_pressure_len() >= 12
         {
-            if !priorities.is_empty() && recorded.len() >= frontier::MAX_STEPS {
+            if !priorities.is_empty() && recorded.len() >= trial_limit {
                 return Err(RuntimeSpillAllocationError::Homes(failure));
             }
             let headroom_target = if batch_spills >= 16 { 3 } else { 2 };

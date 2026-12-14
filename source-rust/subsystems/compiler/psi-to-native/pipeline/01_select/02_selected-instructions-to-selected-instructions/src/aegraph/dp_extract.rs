@@ -432,6 +432,16 @@ impl DpExtraction {
             model.search.exact.then_some(&mut route),
         );
         {
+            if model.search.exact {
+                super::graph_event(format_args!(
+                    "exact {}",
+                    match route {
+                        Err(reason) => reason,
+                        Ok(None) => "no_choice",
+                        Ok(Some(_)) => "certified",
+                    }
+                ));
+            }
             static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if model.search.exact
                 && *AUDIT.get_or_init(|| {
@@ -581,6 +591,10 @@ impl DpExtraction {
             return Some(tree);
         }
         let exact = route.as_ref().map(|_| {
+            super::graph_event(format_args!(
+                "exact attempt extended={}",
+                model.search.extended
+            ));
             bounded::extract(
                 eg,
                 roots,
@@ -722,6 +736,7 @@ impl DpExtraction {
                         if actual.0 != plan.bytes {
                             *report = Err("reconstruction");
                         } else if actual < score {
+                            super::graph_event(format_args!("exact improved"));
                             winner = candidate;
                         }
                     } else if plan.bytes != score.0 {

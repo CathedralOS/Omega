@@ -73,6 +73,18 @@ pub(crate) fn emit_bitwise_binary(
     let a_ptr = e.slot_addr(a_slot)?;
     let b_ptr = e.slot_addr(b_slot)?;
     let dst_ptr = e.slot_addr(dst_slot)?;
+    if integer.bits() == 128 {
+        for offset in [0, 8] {
+            let a = e.load_u64(a_ptr, offset)?;
+            let b = e.load_u64(b_ptr, offset)?;
+            let word = e.bin(kind, a, b)?;
+            e.store_u64(dst_ptr, offset, word)?;
+        }
+        builder
+            .wide_definitions
+            .push((result.value, dst_slot, result.definition_site, integer));
+        return Ok(());
+    }
     let (_, idx_ptr) = e.alloc_scratch(8)?;
     let zero = e.const_u64(0)?;
     e.store_u64(idx_ptr, 0, zero)?;
@@ -226,6 +238,29 @@ pub(crate) fn emit_add_sub(
     let a_ptr = e.slot_addr(a_slot)?;
     let b_ptr = e.slot_addr(b_slot)?;
     let dst_ptr = e.slot_addr(dst_slot)?;
+    // A full two-word result only needs the carry from the low word.
+    if integer.bits() == 128 && matches!(policy, WidePolicy::Wrapping | WidePolicy::Exact) {
+        use SelectedInstructionKind::{WrappingAddI64, WrappingSubtractI64};
+        let op = if is_sub {
+            WrappingSubtractI64
+        } else {
+            WrappingAddI64
+        };
+        let x = e.load_u64(a_ptr, 0)?;
+        let y = e.load_u64(b_ptr, 0)?;
+        let lo = e.bin(op, x, y)?;
+        let carry = if is_sub { e.ult(x, y)? } else { e.ult(lo, x)? };
+        let xh = e.load_u64(a_ptr, 8)?;
+        let yh = e.load_u64(b_ptr, 8)?;
+        let high = e.bin(op, xh, yh)?;
+        let hi = e.bin(op, high, carry)?;
+        e.store_u64(dst_ptr, 0, lo)?;
+        e.store_u64(dst_ptr, 8, hi)?;
+        builder
+            .wide_definitions
+            .push((result.value, dst_slot, result.definition_site, integer));
+        return Ok(());
+    }
     let (_, state_ptr) = e.alloc_scratch(16)?; // [0]: idx, [8]: carry/borrow
     let zero = e.const_u64(0)?;
     e.store_u64(state_ptr, 0, zero)?;
@@ -423,6 +458,38 @@ pub(crate) fn emit_multiply(
     let a_orig = e.slot_addr(a_slot)?;
     let b_orig = e.slot_addr(b_slot)?;
     let dst_ptr = e.slot_addr(dst_slot)?;
+
+    // Modulo 2^128, the high-high term vanishes. The low words are
+    // unsigned even for signed two's-complement operands.
+    if integer.bits() == 128 && !need_full {
+        use SelectedInstructionKind::{MultiplyHighU64, WrappingAddI64, WrappingMultiplyI64};
+        let x = e.load_u64(a_orig, 0)?;
+        let y = e.load_u64(b_orig, 0)?;
+        let xh = e.load_u64(a_orig, 8)?;
+        let yh = e.load_u64(b_orig, 8)?;
+        let lo = e.bin(WrappingMultiplyI64, x, y)?;
+        let hi = e.reg()?;
+        let prov = e.take_provenance();
+        let key = e.builder.constraints.keys.remainder_u64;
+        if e.builder.environment.target().architecture == target::Architecture::X86_64 {
+            let scratch = e.reg()?;
+            e.builder
+                .emit_integer(MultiplyHighU64, key, &[x, y, hi, scratch], prov)?;
+        } else {
+            e.builder
+                .emit_integer(MultiplyHighU64, key, &[x, y, hi], prov)?;
+        }
+        let xy = e.bin(WrappingMultiplyI64, x, yh)?;
+        let yx = e.bin(WrappingMultiplyI64, y, xh)?;
+        let cross = e.bin(WrappingAddI64, xy, yx)?;
+        let high = e.bin(WrappingAddI64, hi, cross)?;
+        e.store_u64(dst_ptr, 0, lo)?;
+        e.store_u64(dst_ptr, 8, high)?;
+        builder
+            .wide_definitions
+            .push((result.value, dst_slot, result.definition_site, integer));
+        return Ok(());
+    }
 
     let (a_ptr, b_ptr, result_neg) = if need_full && signed {
         let (_, ua_ptr) = e.alloc_scratch(bytes)?;
