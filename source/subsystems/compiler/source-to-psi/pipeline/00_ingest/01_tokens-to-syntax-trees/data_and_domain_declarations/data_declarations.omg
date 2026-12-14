@@ -1,0 +1,272 @@
+// declarations/data/data.rs and types/properties.rs on the live token cursor.
+// The caller consumes visibility and the `data` keyword. Generics, aliases,
+// cleanup/requires clauses, and nonempty bodies remain Incomplete (never skipped).
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {stage01_parameters_and_properties}/type_and_binding_properties.omg as props;
+use {syntax_trees_text}/data_declarations.omg as decls;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+
+const PUNCT_LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+const PUNCT_EQUAL: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
+const PUNCT_LEFT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+const PUNCT_RIGHT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
+const PUNCT_COMMA: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
+
+public data DataStatus [copy] {
+    case Parsed;
+    case Incomplete;
+    case ExpectedIdentifier;
+    case ReservedSlice;
+    case RetiredZeroInit;
+    case RetiredCarry;
+    case RetiredSend;
+    case ComputedSized;
+    case UnknownProperty;
+    case DuplicateProperty;
+    case ConflictCopyLinear(previous_was_linear: bool);
+    case ExpectedRightBracket;
+    case ExpectedLeftBrace;
+}
+
+public data DataResult [copy] {
+    status: DataStatus;
+    declaration: |decls|::Data;
+    rest: |input|::ParserCursor;
+    error_span: |input|::SourceSpan;
+    word_span: |input|::SourceSpan;
+    found: u8;
+}
+
+machine cursor_here_span(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |input|::SourceSpan {
+    match cursor.pos < cursor.end {
+        true -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            |input|::SourceSpan {
+                source_id: cursor.source_id,
+                start: span.start,
+                end: span.end
+            }
+        },
+        false -> |input|::SourceSpan {
+                source_id: cursor.source_id,
+                start: stream.source_len,
+                end: stream.source_len
+            }
+    }
+}
+
+machine data_incomplete(
+    cursor: |input|::ParserCursor
+) -> DataResult {
+    DataResult { status: DataStatus::Incomplete, rest: cursor, .. }
+}
+
+machine data_refused(
+    status: DataStatus,
+    rest: |input|::ParserCursor,
+    error_span: |input|::SourceSpan,
+    word_span: |input|::SourceSpan,
+    found: u8
+) -> DataResult {
+    DataResult {
+        status: status,
+        rest: rest,
+        error_span: error_span,
+        word_span: word_span,
+        found: found,
+        ..
+    }
+}
+
+public machine parse_data(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    is_public: bool,
+    generation: u32
+) -> DataResult
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } ->
+            data_refused(DataStatus::ExpectedIdentifier, cursor, refusal.source_span, refusal.source_span, refusal.found_kind),
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let name_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let name_spelling: @[u8] = |text|::spelling(source, name_span);
+            transition |keywords|::lexeme_equals(name_spelling, "Slice") {
+                true -> {
+                    let err_span: |input|::SourceSpan = cursor_here_span(stream, rest);
+                    data_refused(DataStatus::ReservedSlice, rest, err_span, err_span, |input|::cursor_code(stream, rest))
+                },
+                false -> {
+                    let after_name_code: u8 = |input|::cursor_code(stream, rest);
+                    transition after_name_code == PUNCT_LESS {
+                        true -> data_incomplete(rest),
+                        false -> parse_after_generics(source, stream, cursor, rest, member, is_public)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_after_generics(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    name: |ids|::Identifier,
+    is_public: bool
+) -> DataResult
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == PUNCT_LEFT_BRACKET {
+        false -> parse_after_properties(source, stream, start, cursor, name, is_public, |props|::MULTIPLICITY_UNSET),
+        true -> {
+            let after_open: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition after_open.pos <= after_open.end {
+                false -> data_incomplete(after_open),
+                true -> parse_properties_loop(source, stream, start, after_open, after_open.end - after_open.pos, name, is_public, |props|::MULTIPLICITY_UNSET)
+            }
+        }
+    }
+}
+
+machine parse_properties_loop(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    remaining: u64,
+    name: |ids|::Identifier,
+    is_public: bool,
+    multiplicity: u32
+) -> DataResult
+    requires cursor.pos <= cursor.end && remaining == cursor.end - cursor.pos
+    terminates by remaining
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition code == PUNCT_RIGHT_BRACKET {
+        true -> {
+            let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            parse_after_properties(source, stream, start, after_close, name, is_public, multiplicity)
+        },
+        false -> {
+            transition |input|::take_identifier(stream, cursor, 0u32) {
+                |input|::IdentifierResult::Refused { refusal } ->
+                    data_refused(DataStatus::ExpectedIdentifier, cursor, refusal.source_span, refusal.source_span, refusal.found_kind),
+                |input|::IdentifierResult::Taken { rest,.. } -> {
+                    let word_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    let word_span: |input|::SourceSpan = |input|::SourceSpan {
+                        source_id: cursor.source_id,
+                        start: word_tok.start,
+                        end: word_tok.end
+                    };
+                    let next_span: |input|::SourceSpan = cursor_here_span(stream, rest);
+                    let next_code: u8 = |input|::cursor_code(stream, rest);
+                    let spelling: @[u8] = |text|::spelling(source, word_tok);
+                    let prop_kind: u32 = |props|::classify_type_property_word(spelling);
+                    transition {
+                        prop_kind == |props|::TYPE_PROPERTY_RETIRED_ZERO_INIT ->
+                            data_refused(DataStatus::RetiredZeroInit, rest, next_span, word_span, next_code),
+                        prop_kind == |props|::TYPE_PROPERTY_RETIRED_CARRY -> data_refused(DataStatus::RetiredCarry, cursor, word_span, word_span, code),
+                        prop_kind == |props|::TYPE_PROPERTY_RETIRED_SEND -> data_refused(DataStatus::RetiredSend, rest, next_span, word_span, next_code),
+                        prop_kind == |props|::TYPE_PROPERTY_COMPUTED_SIZED -> data_refused(DataStatus::ComputedSized, rest, next_span, word_span, next_code),
+                        prop_kind == |props|::TYPE_PROPERTY_UNKNOWN -> data_refused(DataStatus::UnknownProperty, rest, next_span, word_span, next_code),
+                        _ -> {
+                            let next_mult: u32 = |props|::apply_multiplicity_property(multiplicity, prop_kind);
+                            transition {
+                                next_mult == |props|::MULTIPLICITY_DUPLICATE ->
+                                    data_refused(DataStatus::DuplicateProperty, rest, next_span, word_span, next_code),
+                                next_mult == |props|::MULTIPLICITY_CONFLICT ->
+                                    data_refused(
+                                        DataStatus::ConflictCopyLinear {
+                                            previous_was_linear: multiplicity == |props|::MULTIPLICITY_LINEAR
+                                        },
+                                        rest,
+                                        next_span,
+                                        word_span,
+                                        next_code
+                                    ),
+                                next_code == PUNCT_COMMA -> {
+                                    let after_comma: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                                    transition after_comma.pos <= after_comma.end {
+                                        false -> data_incomplete(after_comma),
+                                        true -> {
+                                            let next_rem: u64 = after_comma.end - after_comma.pos;
+                                            transition next_rem < remaining {
+                                                true -> parse_properties_loop(source, stream, start, after_comma, next_rem, name, is_public, next_mult),
+                                                false -> data_incomplete(after_comma)
+                                            }
+                                        }
+                                    }
+                                },
+                                next_code == PUNCT_RIGHT_BRACKET -> {
+                                    let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                                    parse_after_properties(source, stream, start, after_close, name, is_public, next_mult)
+                                },
+                                _ -> data_refused(DataStatus::ExpectedRightBracket, rest, next_span, next_span, next_code)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_after_properties(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    name: |ids|::Identifier,
+    is_public: bool,
+    multiplicity: u32
+) -> DataResult
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let spelling: @[u8] = match cursor.pos < cursor.end {
+        true -> |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        false -> ""
+    };
+    transition {
+        code == PUNCT_EQUAL -> data_incomplete(cursor),
+        code == |tokens|::KIND_IDENTIFIER && (|keywords|::lexeme_equals(spelling, "cleanup") || |keywords|::lexeme_equals(spelling, "requires")) ->
+            data_incomplete(cursor),
+        code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_BRACE -> {
+            let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, next);
+            let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, after_close);
+            DataResult {
+                status: DataStatus::Parsed,
+                declaration: |decls|::Data {
+                    name: name,
+                    is_public: is_public,
+                    multiplicity: multiplicity,
+                    span: |spans|::SyntaxSourceSpan {
+                        source_id: span.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                    }
+                },
+                rest: after_close,
+                ..
+            }
+        },
+        code == |input|::PUNCT_LEFT_BRACE -> data_incomplete(cursor),
+        _ -> {
+            let err_span: |input|::SourceSpan = cursor_here_span(stream, cursor);
+            data_refused(DataStatus::ExpectedLeftBrace, cursor, err_span, err_span, code)
+        }
+    }
+}

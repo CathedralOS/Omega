@@ -5,16 +5,19 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/keywords.omg;
 use {stage01_machines_and_math_bindings}/machines.omg;
+use {syntax_trees_text}/data_declarations.omg as data_ast;
 use {syntax_trees_text}/machine_declarations.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
+use {stage01_data_and_domain_declarations}/data_declarations.omg as data_decl;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 public data Root [copy] {
     case Package(declaration: |declarations|::PackageDeclaration);
+    case Data(declaration: |data_ast|::Data);
     case Machine(declaration: |machine_declarations|::Machine);
     case Use(index: u64);
 }
@@ -222,7 +225,10 @@ machine parse_input_items(
 {
     let slot: u64 = roots.count;
     let used: u32 = roots.used;
-    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let start: u64 = span.start as u64;
+    let end: u64 = span.end as u64;
+    let spelling: @[u8] = |text|::spelling(source, span);
     transition {
         cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots),
         slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
@@ -230,6 +236,24 @@ machine parse_input_items(
             let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, cursor), spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition {
+                word == |items|::ITEM_WORD_DATA || (word == |items|::ITEM_WORD_PUBLIC && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA) -> {
+                    let visible: bool = word == |items|::ITEM_WORD_PUBLIC;
+                    let head: |input|::ParserCursor = match visible {
+                        true -> |input|::cursor_advance(stream, after),
+                        false -> after
+                    };
+                    let parsed: |data_decl|::DataResult = |data_decl|::parse_data(source, stream, head, visible, generation);
+                    transition {
+                        parsed.status in |data_decl|::DataStatus::Incomplete -> ParseResult::Incomplete,
+                        !(parsed.status in |data_decl|::DataStatus::Parsed) -> ParseResult::Refused { error: |expected|::data_error(parsed) },
+                        parsed.rest.pos > cursor.pos -> {
+                            roots.items[slot] = Root::Data { declaration: parsed.declaration };
+                            roots.count = slot + 1;
+                            parse_input_items(source, stream, parsed.rest, generation, roots)
+                        },
+                        _ -> ParseResult::Incomplete
+                    }
+                },
                 word == |items|::ITEM_WORD_MACHINE || (word == |items|::ITEM_WORD_PUBLIC && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE) -> {
                     let visible: bool = word == |items|::ITEM_WORD_PUBLIC;
                     let head: |input|::ParserCursor = match visible {

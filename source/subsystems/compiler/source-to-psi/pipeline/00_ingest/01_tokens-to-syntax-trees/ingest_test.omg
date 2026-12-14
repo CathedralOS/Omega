@@ -207,3 +207,53 @@ public machine test_parse_text_refuses_retired_and_public_roots()
     );
     check(text.roots.count == 0 && text.roots.import_count == 0);
 }
+
+public machine test_parse_text_data_roots_and_property_refusals()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data Unit {} public data Pair [copy] {} data Handle [linear] {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 3);
+
+    let slice_res: |syntax|::ParseResult = |syntax|::parse_text("data Slice {}", @mutable text);
+    check(
+        match slice_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 11 && error.end == 12,
+            _ -> false
+        }
+    );
+    check(text.roots.count == 0);
+
+    let conflict_res: |syntax|::ParseResult = |syntax|::parse_text("data Bad [copy, linear] {}", @mutable text);
+    check(
+        match conflict_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 22 && error.end == 23,
+            _ -> false
+        }
+    );
+
+    let dup_res: |syntax|::ParseResult = |syntax|::parse_text("data Bad [copy, copy] {}", @mutable text);
+    check(
+        match dup_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 20 && error.end == 21,
+            _ -> false
+        }
+    );
+
+    let carry_res: |syntax|::ParseResult = |syntax|::parse_text("data Bad [carry] {}", @mutable text);
+    check(
+        match carry_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 10 && error.end == 15,
+            _ -> false
+        }
+    );
+
+    let zero_res: |syntax|::ParseResult = |syntax|::parse_text("data Bad [zero_init] {}", @mutable text);
+    check(
+        match zero_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 19 && error.end == 20,
+            _ -> false
+        }
+    );
+}

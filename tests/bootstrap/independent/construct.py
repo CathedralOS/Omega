@@ -218,7 +218,7 @@ CLI_DEPENDENCIES = {
     'psi_publication_records': ('omega_record_storage', 'omega_source_text', 'wire',),
     'source_admission': ('compiler_foundation', 'omega_source_text', 'wire',),
     'source_parser_token_input': ('psi_tokens', 'syntax_trees_text',),
-    'stage01_data_and_domain_declarations': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
+    'stage01_data_and_domain_declarations': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'stage01_parameters_and_properties', 'syntax_trees_text',),
     'syntax_trees_text': ('compiler_foundation',),
     'stage01_declarations': ('psi_tokens',),
     'stage01_domain_propositions_and_namespaces': ('psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),

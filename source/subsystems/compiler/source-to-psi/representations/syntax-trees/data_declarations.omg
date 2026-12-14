@@ -1,0 +1,10 @@
+// Source-backed Data fields from syntax-trees/declarations/mod.rs.
+use relocation.omg as spans;
+use identifiers.omg as ids;
+
+public data Data [copy] {
+    name: |ids|::Identifier;
+    is_public: bool;
+    multiplicity: u32;
+    span: |spans|::SyntaxSourceSpan;
+}

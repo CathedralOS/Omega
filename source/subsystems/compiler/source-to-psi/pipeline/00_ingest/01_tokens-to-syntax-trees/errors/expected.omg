@@ -2,12 +2,14 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {stage01_data_and_domain_declarations}/imports.omg;
+use {stage01_data_and_domain_declarations}/data_declarations.omg as data_decl;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 
 data Reason [copy] {
     case Identifier;
     case Import(status: |imports|::ImportStatus);
+    case Data(status: |data_decl|::DataStatus, word_start: u64, word_end: u64);
     case Duplicate(original: u64);
     case Packed;
     case RetiredAbi;
@@ -29,6 +31,21 @@ public data ParseError [copy] {
     end: u64;
     found: u8;
     reason: Reason;
+}
+
+public machine data_error(
+    item: |data_decl|::DataResult
+) -> ParseError {
+    ParseError {
+        start: item.error_span.start as u64,
+        end: item.error_span.end as u64,
+        found: item.found,
+        reason: Reason::Data {
+            status: item.status,
+            word_start: item.word_span.start as u64,
+            word_end: item.word_span.end as u64
+        }
+    }
 }
 
 public machine packed(
@@ -186,6 +203,14 @@ machine expected_name(
                 _ -> "token"
             }
         },
+        Reason::Data { status,.. } -> {
+            match status {
+                |data_decl|::DataStatus::ExpectedIdentifier -> "identifier",
+                |data_decl|::DataStatus::ExpectedRightBracket -> "`]`",
+                |data_decl|::DataStatus::ExpectedLeftBrace -> "`{`",
+                _ -> "token"
+            }
+        },
         _ -> "token"
     }
 }
@@ -286,6 +311,62 @@ public machine error_message(
                 "standalone `boundary operator` declarations are retired; bind fixed operator tokens on a `boundary machine <token> Name(...)` declaration"
             ),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
+        Reason::Data { status, word_start, word_end } -> {
+            transition status {
+                |data_decl|::DataStatus::ReservedSlice ->
+                    |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
+                |data_decl|::DataStatus::RetiredZeroInit ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "`[zero_init]` was removed; zero-initialization validity is derived automatically from the type's default domain and zero case"
+                    ),
+                |data_decl|::DataStatus::RetiredCarry ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "`carry(...)` is not a valid type property; Omega has no type property for suspension, thread affinity, or address stability"
+                    ),
+                |data_decl|::DataStatus::RetiredSend ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "type property `[send]` is retired: Omega has no data property or generic bound for suspension or thread affinity"
+                    ),
+                |data_decl|::DataStatus::ComputedSized ->
+                    |src|::append_bytes(out, 0, "type property `sized` is computed from the data shape and cannot be declared"),
+                |data_decl|::DataStatus::UnknownProperty -> {
+                    transition word_start <= word_end && word_end <= source.length {
+                        true -> {
+                            let a: u64 = |src|::append_bytes(out, 0, "unknown type property `");
+                            let b: u64 = |src|::append_bytes(out, a, @source[word_start..word_end]);
+                            |src|::append_bytes(out, b, "`; declared properties are `copy` and `linear`")
+                        },
+                        false -> 0
+                    }
+                },
+                |data_decl|::DataStatus::DuplicateProperty -> {
+                    transition word_start <= word_end && word_end <= source.length {
+                        true -> {
+                            let a: u64 = |src|::append_bytes(out, 0, "duplicate type property `");
+                            let b: u64 = |src|::append_bytes(out, a, @source[word_start..word_end]);
+                            |src|::append_bytes(out, b, "`")
+                        },
+                        false -> 0
+                    }
+                },
+                |data_decl|::DataStatus::ConflictCopyLinear { previous_was_linear } -> {
+                    let prev: @[u8] = match previous_was_linear {
+                        true -> "linear",
+                        false -> "copy"
+                    };
+                    let a: u64 = |src|::append_bytes(out, 0, "type properties `[copy]` and `[linear]` are mutually exclusive; `");
+                    let b: u64 = |src|::append_bytes(out, a, prev);
+                    |src|::append_bytes(out, b, "` was already declared")
+                },
+                _ -> expected_token(source, error, out)
+            }
+        },
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
             transition error.start <= error.end && error.end <= source.length {
