@@ -209,6 +209,14 @@ machine entry() crashes? Trap {
     run(source);
     run(&source.replace("@write Packet", "@mutable Packet"));
     run(&source.replace("parent as", "@write $parent as"));
+    run(&source.replace("let view:", "$parent = 1u8; let view:"));
+    run(&format!(
+        "data Back {{ item: u8; }}\n{}",
+        source
+            .replace("byte: u8 = 0u8", "byte: Back = Back { item: 0u8 }")
+            .replace("@mutable byte;", "@mutable byte.item;")
+            .replace("    byte\n", "    byte.item\n")
+    ));
     run(&source
         .replace(" requires count >= 5", "")
         .replace("= 0u8", "= 6u8")

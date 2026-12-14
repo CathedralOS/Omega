@@ -953,15 +953,18 @@ where
             return self.region_source_compatible(source, path, reference, stored);
         }
         let (source, path) = if let [StructuralPathSegment::Referent] = path {
-            let Some(StructuralTypeShape::Reference { referent, .. }) =
+            let Some(StructuralTypeShape::Reference { referent, access }) =
                 crate::structural_shape(self.types.clone(), source)
             else {
                 return false;
             };
-            if !matches!(
-                crate::structural_shape(self.types.clone(), *referent),
-                Some(StructuralTypeShape::PrimitiveScalar(_))
-            ) {
+            if !matches!(crate::structural_shape(self.types.clone(), reference),
+                Some(StructuralTypeShape::Reference { access: child, .. }) if child.admits_referent(*access))
+                || !matches!(
+                    crate::structural_shape(self.types.clone(), *referent),
+                    Some(StructuralTypeShape::PrimitiveScalar(_))
+                )
+            {
                 return false;
             }
             (*referent, &[][..])
