@@ -1837,7 +1837,7 @@ machine lower_nested_value(
             true ->
                 match is_unit {
                     true -> 1,
-                    _ -> |lcor|::emit_val_inst(|psi|::OP_READ, res_ty, res_p, 0, 0, pos, ir)
+                    _ -> |lcor|::emit_join_val(res_ty, res_p, pos, ir)
                 },
             _ -> 0
         };
