@@ -6,6 +6,7 @@ pub(crate) fn validate_frame_protocol_application(
     protocol: &TargetFrameProtocolEncodingPlan,
     controls: &[EncodedControlIndex],
     frame_plan: Option<&TargetFrameLayoutPlan>,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
     candidate: &FunctionFragmentFrameApplication,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if source.target != protocol.target {
@@ -57,6 +58,11 @@ pub(crate) fn validate_frame_protocol_application(
             .binary_search_by_key(&source_function.machine, |(machine, _)| *machine)
             .ok()
             .map(|index| frame_by_machine[index].1);
+        let is_checked_assembly = contracts
+            .and_then(|contracts| contracts.function_abi(source_function.machine))
+            .is_some_and(|abi| {
+                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+            });
         validate_function(
             source_function,
             candidate_function,
@@ -67,6 +73,7 @@ pub(crate) fn validate_frame_protocol_application(
             controls,
             &pgo_profile,
             frame_layout,
+            is_checked_assembly,
         )?;
     }
     if protocol.functions.len() != source.functions.len() {
@@ -133,15 +140,20 @@ fn validate_function(
     controls: &EncodedControlIndex,
     pgo_profile: &crate::pgo_layout::PgoProfile,
     frame_layout: Option<&FunctionTargetFrameLayout>,
+    is_checked_assembly: bool,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let (reordered, resolved_controls) =
         crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?;
-    let source = crate::post_alloc_opt::replay_optimized_source(
-        &reordered,
-        architecture,
-        Some(&resolved_controls),
-        frame_layout,
-    )?;
+    let source = if is_checked_assembly {
+        reordered
+    } else {
+        crate::post_alloc_opt::replay_optimized_source(
+            &reordered,
+            architecture,
+            Some(&resolved_controls),
+            frame_layout,
+        )?
+    };
     let source = &source;
     let controls = &resolved_controls;
     let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);

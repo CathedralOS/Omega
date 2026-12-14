@@ -198,13 +198,22 @@ pub(super) fn emit_functions(
                 .ok()
                 .map(|pos| frame_by_machine[pos].1)
         };
-        crate::post_alloc_opt::optimize_function_fragment(
-            &mut fragment,
-            &mut frame.epilogues,
-            selected.target.architecture,
-            Some(&resolved_controls),
-            frame_layout,
-        )?;
+        let is_checked_assembly = program
+            .context
+            .contracts
+            .function_abi(function.machine)
+            .is_some_and(|abi| {
+                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+            });
+        if !is_checked_assembly {
+            crate::post_alloc_opt::optimize_function_fragment(
+                &mut fragment,
+                &mut frame.epilogues,
+                selected.target.architecture,
+                Some(&resolved_controls),
+                frame_layout,
+            )?;
+        }
         let branch_origins = check_branches
             .then(|| crate::frame_application::branch_origins(&fragment, &resolved_controls));
         crate::frame_application::patch_branches(

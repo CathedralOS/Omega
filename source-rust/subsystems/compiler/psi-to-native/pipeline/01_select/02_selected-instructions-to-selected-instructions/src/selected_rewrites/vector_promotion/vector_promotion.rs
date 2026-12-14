@@ -140,6 +140,15 @@ pub(crate) fn promote_and_simplify(
     promote_and_simplify_with_contracts(functions, environment, None)
 }
 
+fn is_checked_assembly_function(
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    machine: semantic_vocabulary::MachineId,
+) -> bool {
+    contracts
+        .and_then(|contracts| contracts.function_abi(machine))
+        .is_some_and(|abi| abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some())
+}
+
 pub(crate) fn promote_and_simplify_with_contracts(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
@@ -165,6 +174,9 @@ pub(crate) fn promote_and_simplify_with_contracts(
         gpr64_class,
     );
     let run = |function: &mut SelectedFunction| {
+        if is_checked_assembly_function(contracts, function.machine) {
+            return Ok(());
+        }
         let ranges = contracts.and_then(|contracts| {
             crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
         });
@@ -184,7 +196,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
     } else {
         functions.iter_mut().try_for_each(run)?;
     }
-    promote_avx_byte_loops(functions, environment, &keys);
+    promote_avx_byte_loops(functions, contracts, environment, &keys);
     insert_module_late_vzeroupper(functions, contracts, environment, &keys);
     Ok(())
 }
@@ -196,6 +208,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
 /// and no-vector builds free of VEX instructions and YMM clobbers.
 fn promote_avx_byte_loops(
     functions: &mut [SelectedFunction],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) {
@@ -211,6 +224,9 @@ fn promote_avx_byte_loops(
         return;
     };
     for func in functions {
+        if is_checked_assembly_function(contracts, func.machine) {
+            continue;
+        }
         for block in &mut func.blocks {
             for inst in &mut block.instructions {
                 if inst.kind == SelectedInstructionKind::CopyBytes {
@@ -3042,6 +3058,9 @@ pub(crate) fn normalize_baseline_addressing(
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
     let mut any_changed = false;
     for function in &mut functions {
+        if is_checked_assembly_function(Some(&contracts), function.machine) {
+            continue;
+        }
         let proved_value_ranges =
             crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
         let mut changed = false;

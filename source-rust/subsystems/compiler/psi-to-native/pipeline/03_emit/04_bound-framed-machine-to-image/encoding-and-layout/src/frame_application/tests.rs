@@ -139,6 +139,7 @@ fn validate_frame_protocol_application(
         protocol,
         &fixture_controls(source, physical),
         None,
+        None,
         candidate,
     )
 }
