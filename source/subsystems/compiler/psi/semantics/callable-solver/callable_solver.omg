@@ -202,18 +202,18 @@ machine path_starts_with_loop(
 {
     match off < prefix_len {
         false -> true,
-        true -> {
-            let fi: u64 = full_start +% off;
-            let pi: u64 = prefix_start +% off;
-            match fi < segs.length && pi < segs.length {
+        true ->
+            match full_start <= segs.length && off < segs.length - full_start && prefix_start <= segs.length && off < segs.length - prefix_start {
                 false -> false,
-                true ->
+                true -> {
+                    let fi: u64 = full_start + off;
+                    let pi: u64 = prefix_start + off;
                     match segs[fi].kind == segs[pi].kind && segs[fi].id == segs[pi].id {
                         false -> false,
                         true -> path_starts_with_loop(segs, full_start, prefix_start, prefix_len, off + 1u64)
                     }
+                }
             }
-        }
     }
 }
 
@@ -427,9 +427,8 @@ machine eval_sources_loop(
                 queries_len: queries_len,
                 requested_mask: requested_mask
             },
-        true -> {
-            let si: u64 = src_start +% off;
-            match si < sources.length {
+        true ->
+            match src_start <= sources.length && off < sources.length - src_start {
                 false -> EvalResult {
                         status: SOLVE_CAPACITY_OR_INVALID,
                         value: acc,
@@ -437,6 +436,7 @@ machine eval_sources_loop(
                         requested_mask: requested_mask
                     },
                 true -> {
+                    let si: u64 = src_start + off;
                     let src: SourceRow = sources[si];
                     match src.kind == SRC_VALUE {
                         true -> {
@@ -478,61 +478,19 @@ machine eval_sources_loop(
                                                 queries_len: queries_len,
                                                 requested_mask: requested_mask
                                             },
-                                        true -> {
-                                            let added: Possibilities = Possibilities {
-                                                descriptors_mask: bit_for(src.descriptor_bit),
-                                                inputs_mask: 0u64,
-                                                ceilings_mask: 0u64
-                                            };
-                                            eval_sources_loop(
-                                                defs,
-                                                sources,
-                                                segs,
-                                                use_reached_inputs,
-                                                reached_inputs,
-                                                query_contract,
-                                                src_start,
-                                                src_len,
-                                                off + 1u64,
-                                                possibilities_join(acc, added),
-                                                slots,
-                                                lookup,
-                                                queries_len,
-                                                requested_mask
-                                            )
-                                        }
-                                    },
-                                false ->
-                                    match src.kind == SRC_INPUT {
                                         true ->
-                                            match use_reached_inputs {
+                                            match src.descriptor_bit < 64u64 {
+                                                false ->
+                                                    EvalResult {
+                                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                                        value: acc,
+                                                        queries_len: queries_len,
+                                                        requested_mask: requested_mask
+                                                    },
                                                 true -> {
-                                                    let next_req: u64 = requested_mask | bit_for(src.input_bit);
-                                                    let supplied: Possibilities = match src.input_bit < reached_inputs.length {
-                                                        true -> reached_inputs[src.input_bit],
-                                                        false -> empty_possibilities()
-                                                    };
-                                                    eval_sources_loop(
-                                                        defs,
-                                                        sources,
-                                                        segs,
-                                                        use_reached_inputs,
-                                                        reached_inputs,
-                                                        query_contract,
-                                                        src_start,
-                                                        src_len,
-                                                        off + 1u64,
-                                                        possibilities_join(acc, supplied),
-                                                        slots,
-                                                        lookup,
-                                                        queries_len,
-                                                        next_req
-                                                    )
-                                                },
-                                                false -> {
                                                     let added: Possibilities = Possibilities {
-                                                        descriptors_mask: 0u64,
-                                                        inputs_mask: bit_for(src.input_bit),
+                                                        descriptors_mask: bit_for(src.descriptor_bit),
+                                                        inputs_mask: 0u64,
                                                         ceilings_mask: 0u64
                                                     };
                                                     eval_sources_loop(
@@ -552,30 +510,108 @@ machine eval_sources_loop(
                                                         requested_mask
                                                     )
                                                 }
+                                            }
+                                    },
+                                false ->
+                                    match src.kind == SRC_INPUT {
+                                        true ->
+                                            match src.input_bit < 64u64 {
+                                                false ->
+                                                    EvalResult {
+                                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                                        value: acc,
+                                                        queries_len: queries_len,
+                                                        requested_mask: requested_mask
+                                                    },
+                                                true ->
+                                                    match use_reached_inputs {
+                                                        true ->
+                                                            match src.input_bit < reached_inputs.length {
+                                                                false ->
+                                                                    EvalResult {
+                                                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                                                        value: acc,
+                                                                        queries_len: queries_len,
+                                                                        requested_mask: requested_mask
+                                                                    },
+                                                                true -> {
+                                                                    let next_req: u64 = requested_mask | bit_for(src.input_bit);
+                                                                    let supplied: Possibilities = reached_inputs[src.input_bit];
+                                                                    eval_sources_loop(
+                                                                        defs,
+                                                                        sources,
+                                                                        segs,
+                                                                        use_reached_inputs,
+                                                                        reached_inputs,
+                                                                        query_contract,
+                                                                        src_start,
+                                                                        src_len,
+                                                                        off + 1u64,
+                                                                        possibilities_join(acc, supplied),
+                                                                        slots,
+                                                                        lookup,
+                                                                        queries_len,
+                                                                        next_req
+                                                                    )
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            let added: Possibilities = Possibilities {
+                                                                descriptors_mask: 0u64,
+                                                                inputs_mask: bit_for(src.input_bit),
+                                                                ceilings_mask: 0u64
+                                                            };
+                                                            eval_sources_loop(
+                                                                defs,
+                                                                sources,
+                                                                segs,
+                                                                use_reached_inputs,
+                                                                reached_inputs,
+                                                                query_contract,
+                                                                src_start,
+                                                                src_len,
+                                                                off + 1u64,
+                                                                possibilities_join(acc, added),
+                                                                slots,
+                                                                lookup,
+                                                                queries_len,
+                                                                requested_mask
+                                                            )
+                                                        }
+                                                    }
                                             },
                                         false ->
-                                            eval_sources_loop(
-                                                defs,
-                                                sources,
-                                                segs,
-                                                use_reached_inputs,
-                                                reached_inputs,
-                                                query_contract,
-                                                src_start,
-                                                src_len,
-                                                off + 1u64,
-                                                possibilities_join(acc, ceiling_possibilities(query_contract)),
-                                                slots,
-                                                lookup,
-                                                queries_len,
-                                                requested_mask
-                                            )
+                                            match src.kind == SRC_CEILING && query_contract < 64u64 {
+                                                false ->
+                                                    EvalResult {
+                                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                                        value: acc,
+                                                        queries_len: queries_len,
+                                                        requested_mask: requested_mask
+                                                    },
+                                                true ->
+                                                    eval_sources_loop(
+                                                        defs,
+                                                        sources,
+                                                        segs,
+                                                        use_reached_inputs,
+                                                        reached_inputs,
+                                                        query_contract,
+                                                        src_start,
+                                                        src_len,
+                                                        off + 1u64,
+                                                        possibilities_join(acc, ceiling_possibilities(query_contract)),
+                                                        slots,
+                                                        lookup,
+                                                        queries_len,
+                                                        requested_mask
+                                                    )
+                                            }
                                     }
                             }
                     }
                 }
             }
-        }
     }
 }
 
@@ -991,11 +1027,11 @@ machine find_field_unique(
 {
     match off < len {
         false -> LookupPos { found: found_any, pos: found_idx },
-        true -> {
-            let fi: u64 = start +% off;
-            match fi < fields.length {
+        true ->
+            match start <= fields.length && off < fields.length - start {
                 false -> LookupPos { found: false, pos: 0u64 },
-                true ->
+                true -> {
+                    let fi: u64 = start + off;
                     match fields[fi].id == target_id && !fields[fi].is_erased {
                         true ->
                             match found_any {
@@ -1004,8 +1040,8 @@ machine find_field_unique(
                             },
                         false -> find_field_unique(fields, start, len, target_id, off + 1u64, found_any, found_idx)
                     }
+                }
             }
-        }
     }
 }
 
@@ -1023,11 +1059,11 @@ machine find_case_unique(
 {
     match off < len {
         false -> LookupPos { found: found_any, pos: found_idx },
-        true -> {
-            let ci: u64 = start +% off;
-            match ci < cases.length {
+        true ->
+            match start <= cases.length && off < cases.length - start {
                 false -> LookupPos { found: false, pos: 0u64 },
-                true ->
+                true -> {
+                    let ci: u64 = start + off;
                     match cases[ci].id == target_id {
                         true ->
                             match found_any {
@@ -1036,8 +1072,8 @@ machine find_case_unique(
                             },
                         false -> find_case_unique(cases, start, len, target_id, off + 1u64, found_any, found_idx)
                     }
+                }
             }
-        }
     }
 }
 
@@ -1089,11 +1125,11 @@ machine walk_storage_contract_loop(
             match has_leaf || !has_current {
                 true -> ContractLookup { found: false, contract: 0u64 },
                 false -> {
-                    let pi: u64 = path_start +% off;
                     let t_hit: LookupPos = find_contract_type_unique(types, current_type, 0u64, false, 0u64);
-                    match pi < path.length && t_hit.found && t_hit.pos < types.length {
+                    match path_start <= path.length && off < path.length - path_start && t_hit.found && t_hit.pos < types.length {
                         false -> ContractLookup { found: false, contract: 0u64 },
                         true -> {
+                            let pi: u64 = path_start + off;
                             let seg: PathSeg = path[pi];
                             let owner: ContractTypeRow = types[t_hit.pos];
                             match seg.kind == SEG_FIELD {

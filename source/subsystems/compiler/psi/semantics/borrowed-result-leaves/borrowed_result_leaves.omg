@@ -203,17 +203,16 @@ machine copy_segs_loop(
 {
     match off < len {
         false -> true,
-        true -> {
-            let si: u64 = src_start +% off;
-            let di: u64 = dst_start +% off;
-            match si < pool.length && di < pool.length {
+        true ->
+            match src_start <= pool.length && off < pool.length - src_start && dst_start <= pool.length && off < pool.length - dst_start {
                 false -> false,
                 true -> {
+                    let si: u64 = src_start + off;
+                    let di: u64 = dst_start + off;
                     pool[di] = pool[si];
                     copy_segs_loop(pool, src_start, dst_start, len, off + 1u64)
                 }
             }
-        }
     }
 }
 
@@ -224,13 +223,18 @@ machine append_one_seg(
     pool_len: u64,
     extra: PathSeg
 ) -> CopyRes {
-    let copied: bool = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
-    let end_idx: u64 = pool_len +% src_len;
-    match copied && end_idx < pool.length {
+    match pool_len < pool.length && src_len < pool.length - pool_len {
         false -> CopyRes { ok: false, pool_len: pool_len },
         true -> {
-            pool[end_idx] = extra;
-            CopyRes { ok: true, pool_len: end_idx +% 1u64 }
+            let copied: bool = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
+            let end_idx: u64 = pool_len + src_len;
+            match copied {
+                false -> CopyRes { ok: false, pool_len: pool_len },
+                true -> {
+                    pool[end_idx] = extra;
+                    CopyRes { ok: true, pool_len: end_idx + 1u64 }
+                }
+            }
         }
     }
 }
@@ -243,15 +247,25 @@ machine append_two_segs(
     extra1: PathSeg,
     extra2: PathSeg
 ) -> CopyRes {
-    let copied: bool = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
-    let idx1: u64 = pool_len +% src_len;
-    let idx2: u64 = idx1 +% 1u64;
-    match copied && idx1 < pool.length && idx2 < pool.length {
+    match pool_len < pool.length && src_len < pool.length - pool_len {
         false -> CopyRes { ok: false, pool_len: pool_len },
         true -> {
-            pool[idx1] = extra1;
-            pool[idx2] = extra2;
-            CopyRes { ok: true, pool_len: idx2 +% 1u64 }
+            let idx1: u64 = pool_len + src_len;
+            let idx2: u64 = idx1 + 1u64;
+            match idx2 < pool.length && idx2 < 4611686018427387903u64 {
+                false -> CopyRes { ok: false, pool_len: pool_len },
+                true -> {
+                    let copied: bool = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
+                    match copied {
+                        false -> CopyRes { ok: false, pool_len: pool_len },
+                        true -> {
+                            pool[idx1] = extra1;
+                            pool[idx2] = extra2;
+                            CopyRes { ok: true, pool_len: idx2 + 1u64 }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -309,26 +323,26 @@ machine replicate_template_leaves_loop(
 {
     match off < per_elem {
         false -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
-        true -> {
-            let tmpl_idx: u64 = first +% off;
-            match tmpl_idx < leaves.length && leaves_len < leaves.length {
+        true ->
+            match first <= leaves.length && off < leaves.length - first && leaves_len < leaves.length {
                 false -> LeavesResult {
                         status: BRL_CAPACITY,
                         leaves_len: leaves_len,
                         pool_len: pool_len
                     },
                 true -> {
+                    let tmpl_idx: u64 = first + off;
                     let tmpl: LeafOut = leaves[tmpl_idx];
                     let copied: bool = copy_segs_loop(pool, tmpl.path_start, pool_len, tmpl.path_len, 0u64);
-                    let patch_idx: u64 = pool_len +% depth;
-                    let new_pool_len: u64 = pool_len +% tmpl.path_len;
-                    match copied && depth < tmpl.path_len && patch_idx < pool.length && new_pool_len <= pool.length {
+                    match copied && pool_len <= pool.length && tmpl.path_len <= pool.length - pool_len && depth < tmpl.path_len {
                         false -> LeavesResult {
                                 status: BRL_CAPACITY,
                                 leaves_len: leaves_len,
                                 pool_len: pool_len
                             },
                         true -> {
+                            let patch_idx: u64 = pool_len + depth;
+                            let new_pool_len: u64 = pool_len + tmpl.path_len;
                             pool[patch_idx] = PathSeg { kind: SEG_FIXED_INDEX, id: elem_idx };
                             leaves[leaves_len] = LeafOut {
                                 path_start: pool_len,
@@ -342,7 +356,6 @@ machine replicate_template_leaves_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -369,6 +382,19 @@ machine replicate_array_elements_loop(
                 true -> replicate_array_elements_loop(leaves, pool, first, per_elem, depth, elem_idx + 1u64, array_len, step.leaves_len, step.pool_len)
             }
         }
+    }
+}
+
+machine bounded_rev_index(
+    start: u64,
+    cur: u64,
+    limit: u64
+) -> u64
+    requires cur > 0u64
+{
+    match start <= limit && cur <= limit - start {
+        false -> limit,
+        true -> (start + cur) - 1u64
     }
 }
 
@@ -400,7 +426,7 @@ machine push_fields_rev_loop(
             },
         false -> {
             let off: u64 = f_cur - 1u64;
-            let fi: u64 = f_start +% off;
+            let fi: u64 = bounded_rev_index(f_start, f_cur, fields.length);
             match fi < fields.length {
                 false -> PushRes {
                         status: BRL_CAPACITY,
@@ -615,7 +641,7 @@ machine push_cases_rev_loop(
             },
         false -> {
             let off: u64 = c_cur - 1u64;
-            let ci: u64 = c_start +% off;
+            let ci: u64 = bounded_rev_index(c_start, c_cur, cases.length);
             match ci < cases.length {
                 false -> PushRes {
                         status: BRL_CAPACITY,
@@ -709,14 +735,15 @@ machine borrowed_leaves_dfs(
                                                 pool_len: pool_len
                                             },
                                         true -> {
-                                            let total: u64 = fr.leaves_before +% (fr.array_len *% per_elem);
-                                            match total > max_leaves {
-                                                true -> LeavesResult {
+                                            // Both factors are <= 1024, so the product is at most 1_048_576 and cannot wrap u64.
+                                            let array_leaves: u64 = fr.array_len *% per_elem;
+                                            match fr.leaves_before <= max_leaves && array_leaves <= max_leaves - fr.leaves_before {
+                                                false -> LeavesResult {
                                                         status: BRL_TOO_MANY_LEAVES,
                                                         leaves_len: leaves_len,
                                                         pool_len: pool_len
                                                     },
-                                                false ->
+                                                true ->
                                                     match fr.array_len <= 1u64 {
                                                         true ->
                                                             borrowed_leaves_dfs(
@@ -771,9 +798,13 @@ machine borrowed_leaves_dfs(
                 },
                 false -> {
                     let t_hit: TypeLookup = lookup_type_unique_loop(types, fr.type_id, 0u64, false, 0u64);
-                    match t_hit.status == BRL_OK && t_hit.index < types.length {
-                        false -> LeavesResult {
-                                status: t_hit.status,
+                    match t_hit.status == BRL_OK && t_hit.index < types.length && t_hit.index < 64u64 {
+                        false ->
+                            LeavesResult {
+                                status: match t_hit.status == BRL_OK {
+                                    true -> BRL_CAPACITY,
+                                    false -> t_hit.status
+                                },
                                 leaves_len: leaves_len,
                                 pool_len: pool_len
                             },
@@ -941,91 +972,102 @@ machine borrowed_leaves_dfs(
                                                                             }
                                                                         }
                                                                     },
-                                                                false -> {
-                                                                    let c_res: PushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED {
-                                                                        true ->
-                                                                            push_cases_rev_loop(
-                                                                                cases,
-                                                                                fields,
-                                                                                decl.cases_start,
-                                                                                decl.cases_len,
-                                                                                fr.path_start,
-                                                                                fr.path_len,
-                                                                                next_anc,
-                                                                                max_leaves,
-                                                                                stack,
-                                                                                top,
-                                                                                leaves,
-                                                                                leaves_after_ret,
-                                                                                pool,
-                                                                                pool_len
-                                                                            ),
-                                                                        false ->
-                                                                            PushRes {
-                                                                                status: BRL_OK,
-                                                                                stack_len: top,
-                                                                                leaves_len: leaves_after_ret,
-                                                                                pool_len: pool_len
-                                                                            }
-                                                                    };
-                                                                    match c_res.status == BRL_OK {
+                                                                false ->
+                                                                    match decl.shape_kind == SHAPE_PLAIN || decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM
+                                                                            || decl.shape_kind == SHAPE_MIXED {
                                                                         false ->
                                                                             LeavesResult {
-                                                                                status: c_res.status,
-                                                                                leaves_len: c_res.leaves_len,
-                                                                                pool_len: c_res.pool_len
+                                                                                status: BRL_CAPACITY,
+                                                                                leaves_len: leaves_after_ret,
+                                                                                pool_len: pool_len
                                                                             },
                                                                         true -> {
-                                                                            let f_res: PushRes = match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED {
+                                                                            let c_res: PushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED {
                                                                                 true ->
-                                                                                    push_fields_rev_loop(
+                                                                                    push_cases_rev_loop(
+                                                                                        cases,
                                                                                         fields,
-                                                                                        decl.fields_start,
-                                                                                        decl.fields_len,
-                                                                                        false,
-                                                                                        0u64,
+                                                                                        decl.cases_start,
+                                                                                        decl.cases_len,
                                                                                         fr.path_start,
                                                                                         fr.path_len,
                                                                                         next_anc,
                                                                                         max_leaves,
                                                                                         stack,
-                                                                                        c_res.stack_len,
+                                                                                        top,
                                                                                         leaves,
-                                                                                        c_res.leaves_len,
+                                                                                        leaves_after_ret,
                                                                                         pool,
-                                                                                        c_res.pool_len
+                                                                                        pool_len
                                                                                     ),
-                                                                                false -> c_res
+                                                                                false ->
+                                                                                    PushRes {
+                                                                                        status: BRL_OK,
+                                                                                        stack_len: top,
+                                                                                        leaves_len: leaves_after_ret,
+                                                                                        pool_len: pool_len
+                                                                                    }
                                                                             };
-                                                                            match f_res.status == BRL_OK && f_res.stack_len <= 32u64 && f_res.pool_len <= pool.length
-                                                                                    && 33u64 * (pool.length - f_res.pool_len) + f_res.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
+                                                                            match c_res.status == BRL_OK {
                                                                                 false ->
                                                                                     LeavesResult {
-                                                                                        status: match f_res.status == BRL_OK {
-                                                                                            true -> BRL_CAPACITY,
-                                                                                            false -> f_res.status
-                                                                                        },
-                                                                                        leaves_len: f_res.leaves_len,
-                                                                                        pool_len: f_res.pool_len
+                                                                                        status: c_res.status,
+                                                                                        leaves_len: c_res.leaves_len,
+                                                                                        pool_len: c_res.pool_len
                                                                                     },
-                                                                                true ->
-                                                                                    borrowed_leaves_dfs(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        cases,
-                                                                                        root_view_access,
-                                                                                        max_leaves,
-                                                                                        stack,
-                                                                                        f_res.stack_len,
-                                                                                        leaves,
-                                                                                        f_res.leaves_len,
-                                                                                        pool,
-                                                                                        f_res.pool_len
-                                                                                    )
+                                                                                true -> {
+                                                                                    let f_res: PushRes = match decl.shape_kind == SHAPE_RECORD
+                                                                                            || decl.shape_kind == SHAPE_MIXED {
+                                                                                        true ->
+                                                                                            push_fields_rev_loop(
+                                                                                                fields,
+                                                                                                decl.fields_start,
+                                                                                                decl.fields_len,
+                                                                                                false,
+                                                                                                0u64,
+                                                                                                fr.path_start,
+                                                                                                fr.path_len,
+                                                                                                next_anc,
+                                                                                                max_leaves,
+                                                                                                stack,
+                                                                                                c_res.stack_len,
+                                                                                                leaves,
+                                                                                                c_res.leaves_len,
+                                                                                                pool,
+                                                                                                c_res.pool_len
+                                                                                            ),
+                                                                                        false -> c_res
+                                                                                    };
+                                                                                    match f_res.status == BRL_OK && f_res.stack_len <= 32u64 && f_res.pool_len <= pool.length
+                                                                                            && 33u64 * (pool.length - f_res.pool_len) + f_res.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
+                                                                                        false ->
+                                                                                            LeavesResult {
+                                                                                                status: match f_res.status == BRL_OK {
+                                                                                                    true -> BRL_CAPACITY,
+                                                                                                    false -> f_res.status
+                                                                                                },
+                                                                                                leaves_len: f_res.leaves_len,
+                                                                                                pool_len: f_res.pool_len
+                                                                                            },
+                                                                                        true ->
+                                                                                            borrowed_leaves_dfs(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                cases,
+                                                                                                root_view_access,
+                                                                                                max_leaves,
+                                                                                                stack,
+                                                                                                f_res.stack_len,
+                                                                                                leaves,
+                                                                                                f_res.leaves_len,
+                                                                                                pool,
+                                                                                                f_res.pool_len
+                                                                                            )
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
-                                                                }
                                                             }
                                                         }
                                                     }
@@ -1133,7 +1175,7 @@ machine inv_push_fields_rev(
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
             let off: u64 = f_cur - 1u64;
-            let fi: u64 = f_start +% off;
+            let fi: u64 = bounded_rev_index(f_start, f_cur, fields.length);
             match fi < fields.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                 true -> {
@@ -1178,7 +1220,7 @@ machine inv_push_fields_rev(
                                         pool_len
                                     ),
                                 true ->
-                                    match stack_len +% used_leaves >= max_leaves {
+                                    match used_leaves >= max_leaves || stack_len >= max_leaves - used_leaves {
                                         true -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                                         false -> {
                                             let ext: CopyRes = match has_case {
@@ -1268,7 +1310,7 @@ machine inv_push_cases_rev(
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
             let off: u64 = c_cur - 1u64;
-            let ci: u64 = c_start +% off;
+            let ci: u64 = bounded_rev_index(c_start, c_cur, cases.length);
             match ci < cases.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                 true -> {
@@ -1412,7 +1454,7 @@ machine ref_inventory_dfs(
                                 && !decl.has_literal_len);
                             match is_unknown {
                                 true ->
-                                    match refs_len +% unknown_len < max_leaves && unknown_len < unknown_out.length {
+                                    match refs_len < max_leaves && unknown_len < max_leaves - refs_len && unknown_len < unknown_out.length {
                                         false -> InventoryResult {
                                                 ok: false,
                                                 refs_len: refs_len,
@@ -1465,7 +1507,7 @@ machine ref_inventory_dfs(
                                         false ->
                                             match decl.shape_kind == SHAPE_REFERENCE {
                                                 true ->
-                                                    match refs_len +% unknown_len < max_leaves && refs_len < refs_out.length {
+                                                    match refs_len < max_leaves && unknown_len < max_leaves - refs_len && refs_len < refs_out.length {
                                                         false -> InventoryResult {
                                                                 ok: false,
                                                                 refs_len: refs_len,
@@ -1500,7 +1542,8 @@ machine ref_inventory_dfs(
                                                 false ->
                                                     match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_literal_len {
                                                         true ->
-                                                            match top +% refs_len +% unknown_len +% decl.array_len <= max_leaves {
+                                                            match refs_len <= max_leaves && unknown_len <= max_leaves - refs_len && top <= max_leaves - refs_len - unknown_len
+                                                                    && decl.array_len <= max_leaves - refs_len - unknown_len - top {
                                                                 false ->
                                                                     InventoryResult {
                                                                         ok: false,
@@ -1546,89 +1589,100 @@ machine ref_inventory_dfs(
                                                                     }
                                                                 }
                                                             },
-                                                        false -> {
-                                                            let used: u64 = refs_len +% unknown_len;
-                                                            let f_res: InvPushRes = match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED {
-                                                                true ->
-                                                                    inv_push_fields_rev(
-                                                                        types,
-                                                                        fields,
-                                                                        decl.fields_start,
-                                                                        decl.fields_len,
-                                                                        false,
-                                                                        0u64,
-                                                                        fr.path_start,
-                                                                        fr.path_len,
-                                                                        used,
-                                                                        max_leaves,
-                                                                        stack,
-                                                                        top,
-                                                                        pool,
-                                                                        pool_len
-                                                                    ),
-                                                                false -> InvPushRes {
-                                                                        ok: decl.shape_kind == SHAPE_SUM,
-                                                                        stack_len: top,
-                                                                        pool_len: pool_len
-                                                                    }
-                                                            };
-                                                            match f_res.ok {
+                                                        false ->
+                                                            match refs_len <= max_leaves && unknown_len <= max_leaves - refs_len {
                                                                 false ->
                                                                     InventoryResult {
                                                                         ok: false,
                                                                         refs_len: refs_len,
                                                                         unknown_len: unknown_len,
-                                                                        pool_len: f_res.pool_len
+                                                                        pool_len: pool_len
                                                                     },
                                                                 true -> {
-                                                                    let c_res: InvPushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED {
+                                                                    let used: u64 = refs_len + unknown_len;
+                                                                    let f_res: InvPushRes = match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED {
                                                                         true ->
-                                                                            inv_push_cases_rev(
+                                                                            inv_push_fields_rev(
                                                                                 types,
-                                                                                cases,
                                                                                 fields,
-                                                                                decl.cases_start,
-                                                                                decl.cases_len,
+                                                                                decl.fields_start,
+                                                                                decl.fields_len,
+                                                                                false,
+                                                                                0u64,
                                                                                 fr.path_start,
                                                                                 fr.path_len,
                                                                                 used,
                                                                                 max_leaves,
                                                                                 stack,
-                                                                                f_res.stack_len,
+                                                                                top,
                                                                                 pool,
-                                                                                f_res.pool_len
+                                                                                pool_len
                                                                             ),
-                                                                        false -> f_res
+                                                                        false ->
+                                                                            InvPushRes {
+                                                                                ok: decl.shape_kind == SHAPE_SUM,
+                                                                                stack_len: top,
+                                                                                pool_len: pool_len
+                                                                            }
                                                                     };
-                                                                    match c_res.ok && c_res.stack_len <= 32u64 && c_res.pool_len <= pool.length
-                                                                            && 33u64 * (pool.length - c_res.pool_len) + c_res.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
+                                                                    match f_res.ok {
                                                                         false ->
                                                                             InventoryResult {
                                                                                 ok: false,
                                                                                 refs_len: refs_len,
                                                                                 unknown_len: unknown_len,
-                                                                                pool_len: c_res.pool_len
+                                                                                pool_len: f_res.pool_len
                                                                             },
-                                                                        true ->
-                                                                            ref_inventory_dfs(
-                                                                                types,
-                                                                                fields,
-                                                                                cases,
-                                                                                max_leaves,
-                                                                                shared_input,
-                                                                                stack,
-                                                                                c_res.stack_len,
-                                                                                refs_out,
-                                                                                refs_len,
-                                                                                unknown_out,
-                                                                                unknown_len,
-                                                                                pool,
-                                                                                c_res.pool_len
-                                                                            )
+                                                                        true -> {
+                                                                            let c_res: InvPushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED {
+                                                                                true ->
+                                                                                    inv_push_cases_rev(
+                                                                                        types,
+                                                                                        cases,
+                                                                                        fields,
+                                                                                        decl.cases_start,
+                                                                                        decl.cases_len,
+                                                                                        fr.path_start,
+                                                                                        fr.path_len,
+                                                                                        used,
+                                                                                        max_leaves,
+                                                                                        stack,
+                                                                                        f_res.stack_len,
+                                                                                        pool,
+                                                                                        f_res.pool_len
+                                                                                    ),
+                                                                                false -> f_res
+                                                                            };
+                                                                            match c_res.ok && c_res.stack_len <= 32u64 && c_res.pool_len <= pool.length
+                                                                                    && 33u64 * (pool.length - c_res.pool_len) + c_res.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
+                                                                                false ->
+                                                                                    InventoryResult {
+                                                                                        ok: false,
+                                                                                        refs_len: refs_len,
+                                                                                        unknown_len: unknown_len,
+                                                                                        pool_len: c_res.pool_len
+                                                                                    },
+                                                                                true ->
+                                                                                    ref_inventory_dfs(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        max_leaves,
+                                                                                        shared_input,
+                                                                                        stack,
+                                                                                        c_res.stack_len,
+                                                                                        refs_out,
+                                                                                        refs_len,
+                                                                                        unknown_out,
+                                                                                        unknown_len,
+                                                                                        pool,
+                                                                                        c_res.pool_len
+                                                                                    )
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
-                                                        }
                                                     }
                                             }
                                     }
