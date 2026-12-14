@@ -3281,9 +3281,14 @@ public machine lower_borrow_expr(
             ir.erased_mode = old;
             let before: u64 = ir.inst_count;
             let ok: bool = full > 0 && |lcon|::emit_mask_domain_preds(src, prog, mask, |psi|::OP_ASSUME, full, pos, ir);
-            transition ok && anchor > 0 && before < |psi|::MAX_INSTS {
-                true -> |lcor|::mark_field_assumptions(ir, before + 1, anchor),
-                _ -> ok
+            let origin: u64 = |psi|::defining_inst(ir, anchor, before);
+            transition {
+                !ok || anchor == 0 -> ok,
+                origin > 0 && origin < |psi|::MAX_INSTS && before < |psi|::MAX_INSTS -> {
+                    ir.field_borrows[origin].domains = mask;
+                    |lcor|::mark_field_assumptions(ir, before + 1, anchor)
+                },
+                _ -> false
             }
         }
         machine skip_to_rparen(
