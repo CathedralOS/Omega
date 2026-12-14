@@ -45,12 +45,50 @@ public machine test_ensures_selectors_are_local_to_one_machine()
     check(file.roots.count == 2 && file.roots.clauses.used == 1);
 }
 
+public machine test_postfix_proof_predicates_keep_their_receiver()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine check(a: i32, b: i32) requires a /* note */ positive, b > 0 ensures b ready {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 2 && file.roots.clauses.fact_count == 3);
+    check(file.roots.clauses.items[0].facts.count == 2 && file.roots.clauses.items[1].facts.count == 1);
+    check(file.roots.clauses.fact_spans[0].span.start == 39 && file.roots.clauses.fact_spans[0].span.end == 60);
+    match file.roots.clauses.facts[0] {
+        |decl|::ProofFact::Expression { value } -> {
+            check(value.arena_index == 2 && value.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.receiver.arena_index == 1 && value.receiver.generation == 1);
+            check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Name);
+            check(value.callee.arena_index == 0 && !value.target_is_static && value.arguments.count == 0);
+            check(value.target.source_span.span.start == 52 && value.target.source_span.span.end == 60);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() requires a // note\npositive ensures ready {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 2 && file.roots.clauses.fact_count == 2);
+}
+
 public machine test_named_contract_diagnostics_and_rewind()
     satisfies ContractFactTests::run
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
     let count: @[u8] = "a named requires or ensures clause must contain exactly one proposition";
+    let separator: @[u8] = "expected `;`, `,`, or end of proof facts";
+    refusal(@mutable file, "machine f() ensures x: y: true {}", 24, 25, separator);
+    refusal(@mutable file, "machine f() ensures p: true, q: false {}", 30, 31, separator);
+    refusal(@mutable file, "machine f() requires a > 0 /* note */ b > 0 {}", 40, 41, separator);
+    refusal(@mutable file, "machine f() ensures p: x = y {}", 25, 26, separator);
     refusal(@mutable file, "machine f() ensures p: a, b {}", 23, 24, count);
     refusal(@mutable file, "machine f() ensures p: true ensures p: a, b {}", 39, 40, count);
     refusal(@mutable file, "machine f() ensures p: true ensures q: false ensures p: x {}", 56, 57, "duplicate machine-wide public ensures selector `p`");

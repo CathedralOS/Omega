@@ -1050,6 +1050,7 @@ machine clause_message(
             clause_found(found, out, prefix)
         },
         |clauses|::Issue::NamedFactCount -> |src|::append_bytes(out, 0, "a named requires or ensures clause must contain exactly one proposition"),
+        |clauses|::Issue::ExpectedFactSeparator -> |src|::append_bytes(out, 0, "expected `;`, `,`, or end of proof facts"),
         |clauses|::Issue::DuplicateSelector { name } -> {
             let a: u64 = |src|::append_bytes(out, 0, "duplicate machine-wide public ensures selector `");
             let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));

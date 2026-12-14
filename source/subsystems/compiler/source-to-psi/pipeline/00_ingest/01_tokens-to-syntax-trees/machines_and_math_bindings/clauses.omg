@@ -36,6 +36,7 @@ public data Issue [copy] {
     case RetiredCrashNone;
     case UnknownCause(name: |tokens|::TokenSpan);
     case NamedFactCount;
+    case ExpectedFactSeparator;
     case DuplicateSelector(name: |tokens|::TokenSpan);
     case MissingBody(found: u8);
 }
@@ -145,6 +146,11 @@ machine scan(
                             transition |facts|::parse_machine_facts(source, stream, label, kind, generation, page, table) {
                                 |facts|::Result::Incomplete -> Result::Incomplete,
                                 |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                                |facts|::Result::ExpectedSeparator { site } ->
+                                    Result::Invalid {
+                                        issue: Issue::ExpectedFactSeparator,
+                                        site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                    },
                                 |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
                                 |facts|::Result::NamedRequires ->
                                     Result::Invalid {
