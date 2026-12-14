@@ -196,14 +196,12 @@ public machine test_immediate_folding_decoders_and_matchers()
     let d_neg5: |imf|::SignedU12Delta = |imf|::decode_signed_u12_delta(c_neg5);
     assert_true(d_neg5.ok && d_neg5.is_negative && d_neg5.magnitude == 5u64);
 
-    // Shift constant decoding (exact vs wrapping including negative Euclidean remainder).
-    let c_67: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 67u64 };
-    let sh_exact_bad: |imf|::DecodedImmediate = |imf|::decode_shift_constant(false, 64u64, c_67);
-    let sh_wrap_pos: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 64u64, c_67);
-    let sh_wrap_neg: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 24u64, c_neg5);
-    assert_true(!sh_exact_bad.ok);
-    assert_true(sh_wrap_pos.ok && sh_wrap_pos.immediate == 3u64);
-    assert_true(sh_wrap_neg.ok && sh_wrap_neg.immediate == 19u64);
+    let count: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 67u64 };
+    let wrapped: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 64u64, count);
+    let negative: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 24u64, c_neg5);
+    assert_true(!|imf|::decode_shift_constant(false, 64u64, count).ok);
+    assert_true(wrapped.ok && wrapped.immediate == 3u64);
+    assert_true(negative.ok && negative.immediate == 19u64);
 
     // Power-of-two shift decoding.
     let c_16: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 16u64 };
@@ -211,6 +209,25 @@ public machine test_immediate_folding_decoders_and_matchers()
     let p16: |imf|::DecodedImmediate = |imf|::decode_power_of_two_shift(c_16, 64u64);
     let p256_u8: |imf|::DecodedImmediate = |imf|::decode_power_of_two_shift(c_256, 8u64);
     assert_true(p16.ok && p16.immediate == 4u64 && !p256_u8.ok);
+}
+
+public machine test_shift_constant_word_bounds()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    let minimum: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 0x8000_0000_0000_0000u64 };
+    let below_minimum: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 0x8000_0000_0000_0001u64 };
+    let negative_zero: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 0u64 };
+    let maximum: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: |imf|::U64_MAX };
+    let signed_shift: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 24u64, minimum);
+    let unsigned_shift: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 24u64, maximum);
+    let multiple: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 64u64, minimum);
+    assert_true(signed_shift.ok && signed_shift.immediate == 16u64);
+    assert_true(unsigned_shift.ok && unsigned_shift.immediate == 15u64);
+    assert_true(multiple.ok && multiple.immediate == 0u64);
+    assert_true(!|imf|::decode_shift_constant(true, 24u64, below_minimum).ok);
+    assert_true(!|imf|::decode_shift_constant(true, 24u64, negative_zero).ok);
+    assert_true(!|imf|::decode_shift_constant(false, 24u64, minimum).ok);
 }
 
 public machine test_exact_add_subtract_immediate()

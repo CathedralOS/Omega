@@ -149,24 +149,23 @@ public machine decode_shift_constant(
 ) -> DecodedImmediate
     requires value_bits >= 1u64 && value_bits <= 64u64
 {
-    match !is_wrapping {
-        true ->
+    transition {
+        !is_wrapping -> {
             match !constant.is_negative && constant.magnitude < value_bits {
                 true -> DecodedImmediate { ok: true, immediate: constant.magnitude },
                 false -> DecodedImmediate { ok: false, immediate: 0u64 }
-            },
-        false ->
-            match !constant.is_negative {
-                true -> DecodedImmediate { ok: true, immediate: constant.magnitude % value_bits },
-                false -> {
-                    let rem: u64 = constant.magnitude % value_bits;
-                    let euclid: u64 = match rem == 0u64 {
-                        true -> 0u64,
-                        false -> value_bits - rem
-                    };
-                    DecodedImmediate { ok: true, immediate: euclid }
-                }
             }
+        },
+        // Negative counts must represent a signed word before reduction.
+        constant.is_negative && (constant.magnitude == 0u64 || constant.magnitude > 0x8000_0000_0000_0000u64) -> DecodedImmediate { ok: false, immediate: 0u64 },
+        _ -> {
+            let residue: u64 = constant.magnitude % value_bits;
+            let shift: u64 = match constant.is_negative && residue != 0u64 {
+                true -> value_bits - residue,
+                false -> residue
+            };
+            DecodedImmediate { ok: true, immediate: shift }
+        }
     }
 }
 

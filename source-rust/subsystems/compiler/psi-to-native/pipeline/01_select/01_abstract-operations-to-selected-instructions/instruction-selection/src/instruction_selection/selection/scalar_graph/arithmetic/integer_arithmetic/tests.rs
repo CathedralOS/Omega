@@ -214,6 +214,21 @@ fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
         decode_shift_constant(&wrap_left, 24, IntegerValue::Signed(-1)),
         Some(23)
     );
+    let minimum = i128::from(i64::MIN);
+    let maximum = u128::from(u64::MAX);
+    for (count, expected) in [
+        (IntegerValue::Signed(minimum), Some(16)),
+        (IntegerValue::Signed(minimum - 1), None),
+        (IntegerValue::Signed(i128::from(i64::MAX) + 1), None),
+        (IntegerValue::Unsigned(maximum), Some(15)),
+        (IntegerValue::Unsigned(maximum + 1), None),
+    ] {
+        assert_eq!(decode_shift_constant(&wrap_left, 24, count), expected);
+    }
+    assert_eq!(
+        decode_shift_constant(&wrap_left, 64, IntegerValue::Signed(minimum)),
+        Some(0)
+    );
 
     let exact_right = LegalizedScalarInstructionKind::ExactShiftRight {
         value: ValueId::new(1).unwrap(),
