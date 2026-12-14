@@ -1910,6 +1910,41 @@ machine m14_g4_psi_interpreter(
     |fix|::require_true(test_group4_psi_interpreter(ts, prog, ir, cs));
 }
 
+machine selected_assembly_provider(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "boundary trait Choice { machine read() -> u64 reaches none; } First satisfies Choice { machine read() -> u64 { asm { lfence } 9 } } Second satisfies Choice { machine read() -> u64 { asm { dmb sy } 11 } } machine main() { let value:u64 = Choice::read(); }";
+    mutable providers: |ptab|::ProviderTable;
+    |fix|::require_true(|index|::scan_file(src, ts, prog) && prog.sat_row_count == 2);
+    let first: u64 = prog.sat_rows[1].sat_decl;
+    let second: u64 = prog.sat_rows[2].sat_decl;
+    |arena|::reset_providers(@mutable providers, |cli|::TGT_LINUX_X86_64);
+    |fix|::require_true(|arena|::bind_provider(@mutable providers, 1, 0, 0, |arena|::PROV_CHECKED, first));
+    |fix|::require_true(|cli|::cli_build_loaded_prog_emit_mask_prov(
+        src, 0, 0, 0, |cli|::TGT_LINUX_X86_64, 0, ts, prog, @providers, ir, cs, out
+    ) > 0);
+    let active: u64 = prog.sat_rows[1].impl_decl;
+    let alternate: u64 = prog.sat_rows[2].impl_decl;
+    |fix|::require_true(active > 0 && active < |arena|::MAX_DECLS && alternate > 0 && alternate < |arena|::MAX_DECLS
+        && out.decl_emitted[active] == 1 && out.decl_emitted[alternate] == 0);
+    |arena|::reset_providers(@mutable providers, |cli|::TGT_LINUX_ARM64);
+    |fix|::require_true(|arena|::bind_provider(@mutable providers, 1, 0, 0, |arena|::PROV_CHECKED, first));
+    |fix|::require_true(|index|::scan_file(src, ts, prog) && !|cli|::cli_check_loaded_prog_prov(src, ts, prog, @providers, ir, cs)
+        && cs.err_kind == |cst|::CHK_ASM_UNKNOWN_OP);
+    |arena|::reset_providers(@mutable providers, |cli|::TGT_LINUX_X86_64);
+    |fix|::require_true(|arena|::bind_provider(@mutable providers, 1, 0, 0, |arena|::PROV_CHECKED, second));
+    |fix|::require_true(|index|::scan_file(src, ts, prog) && !|cli|::cli_check_loaded_prog_prov(src, ts, prog, @providers, ir, cs)
+        && cs.err_kind == |cst|::CHK_ASM_UNKNOWN_OP);
+}
+
 machine m14_g5_arm64_emit_fixups(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
