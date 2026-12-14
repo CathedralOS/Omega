@@ -10,7 +10,7 @@ def const_line(source, prefix):
 
 
 def kernel_frame_copy():
-    kernel = ROOT / "source/subsystems/compiler/math-kernel"
+    kernel = ROOT / "tests/fixtures/bootstrap/kernel_terms/kernel"
     source = (kernel / "whnf.omg").read_bytes()
     term_src = (kernel / "term.omg").read_bytes()
     start = source.index(b"    machine collect_rargs(")

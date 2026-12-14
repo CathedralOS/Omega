@@ -3,7 +3,7 @@ from compiler_cases import ROOT, fixture_cases, run_cases
 
 
 def kernel_lookup():
-    source = (ROOT / "source/subsystems/compiler/math-kernel/levels.omg").read_text()
+    source = (ROOT / "tests/fixtures/bootstrap/kernel_terms/kernel/levels.omg").read_text()
     constants = [line for line in source.splitlines() if line.startswith((
         "public const ERR_OK:", "public const ERR_UNBOUND_LEVEL_PARAM:"))]
     start = source.index("public data LevelRes")
