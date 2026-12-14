@@ -324,11 +324,34 @@ impl ValueFactCsr {
     }
 }
 
+pub(in crate::proofs::prove) fn is_integer_relation_proposition(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IntegerMathLessThan(..) => true,
+        Proposition::Equal(left, right)
+        | Proposition::LessOrEqual(left, right)
+        | Proposition::LessThan(left, right) => {
+            left.scalar_type()
+                .as_integer()
+                .is_some_and(IntegerType::is_computational)
+                && right
+                    .scalar_type()
+                    .as_integer()
+                    .is_some_and(IntegerType::is_computational)
+        }
+        _ => false,
+    }
+}
+
 /// Bound construction needs a fact naming the queried value. Keep its original
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
+    has_scalar_order: bool,
+    has_integer_relation: bool,
+    has_math_composed_order: [bool; 2],
     family: crate::known::ValueFamily,
     by_value: ValueFactCsr,
     disjunctions_by_value: ValueFactCsr,
@@ -354,6 +377,9 @@ impl BoundFacts {
         let family = declarations.family().clone();
         let member_count = family.len();
         let mut has_mixed_or_shifted_order = false;
+        let mut has_scalar_order = false;
+        let mut has_integer_relation = false;
+        let mut has_math_composed_order = [false; 2];
         let mut by_value_pairs: Vec<(usize, usize)> = Vec::new();
         let mut by_value_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
@@ -433,22 +459,47 @@ impl BoundFacts {
             } else if matches!(fact.proposition(), Proposition::IntegerMathEqual(..)) {
                 math_equalities.push(index);
             }
-            has_mixed_or_shifted_order |= match fact.proposition() {
-                Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..) => true,
-                Proposition::Equal(l, r)
-                | Proposition::LessThan(l, r)
-                | Proposition::LessOrEqual(l, r) => {
-                    [l, r]
-                        .into_iter()
-                        .all(|t| t.scalar_type().as_integer().is_some())
-                        && [l, r]
-                            .into_iter()
-                            .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+            if !has_scalar_order
+                && matches!(
+                    fact.proposition(),
+                    Proposition::LessOrEqual(..) | Proposition::LessThan(..)
+                )
+            {
+                has_scalar_order = true;
+            }
+            if !has_integer_relation && is_integer_relation_proposition(fact.proposition()) {
+                has_integer_relation = true;
+            }
+            match fact.proposition() {
+                Proposition::IntegerMathLessOrEqual(left, right)
+                | Proposition::IntegerMathLessThan(left, right) => {
+                    if matches!(left, IntegerMathTerm::Add(..)) {
+                        has_math_composed_order[Direction::Upper.index()] = true;
+                    }
+                    if matches!(right, IntegerMathTerm::Add(..)) {
+                        has_math_composed_order[Direction::Lower.index()] = true;
+                    }
                 }
-                _ => false,
-            };
+                _ => {}
+            }
+            if !has_mixed_or_shifted_order {
+                has_mixed_or_shifted_order = match fact.proposition() {
+                    Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..) => true,
+                    Proposition::Equal(l, r)
+                    | Proposition::LessThan(l, r)
+                    | Proposition::LessOrEqual(l, r) => {
+                        [l, r]
+                            .into_iter()
+                            .all(|t| t.scalar_type().as_integer().is_some())
+                            && [l, r]
+                                .into_iter()
+                                .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+                    }
+                    _ => false,
+                };
+            }
             if fact_stamp == u32::MAX {
                 seen_slot_stamp.fill(0);
                 fact_stamp = 0;
@@ -476,6 +527,9 @@ impl BoundFacts {
         }
         Self {
             has_mixed_or_shifted_order,
+            has_scalar_order,
+            has_integer_relation,
+            has_math_composed_order,
             by_value: ValueFactCsr::from_member_pairs(
                 member_count,
                 &by_value_pairs,
@@ -498,6 +552,22 @@ impl BoundFacts {
 
     pub(in crate::proofs::prove) fn tracks_value(&self, value: ValueId) -> bool {
         self.family.contains_in_namespace(value)
+    }
+
+    pub(in crate::proofs::prove) fn value_facts(&self, value: ValueId) -> &[usize] {
+        self.by_value.get(&self.family, value)
+    }
+
+    pub(in crate::proofs::prove) fn has_scalar_order(&self) -> bool {
+        self.has_scalar_order
+    }
+
+    pub(in crate::proofs::prove) fn has_integer_relation(&self) -> bool {
+        self.has_integer_relation
+    }
+
+    pub(in crate::proofs::prove) fn has_math_composed_order(&self, direction: Direction) -> bool {
+        self.has_math_composed_order[direction.index()]
     }
 
     pub(in crate::proofs::prove) fn has_any_for(&self, value: ValueId) -> bool {

@@ -4,6 +4,78 @@ use super::super::*;
 use proof_admission::ClosedIntegerEvaluator;
 use semantic_vocabulary::IntegerMathLiteral;
 
+/// Collect guaranteed non-cancelling `(ValueId, IntegerType)` entries in a
+/// linear mathematical expression (`MathValue`, `IntegerLiteral`, `Add`,
+/// `Subtract`, and `Multiply` by a nonzero `IntegerLiteral`). Returns `false`
+/// for any other form so callers scan all integer relation facts.
+fn accumulate_linear_values(
+    term: &IntegerMathTerm,
+    scale: i128,
+    counts: &mut [Option<(ValueId, IntegerType, i128)>; 8],
+    len: &mut usize,
+) -> bool {
+    match term {
+        IntegerMathTerm::IntegerLiteral(_) => true,
+        IntegerMathTerm::MathValue { value, source_type } => {
+            for slot in &mut counts[..*len] {
+                if let Some((existing_value, existing_type, existing_coeff)) = slot
+                    && *existing_value == *value
+                    && *existing_type == *source_type
+                {
+                    let Some(sum) = existing_coeff.checked_add(scale) else {
+                        return false;
+                    };
+                    *existing_coeff = sum;
+                    return true;
+                }
+            }
+            if *len == counts.len() {
+                return false;
+            }
+            counts[*len] = Some((*value, *source_type, scale));
+            *len += 1;
+            true
+        }
+        IntegerMathTerm::Add(left, right) => {
+            accumulate_linear_values(left, scale, counts, len)
+                && accumulate_linear_values(right, scale, counts, len)
+        }
+        IntegerMathTerm::Subtract(left, right) => {
+            let Some(neg_scale) = scale.checked_neg() else {
+                return false;
+            };
+            accumulate_linear_values(left, scale, counts, len)
+                && accumulate_linear_values(right, neg_scale, counts, len)
+        }
+        IntegerMathTerm::Multiply(left, right) => {
+            let (inner, literal) = match (left.as_ref(), right.as_ref()) {
+                (IntegerMathTerm::IntegerLiteral(lit), inner)
+                | (inner, IntegerMathTerm::IntegerLiteral(lit)) => (inner, *lit),
+                _ => return false,
+            };
+            if literal.magnitude() == 0 {
+                return false;
+            }
+            let Ok(magnitude) = i128::try_from(literal.magnitude()) else {
+                return false;
+            };
+            let factor = if literal.negative() {
+                let Some(neg) = magnitude.checked_neg() else {
+                    return false;
+                };
+                neg
+            } else {
+                magnitude
+            };
+            let Some(next_scale) = scale.checked_mul(factor) else {
+                return false;
+            };
+            accumulate_linear_values(inner, next_scale, counts, len)
+        }
+        _ => false,
+    }
+}
+
 /// Find the offset left after isolating one occurrence of the subject in
 /// exact addition and subtraction. The remaining terms keep their own bounds.
 fn offset_from(term: &IntegerMathTerm, subject: &IntegerMathTerm) -> Option<IntegerMathTerm> {
@@ -257,8 +329,9 @@ impl Prover<'_> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Option<ProofNode> {
+        let indices = self.facts_bounding(term, direction)?;
         let mut fallback = None;
-        for &index in self.facts_bounding(term, direction).iter() {
+        for &index in indices.iter() {
             let Some(candidate) = self.mathematical_fact_image(index, term, direction) else {
                 continue;
             };
@@ -275,32 +348,148 @@ impl Prover<'_> {
         fallback
     }
 
+    /// Pick a tracked `ValueId` guaranteed to survive polynomial normalization
+    /// of `term` with the fewest indexed facts. Any fact bounding `term` must
+    /// mention this value (or appear in `BoundFacts::fallback`).
+    fn best_bound_value(&self, term: &IntegerMathTerm) -> Option<ValueId> {
+        match term {
+            IntegerMathTerm::MathValue { value, .. } => {
+                return self.bound_facts.tracks_value(*value).then_some(*value);
+            }
+            IntegerMathTerm::Add(left, right) => match (left.as_ref(), right.as_ref()) {
+                (IntegerMathTerm::MathValue { value, .. }, IntegerMathTerm::IntegerLiteral(_))
+                | (IntegerMathTerm::IntegerLiteral(_), IntegerMathTerm::MathValue { value, .. }) => {
+                    return self.bound_facts.tracks_value(*value).then_some(*value);
+                }
+                (
+                    IntegerMathTerm::MathValue { value: v1, .. },
+                    IntegerMathTerm::MathValue { value: v2, .. },
+                ) => {
+                    let mut best: Option<(ValueId, usize)> = None;
+                    for &v in [v1, v2] {
+                        if self.bound_facts.tracks_value(v) {
+                            let len = self.bound_facts.value_facts(v).len();
+                            if best.is_none_or(|(_, best_len)| len < best_len) {
+                                best = Some((v, len));
+                            }
+                        }
+                    }
+                    return best.map(|(v, _)| v);
+                }
+                _ => {}
+            },
+            IntegerMathTerm::Subtract(left, right) => match (left.as_ref(), right.as_ref()) {
+                (IntegerMathTerm::MathValue { value, .. }, IntegerMathTerm::IntegerLiteral(_))
+                | (IntegerMathTerm::IntegerLiteral(_), IntegerMathTerm::MathValue { value, .. }) => {
+                    return self.bound_facts.tracks_value(*value).then_some(*value);
+                }
+                (
+                    IntegerMathTerm::MathValue { value: v1, .. },
+                    IntegerMathTerm::MathValue { value: v2, .. },
+                ) if v1 != v2 => {
+                    let mut best: Option<(ValueId, usize)> = None;
+                    for &v in [v1, v2] {
+                        if self.bound_facts.tracks_value(v) {
+                            let len = self.bound_facts.value_facts(v).len();
+                            if best.is_none_or(|(_, best_len)| len < best_len) {
+                                best = Some((v, len));
+                            }
+                        }
+                    }
+                    return best.map(|(v, _)| v);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        let mut counts: [Option<(ValueId, IntegerType, i128)>; 8] = [None; 8];
+        let mut len = 0usize;
+        if !accumulate_linear_values(term, 1, &mut counts, &mut len) {
+            return None;
+        }
+        let mut best: Option<(ValueId, usize)> = None;
+        for (value, _, coeff) in counts[..len].iter().flatten().copied() {
+            if coeff == 0 || !self.bound_facts.tracks_value(value) {
+                continue;
+            }
+            let count = self.bound_facts.value_facts(value).len();
+            if best.is_none_or(|(_, best_len)| count < best_len) {
+                best = Some((value, count));
+            }
+        }
+        best.map(|(value, _)| value)
+    }
+
+    fn integer_relation_facts(&self) -> &[usize] {
+        self.integer_relation_facts.get_or_init(|| {
+            self.facts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, fact)| {
+                    search::fact_tables::is_integer_relation_proposition(fact.proposition())
+                        .then_some(index)
+                })
+                .collect()
+        })
+    }
+
     /// The facts that state a bound on `term` in `direction`, in fact order.
     /// The same terms are asked about under the same fixed facts many times,
     /// so the prover keeps each answer. It keeps no proof.
-    fn facts_bounding(&mut self, term: &IntegerMathTerm, direction: Direction) -> Arc<[usize]> {
+    fn facts_bounding(
+        &mut self,
+        term: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Option<Arc<[usize]>> {
+        if !self.bound_facts.has_integer_relation() {
+            return None;
+        }
+        let best_value = self.best_bound_value(term);
+        if let Some(value) = best_value
+            && self.bound_facts.value_facts(value).is_empty()
+            && self.bound_facts.fallback.is_empty()
+        {
+            return None;
+        }
         if let Some(found) = self.facts_bounding[direction.index()].get(term) {
             return found.clone();
         }
-        let form = proof_admission::integer_math_normal_form(term);
-        let found: Arc<[usize]> = (0..self.facts.len())
-            .filter(|&index| {
-                self.fact_relation(index).is_some_and(|relation| {
-                    relation.bounds_in(
-                        self.facts[index].proposition(),
-                        term,
-                        form.as_ref(),
-                        direction,
-                    )
-                })
-            })
-            .collect();
+        let mut term_form: Option<Option<proof_admission::IntegerMathNormalForm>> = None;
+        let mut matches: Vec<usize> = Vec::new();
+        if let Some(value) = best_value {
+            let mut cursor = BoundFactCursor::default();
+            while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+                let proposition = self.facts[index].proposition();
+                if !search::fact_tables::is_integer_relation_proposition(proposition) {
+                    continue;
+                }
+                if self.fact_relation(index).is_some_and(|relation| {
+                    relation.bounds_in(proposition, term, &mut term_form, direction)
+                }) {
+                    matches.push(index);
+                }
+            }
+        } else {
+            for &index in self.integer_relation_facts() {
+                let proposition = self.facts[index].proposition();
+                if self.fact_relation(index).is_some_and(|relation| {
+                    relation.bounds_in(proposition, term, &mut term_form, direction)
+                }) {
+                    matches.push(index);
+                }
+            }
+        }
+        let found: Option<Arc<[usize]>> = (!matches.is_empty()).then(|| Arc::from(matches));
         self.facts_bounding[direction.index()].insert(term.clone(), found.clone());
         found
     }
 
     /// The fact as a mathematical relation, read once for this prover.
     fn fact_relation(&self, index: usize) -> Option<&FactRelation> {
+        let proposition = self.facts[index].proposition();
+        if !search::fact_tables::is_integer_relation_proposition(proposition) {
+            return None;
+        }
         let relations = self.fact_relations.get_or_init(|| {
             (0..self.facts.len())
                 .map(|_| std::cell::OnceCell::new())
@@ -308,7 +497,7 @@ impl Prover<'_> {
         });
         relations[index]
             .get_or_init(|| {
-                let lifted = match self.facts[index].proposition() {
+                let lifted = match proposition {
                     scalar @ (Proposition::Equal(..)
                     | Proposition::LessThan(..)
                     | Proposition::LessOrEqual(..)) => {
@@ -316,15 +505,16 @@ impl Prover<'_> {
                     }
                     _ => None,
                 };
-                let order = lifted.as_ref().unwrap_or(self.facts[index].proposition());
-                let forms = ordering::premise_order::math_order(order).map(|(_, left, right)| {
-                    [left, right].map(proof_admission::integer_math_normal_form)
-                });
-                Some(FactRelation { lifted, forms })
+                Some(FactRelation {
+                    lifted,
+                    forms: [std::cell::OnceCell::new(), std::cell::OnceCell::new()],
+                })
             })
             .as_ref()
     }
 
+    /// Build a bound image from a fact already confirmed by `facts_bounding`
+    /// to bound `term` in `direction`.
     fn mathematical_fact_image(
         &self,
         index: usize,
@@ -333,9 +523,6 @@ impl Prover<'_> {
     ) -> Option<ProofNode> {
         let fact = &self.facts[index];
         let relation = self.fact_relation(index)?;
-        if !relation.bounds_in(fact.proposition(), term, None, direction) {
-            return None;
-        }
         let lifted = relation.lifted.is_some();
         let order = relation.lifted.as_ref().unwrap_or(fact.proposition());
         let proof = || {
@@ -433,6 +620,9 @@ impl Prover<'_> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Option<ProofNode> {
+        if !self.bound_facts.has_math_composed_order(direction) {
+            return None;
+        }
         let mut fallback = None;
         for index in 0..self.facts.len() {
             let actual = match (self.facts[index].proposition(), direction) {
@@ -452,7 +642,11 @@ impl Prover<'_> {
                 continue;
             }
             let actual = actual.clone();
-            let Some(existing) = self.mathematical_fact_image(index, &actual, direction) else {
+            let Some(existing) = self.mathematical_order_image(
+                self.facts[index].proof(&self.facts),
+                &actual,
+                direction,
+            ) else {
                 continue;
             };
             let (left, right) = match direction {
@@ -542,7 +736,8 @@ impl Prover<'_> {
         right: &IntegerMathTerm,
     ) -> Option<ProofNode> {
         let goal = Proposition::IntegerMathLessOrEqual(left.clone(), right.clone());
-        for fact in &self.facts {
+        for &index in self.integer_relation_facts() {
+            let fact = &self.facts[index];
             let lifted;
             let (a, b) = match fact.proposition() {
                 Proposition::IntegerMathEqual(a, b) => (a, b),
@@ -772,8 +967,8 @@ pub(super) fn image_makes_progress(
 pub(in crate::proofs::prove) struct FactRelation {
     /// The mathematical relation a scalar comparison lifts to.
     lifted: Option<Proposition>,
-    /// The normal forms of an order's lesser and greater side.
-    forms: Option<[Option<proof_admission::IntegerMathNormalForm>; 2]>,
+    /// The normal forms of an order's lesser and greater side, computed on demand.
+    forms: [std::cell::OnceCell<Option<proof_admission::IntegerMathNormalForm>>; 2],
 }
 
 impl FactRelation {
@@ -786,7 +981,7 @@ impl FactRelation {
         &self,
         original: &Proposition,
         term: &IntegerMathTerm,
-        form: Option<&proof_admission::IntegerMathNormalForm>,
+        form: &mut Option<Option<proof_admission::IntegerMathNormalForm>>,
         direction: Direction,
     ) -> bool {
         let order = self.lifted.as_ref().unwrap_or(original);
@@ -803,9 +998,23 @@ impl FactRelation {
         if actual == term {
             return true;
         }
-        if let (Some(form), Some(Some(actual))) =
-            (form, self.forms.as_ref().map(|forms| forms[side].as_ref()))
-            && form != actual
+        if matches!(
+            actual,
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+        ) && matches!(
+            term,
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+        ) {
+            return false;
+        }
+        let term_form = form
+            .get_or_insert_with(|| proof_admission::integer_math_normal_form(term))
+            .as_ref();
+        let actual_form = self.forms[side]
+            .get_or_init(|| proof_admission::integer_math_normal_form(actual))
+            .as_ref();
+        if let (Some(term_form), Some(actual_form)) = (term_form, actual_form)
+            && term_form != actual_form
         {
             return false;
         }
