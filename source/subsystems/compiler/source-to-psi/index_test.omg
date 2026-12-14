@@ -3303,6 +3303,39 @@ machine index_stream_integer_operands(
     }
 }
 
+machine index_signed_wide_expressions(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let expressions: @[u8] = "public const LOW: i64 = -9223372036854775807i64 - 1i64; const HIGH: i64 = -1i64 - LOW; const STEP: i64 = LOW * 1i64; const DIV: i64 = -19i64 / 2i64; const ZERO: i64 = LOW + HIGH + 1i64;";
+    require_true(|index|::scan_file(expressions, tokens, program) && program.decl_count == 5);
+    let low: |tables|::ConstantOperand = |tables|::constant_operand(program.decls[1]);
+    require_true(low.negative == 1 && low.magnitude == 9223372036854775808u64);
+    require_true(program.decls[2].const_val == 9223372036854775807u64 && program.decls[3].const_val == program.decls[1].const_val);
+    let quotient: |tables|::ConstantOperand = |tables|::constant_operand(program.decls[4]);
+    require_true(quotient.negative == 1 && quotient.magnitude == 9 && program.decls[5].const_val == 0);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(expressions, program, 0, 1, true, @mutable declarations);
+    require_true(declarations.entries[1].ret_ty == |psi|::TY_I64 && declarations.entries[1].const_val == 9223372036854775808u64 && (declarations.entries[1].flags & |tables|::FLAG_CONST_NEGATIVE) != 0);
+    require_true((declarations.entries[5].flags & |tables|::FLAG_CONST_NEGATIVE) == 0);
+    let bits: @[u8] = "const MASK: i64 = 13i64 & 7i64; const EDGE: i64 = -1i64 << 63; const HALF: i64 = -3i64 >> 1; const REM: i64 = -19i64 % 2i64; const VALUE: i64 = 3i64 + 4i64 as i64;";
+    require_true(|index|::scan_file(bits, tokens, program) && program.decl_count == 5);
+    require_true(program.decls[1].const_val == 5 && program.decls[2].const_val == 9223372036854775808u64);
+    require_true(program.decls[3].const_val == 18446744073709551614u64 && program.decls[4].const_val == 18446744073709551615u64 && program.decls[5].const_val == 7);
+    require_true(!|index|::scan_file("const BAD: i64 = 1i64 << 63;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = -9223372036854775807i64 - 2i64;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = 9223372036854775807i64 + 1i64 - 1i64;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = -9223372036854775808i64 / -1i64;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = 4611686018427387904i64 * 2i64;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i64 = 1i64 / 0i64;", tokens, program));
+    require_true(!|index|::scan_file("const LOW: i64 = -9223372036854775808i64; const BAD: i64 = -LOW;", tokens, program));
+}
+
 machine index_literal_constant_carriers(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena

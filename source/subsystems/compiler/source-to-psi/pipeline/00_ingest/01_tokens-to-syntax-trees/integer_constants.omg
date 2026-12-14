@@ -274,7 +274,7 @@ data ConstStackStep [copy] {
     on: u64;
 }
 
-machine op_code(
+public machine op_code(
     k: u16
 ) -> u8 {
     match k {
@@ -290,7 +290,7 @@ machine op_code(
         _ -> 0
     }
 }
-machine op_prec(
+public machine op_prec(
     op: u8
 ) -> u8 {
     match op {
@@ -303,6 +303,7 @@ machine op_prec(
         8 -> 5,
         9 -> 6,
         10 -> 6,
+        11 -> 6,
         _ -> 0
     }
 }
