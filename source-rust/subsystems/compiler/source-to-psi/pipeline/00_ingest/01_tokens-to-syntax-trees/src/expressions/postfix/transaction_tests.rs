@@ -89,6 +89,72 @@ fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
 }
 
 #[test]
+fn standalone_static_integers_need_no_expression_or_type_rows() {
+    let source_id = source_text::SourceId(7);
+    let tokens = crate::frontend_fixture::Lexer::new("::<42 /* gap */,0xffu32>()")
+        .tokenize()
+        .unwrap();
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let initial_type_count = syntax.type_references.type_reference_count();
+    let (call, rest) = try_parse_static_machine_arguments(&mut syntax, input)
+        .unwrap()
+        .unwrap();
+    assert!(rest.at_punctuation(PunctuationKind::LeftParen));
+    assert_eq!(call.arguments.len(), 2);
+    for (argument, expected_value, has_landing) in [
+        (&call.arguments[0], 42, false),
+        (&call.arguments[1], 255, true),
+    ] {
+        let literal = argument.const_literal.as_ref().unwrap();
+        assert_eq!(literal.value_i64(), Some(expected_value));
+        assert_eq!(literal.landing().is_some(), has_landing);
+        assert!(!argument.type_reference.is_valid());
+        assert!(argument.path.is_empty());
+    }
+    assert_eq!(syntax.expressions.iter_expressions().count(), 0);
+    assert_eq!(
+        syntax.type_references.type_reference_count(),
+        initial_type_count
+    );
+}
+
+#[test]
+fn static_addition_keeps_both_operands_and_the_operator() {
+    let source = "machine prepare_buffer() { reserve_bytes::<42 + 1>() }";
+    let parsed = crate::tests::parse_source(source);
+    let call = parsed
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    let argument = &call.machine_arguments[0];
+    assert!(argument.const_literal.is_none());
+    let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) = parsed
+        .type_references
+        .type_reference(argument.type_reference)
+    else {
+        panic!("expected a constant expression");
+    };
+    let ExpressionNode::Binary(addition) = parsed.expressions.expression(*expression) else {
+        panic!("expected the entire addition");
+    };
+    assert_eq!(
+        addition.operator,
+        syntax_trees::expression::BinaryOperator::Add
+    );
+    for (operand, expected_value) in [(addition.left, 42), (addition.right, 1)] {
+        let ExpressionNode::Integer(literal) = parsed.expressions.expression(operand) else {
+            panic!("expected an integer operand");
+        };
+        assert_eq!(literal.value_i64(), Some(expected_value));
+    }
+}
+
+#[test]
 fn uninvoked_names_keep_their_arguments_and_source_spans() {
     let source = "machine f() { use_it(A::g::<'a, T, 2>, h::<'b>) }";
     let parsed = crate::tests::parse_source(source);
@@ -292,6 +358,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<T, 'late>()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
+        "::<42, 0xffu0>()",
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(spelling)
             .tokenize()
