@@ -953,7 +953,7 @@ public machine buf_span_eq_lit(
     |target_names|::span_eq(buffer, start, length, literal)
 }
 
-machine buf_spans_eq(
+public machine buf_spans_eq(
     buffer: @[u8],
     first_start: u64,
     first_len: u64,

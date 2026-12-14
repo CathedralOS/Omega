@@ -1614,8 +1614,11 @@ public machine register_transitive_pkg_deps(
         mutable info: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |pl_pool|::BuildDepList;
         let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, pidx as u16, ts, @mutable info, @mutable sub_deps);
-        let ok: bool = sub_ok && match sub_deps.count > 0 {
-            true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, ts, prog),
+        let ok: bool = match {
+            !sub_ok -> false,
+            pool.pkg_is_bundled[pidx] != 0 && (!info.is_package || !info.has_pkg_name || !|pl_pool|::buf_spans_eq(@pool.buf[..], pool.pkg_name_start[pidx], pool.pkg_name_len[pidx], info.pkg_name_s, info.pkg_name_l)) ->
+                |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
+            sub_deps.count > 0 -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, ts, prog),
             _ -> true
         };
         transition {
