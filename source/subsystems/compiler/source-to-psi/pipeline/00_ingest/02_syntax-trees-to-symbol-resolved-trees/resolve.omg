@@ -2651,6 +2651,16 @@ machine expand_type_reference_work(
                         |syntax_types|::TypeReferenceNode::ConstExpression { expression } -> {
                             push_work(work, WorkItem::Expr { handle: expression });
                         },
+                        // Stage 01 only admits callable syntax as the entire expansion
+                        // of an alias. The signature pass consumes that root directly.
+                        |syntax_types|::TypeReferenceNode::Callable { .. } ->
+                            |unit|::record_diagnostic(
+                                resolved,
+                                |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
+                                |syntax_spans|::SyntaxSpan { .. },
+                                |syntax_spans|::SyntaxSpan { .. },
+                                |unit|::SYMBOL_KIND_TYPE_ALIAS
+                            ),
                         |syntax_types|::TypeReferenceNode::SomeOpening { .. } -> {},
                         |syntax_types|::TypeReferenceNode::StaticSelection { selection } -> {
                             let selection_index: u64 = validate_handle(selection, generation, tables.expressions.static_arguments.length);
@@ -3699,31 +3709,34 @@ machine resolve_signatures_pass(
                 },
                 |unit|::RootDeclaration::TypeAlias { definition } -> {
                     push_generic_parameters_to_scope(source, definition.generics, tables, generation, scope, work, resolved);
-                    run_type_ref_work(source, definition.expansion, tables, generation, scope, work, resolved);
+                    let slot: u64 = validate_handle(definition.expansion, generation, tables.type_references.nodes.length);
+                    match slot < tables.type_references.count && slot < tables.type_references.nodes.length {
+                        true -> {
+                            let expansion: |syntax_types|::TypeReferenceNode = tables.type_references.nodes[slot];
+                            match expansion {
+                                |syntax_types|::TypeReferenceNode::Callable { signature } -> {
+                                    let span: |syntax_spans|::PageHandleSpan = |syntax_spans|::PageHandleSpan { start: signature, count: 1u32 };
+                                    resolve_signature_span(source, span, signatures, parameters, tables, generation, scope, work, resolved);
+                                },
+                                _ -> run_type_ref_work(source, definition.expansion, tables, generation, scope, work, resolved)
+                            };
+                        },
+                        false ->
+                            |unit|::record_diagnostic(
+                                resolved,
+                                |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
+                                definition.name.source_span.span,
+                                |syntax_spans|::SyntaxSpan { .. },
+                                |unit|::SYMBOL_KIND_TYPE_ALIAS
+                            )
+                    };
                 },
                 |unit|::RootDeclaration::Constant { declaration } -> {
                     run_type_ref_work(source, declaration.type_reference, tables, generation, scope, work, resolved);
                 },
                 |unit|::RootDeclaration::Trait { declaration } -> {
                     push_generic_parameters_to_scope(source, declaration.generics, tables, generation, scope, work, resolved);
-                    let req_check: SpanCheck = validate_handle_span(declaration.machines, generation, signatures.items.length);
-                    match req_check.valid {
-                        true ->
-                            resolve_trait_signature_types(
-                                source,
-                                signatures,
-                                parameters,
-                                tables,
-                                generation,
-                                scope,
-                                work,
-                                req_check.start_index,
-                                req_check.count,
-                                0u64,
-                                resolved
-                            ),
-                        false -> {}
-                    };
+                    resolve_signature_span(source, declaration.machines, signatures, parameters, tables, generation, scope, work, resolved);
                 },
                 |unit|::RootDeclaration::Capability { declaration } -> {
                     let cap_check: SpanCheck = validate_handle_span(declaration.members, generation, tables.capability_members.length);
@@ -3850,7 +3863,45 @@ machine resolve_signatures_pass(
         }
     }
 
-    machine resolve_trait_signature_types(
+    machine resolve_signature_span(
+        source_text: @[u8],
+        span: |syntax_spans|::PageHandleSpan,
+        sig_page: @|syntax_machines|::MachinePage,
+        param_page: @|syntax_machines|::ParameterPage,
+        syntax_tables: @|syntax_trees|::SyntaxTreeTables,
+        gen: u32,
+        lexical: @mutable LexicalScopeStack,
+        work_stack: @mutable WorkStack,
+        target_unit: @mutable |unit|::SymbolResolvedUnit
+    ) {
+        let checked: SpanCheck = validate_handle_span(span, gen, sig_page.items.length);
+        transition checked.valid && (checked.count == 0u64 || checked.last_index < (sig_page.used as u64)) {
+            true ->
+                resolve_signature_types(
+                    source_text,
+                    sig_page,
+                    param_page,
+                    syntax_tables,
+                    gen,
+                    lexical,
+                    work_stack,
+                    checked.start_index,
+                    checked.count,
+                    0u64,
+                    target_unit
+                ),
+            false ->
+                |unit|::record_diagnostic(
+                    target_unit,
+                    |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
+                    |syntax_spans|::SyntaxSpan { .. },
+                    |syntax_spans|::SyntaxSpan { .. },
+                    |unit|::SYMBOL_KIND_MACHINE
+                )
+        }
+    }
+
+    machine resolve_signature_types(
         source_text: @[u8],
         sig_page: @|syntax_machines|::MachinePage,
         param_page: @|syntax_machines|::ParameterPage,
@@ -3877,7 +3928,7 @@ machine resolve_signatures_pass(
                 resolve_parameter_types(source_text, requirement.parameters, param_page, syntax_tables, gen, lexical, work_stack, target_unit);
                 run_type_ref_work(source_text, requirement.return_type, syntax_tables, gen, lexical, work_stack, target_unit);
                 lexical.count = saved_depth;
-                resolve_trait_signature_types(
+                resolve_signature_types(
                     source_text,
                     sig_page,
                     param_page,

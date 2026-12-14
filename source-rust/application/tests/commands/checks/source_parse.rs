@@ -298,6 +298,54 @@ fn generic_declarations_and_diagnostics_match_the_hosted_cli() {
 }
 
 #[test]
+fn callable_aliases_and_stack_demands_match_the_hosted_cli() {
+    let compare = parser_comparison();
+    for source in [
+        "data F = machine();",
+        "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool crashes? Trap;",
+        "data F = machine() requires true; trait T { machine f(); }",
+        "boundary machine wait() stack /* limit */ 32 bytes reaches none;",
+        "boundary trait T { machine get() reaches none stack 32 bytes; }",
+    ] {
+        compare(source, None);
+    }
+    for (source, message) in [
+        ("data F = machine;", "parameter list of a callable alias"),
+        (
+            "data F = machine(x: T)",
+            "after the callable alias signature",
+        ),
+        (
+            "data F = machine() terminates by n;",
+            "bodyless requirement",
+        ),
+        (
+            "data F = machine() reaches <= Bound;",
+            "structural machine parameter",
+        ),
+        (
+            "data F = machine() stack 32 bytes;",
+            "bodyless foreign boundary",
+        ),
+        (
+            "machine f() stack 8 bytes;",
+            "allowed only on a `boundary machine`",
+        ),
+        (
+            "machine f() stack 8 bytes {}",
+            "only on a bodyless boundary",
+        ),
+        ("boundary machine f() stack 0 bytes;", "positive byte count"),
+        (
+            "boundary machine f() stack 8 bytes stack 16 bytes;",
+            "duplicate `stack",
+        ),
+    ] {
+        compare(source, Some(message));
+    }
+}
+
+#[test]
 fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
     let compare = parser_comparison();
 

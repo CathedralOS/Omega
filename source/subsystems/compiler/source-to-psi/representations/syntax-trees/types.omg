@@ -23,6 +23,8 @@ public data DomainConstraint [copy] {
 
 public data TypeReferenceNode [copy] {
     case Unit;
+    // A handle into the file's shared machine signature page.
+    case Callable(signature: |spans|::PageHandle);
     case Constrained(base_type: |spans|::PageHandle, constraints: |spans|::PageHandleSpan);
     case Named(name: StaticName);
     // A StaticMachineArgument on the expression table's static argument page.

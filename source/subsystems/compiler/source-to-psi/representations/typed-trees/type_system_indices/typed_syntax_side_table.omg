@@ -316,6 +316,59 @@ public machine unify_types(
     }
 }
 
+// Parameter and argument offsets are storage locations. The elements
+// at those offsets determine whether two constructed types are equal.
+machine same_arguments(
+    pool: @TypePool,
+    a: u32,
+    b: u32,
+    count: u32
+) -> bool {
+    let first: u64 = a as u64;
+    let second: u64 = b as u64;
+    let size: u64 = count as u64;
+    let used: u64 = pool.args_count as u64;
+    let end_a: u64 = first + size;
+    let end_b: u64 = second + size;
+    transition end_a <= used && end_b <= used && first <= end_a && end_a <= pool.args.length && second <= end_b && end_b <= pool.args.length {
+        true -> equal(@pool.args[first..end_a], @pool.args[second..end_b], 0u64),
+        false -> false
+    }
+
+    machine equal(
+        a: @[u32],
+        b: @[u32],
+        index: u64
+    ) -> bool
+        requires index <= a.length
+        terminates by a.length - index
+    {
+        transition {
+            index == a.length -> index == b.length,
+            index >= b.length || a[index] != b[index] -> false,
+            _ -> equal(a, b, index + 1)
+        }
+    }
+}
+
+machine same_type(
+    pool: @TypePool,
+    slot: u64,
+    kind: u8,
+    a: u32,
+    b: u32,
+    c: u32
+) -> bool
+    requires slot < MAX_TYPES
+{
+    transition {
+        pool.kind[slot] != kind -> false,
+        kind == TY_KIND_MACHINE -> pool.data_c[slot] == c && pool.data_b[slot] == b && same_arguments(pool, pool.data_a[slot], a, b),
+        kind == TY_KIND_GENERIC_INSTANCE -> pool.data_a[slot] == a && pool.data_c[slot] == c && same_arguments(pool, pool.data_b[slot], b, c),
+        _ -> pool.data_a[slot] == a && pool.data_b[slot] == b && pool.data_c[slot] == c
+    }
+}
+
 public machine intern_type(
     pool: @mutable TypePool,
     kind: u8,
@@ -361,7 +414,7 @@ public machine intern_type(
     {
         transition slot < limit {
             true -> {
-                transition pool.kind[slot] == kind && pool.data_a[slot] == data_a && pool.data_b[slot] == data_b && pool.data_c[slot] == data_c {
+                transition same_type(pool, slot, kind, data_a, data_b, data_c) {
                     true -> (slot + 1u64) as u32,
                     false -> scan(pool, kind, data_a, data_b, data_c, slot + 1u64, limit)
                 }

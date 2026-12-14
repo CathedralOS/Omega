@@ -46,6 +46,7 @@ public const KIND_VARIANT: u8 = |rside|::KIND_VARIANT;
 public const KIND_FIELD: u8 = |rside|::KIND_FIELD;
 public const KIND_LIFETIME_PARAM: u8 = |rside|::KIND_LIFETIME_PARAM;
 public const KIND_BLOCK_SCOPE: u8 = |rside|::KIND_BLOCK_SCOPE;
+public const KIND_SIGNATURE_SCOPE: u8 = |rside|::KIND_SIGNATURE_SCOPE;
 
 public const NS_TYPE: u32 = |rside|::NS_TYPE;
 public const NS_VALUE: u32 = |rside|::NS_VALUE;
@@ -1575,14 +1576,18 @@ machine enqueue_domain_constraints(
 machine drain_worklist(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    step(source, tables, stack, WORKLIST_FUEL, resolved)
+    step(source, tables, signatures, parameters, stack, WORKLIST_FUEL, resolved)
 
     machine step(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
         stack: @mutable WorkStack,
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
@@ -1597,7 +1602,7 @@ machine drain_worklist(
                     true -> {
                         let item: WorkItem = stack.items[top_index];
                         match {
-                            item.kind == WORK_TYPE -> process_type_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_TYPE -> process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_EXPR -> process_expr_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_STMT -> process_stmt_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
@@ -1605,7 +1610,7 @@ machine drain_worklist(
                             item.kind == WORK_DISPATCH_ARM -> process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             _ -> {}
                         };
-                        step(source, tables, stack, fuel - 1u64, resolved)
+                        step(source, tables, signatures, parameters, stack, fuel - 1u64, resolved)
                     },
                     false -> {}
                 }
@@ -1622,6 +1627,8 @@ machine drain_worklist(
     machine process_type_item(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
         stack: @mutable WorkStack,
@@ -1637,6 +1644,33 @@ machine drain_worklist(
                         let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
                         match node {
                             |types|::TypeReferenceNode::Unit -> {},
+                            |types|::TypeReferenceNode::Callable { signature } -> {
+                                let at: u64 = signature.arena_index as u64;
+                                transition signature.generation == handle.generation && at > 0 && at <= (signatures.used as u64) && at <= signatures.items.length {
+                                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                    true -> {
+                                        let item: |machines|::Machine = signatures.items[at - 1];
+                                        let scope: u32 = insert_symbol_raw(
+                                            resolved,
+                                            KIND_SIGNATURE_SCOPE,
+                                            scope_symbol,
+                                            0u32,
+                                            false,
+                                            (at - 1) as u32,
+                                            item.span.span.start,
+                                            item.span.span.end
+                                        );
+                                        match scope != SYMBOL_NONE {
+                                            true -> {
+                                                resolved.type_syms[slot] = scope;
+                                                index_generic_parameters(source, tables, item.generics, scope, resolved);
+                                                enqueue_signature(source, tables, parameters, item, scope, stack, resolved);
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                }
+                            },
                             |types|::TypeReferenceNode::Named { name } -> {
                                 resolved.type_syms[slot] = resolve_static_name(source, tables, name, scope_symbol, NS_TYPE, resolved);
                             },
@@ -1928,6 +1962,8 @@ machine drain_worklist(
 public machine resolve_type_reference(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     handle: |rel|::PageHandle,
     scope_symbol: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -1935,7 +1971,7 @@ public machine resolve_type_reference(
     mutable stack: WorkStack;
     stack.len = 0u64;
     push_work(@mutable stack, WORK_TYPE, handle, scope_symbol, resolved);
-    drain_worklist(source, tables, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
     transition handle.arena_index > 0u32 && is_ok(resolved) {
         true -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
@@ -1951,6 +1987,8 @@ public machine resolve_type_reference(
 public machine resolve_expression(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     handle: |rel|::PageHandle,
     scope_symbol: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -1958,7 +1996,7 @@ public machine resolve_expression(
     mutable stack: WorkStack;
     stack.len = 0u64;
     push_work(@mutable stack, WORK_EXPR, handle, scope_symbol, resolved);
-    drain_worklist(source, tables, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
     transition handle.arena_index > 0u32 && is_ok(resolved) {
         true -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
@@ -1974,6 +2012,8 @@ public machine resolve_expression(
 public machine resolve_data_types(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     definition: |decl|::DataDefinition,
     data_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -1984,7 +2024,7 @@ public machine resolve_data_types(
             let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
             let count: u64 = members_span.count as u64;
             transition start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
-                true -> walk_members(source, tables, start_slot, 0u64, count, data_sym, resolved),
+                true -> walk_members(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
@@ -1994,6 +2034,8 @@ public machine resolve_data_types(
     machine walk_members(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
         start_slot: u64,
         offset: u64,
         count: u64,
@@ -2008,13 +2050,13 @@ public machine resolve_data_types(
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
                 match member {
                     |decl|::DataMember::Field { value } -> {
-                        _ = resolve_type_reference(source, tables, value.type_reference, data_sym, resolved);
+                        _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
                     },
                     |decl|::DataMember::Variant { name, payload } -> {
-                        resolve_payload_fields(source, tables, payload, data_sym, resolved);
+                        resolve_payload_fields(source, tables, signatures, parameters, payload, data_sym, resolved);
                     }
                 };
-                walk_members(source, tables, start_slot, offset + 1u64, count, data_sym, resolved)
+                walk_members(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, resolved)
             },
             false -> {}
         }
@@ -2023,6 +2065,8 @@ public machine resolve_data_types(
     machine resolve_payload_fields(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
         payload_span: |rel|::PageHandleSpan,
         data_sym: u32,
         resolved: @mutable ResolvedSyntaxSideTable
@@ -2032,7 +2076,7 @@ public machine resolve_data_types(
                 let start_slot: u64 = (payload_span.start.arena_index - 1u32) as u64;
                 let count: u64 = payload_span.count as u64;
                 transition start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot {
-                    true -> walk_payload(source, tables, start_slot, 0u64, count, data_sym, resolved),
+                    true -> walk_payload(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, resolved),
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
             },
@@ -2043,6 +2087,8 @@ public machine resolve_data_types(
     machine walk_payload(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
         start_slot: u64,
         offset: u64,
         count: u64,
@@ -2055,8 +2101,8 @@ public machine resolve_data_types(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let field_decl: |decl|::DataField = tables.payload_fields[start_slot + offset];
-                _ = resolve_type_reference(source, tables, field_decl.type_reference, data_sym, resolved);
-                walk_payload(source, tables, start_slot, offset + 1u64, count, data_sym, resolved)
+                _ = resolve_type_reference(source, tables, signatures, parameters, field_decl.type_reference, data_sym, resolved);
+                walk_payload(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, resolved)
             },
             false -> {}
         }
@@ -2066,16 +2112,20 @@ public machine resolve_data_types(
 public machine resolve_type_alias_types(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     definition: |decl|::TypeAliasDefinition,
     alias_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    _ = resolve_type_reference(source, tables, definition.expansion, alias_sym, resolved);
+    _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
 }
 
 public machine resolve_domain_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     declaration: |decl|::DomainDefinition,
     sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -2098,7 +2148,7 @@ public machine resolve_domain_declaration(
             stack.len = 0u64;
             enqueue_handle_slice(@tables.type_references.arguments[..used], arguments, WORK_TYPE, sym, @mutable stack, resolved);
             push_work(@mutable stack, WORK_TYPE, declaration.target_type, sym, resolved);
-            drain_worklist(source, tables, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
         }
     }
 }
@@ -2106,46 +2156,54 @@ public machine resolve_domain_declaration(
 public machine resolve_const_body(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
     declaration: |decl|::ConstSyntax,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    _ = resolve_type_reference(source, tables, declaration.type_reference, ROOT_SYMBOL, resolved);
-    _ = resolve_expression(source, tables, declaration.initializer, ROOT_SYMBOL, resolved);
+    _ = resolve_type_reference(source, tables, signatures, parameters, declaration.type_reference, ROOT_SYMBOL, resolved);
+    _ = resolve_expression(source, tables, signatures, parameters, declaration.initializer, ROOT_SYMBOL, resolved);
 }
 
 machine resolve_single_machine_body(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
     declaration: |machines|::Machine,
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolve_and_bind_parameters(source, tables, parameters, declaration.parameters, machine_sym, resolved);
-    _ = resolve_type_reference(source, tables, declaration.return_type, machine_sym, resolved);
     mutable stack: WorkStack;
     stack.len = 0u64;
     enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
-    drain_worklist(source, tables, @mutable stack, resolved);
+    enqueue_signature(source, tables, parameters, declaration, machine_sym, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+}
 
-    machine resolve_and_bind_parameters(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        parameters: @|machines|::ParameterPage,
-        param_span: |rel|::PageHandleSpan,
-        machine_sym: u32,
-        resolved: @mutable ResolvedSyntaxSideTable
-    ) {
-        transition param_span.count > 0u32 && param_span.start.arena_index > 0u32 && is_ok(resolved) {
-            true -> {
-                let start_slot: u64 = (param_span.start.arena_index - 1u32) as u64;
-                let count: u64 = param_span.count as u64;
-                transition start_slot <= parameters.items.length && count <= parameters.items.length - start_slot {
-                    true -> walk_params(source, tables, parameters, start_slot, 0u64, count, machine_sym, resolved),
-                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-                }
-            },
-            false -> {}
+machine enqueue_signature(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    push_work(stack, WORK_TYPE, declaration.return_type, machine_sym, resolved);
+    let span: |rel|::PageHandleSpan = declaration.parameters;
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    let used: u64 = parameters.used as u64;
+    transition {
+        count == 0 || !is_ok(resolved) -> {},
+        first == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+        _ -> {
+            let start_slot: u64 = first - 1;
+            transition start_slot <= parameters.items.length && count <= parameters.items.length - start_slot && start_slot + count <= used {
+                true -> walk_params(source, tables, parameters, start_slot, 0u64, count, count, machine_sym, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
         }
     }
 
@@ -2156,16 +2214,27 @@ machine resolve_single_machine_body(
         start_slot: u64,
         offset: u64,
         count: u64,
+        remaining: u64,
         machine_sym: u32,
+        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        requires offset <= count && start_slot <= parameters.items.length && count <= parameters.items.length - start_slot
+        requires offset <= count
+            && start_slot <= parameters.items.length
+            && count <= parameters.items.length - start_slot
+            && remaining <= parameters.items.length - start_slot
         terminates by count - offset
     {
-        transition offset < count && is_ok(resolved) {
+        transition offset < count && remaining > 0u64 && is_ok(resolved) {
             true -> {
                 let param: |machines|::StateParameterNode = parameters.items[start_slot + offset];
-                _ = resolve_type_reference(source, tables, param.type_reference, machine_sym, resolved);
+                // Bind in declaration order. Push types in reverse so the
+                // LIFO worklist reports the first unresolved parameter first.
+                let reverse: u64 = start_slot + (remaining - 1u64);
+                match reverse < parameters.items.length {
+                    true -> push_work(stack, WORK_TYPE, parameters.items[reverse].type_reference, machine_sym, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                };
                 bind_runtime_name(
                     source,
                     @tables.type_references.generated_names,
@@ -2175,7 +2244,7 @@ machine resolve_single_machine_body(
                     (start_slot + offset) as u32,
                     resolved
                 );
-                walk_params(source, tables, parameters, start_slot, offset + 1u64, count, machine_sym, resolved)
+                walk_params(source, tables, parameters, start_slot, offset + 1u64, count, remaining - 1u64, machine_sym, stack, resolved)
             },
             false -> {}
         }
@@ -2185,21 +2254,23 @@ machine resolve_single_machine_body(
 public machine resolve_machine_body(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
     members: @[|ids|::Identifier],
     declaration: |machines|::Machine,
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolve_single_machine_body(source, tables, parameters, declaration, machine_sym, resolved);
+    resolve_single_machine_body(source, tables, signatures, parameters, declaration, machine_sym, resolved);
     mutable work: MachineWorkStack;
     work.len = 0u64;
     push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
-    drain_nested_bodies(source, tables, parameters, members, @mutable work, WORKLIST_FUEL, resolved);
+    drain_nested_bodies(source, tables, signatures, parameters, members, @mutable work, WORKLIST_FUEL, resolved);
 
     machine drain_nested_bodies(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
         parameters: @|machines|::ParameterPage,
         members: @[|ids|::Identifier],
         work: @mutable MachineWorkStack,
@@ -2224,9 +2295,9 @@ public machine resolve_machine_body(
                                 let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
                                 transition nested_sym != SYMBOL_NONE {
                                     true -> {
-                                        resolve_single_machine_body(source, tables, parameters, nested, nested_sym, resolved);
+                                        resolve_single_machine_body(source, tables, signatures, parameters, nested, nested_sym, resolved);
                                         push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
-                                        drain_nested_bodies(source, tables, parameters, members, work, fuel - 1u64, resolved)
+                                        drain_nested_bodies(source, tables, signatures, parameters, members, work, fuel - 1u64, resolved)
                                     },
                                     false ->
                                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)

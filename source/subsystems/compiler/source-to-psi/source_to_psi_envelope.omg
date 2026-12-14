@@ -200,14 +200,33 @@ public machine resolve_parsed_file(
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } ->
-                                |stage02_resolve|::resolve_data_types(source, @roots.tables, definition, sym, resolved),
+                                |stage02_resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved),
                             |records|::DataItem::Alias { definition } ->
-                                |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, definition, sym, resolved)
+                                |stage02_resolve|::resolve_type_alias_types(
+                                    source,
+                                    @roots.tables,
+                                    @roots.signatures,
+                                    @roots.parameters,
+                                    definition,
+                                    sym,
+                                    resolved
+                                )
                         },
-                    |parser|::Root::Domain { declaration } -> |stage02_resolve|::resolve_domain_declaration(source, @roots.tables, declaration, sym, resolved),
-                    |parser|::Root::Constant { declaration } -> |stage02_resolve|::resolve_const_body(source, @roots.tables, declaration, resolved),
+                    |parser|::Root::Domain { declaration } ->
+                        |stage02_resolve|::resolve_domain_declaration(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
+                    |parser|::Root::Constant { declaration } ->
+                        |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
                     |parser|::Root::Machine { declaration } ->
-                        |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.parameters, members, declaration, sym, resolved),
+                        |stage02_resolve|::resolve_machine_body(
+                            source,
+                            @roots.tables,
+                            @roots.signatures,
+                            @roots.parameters,
+                            members,
+                            declaration,
+                            sym,
+                            resolved
+                        ),
                     _ -> {}
                 };
                 resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, resolved)
@@ -312,7 +331,7 @@ public machine type_resolved_file(
                                     root_index as u32,
                                     |rside|::KIND_TYPE_ALIAS
                                 );
-                                |stage03_type|::type_type_alias(@roots.tables, resolved, definition, alias_sym, typed);
+                                |stage03_type|::type_type_alias(@roots.tables, resolved, @roots.signatures, @roots.parameters, definition, alias_sym, typed);
                             },
                             _ -> {}
                         },

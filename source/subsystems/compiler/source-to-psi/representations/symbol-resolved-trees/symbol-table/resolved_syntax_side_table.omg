@@ -36,6 +36,7 @@ public const KIND_LIFETIME_PARAM: u8 = 17u8;
 public const KIND_BLOCK_SCOPE: u8 = 18u8;
 // These declarations refer to pattern syntax, never a local statement slot.
 public const KIND_PATTERN_BINDING: u8 = 19u8;
+public const KIND_SIGNATURE_SCOPE: u8 = 20u8;
 
 // Lookup namespace masks.
 public const NS_TYPE: u32 = 1u32;

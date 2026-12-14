@@ -103,6 +103,13 @@ machine parse_prefix(
                     transition {
                         declaration.service_reach_is_installation_bound && declaration.bodyless && (!declaration.boundary || declaration.satisfies_clause.arena_index != 0) ->
                             invalid_bound(stream, rest, declaration.boundary),
+                        !declaration.boundary && declaration.admitted_same_stack_bytes != 0 ->
+                            Result::Refused {
+                                error: |expected|::machine_clause(
+                                    |contracts|::Issue::StackOnOrdinary,
+                                    |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                )
+                            },
                         declaration.bodyless && !declaration.boundary && declaration.satisfies_clause.arena_index != 0 ->
                             Result::Refused {
                                 error: |expected|::machine_clause(

@@ -4,6 +4,8 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_token_input}/literals.omg;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -27,6 +29,14 @@ public data Issue [copy] {
     case DuplicateTermination;
     case DuplicateSuspend;
     case DuplicateBlock;
+    case StackDuplicate;
+    case StackZero;
+    case StackLarge;
+    case StackOnBody;
+    case StackOnRequirement;
+    case StackOnOrdinary;
+    case SignatureRank;
+    case SignatureTermination;
     case BareTermination;
     case ConflictingRank;
     case ConflictingOptOut;
@@ -73,12 +83,20 @@ data Step [copy] {
     case Incomplete;
 }
 
+// contracts/signatures.rs and contracts/clauses.rs consume the same
+// clause rows. A trait requirement or structural signature has no rank.
+data ClauseContext [copy] {
+    first: u32;
+    signature: bool;
+    stack_site: |input|::ParserCursor;
+}
+
 public machine parse_machine_clauses(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
-    method: bool,
+    signature: bool,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
@@ -89,7 +107,7 @@ public machine parse_machine_clauses(
     item.declares_no_crash_route = true;
     item.suspend_modality = |semantics|::MODALITY_NEVER;
     item.block_modality = |semantics|::MODALITY_NEVER;
-    let first: u32 = page.used;
+    let context: ClauseContext = ClauseContext { first: page.used, signature: signature, stack_site: cursor };
     mutable pending: |services|::Pending;
     pending.explicit = false;
     pending.bound = false;
@@ -97,8 +115,8 @@ public machine parse_machine_clauses(
     pending.invokes.argument_count = 0;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
-        !|keywords|::lexeme_equals(word, "satisfies") -> scan(source, stream, cursor, item, page, table, first, first, @mutable pending),
-        method -> invalid(stream, cursor, Issue::LateRequirement { method: true }),
+        !|keywords|::lexeme_equals(word, "satisfies") -> scan(source, stream, cursor, item, page, table, context, context.first, @mutable pending),
+        signature -> invalid(stream, cursor, Issue::LateRequirement { method: true }),
         _ -> {
             let generation: u32 = item.path.start.generation;
             transition |conformance|::parse(source, stream, |input|::cursor_advance(stream, cursor), generation, table) {
@@ -119,7 +137,7 @@ public machine parse_machine_clauses(
                             page.realizations[slot as u64] = binding;
                             page.realization_count = slot + 1u32;
                             item.satisfies_clause = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
-                            scan(source, stream, rest, item, page, table, first, first, @mutable pending)
+                            scan(source, stream, rest, item, page, table, context, context.first, @mutable pending)
                         }
                     }
                 }
@@ -146,17 +164,22 @@ machine scan(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    first: u32,
+    context: ClauseContext,
     index: u32,
     pending: @mutable |services|::Pending
 ) -> Result
     terminates by 4294967295u32 - index
     crashes? Trap
 {
+    let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
+    let end: bool = code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
     transition {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
-        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> {
+        end && declaration.admitted_same_stack_bytes != 0 && context.signature && (!declaration.boundary || code != |input|::PUNCT_SEMICOLON) ->
+            invalid(stream, cursor, Issue::StackOnRequirement),
+        end && declaration.admitted_same_stack_bytes != 0 && code == |input|::PUNCT_LEFT_BRACE -> invalid(stream, context.stack_site, Issue::StackOnBody),
+        end -> {
             mutable item: |syntax|::Machine = declaration;
             match index > first && first < 4294967295u32 {
                 true -> {
@@ -187,7 +210,7 @@ machine scan(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_clause(source, stream, cursor, @mutable item, table, pending, index == first);
+            let step: Step = take_clause(source, stream, cursor, @mutable item, table, pending, index == first, context.signature);
             transition step {
                 Step::Incomplete -> Result::Incomplete,
                 Step::Type { error, site } -> Result::Type { error: error, site: site },
@@ -265,7 +288,14 @@ machine scan(
                                                 }
                                             };
                                             page.used = index + 1u32;
-                                            scan(source, stream, next, item, page, table, first, index + 1u32, pending)
+                                            mutable following: ClauseContext = context;
+                                            match kind {
+                                                |syntax|::ClauseKind::Stack -> {
+                                                    following.stack_site = cursor;
+                                                },
+                                                _ -> {}
+                                            };
+                                            scan(source, stream, next, item, page, table, following, index + 1u32, pending)
                                         }
                                     }
                                 }
@@ -311,7 +341,8 @@ machine take_clause(
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |services|::Pending,
-    first: bool
+    first: bool,
+    signature: bool
 ) -> Step
     crashes? Trap
 {
@@ -340,6 +371,7 @@ machine take_clause(
         word == |effects|::CLAUSE_WORD_RETIRED_EFFECTS -> Step::Invalid { issue: Issue::RetiredEffects, at: cursor },
         word == |effects|::CLAUSE_WORD_RETIRED_DECREASES -> Step::Invalid { issue: Issue::RetiredDecreases, at: cursor },
         word == |effects|::CLAUSE_WORD_RETIRED_INCREASES -> Step::Invalid { issue: Issue::RetiredIncreases, at: cursor },
+        word == |effects|::CLAUSE_WORD_STACK && |facts|::clause_boundary(source, stream, cursor) -> same_stack_demand(source, stream, cursor, after, item),
         word == |effects|::CLAUSE_WORD_TERMINATES -> {
             let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
             transition {
@@ -349,6 +381,8 @@ machine take_clause(
                     item.terminates_guarantee = false;
                     Step::Taken { kind: |syntax|::ClauseKind::TerminatesQuestion, rest: rest }
                 },
+                signature && |keywords|::lexeme_equals(next, "by") -> Step::Invalid { issue: Issue::SignatureRank, at: after },
+                signature -> Step::Invalid { issue: Issue::SignatureTermination, at: after },
                 |keywords|::lexeme_equals(next, "by") -> {
                     transition item.terminates_guarantee {
                         false -> Step::Invalid { issue: Issue::ConflictingRank, at: after },
@@ -411,6 +445,46 @@ machine take_clause(
             take_crash(source, stream, rest, mode, item.path.start.generation)
         },
         _ -> Step::Incomplete
+    }
+}
+
+// contracts/effects.rs::same_stack_demand. The fact boundary already
+// checked the three-token clause shape, including the unit.
+machine same_stack_demand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    number: |input|::ParserCursor,
+    item: @mutable |syntax|::Machine
+) -> Step {
+    transition item.admitted_same_stack_bytes != 0 {
+        true -> Step::Invalid { issue: Issue::StackDuplicate, at: cursor },
+        false -> {
+            transition |literals|::take_integer_literal(source, stream, number) {
+                |literals|::IntegerResult::Taken { value, rest,.. } -> {
+                    let size: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+                    transition {
+                        !size.some -> Step::Invalid { issue: Issue::StackLarge, at: number },
+                        size.value <= 0i64 -> Step::Invalid { issue: Issue::StackZero, at: number },
+                        _ -> {
+                            item.admitted_same_stack_bytes = size.value as u64;
+                            Step::Taken {
+                                kind: |syntax|::ClauseKind::Stack,
+                                rest: |input|::cursor_advance(stream, rest)
+                            }
+                        }
+                    }
+                },
+                |literals|::IntegerResult::Invalid -> Step::Expression {
+                        site: number,
+                        error: |expressions|::ExpressionError::InvalidInteger
+                    },
+                |literals|::IntegerResult::UnknownSuffix -> Step::Expression {
+                        site: number,
+                        error: |expressions|::ExpressionError::UnknownIntegerSuffix
+                    }
+            }
+        }
     }
 }
 

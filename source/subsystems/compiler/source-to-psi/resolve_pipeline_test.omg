@@ -209,6 +209,41 @@ public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let(
     };
 }
 
+public machine test_callable_alias_resolves_in_its_own_scope()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data More = machine(v: Visit<u64>) -> bool;";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let alias: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Visit", |envelope|::STAGE02_NS_TYPE);
+    require_ok(alias != 0u32);
+    require_ok(|envelope|::resolved_lookup_symbol(@workspace, alias, "T", |envelope|::STAGE02_NS_TYPE) != 0u32);
+    require_ok(|envelope|::resolved_lookup_symbol(@workspace, alias, "K", |envelope|::STAGE02_NS_TYPE) == 0u32);
+    match |envelope|::parse_and_resolve_text("data F = machine(v: Missing, w: Other) -> Result;", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } ->
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE && refusal.span_start == 20 && refusal.span_end == 27),
+        _ -> require_ok(false)
+    };
+    match |envelope|::parse_and_resolve_text("data F = machine<T>() -> T; data G = machine() -> T;", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_callable_aliases_have_structural_machine_types()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "data Box<T> { value: T; } data Read = machine(x: Box<u64>, enabled: bool) -> u64; data Other = machine(x: Box<u64>, enabled: u64) -> u64; machine read(item: Box<u64>, flag: bool) -> u64 { 1u64 }";
+    require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let alias: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Read", |envelope|::STAGE02_NS_TYPE);
+    let other: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Other", |envelope|::STAGE02_NS_TYPE);
+    let machine_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "read", |envelope|::STAGE02_NS_VALUE);
+    require_ok(alias != 0u32 && alias == machine_ty && alias != other);
+}
+
 public machine test_parse_resolve_and_type_full_program()
     satisfies ResolvePipelineTests::run
     crashes? Trap
