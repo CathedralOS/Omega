@@ -620,105 +620,83 @@ public machine fold_bit_op(
     }
 }
 
-machine wrap_add_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    let room: u64 = 18446744073709551615u64 - a;
-    transition b <= room {
-        true -> {
-            a + b
-        },
-        _ -> {
-            let excess: u64 = b - room;
-            transition excess >= 1u64 {
-                true -> {
-                    excess - 1u64
-                },
-                _ -> 0u64
-            }
-        }
-    }
-}
-
-machine wrap_sub_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    transition a >= b {
-        true -> {
-            a - b
-        },
-        _ -> {
-            let diff: u64 = b - a;
-            transition diff >= 1u64 {
-                true -> {
-                    (18446744073709551615u64 - diff) + 1u64
-                },
-                _ -> 0u64
-            }
-        }
-    }
-}
-
-// Shift-and-add exact mod-2^64 multiplication (0 overflow obligations).
-machine wrap_mul_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    step(a, b, 0u64, 0u64)
-
-    machine step(
-        x: u64,
-        y: u64,
-        acc: u64,
-        bit: u64
-    ) -> u64
-        requires bit <= 64u64
-        terminates by 64u64 - bit
-    {
-        transition bit < 64u64 {
-            true -> {
-                let next_acc: u64 = match (y & BIT64[bit]) != 0u64 {
-                    true -> wrap_add_u64(acc, x),
-                    _ -> acc
-                };
-                step(wrap_add_u64(x, x), y, next_acc, bit + 1u64)
-            },
-            _ -> acc
-        }
-    }
-}
-
-// Mirrors wrapping/exact arithmetic constant folding in `integer_binary.rs`.
+// Wrapping at 64 bits preserves the low bits for every narrower result.
 public machine fold_wrapping_arithmetic(
-    op: u8,
-    ty: IntType,
+    operator: u8,
+    scalar_type: IntType,
     left: IntVal,
     right: IntVal
 ) -> OptIntVal {
-    transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, left) && int_type_admits(ty, right) {
+    transition int_type_admits(scalar_type, left) && int_type_admits(scalar_type, right) {
         true -> {
-            let l: u64 = to_raw_bits(ty, left);
-            let r: u64 = to_raw_bits(ty, right);
-            let mask: u64 = LOW_MASKS[ty.bits as u64];
+            let left_bits: u64 = to_raw_bits(scalar_type, left);
+            let right_bits: u64 = to_raw_bits(scalar_type, right);
             transition {
-                op == ARITH_ADD -> OptIntVal {
+                operator == ARITH_ADD -> OptIntVal {
                         some: true,
-                        val: from_raw_bits(ty, wrap_add_u64(l, r) & mask)
+                        val: from_raw_bits(scalar_type, left_bits +% right_bits)
                     },
-                op == ARITH_SUB -> OptIntVal {
+                operator == ARITH_SUB -> OptIntVal {
                         some: true,
-                        val: from_raw_bits(ty, wrap_sub_u64(l, r) & mask)
+                        val: from_raw_bits(scalar_type, left_bits -% right_bits)
                     },
-                op == ARITH_MUL -> OptIntVal {
+                operator == ARITH_MUL -> OptIntVal {
                         some: true,
-                        val: from_raw_bits(ty, wrap_mul_u64(l, r) & mask)
+                        val: from_raw_bits(scalar_type, left_bits *% right_bits)
                     },
                 _ -> OptIntVal { some: false, val: int_val_u(0u64) }
             }
         },
         _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+}
+
+// Saturate in the carrier first, then clamp to the declared width.
+machine fold_saturating_arithmetic(
+    operator: u8,
+    scalar_type: IntType,
+    left: IntVal,
+    right: IntVal
+) -> OptIntVal {
+    let width: u64 = scalar_type.bits as u64;
+    transition {
+        width < 1u64 || width > 64u64 || !int_type_admits(scalar_type, left) || !int_type_admits(scalar_type, right) ->
+            OptIntVal { some: false, val: int_val_u(0u64) },
+        operator != ARITH_ADD && operator != ARITH_SUB && operator != ARITH_MUL -> OptIntVal { some: false, val: int_val_u(0u64) },
+        scalar_type.sign == SIGN_UNSIGNED -> {
+            let result: u64 = match {
+                operator == ARITH_ADD -> left.unsigned_val +| right.unsigned_val,
+                operator == ARITH_SUB -> left.unsigned_val -| right.unsigned_val,
+                _ -> left.unsigned_val *| right.unsigned_val
+            };
+            let maximum: u64 = LOW_MASKS[width];
+            let clamped: u64 = match result > maximum {
+                true -> maximum,
+                _ -> result
+            };
+            OptIntVal { some: true, val: int_val_u(clamped) }
+        },
+        _ -> {
+            let result: i64 = match {
+                operator == ARITH_ADD -> left.signed_val +| right.signed_val,
+                operator == ARITH_SUB -> left.signed_val -| right.signed_val,
+                _ -> left.signed_val *| right.signed_val
+            };
+            let maximum_bits: u64 = LOW_MASKS[width - 1u64];
+            transition maximum_bits <= 9223372036854775807u64 {
+                true -> {
+                    let maximum: i64 = maximum_bits as i64;
+                    let minimum: i64 = (0i64 - maximum) - 1i64;
+                    let clamped: i64 = match {
+                        result > maximum -> maximum,
+                        result < minimum -> minimum,
+                        _ -> result
+                    };
+                    OptIntVal { some: true, val: int_val_s(clamped) }
+                },
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        }
     }
 }
 
@@ -1075,89 +1053,69 @@ public machine lower_integer_operation(
         }
     }
 
+    machine binary_operands_match(
+        spec: IntegerOpSpec,
+        left: IntType,
+        right: IntType
+    ) -> bool {
+        let exact: bool = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT;
+        transition {
+            exact && spec.sub_op == ARITH_ADD -> admits_exact_add_operands(spec.ty, left, right),
+            exact && spec.sub_op == ARITH_SUB -> admits_exact_subtract_operands(spec.ty, left, right),
+            _ -> int_type_eq(left, spec.ty) && int_type_eq(right, spec.ty)
+        }
+    }
+
     machine lower_binary_op(
         spec: IntegerOpSpec,
-        vs: @mutable [ScalarSlot]
+        values: @mutable [ScalarSlot]
     ) -> LowerOpResult
-        requires spec.result_idx < vs.length
+        requires spec.result_idx < values.length
     {
-        transition spec.left_idx >= vs.length || spec.right_idx >= vs.length {
+        transition spec.left_idx >= values.length || spec.right_idx >= values.length {
             true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
             _ -> {
-                let lv: ScalarSlot = vs[spec.left_idx];
-                let rv: ScalarSlot = vs[spec.right_idx];
+                let left: ScalarSlot = values[spec.left_idx];
+                let right: ScalarSlot = values[spec.right_idx];
+                let arithmetic: bool = spec.op_kind == OP_ARITH;
                 transition {
-                    lv.kind == VAL_ABSENT || rv.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                    (lv.kind != VAL_INT_IMM && lv.kind != VAL_INT_RUNTIME) || (rv.kind != VAL_INT_IMM && rv.kind != VAL_INT_RUNTIME) ->
+                    left.kind == VAL_ABSENT || right.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    (left.kind != VAL_INT_IMM && left.kind != VAL_INT_RUNTIME) || (right.kind != VAL_INT_IMM && right.kind != VAL_INT_RUNTIME) || !binary_operands_match(spec, left.ty, right.ty) ->
                         LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                    _ -> {
-                        let is_exact_add: bool = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT && spec.sub_op == ARITH_ADD;
-                        let is_exact_sub: bool = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT && spec.sub_op == ARITH_SUB;
-                        let types_ok: bool = match is_exact_add {
-                            true -> admits_exact_add_operands(spec.ty, lv.ty, rv.ty),
-                            _ ->
-                                match is_exact_sub {
-                                    true -> admits_exact_subtract_operands(spec.ty, lv.ty, rv.ty),
-                                    _ -> int_type_eq(lv.ty, spec.ty) && int_type_eq(rv.ty, spec.ty)
-                                }
-                        };
-                        transition !types_ok {
-                            true -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                            _ -> {
-                                // Proof-bearing arithmetic must never fold away its obligation.
-                                let ekind: u8 = binary_expr_kind(spec.op_kind);
-                                transition spec.op_kind == OP_ARITH && spec.has_obligation {
-                                    true ->
-                                        ok_write(
-                                            vs,
-                                            spec.result_idx,
-                                            ScalarSlot {
-                                                kind: VAL_INT_RUNTIME,
-                                                ty: spec.ty,
-                                                imm: int_val_u(0u64),
-                                                expr_kind: ekind,
-                                                psi_op: spec.psi_op
-                                            }
-                                        ),
-                                    _ -> {
-                                        transition lv.kind == VAL_INT_IMM && rv.kind == VAL_INT_IMM {
-                                            true -> {
-                                                let folded: OptIntVal = match spec.op_kind == OP_ARITH {
-                                                    true -> fold_wrapping_arithmetic(spec.sub_op, spec.ty, lv.imm, rv.imm),
-                                                    _ -> fold_bitwise_binary(spec.op_kind, spec.ty, lv.imm, rv.imm)
-                                                };
-                                                transition folded.some {
-                                                    true ->
-                                                        ok_write(
-                                                            vs,
-                                                            spec.result_idx,
-                                                            ScalarSlot {
-                                                                kind: VAL_INT_IMM,
-                                                                ty: spec.ty,
-                                                                imm: folded.val,
-                                                                expr_kind: EXPR_NONE,
-                                                                psi_op: spec.psi_op
-                                                            }
-                                                        ),
-                                                    _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
-                                                }
-                                            },
-                                            _ ->
-                                                ok_write(
-                                                    vs,
-                                                    spec.result_idx,
-                                                    ScalarSlot {
-                                                        kind: VAL_INT_RUNTIME,
-                                                        ty: spec.ty,
-                                                        imm: int_val_u(0u64),
-                                                        expr_kind: ekind,
-                                                        psi_op: spec.psi_op
-                                                    }
-                                                )
-                                        }
-                                    }
-                                }
+                    // Keep proof-bearing operations even when both operands are known.
+                    (arithmetic && spec.has_obligation) || left.kind == VAL_INT_RUNTIME || right.kind == VAL_INT_RUNTIME ->
+                        ok_write(
+                            values,
+                            spec.result_idx,
+                            ScalarSlot {
+                                kind: VAL_INT_RUNTIME,
+                                ty: spec.ty,
+                                imm: int_val_u(0u64),
+                                expr_kind: binary_expr_kind(spec.op_kind),
+                                psi_op: spec.psi_op
                             }
+                        ),
+                    _ -> {
+                        let folded: OptIntVal = match {
+                            !arithmetic -> fold_bitwise_binary(spec.op_kind, spec.ty, left.imm, right.imm),
+                            spec.policy == POLICY_WRAPPING -> fold_wrapping_arithmetic(spec.sub_op, spec.ty, left.imm, right.imm),
+                            spec.policy == POLICY_SATURATING -> fold_saturating_arithmetic(spec.sub_op, spec.ty, left.imm, right.imm),
+                            _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+                        };
+                        transition folded.some {
+                            true ->
+                                ok_write(
+                                    values,
+                                    spec.result_idx,
+                                    ScalarSlot {
+                                        kind: VAL_INT_IMM,
+                                        ty: spec.ty,
+                                        imm: folded.val,
+                                        expr_kind: EXPR_NONE,
+                                        psi_op: spec.psi_op
+                                    }
+                                ),
+                            _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
                         }
                     }
                 }
