@@ -1,10 +1,11 @@
 use crate::SyntaxTrees;
 use crate::expression::{
-    ExpressionHandle, ExpressionNode, MatchPattern, MatchSubjectCapture, StaticMachineArgument,
-    TableAtomicExpression, TableBinaryExpression, TableBorrowExpression, TableCallExpression,
-    TableCastExpression, TableDestructurePattern, TableIndexedExpression, TableMatchArm,
-    TableMatchExpression, TableMemberExpression, TableMembershipExpression, TableRangeExpression,
-    TableSavedSubject, TableStructLiteral, TableStructLiteralField, TableUnaryExpression,
+    ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
+    StaticMachineArgument, TableAtomicExpression, TableBinaryExpression, TableBorrowExpression,
+    TableCallExpression, TableCastExpression, TableDestructurePattern, TableIndexedExpression,
+    TableMatchArm, TableMatchExpression, TableMatchField, TableMemberExpression,
+    TableMembershipExpression, TableRangeExpression, TableSavedSubject, TableStructLiteral,
+    TableStructLiteralField, TableUnaryExpression,
 };
 use crate::identifier::Identifier;
 use crate::item::{
@@ -918,30 +919,23 @@ impl SyntaxCopy<'_> {
     fn copy_match_fields(
         &mut self,
         other: &SyntaxTrees,
-        fields: HandleSpan<crate::expression::TableMatchField>,
-    ) -> HandleSpan<crate::expression::TableMatchField> {
+        fields: HandleSpan<TableMatchField>,
+    ) -> HandleSpan<TableMatchField> {
         if fields.is_empty() {
             return HandleSpan::empty();
         }
-        use crate::expression::{MatchFieldAction, TableMatchField};
-        let fields = other
-            .expressions
-            .match_fields(fields)
-            .iter()
-            .map(|field| TableMatchField {
-                component: field.component,
-                selector: field.selector,
-                member: field.member.clone(),
-                action: match &field.action {
-                    MatchFieldAction::Bind(binding) => MatchFieldAction::Bind(binding.clone()),
-                    MatchFieldAction::Equal(value) => {
-                        MatchFieldAction::Equal(self.copy_expression_handle(other, *value))
-                    }
-                    MatchFieldAction::Waive => MatchFieldAction::Waive,
-                },
-            })
-            .collect::<Vec<_>>();
-        self.expressions.insert_match_fields(fields)
+        // An equality operand can itself copy a pattern. Append the whole row
+        // first and keep only handles across those recursive arena writes.
+        let source = other.expressions.match_fields(fields);
+        let copied = self.expressions.insert_match_fields(source.iter().cloned());
+        for (field, destination) in source.iter().zip(copied.handles()) {
+            if let MatchFieldAction::Equal(value) = field.action {
+                let value = self.copy_expression_handle(other, value);
+                self.expressions
+                    .set_match_field_equality(destination, value);
+            }
+        }
+        copied
     }
 
     fn copy_destructure_pattern(

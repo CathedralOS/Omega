@@ -1,3 +1,6 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg;
 use body_copy_rules.omg as bcr;
 use item_copy_and_expressions.omg as ice;
@@ -325,4 +328,84 @@ public machine test_item_copy_and_expression_guards()
     require_true(!|ice|::source_span_needs_cow_write(current, current));
     require_true(|ice|::source_span_needs_cow_write(current, source_site(1u64, 4u64, 10u64)));
     require_true(|ice|::source_span_needs_cow_write(current, source_site(2u64, 4u64, 9u64)));
+}
+
+public machine test_copy_match_fields()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let operand: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let copies: [|bcr|::ExpressionCopy; 2] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: operand,
+            copied: |relocation|::PageHandle { arena_index: 9u32, generation: 5u32 }
+        }
+    ];
+    let name: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, source_site(2u64, 4u64, 10u64));
+    let equality: |values|::TableMatchField = |values|::TableMatchField {
+        component: |semantics|::PATTERN_COMPONENT_CASE,
+        member: name,
+        action: |values|::MatchFieldAction::Equal { value: operand },
+        ..
+    };
+    let fields: [|values|::TableMatchField; 4] = [
+        equality,
+        |values|::TableMatchField {
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_POSITION, position: 0u32 },
+            action: |values|::MatchFieldAction::Bind { binding: name },
+            ..
+        },
+        equality,
+        |values|::TableMatchField {
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, .. },
+            ..
+        }
+    ];
+    mutable destination: [|values|::TableMatchField; 5];
+    let empty: |relocation|::PageHandleSpan = |bcr|::copy_match_fields(@fields[..0u64], @mutable destination[..], 0u32, 5u32, @copies[..]);
+    require_true(empty.count == 0u32 && empty.start.arena_index == 0u32 && empty.start.generation == 0u32);
+    let short: |relocation|::PageHandleSpan = |bcr|::copy_match_fields(@fields[..], @mutable destination[..], 2u32, 5u32, @copies[..]);
+    require_true(short.count == 0u32 && short.start.arena_index == 0u32);
+    let missing: |relocation|::PageHandleSpan = |bcr|::copy_match_fields(@fields[..], @mutable destination[..], 1u32, 5u32, @copies[..1u64]);
+    require_true(missing.count == 0u32);
+    let stale: [|bcr|::ExpressionCopy; 2] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: |relocation|::PageHandle { arena_index: 1u32, generation: 4u32 },
+            copied: copies[1].copied
+        }
+    ];
+    let rejected: |relocation|::PageHandleSpan = |bcr|::copy_match_fields(@fields[..], @mutable destination[..], 1u32, 5u32, @stale[..]);
+    require_true(rejected.count == 0u32);
+    let single: |relocation|::PageHandleSpan = |bcr|::copy_match_fields(@fields[1u64..2u64], @mutable destination[..], 0u32, 5u32, @copies[..0u64]);
+    require_true(single.start.arena_index == 1u32 && single.count == 1u32);
+    let copied: |relocation|::PageHandleSpan = |bcr|::copy_match_fields(@fields[..], @mutable destination[..], 1u32, 5u32, @copies[..]);
+    require_true(copied.start.arena_index == 2u32 && copied.start.generation == 5u32 && copied.count == 4u32);
+    require_true(destination[0].selector.tag == |semantics|::PATTERN_SELECTOR_POSITION);
+    require_true(destination[1].component == |semantics|::PATTERN_COMPONENT_CASE && destination[1].member.source_gen == 7u32);
+    require_true(
+        match destination[1].action {
+            |values|::MatchFieldAction::Equal { value } -> value.arena_index == 9u32 && value.generation == 5u32,
+            _ -> false
+        }
+    );
+    require_true(
+        match destination[2].action {
+            |values|::MatchFieldAction::Bind { binding } -> binding.source_gen == 7u32 && binding.source_span.span.start == 4u64,
+            _ -> false
+        }
+    );
+    require_true(
+        match destination[3].action {
+            |values|::MatchFieldAction::Equal { value } -> value.arena_index == 9u32 && value.generation == 5u32,
+            _ -> false
+        }
+    );
+    require_true(
+        match destination[4].action {
+            |values|::MatchFieldAction::Waive -> destination[4].selector.tag == |semantics|::PATTERN_SELECTOR_REST,
+            _ -> false
+        }
+    );
 }
