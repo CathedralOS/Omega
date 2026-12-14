@@ -456,6 +456,36 @@ machine lex_neg_bad_int_literals(
     require_true(test_lex_neg_bad_int_literals(ts));
 }
 
+machine lex_numeric_spans(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    let bin: |lex|::NumericSpan = |lex|::scan_number("0b1010_01u8", 0);
+    require_true(bin.kind == |lex|::TOK_INT && bin.radix == 2 && !bin.empty_digits && bin.suffix_start == 9 && bin.end_offset == 11);
+    let oct: |lex|::NumericSpan = |lex|::scan_number("0o755", 0);
+    require_true(oct.kind == |lex|::TOK_INT && oct.radix == 8 && !oct.empty_digits && oct.suffix_start == 5 && oct.end_offset == 5);
+    let hex: |lex|::NumericSpan = |lex|::scan_number("0xFF_0au64", 0);
+    require_true(hex.kind == |lex|::TOK_INT && hex.radix == 16 && !hex.empty_digits && hex.suffix_start == 7 && hex.end_offset == 10);
+    let dec: |lex|::NumericSpan = |lex|::scan_number("3.14f64", 0);
+    require_true(dec.kind == |lex|::TOK_FLOAT && !dec.has_exponent && dec.suffix_start == 4 && dec.end_offset == 7);
+    let range: |lex|::NumericSpan = |lex|::scan_number("1..2", 0);
+    let method: |lex|::NumericSpan = |lex|::scan_number("1.abs", 0);
+    require_true(range.kind == |lex|::TOK_INT && range.radix == 10 && range.end_offset == 1);
+    require_true(method.kind == |lex|::TOK_INT && method.radix == 10 && method.end_offset == 1);
+    let dot: |lex|::NumericSpan = |lex|::scan_number(".5e-2", 0);
+    require_true(dot.kind == |lex|::TOK_FLOAT && dot.has_exponent && !dot.empty_exponent && dot.end_offset == 5);
+
+    // The raw boundary survives even when the hosted lexer rejects the spelling.
+    let missing: |lex|::NumericSpan = |lex|::scan_number("0x_", 0);
+    require_true(missing.kind == |lex|::TOK_INT && missing.radix == 16 && missing.empty_digits && missing.end_offset == 3);
+    require_true(!|lex|::lex_slice("0x_", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == missing.end_offset);
+    let exp: |lex|::NumericSpan = |lex|::scan_number("1e+", 0);
+    require_true(exp.kind == |lex|::TOK_FLOAT && exp.has_exponent && exp.empty_exponent && exp.end_offset == 3);
+    require_true(!|lex|::lex_slice("1e+", ts) && ts.err_kind == |lex|::ERR_FLOAT && ts.err_len == exp.end_offset);
+}
+
 machine lex_numeric_boundaries(
     ts: @mutable |lex|::TokenStream
 )

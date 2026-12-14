@@ -254,6 +254,28 @@ machine simd_lexer_ops_and_literals(
     require_true(test_ops_literals_and_comments(ts, kinds, starts, lens));
 }
 
+machine simd_lexer_numeric_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+{
+    let src: @[u8] = "0b102 0O179 1. .25e+1f32 0xFE.5 0xDEADi32 1.foo 1.5f64.xyz 1..2 1..=2 0o78.5 1.0.0 1e+1_2f64";
+    require_true(assert_all_four_agree(src, ts, kinds, starts, lens));
+
+    // Stop after the exponent sign even though a digit and suffix follow in the file.
+    let input: @[u8] = "x 1e+2f32";
+    mutable cur: |ing|::TokenCursor = |cur00|::cursor_init_range(2, 5);
+    let token: |lex|::Token = |cur00|::cursor_next(input, @mutable cur);
+    let eof: |lex|::Token = |cur00|::cursor_next(input, @mutable cur);
+    require_true(!cur.err && token.kind == |lex|::TOK_FLOAT && token.start == 2 && token.len == 3 && eof.kind == |lex|::TOK_EOF);
+    let complete: |lex|::NumericSpan = |lex|::scan_number(input, 2);
+    require_true(!complete.empty_exponent && complete.suffix_start == 6 && complete.end_offset == 9);
+}
+
 machine simd_lexer_chunk_boundaries(
     ts: @mutable |lex|::TokenStream,
     kinds: @mutable [u8; 512],
