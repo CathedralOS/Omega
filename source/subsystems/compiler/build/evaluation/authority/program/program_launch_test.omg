@@ -71,8 +71,7 @@ public machine test_ipc_request_and_status_round_trip()
             );
             require_true(dec_trunc.err == |ipc|::IPC_ERR_TRUNCATED);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     // Trailing byte is refused.
@@ -87,8 +86,7 @@ public machine test_ipc_request_and_status_round_trip()
             );
             require_true(dec_trail.err == |ipc|::IPC_ERR_TRAILING);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     // Round-trip Exited(42) and TimedOut statuses + truncation checks.
@@ -248,9 +246,11 @@ public machine test_case_stem_and_host_binding_indexes()
     let b_same_tail: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 4u64, 40u32, |hbc|::BINDING_REQUEST);
     require_true(b_same_tail.status == |hbc|::HOST_BINDING_OK && b_same_tail.new_len == 4u64);
 
-    // Same boundary with different kind is rejected as conflicting.
+    // Same boundary with different kind is rejected as conflicting; unknown binding kind is rejected.
     let b_conflict: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 4u64, 20u32, |hbc|::BINDING_REQUEST);
     require_true(b_conflict.status == |hbc|::HOST_BINDING_CONFLICT && b_conflict.new_len == 4u64);
+    let b_bad_kind: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 4u64, 50u32, 99u8);
+    require_true(b_bad_kind.status == |hbc|::HOST_BINDING_INVALID_KIND && b_bad_kind.new_len == 4u64);
 
     // Lookup exercises head, interior, tail, below-head, interior-gap, and above-tail.
     let l1: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 4u64, 10u32);

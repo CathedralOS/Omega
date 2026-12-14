@@ -161,6 +161,8 @@ machine test_normalized_settings_and_x86_claim(
         |tp|::PROFILE_LINUX_ARM64
     );
     assert_true(combined_arm_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
+    let bad_claim_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(@mutable bufs.enc, 99u8, true, |tp|::PROFILE_LINUX_X64);
+    assert_true(bad_claim_admit.status == |ns|::X86_CLAIM_ADMIT_ERR);
 }
 
 machine test_optimization_rollback_and_display(

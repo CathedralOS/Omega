@@ -216,35 +216,48 @@ public machine x86_deployment_claim_admit_for(
     profile: u8
 ) -> X86DeploymentAdmitResult {
     mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
-    let admits_scalar_fma: bool = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
-    transition !admits_scalar_fma || !has_profile {
+    transition claim > X86_CLAIM_AVX512F {
         true -> X86DeploymentAdmitResult {
-                status: X86_CLAIM_ADMIT_NONE,
-                error_code: |xf|::X86_FMA_OK,
+                status: X86_CLAIM_ADMIT_ERR,
+                error_code: |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE,
                 provider: empty_provider
             },
         _ -> {
-            let native_target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
-            transition native_target.architecture != |tp|::ARCH_X86_64 {
+            let admits_scalar_fma: bool = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
+            transition !admits_scalar_fma || !has_profile || !|tp|::profile_has_native_realization(profile) {
                 true -> X86DeploymentAdmitResult {
                         status: X86_CLAIM_ADMIT_NONE,
                         error_code: |xf|::X86_FMA_OK,
                         provider: empty_provider
                     },
                 _ -> {
-                    let required_features: [u8; 2] = [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3];
-                    let provider: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(encoder, profile, @required_features[..]);
-                    match provider.error == |xf|::X86_FMA_OK {
+                    let native_target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
+                    transition native_target.architecture != |tp|::ARCH_X86_64 {
                         true -> X86DeploymentAdmitResult {
-                                status: X86_CLAIM_ADMIT_PROVIDER,
+                                status: X86_CLAIM_ADMIT_NONE,
                                 error_code: |xf|::X86_FMA_OK,
-                                provider: provider
+                                provider: empty_provider
                             },
-                        _ -> X86DeploymentAdmitResult {
-                                status: X86_CLAIM_ADMIT_ERR,
-                                error_code: provider.error,
-                                provider: provider
+                        _ -> {
+                            let required_features: [u8; 2] = [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3];
+                            let provider: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(
+                                encoder,
+                                profile,
+                                @required_features[..]
+                            );
+                            match provider.error == |xf|::X86_FMA_OK {
+                                true -> X86DeploymentAdmitResult {
+                                        status: X86_CLAIM_ADMIT_PROVIDER,
+                                        error_code: |xf|::X86_FMA_OK,
+                                        provider: provider
+                                    },
+                                _ -> X86DeploymentAdmitResult {
+                                        status: X86_CLAIM_ADMIT_ERR,
+                                        error_code: provider.error,
+                                        provider: provider
+                                    }
                             }
+                        }
                     }
                 }
             }
