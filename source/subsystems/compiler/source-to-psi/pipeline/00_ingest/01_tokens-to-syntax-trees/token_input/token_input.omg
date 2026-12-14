@@ -426,6 +426,30 @@ public machine take_identifier(
     }
 }
 
+// token_input/cursor.rs::take_optional_label. A path separator or a
+// missing colon leaves the identifier for the proposition parser.
+public data OptionalLabel [copy] {
+    binding: |identifiers|::Identifier;
+    rest: ParserCursor;
+}
+
+public machine take_optional_label(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    generation: u32
+) -> OptionalLabel {
+    let absent: OptionalLabel = OptionalLabel { binding: |identifiers|::ident_missing(), rest: cursor };
+    transition take_identifier(stream, cursor, generation) {
+        IdentifierResult::Refused { .. } -> absent,
+        IdentifierResult::Taken { member, rest } -> {
+            transition cursor_code(stream, rest) == |cm|::PUNCT_BASE + |punctuation|::PUNCT_COLON {
+                true -> OptionalLabel { binding: member, rest: cursor_advance(stream, rest) },
+                false -> absent
+            }
+        }
+    }
+}
+
 // token_input/cursor.rs::take_file_qualified_head. Keep the prefix separate
 // from the path so the alias and the first member both retain their spans.
 public data FileQualifierResult [copy] {
