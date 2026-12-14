@@ -338,6 +338,68 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
     let len8: u64 = build_review_bytes(0u8, |rev|::REVIEW_PROFILE_COUNT + 1u16, @mutable bufs.raw_in[..]);
     let d8: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len8, host);
     require_true(d8.code == |rev|::REVIEW_ERR_UNKNOWN_PROFILE);
+
+    // Failed read_assumption mid-record (bad interval byte) leaves out_row untouched.
+    let len9: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
+    match len9 > 69u64 && len9 <= 512u64 {
+        true -> {
+            // Offset 16 = start of row: 1(cond) + 2(vm) + 32(fp) + 2(profile) + 8(entry) + 8(inst) = 53 -> offset 69 is interval byte.
+            bufs.raw_in[69] = 7u8;
+            bufs.rows[0].entry = 4242u64;
+            let init_r: |lim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, len9, |lim|::record_limits_default());
+            require_true(init_r.code == |lim|::REC_OK);
+            let _hdr_t: |rr|::TakeResult = |rr|::rr_take(@mutable bufs.reader, @bufs.raw_in[0u64..len9], 16u64);
+            let bad_read: |rev|::ReviewStatus = |rev|::read_assumption(@mutable bufs.reader, @bufs.raw_in[0u64..len9], @mutable bufs.rows[0]);
+            require_true(bad_read.code == |rev|::REVIEW_ERR_UNKNOWN_INTERVAL);
+            require_true(bufs.rows[0].entry == 4242u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Encode and write_assumption reject zero IDs, foreign vocabulary, and invalid intervals without writing bytes.
+    let good_len: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
+    match good_len > 16u64 && good_len <= 512u64 {
+        true -> {
+            let dec_good: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, good_len, host);
+            require_true(dec_good.code == |rev|::REVIEW_OK);
+
+            bufs.rows[0].entry = 0u64;
+            |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+            let w_zero_entry: |rev|::ReviewStatus = |rev|::write_assumption(
+                @bufs.rows[0],
+                @bufs.raw_in[0u64..good_len],
+                @mutable bufs.writer,
+                @mutable bufs.embed_out[..]
+            );
+            require_true(w_zero_entry.code == |rev|::REVIEW_ERR_INVALID_MACHINE_ID && bufs.writer.pos == 0u64);
+            let enc_zero_entry: |rev|::ReviewStatus = |rev|::encode_installation_assumptions(
+                @bufs.rows[..],
+                1u64,
+                @bufs.raw_in[0u64..good_len],
+                host,
+                @mutable bufs.writer,
+                @mutable bufs.raw_out[..]
+            );
+            require_true(enc_zero_entry.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION && enc_zero_entry.detail == |env|::DESC_ERR_INVALID_IDS);
+
+            bufs.rows[0].entry = 9u64;
+            bufs.rows[0].interval = 3u8;
+            let enc_bad_intv: |rev|::ReviewStatus = |rev|::encode_installation_assumptions(
+                @bufs.rows[..],
+                1u64,
+                @bufs.raw_in[0u64..good_len],
+                host,
+                @mutable bufs.writer,
+                @mutable bufs.raw_out[..]
+            );
+            require_true(enc_bad_intv.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION && enc_bad_intv.detail == |env|::DESC_ERR_INVALID_INTERVAL_OR_DELIVERY);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_review_profile_table_covers_every_target_profile(
