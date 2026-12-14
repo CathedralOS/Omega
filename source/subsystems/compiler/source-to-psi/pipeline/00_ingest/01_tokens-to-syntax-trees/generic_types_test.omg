@@ -1,5 +1,6 @@
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
 
 public trait GenericTypeTests {
     machine run()
@@ -107,4 +108,24 @@ public machine test_static_argument_expression_probe()
         }
     };
     check(file.roots.tables.expressions.count == 0);
+}
+
+public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data A = Outer<Inner<N + 1>>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.argument_count == 2 && file.roots.tables.expressions.count == 3);
+    check(|syntax|::parse_text("data A = Box<(8 >> 1)>;", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::ShiftRight);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("data A = T in D<1 + 2> & E;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.constraint_count == 2 && file.roots.tables.type_references.argument_count == 1);
 }
