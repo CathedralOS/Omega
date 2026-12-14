@@ -20,8 +20,11 @@ Native code encodes structural domains, access plans and quotient declarations t
   entry. Its publication reports that missing obligation. The receiving
   host can supply an independently authorized cohort root to the visitor.
   The visitor checks the root exists and still emits all other global and
-  body obligations. The interpreter and native driver both call
-  `first_unreviewed_row` on that walk. A typed provider call can pass
+  body obligations. Strict-serial admission enforces `first_unreviewed_row`
+  and the Lean-checked `PSISYNC-V6.2` table; ordinary interpreter and native
+  driver admission call `first_disallowed_ordinary_row` to refuse malformed
+  structure (`255`) and closed-worker synchronization tags (`170..=176`) while
+  admitting ordinary Omega features. A typed provider call can pass
   this check and still fail installation or progress checks.
 - [entry_receipt.rs](entry_receipt/entry_receipt.rs) binds an exact source declaration
   to one canonical artifact.

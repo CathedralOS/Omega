@@ -8,17 +8,18 @@ collects observations. Adding more work budget resumes the same instance.
 
 ## Serial admission
 
-Synchronization runs (any module containing atomic operations, fences,
-activation claims, suspensions, callbacks, interrupts, or global
-synchronization rows) and explicit strict-serial invocations
-(`execute_strict_serial`, `execute_sliced_strict_serial`,
-`embedding::execute_installed_strict_serial`) require a closed serial
-installation. Ordinary hosted invocations without synchronization rows
-still check exact artifact identity and record the `psisync-v6.2`
-dispatch report whenever the installed adapters fit the closed serial
-profile; when an ordinary hosted program uses host adapters outside that
-closed subset (such as platform GUI, stdio/filesystem, or sponsored
-native providers), it runs without serial admission and leaves
+Explicit strict-serial invocations (`execute_strict_serial`,
+`execute_sliced_strict_serial`, `embedding::execute_installed_strict_serial`)
+and modules carrying malformed structure (`255`: missing/unknown entry, empty
+body, illegal atomic ordering) or closed-worker synchronization tags
+(`170..=176`) require a closed serial installation. Ordinary hosted invocations
+still check exact artifact identity and record the `psisync-v6.2` dispatch
+report whenever the module and installed adapters fit the closed serial
+profile; when an ordinary hosted program uses ordinary Omega features outside
+the `PSISYNC-V6.2` closed-serial fragment (such as atomic fences, suspension,
+bounded activation claims, native borrows, checked assembly, callbacks,
+interrupts, components, or platform GUI/stdio/filesystem/sponsored native
+adapters), it runs without strict serial admission and leaves
 `synchronization_dispatch` empty. After installing the final provider,
 [the gate](src/execution/serial.rs) checks the interpreter's module
 against the exact canonical semantic bytes and consumes the instance. A

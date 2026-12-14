@@ -4,6 +4,7 @@ use super::*;
 // can share its artifact with the program it prepares. Recompute its
 // complete local call closure from the immutable module. No provider,
 // indirect call, missing body or global obligation can enter this proof.
+#[cfg(test)]
 pub(super) fn isolated_local_entry(module: &TerminalModule, entry: MachineId) -> bool {
     use terminal_codec::SynchronizationRow as Row;
     let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
@@ -807,12 +808,11 @@ impl<'artifact> TerminalProgram<'artifact> {
             },
         );
         if failure.is_none()
-            && terminal_codec::first_unreviewed_row(
+            && terminal_codec::first_disallowed_ordinary_row(
                 self.module(),
                 Some(terminal_psi::TargetMachineCallable::Machine(entry)),
             )
             .is_some()
-            && !isolated_local_entry(self.module(), entry)
         {
             return Err(crate::TerminalInterpretError::UnsupportedSemanticVariant(
                 "unreviewed synchronization in executable Psi",

@@ -142,9 +142,9 @@ fn reviewed(row: SynchronizationRow) -> bool {
     }
 }
 
-/// Check every body before interpretation or native lowering. The caller
-/// selects the actual root. Typed boundary calls and completion sites still
-/// require separate installation and provider checks.
+/// Check every body before strict-serial interpretation. The caller selects
+/// the actual root. Typed boundary calls and completion sites still require
+/// separate installation and provider checks.
 pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
@@ -152,6 +152,26 @@ pub fn first_unreviewed_row(
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
         if !reviewed(row) && rejected.is_none() {
+            rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
+        }
+    });
+    rejected
+}
+
+/// Check every body for malformed structure (`255`: missing/unknown entry,
+/// empty body, illegal atomic ordering) or closed-worker synchronization tags
+/// (`170..=176`). Ordinary Omega features outside the Lean-checked
+/// `PSISYNC-V6.2` closed-serial fragment (`AtomicFence`, suspension, bounded
+/// activation claims, native borrows, checked assembly, callbacks, interrupts)
+/// remain admitted for ordinary compilation and execution; strict-serial runs
+/// still enforce `first_unreviewed_row` and the full `PSISYNC-V6.2` table.
+pub fn first_disallowed_ordinary_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    let mut rejected = None;
+    visit_at(module, root, |machine, row| {
+        if matches!(row, SynchronizationRow::Other(170..=176 | 255)) && rejected.is_none() {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
         }
     });
@@ -422,5 +442,40 @@ mod tests {
         assert_eq!(decoded.synchronization_projection(), expected);
         assert!(!module.requires_host_trust());
         assert!(decoded.requires_host_trust());
+    }
+
+    #[test]
+    fn ordinary_admission_rejects_malformed_rows_and_allows_ordinary_features() {
+        let empty = TerminalModule::declarations();
+        assert_eq!(first_unreviewed_row(&empty, None), Some((0, 255)));
+        assert_eq!(first_disallowed_ordinary_row(&empty, None), Some((0, 255)));
+
+        let fixture_bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(fixture_bytes).unwrap();
+        let mut module = artifact.semantic_module().clone();
+        assert_eq!(first_unreviewed_row(&module, module.entry), None);
+        assert_eq!(first_disallowed_ordinary_row(&module, module.entry), None);
+
+        // Ordinary suspension metadata stays unreviewed for strict PSISYNC-V6.2
+        // but is admitted for ordinary compilation and execution.
+        module.execution.suspension_call_plan_count = 1;
+        assert_eq!(first_unreviewed_row(&module, module.entry), Some((0, 121)));
+        assert_eq!(first_disallowed_ordinary_row(&module, module.entry), None);
+        module.execution.suspension_call_plan_count = 0;
+
+        // A machine with no blocks is structurally malformed (tag 255) and
+        // remains refused on both ordinary and strict-serial paths.
+        let machine_id = module.machines[0].id.get();
+        module.machines[0].blocks.clear();
+        assert_eq!(
+            first_unreviewed_row(&module, module.entry),
+            Some((machine_id, 255))
+        );
+        assert_eq!(
+            first_disallowed_ordinary_row(&module, module.entry),
+            Some((machine_id, 255))
+        );
     }
 }
