@@ -1,4 +1,6 @@
+use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 use pattern_rows.omg as pr;
@@ -21,6 +23,57 @@ machine assert_true(
             crash Trap;
         }
     };
+}
+
+public machine test_nested_match_pattern_spans()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    let outer: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 9u32, generation: 2u32 };
+    let inner: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 4u32 };
+    let pending: [|control_flow|::DispatchPattern; 3] = [
+        |pr|::value_pattern(outer),
+        |pr|::value_pattern(|relocation|::PageHandle { .. }),
+        |control_flow|::DispatchPattern {
+            capture: inner,
+            pattern: |values|::MatchPattern::Destructure {
+                pattern: |values|::TableDestructurePattern {
+                    head: inner,
+                    fields: |relocation|::PageHandleSpan { start: outer, count: 2u32 },
+                    has_rest: true,
+                    ..
+                }
+            }
+        }
+    ];
+    assert_true(pending[0].capture.arena_index == 0u32 && pending[1].capture.arena_index == 0u32);
+    mutable page: [|values|::MatchPattern; 3];
+    let nested: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 0u32, 5u32, @pending[2u64..]);
+    assert_true(nested.start.arena_index == 1u32 && nested.start.generation == 5u32 && nested.count == 1u32);
+    let tuple: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 1u32, 5u32, @pending[0u64..2u64]);
+    assert_true(tuple.start.arena_index == 2u32 && tuple.start.generation == 5u32 && tuple.count == 2u32);
+    let fallback: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 3u32, 5u32, @pending[3u64..]);
+    assert_true(fallback.start.arena_index == 0u32 && fallback.start.generation == 0u32 && fallback.count == 0u32);
+    assert_true(
+        match page[0] {
+            |values|::MatchPattern::Destructure { pattern } ->
+                pattern.head.arena_index == 3u32 && pattern.head.generation == 4u32 && pattern.fields.count == 2u32 && pattern.fields.start.arena_index == 9u32
+                    && pattern.has_rest,
+            _ -> false
+        }
+    );
+    assert_true(
+        match page[1] {
+            |values|::MatchPattern::Value { value } -> value.arena_index == 9u32 && value.generation == 2u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match page[2] {
+            |values|::MatchPattern::Wildcard -> true,
+            _ -> false
+        }
+    );
 }
 
 public machine test_dispatch_row_routing()

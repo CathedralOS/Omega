@@ -1,7 +1,9 @@
 // Stage 01 dispatch row routing and flat binding subject tracking.
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
 
+use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 
@@ -21,6 +23,55 @@ public data RecordSubjectResult [copy] {
     case Full;
     case Inserted(entry_count: u64);
     case Duplicate(existing_subject: |relocation|::PageHandle);
+}
+
+public machine value_pattern(
+    value: |relocation|::PageHandle
+) -> |control_flow|::DispatchPattern {
+    match value.arena_index != 0u32 {
+        true -> |control_flow|::DispatchPattern { pattern: |values|::MatchPattern::Value { value: value }, .. },
+        false -> |control_flow|::DispatchPattern { .. }
+    }
+}
+
+// The caller passes the pending suffix for this arm. Match subjects already
+// carry their captures, so only the component patterns enter the page.
+public machine insert_match_patterns(
+    page: @mutable [|values|::MatchPattern],
+    used: u32,
+    generation: u32,
+    patterns: @[|control_flow|::DispatchPattern]
+) -> |relocation|::PageHandleSpan
+    requires (used as u64) <= page.length, patterns.length <= page.length - (used as u64)
+    requires patterns.length <= 4294967295u64 - (used as u64)
+{
+    transition used < 4294967295u32 && patterns.length > 0u64 {
+        false -> |relocation|::PageHandleSpan { .. },
+        true -> {
+            append(@mutable page[(used as u64)..], patterns, 0u64);
+            |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: used + 1u32, generation: generation },
+                count: patterns.length as u32
+            }
+        }
+    }
+
+    machine append(
+        output: @mutable [|values|::MatchPattern],
+        patterns: @[|control_flow|::DispatchPattern],
+        index: u64
+    )
+        requires index <= patterns.length, patterns.length <= output.length
+        terminates by patterns.length - index
+    {
+        transition index < patterns.length {
+            true -> {
+                output[index] = patterns[index].pattern;
+                append(output, patterns, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 // The caller supplies the pattern range before the arrow. A comma inside

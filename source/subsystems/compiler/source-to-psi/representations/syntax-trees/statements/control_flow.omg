@@ -1,0 +1,8 @@
+use expressions/values.omg;
+use relocation.omg as rel;
+
+public data DispatchPattern [copy] {
+    pattern: |values|::MatchPattern;
+    // Destructuring bindings in a transition guard or target use this capture.
+    capture: |rel|::PageHandle;
+}
