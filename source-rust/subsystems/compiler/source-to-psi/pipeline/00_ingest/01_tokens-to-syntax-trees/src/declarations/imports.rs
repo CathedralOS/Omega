@@ -185,32 +185,35 @@ pub(crate) fn check_file_aliases(
     if roots.import_range.len() <= 1 {
         return Ok(());
     }
-    let mut aliases = roots.items[roots.import_range.clone()]
+    let aliases = roots.items[roots.import_range.clone()]
         .iter()
         .filter_map(|root| {
             if let syntax_trees::item::Item::Use(UseItem { alias, .. }) = trees.root_item(*root) {
-                Some((alias.as_str(trees), alias.source_span()))
+                Some((alias.as_str(trees), alias))
             } else {
                 None
             }
-        })
-        .collect::<Vec<_>>();
-    if !aliases.is_sorted_by_key(|&(name, span)| (name, span.span.start)) {
-        aliases.sort_unstable_by_key(|&(name, span)| (name, span.span.start));
+        });
+    // Strict order proves uniqueness without allocating a sort buffer.
+    if aliases.clone().is_sorted_by(|left, right| left.0 < right.0) {
+        return Ok(());
     }
-    for pair in aliases.windows(2) {
-        let (first_name, first_span) = pair[0];
-        let (second_name, second_span) = pair[1];
+    let mut ordered = Vec::with_capacity(roots.import_range.len());
+    ordered.extend(aliases);
+    ordered.sort_unstable_by_key(|&(name, alias)| (name, alias.source_span().span.start));
+    for pair in ordered.windows(2) {
+        let (first_name, first_alias) = pair[0];
+        let (second_name, second_alias) = pair[1];
         if first_name == second_name {
             let original_import_position =
-                source_text::SourcePosition::of(source, first_span.span.start);
+                source_text::SourcePosition::of(source, first_alias.source_span().span.start);
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
                 format!(
                     "duplicate file import alias `{first_name}`, first imported at line {}, column {}",
                     original_import_position.line, original_import_position.column
                 ),
-                second_span,
+                second_alias.source_span(),
             ));
         }
     }
