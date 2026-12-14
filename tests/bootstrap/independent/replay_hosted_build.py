@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tarfile
 
@@ -103,12 +104,39 @@ def verify_load_inputs(imported, declared, packages, runner, frozen, work, libra
                 parked.rename(file)
 
 
+def deployment_edges(packet, manifest):
+    # The planner sees files. The constructor also consumes ordinal rows
+    # that do not affect those files, so check the actual wire bindings.
+    if len(packet) < 40:
+        raise ValueError('truncated deployment header')
+    zero, version, count, edges, units, _, _, _, size, builds = struct.unpack_from('<10I', packet)
+    packages = manifest['packages']
+    if (zero, version, count, edges) != (0, 2, len(packages), len(manifest['edges'])):
+        raise ValueError('deployment graph header differs from the manifest')
+    # Each package also has a two-word Build selection.
+    if len(packet) != 40 + 12 * count + 16 * edges + 20 * units + 8 * count + 20 * builds + size:
+        raise ValueError('deployment tables do not meet the source arena')
+    arena = memoryview(packet)[len(packet) - size:]
+    offset = 40
+    for index, package in enumerate(packages):
+        lo, hi, role = struct.unpack_from('<3I', packet, offset)
+        if ([lo, hi, role] != package['row'] or role != package['role'] or
+                not lo < hi <= size or arena[lo:hi] != package['name'].encode('ascii')):
+            raise ValueError(f'deployment package {index} differs from the manifest')
+        offset += 12
+    bindings = []
+    for index, expected in enumerate(manifest['edges']):
+        owner, target, lo, hi = struct.unpack_from('<4I', packet, offset)
+        if ([owner, target, lo, hi] != expected or owner >= count or target >= count or not lo < hi <= size):
+            raise ValueError(f'deployment edge {index} differs from the manifest')
+        bindings.append(('edge', packages[owner]['name'], bytes(arena[lo:hi]).decode('ascii'), packages[target]['name']))
+        offset += 16
+    return bindings
+
+
 def check_deployment(plan, packet, manifest):
     packages = manifest['packages']
-    size = int.from_bytes(packet[32:36], 'little')
-    arena = memoryview(packet)[len(packet) - size:]
-    edges = sorted(('edge', packages[owner]['name'], bytes(arena[lo:hi]).decode(), packages[target]['name'])
-                   for owner, target, lo, hi in manifest['edges'])
+    edges = sorted(deployment_edges(packet, manifest))
     observed_edges = sorted(row for row in plan if row[0] == 'edge')
     if observed_edges != edges:
         missing = sorted((Counter(observed_edges) - Counter(edges)).elements())
