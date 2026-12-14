@@ -394,7 +394,7 @@ operands still search across files. Resetting the parser discards these ranges.
 
 Both [Build lookup](../../../tests/bootstrap/independent/build_constant_rows.epsilon)
 and the [Product directory](../../../tests/bootstrap/independent/product_constant_rows.epsilon)
-retain up to 8,192 constants across files. Constants and mathematical
+retain up to 16,384 constants across files. Constants and mathematical
 `let` declarations share these rows. [Product demand](construction/declaration_demand.epsilon)
 stops at the name of a demanded mathematical definition with `Incomplete`.
 Its parameters and term need mathematical checking before use. A boundary
@@ -404,8 +404,15 @@ cover both paths. Each declaration consumes one of the file's 4,096 roots.
 Product replay checks the retained prefix separately from
 the file's local count. Single-pool compilation keeps its 4,096 roots.
 The scalar checker reserves array handles 65,536 through 73,727 for
-constants, 73,728 through 90,111 for state results and 90,112 through
-94,207 for nested elements.
+array constants, 73,728 through 90,111 for state results and 90,112 through
+94,207 for nested elements. Only evaluated arrays consume a shape slot.
+An array reserves its slot before following any initializer aliases. Its
+declaration number still selects the image offset.
+
+The hosted Build at `35660575f7a` reached constant 8,193 at
+`REC_ERR_INVALID_TAG` in the record storage package's `limits.omg`
+(source arena byte 31,566,129). Its imported files contain 10,135
+constant declarations.
 
 Build lookup retains up to 131,072 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type

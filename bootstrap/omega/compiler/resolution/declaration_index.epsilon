@@ -6,7 +6,7 @@ data OmegaDeclarationIndex {
     heads: [i32; 20480];
     // Five disjoint ranges, sized from the actual declaration counts.
     first: [i32; 5];
-    links: [i32; 36864];
+    links: [i32; 45056];
     link_count: i32;
     used: [i32; 20480];
     used_count: i32;
@@ -79,7 +79,7 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
         }
     }
     machine rows(number: i32, kind: OmegaDeclarationKind, count: i32) {
-        transition (count >= 0) && (count <= 36864 - self.names.link_count) {
+        transition (count >= 0) && (count <= 45056 - self.names.link_count) {
             true -> reserve(number, kind, count)
             _ -> return
         }

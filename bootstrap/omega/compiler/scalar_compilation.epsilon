@@ -511,12 +511,12 @@ data OmegaScalarCompiler {
     // Checked top-level scalar constants survive per-file syntax resets.
     // const_states: 0 unvisited, 1 evaluating, 2 executable, 3 erased address extent.
     constant_image: OmegaConstantImage;
-    const_states: [i32; 8192];
-    const_carriers: [i32; 8192];
+    const_states: [i32; 16384];
+    const_carriers: [i32; 16384];
     has_attached_constants: i32;
-    const_types: [i32; 8192];
-    const_lows: [i32; 8192];
-    const_highs: [i32; 8192];
+    const_types: [i32; 16384];
+    const_lows: [i32; 16384];
+    const_highs: [i32; 16384];
     const_eval_low: i32;
     const_eval_high: i32;
 }
@@ -7582,7 +7582,7 @@ machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i3
         }
     }
     machine named_const(const_idx: i32) {
-        transition (const_idx >= 0) && (const_idx < 8192) && (self.const_states[const_idx] == 2) &&
+        transition (const_idx >= 0) && (const_idx < self.parser.const_count) && (self.const_states[const_idx] == 2) &&
             ((self.const_types[const_idx] == 8) || (self.const_types[const_idx] == 32) || (self.const_types[const_idx] == 64)) &&
             (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
             true -> return self.const_lows[const_idx]
@@ -12285,6 +12285,7 @@ machine OmegaScalarCompiler::resolve_const_path(
 machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
     self.has_attached_constants = 0;
     self.constant_image.length = 0;
+    self.constant_image.shape_count = 0;
     transition true { true -> reset(0) }
     machine reset(index: i32) {
         transition index < self.parser.const_count {
@@ -12483,16 +12484,26 @@ machine OmegaScalarCompiler::eval_const_definition(
             _ -> unsupported(row.start)
         }
     }
+    // An array needs a persistent shape, but a scalar does not. Reserve
+    // the slot before resolving a named length or a forward array alias.
+    // The declaration index still identifies the bytes in the image.
     machine array_value(prev_unit: i32, row: OmegaConstSyntax) {
-        transition self.evaluate_constant_array(source, index, row) {
-            1 -> array_ready(prev_unit)
+        transition self.constant_image.shape_count < 8192 {
+            true -> array_slot(prev_unit, row, self.constant_image.shape_count)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine array_slot(prev_unit: i32, row: OmegaConstSyntax, slot: i32) {
+        self.constant_image.shape_count = slot + 1;
+        transition self.evaluate_constant_array(source, index, row, slot) {
+            1 -> array_ready(prev_unit, slot)
             _ -> return 0
         }
     }
-    machine array_ready(prev_unit: i32) {
+    machine array_ready(prev_unit: i32, slot: i32) {
         self.const_eval_low = 0;
         self.const_eval_high = 0;
-        transition true { true -> retain(prev_unit, omega_fixed_array_type(65536 + index, 0)) }
+        transition true { true -> retain(prev_unit, omega_fixed_array_type(65536 + slot, 0)) }
     }
     machine check_named_type(row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax) {
         transition (self.parser.reserved_namespace(source, tref.payload0, tref.payload1) == 1) ||
