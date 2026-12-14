@@ -96,7 +96,8 @@ machine wholly_anonymous(
     transition index == end {
         true -> true,
         false -> {
-            let anonymous: bool = match expressions.nodes[index] {
+            let node: |values|::ExpressionNode = expressions.nodes[index];
+            let anonymous: bool = match node {
                 |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
                 |values|::ExpressionNode::Float { spelling } -> float_suffix(source, spelling).length == 0,
                 |values|::ExpressionNode::Binary { .. } -> true,
