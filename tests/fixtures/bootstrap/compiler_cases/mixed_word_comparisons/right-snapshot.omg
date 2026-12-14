@@ -1,0 +1,10 @@
+machine replace(value: @mutable u64) -> i32 {
+    let first: bool = $value != 0u64;
+    $value = 0u64;
+    transition first { true -> 1i32, _ -> 7i32 }
+}
+
+machine main() -> u8 {
+    mutable number: u64 = 18446744073709551615u64;
+    transition number > replace(@mutable number) && number == 0u64 { true -> 42, _ -> 7 }
+}

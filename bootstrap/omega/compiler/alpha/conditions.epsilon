@@ -88,19 +88,53 @@ machine OmegaScalarCompiler::emit_boolean_binary(
     }
     machine comparison_operands() {
         transition self.emit_word_operands(expression, row) {
-            1 -> ordering()
+            1 -> comparison_order()
             _ -> return 0
         }
     }
-    machine ordering() {
+    machine comparison_order() {
+        transition signed_order {
+            1 -> signed_operands()
+            _ -> unsigned_ordering()
+        }
+    }
+    machine signed_operands() {
+        transition self.cell_types[98304 + row.left] == 64 {
+            true -> mixed(0, 2)
+            _ -> signed_left()
+        }
+    }
+    machine signed_left() {
+        transition self.cell_types[98304 + row.right] == 64 {
+            true -> mixed(2, 0)
+            _ -> comparison()
+        }
+    }
+    // The signed Alpha test -1 < value skips normalization if the high
+    // bit is clear. Otherwise the u64 exceeds every signed value, so
+    // (0, -1) preserves all six comparisons for (unsigned, signed).
+    machine mixed(unsigned_register: i32, signed_register: i32) {
+        self.emission_resource = 14;
+        let ready: i32 = self.tape.new_label();
+        transition ready >= 0 { true -> normalize(unsigned_register, signed_register, ready) _ -> return 0 }
+    }
+    machine normalize(unsigned_register: i32, signed_register: i32, ready: i32) {
+        self.emission_resource = 12;
+        transition (self.tape.emit_imm(3, -1, -1) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, unsigned_register, ready) == 1) &&
+            (self.tape.emit_rr(2, signed_register, 3) == 1) &&
+            (self.tape.emit_rr(4, unsigned_register, unsigned_register) == 1) &&
+            (self.tape.define_label(ready) == 1) {
+            true -> comparison()
+            _ -> return 0
+        }
+    }
+    machine unsigned_ordering() {
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> comparison()
             OmegaBinaryOperatorKind::NotEqual -> comparison()
-            _ -> ordered()
+            _ -> unsigned_bias()
         }
-    }
-    machine ordered() {
-        transition signed_order { 1 -> comparison() _ -> unsigned_bias() }
     }
     // Alpha orders words as signed. Flipping the sign bit preserves unsigned order.
     machine unsigned_bias() {

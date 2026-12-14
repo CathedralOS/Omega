@@ -1,0 +1,5 @@
+machine pick(index: i64, count: u64) -> u8 {
+    let bytes: [u8; 2] = [7u8, 42u8];
+    transition index < count && count <= 2 { true -> bytes[index], _ -> 9 }
+}
+machine main() -> u8 { pick(-1i64, 2u64) }

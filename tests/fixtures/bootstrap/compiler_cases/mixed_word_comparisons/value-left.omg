@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    let flag: bool = negative() < top();
+    transition flag { true -> 42, _ -> 7 }
+}
+machine negative() -> i64 { -1i64 }
+machine top() -> u64 { 18446744073709551615u64 }

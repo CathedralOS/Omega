@@ -3444,10 +3444,10 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_peer(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        // Both signed carriers are already sign-extended; narrower unsigned values have a clear sign bit.
+        // Keep both original carriers. Only the emitter needs to handle
+        // a u64 whose high bit is set alongside a signed value.
         transition ((omega_signed_width(left) > 0) && (omega_signed_width(right) > 0)) ||
-            ((omega_unsigned_width(left) > 0) && (omega_unsigned_width(left) <= 32)) ||
-            ((omega_unsigned_width(right) > 0) && (omega_unsigned_width(right) <= 32)) {
+            (omega_unsigned_width(left) > 0) || (omega_unsigned_width(right) > 0) {
             true -> operands_types(row, left, right)
             _ -> unsupported(row.operator_start)
         }
