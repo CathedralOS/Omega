@@ -289,3 +289,52 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
         }
     }
 }
+
+#[test]
+fn selected_files_keep_equal_keys_in_capture_order_and_roots_in_file_order() {
+    let mut files = crate::source_inputs::SourceMap::default();
+    for index in 0..67 {
+        // Two occurrences of a path have the same canonical key.
+        let name = if index == 66 { 0 } else { index };
+        files.add(
+            format!("file{name:02}.omg").into(),
+            format!("data First{index} {{}} data Second{index} {{}}"),
+        );
+    }
+    let parse_files = |ids: &[usize]| {
+        let input = ids
+            .iter()
+            .map(|&index| {
+                let file = files.get(SourceId(index)).unwrap();
+                LoadedSource {
+                    source_id: file.source_id,
+                    path: file.path.clone(),
+                    source: file.source.clone(),
+                    origin: Some(file.origin),
+                    scope: file.dependency_scope,
+                }
+            })
+            .collect();
+        let mut syntax = SourceSyntax::default();
+        SourceInput(input)
+            .append(&mut syntax, &mut CompileTimings::default())
+            .unwrap();
+        syntax
+    };
+    // Reverse capture also exercises a duplicate-check word beyond the first.
+    let mut ids: Vec<_> = (0..67).rev().collect();
+    ids.swap(2, 3); // Include a cycle longer than a transposition.
+    let mut syntax = parse_files(&ids);
+    let ordered = syntax.take_selected_items(&files).unwrap();
+    let expected = std::iter::once(66).chain(0..66);
+    assert!(ordered.iter().map(|(id, _)| id.0).eq(expected));
+    assert!(
+        syntax.trees.root_item_handles().iter().copied().eq(ordered
+            .iter()
+            .flat_map(|(_, items)| items.handles.iter().copied()))
+    );
+
+    ids[66] = 65;
+    let error = parse_files(&ids).take_selected_items(&files).unwrap_err();
+    assert!(error[0].message.contains("file65.omg does not match"));
+}

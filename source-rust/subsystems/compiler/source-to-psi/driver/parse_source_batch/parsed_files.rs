@@ -286,38 +286,32 @@ impl SourceSyntax {
         &mut self,
         files: &crate::source_inputs::SourceMap,
     ) -> Result<Vec<(SourceId, SourceItems)>, Vec<Diagnostic>> {
-        let mut seen: Vec<usize> = Vec::with_capacity(self.files.len());
+        // Strictly increasing source IDs are unique. Only out-of-order batches
+        // need a bit per admitted file, indexed after checking the source ID.
+        let mut seen = if self.files.is_sorted_by(|a, b| a.id.0 < b.id.0) {
+            Vec::new()
+        } else {
+            vec![0u64; files.len().div_ceil(64)]
+        };
         let mut items = Vec::with_capacity(self.files.len());
         for unit in self.files.drain(..) {
-            let selected = files.get(unit.id).filter(|file| {
+            let selected = files.get(unit.id).is_some_and(|file| {
                 files.source_is_selected(unit.id)
                     && file.path == unit.path
                     && file.source == unit.source
                     && file.dependency_scope == unit.scope
                     && Some(file.origin) == unit.origin
             });
-            let inserted = if let Some(&last) = seen.last() {
-                match last.cmp(&unit.id.0) {
-                    std::cmp::Ordering::Less => {
-                        seen.push(unit.id.0);
-                        true
-                    }
-                    std::cmp::Ordering::Equal => false,
-                    std::cmp::Ordering::Greater => {
-                        match seen[..seen.len() - 1].binary_search(&unit.id.0) {
-                            Ok(_) => false,
-                            Err(index) => {
-                                seen.insert(index, unit.id.0);
-                                true
-                            }
-                        }
-                    }
-                }
+            let duplicate = if selected && !seen.is_empty() {
+                let word = &mut seen[unit.id.0 / 64];
+                let bit = 1u64 << (unit.id.0 % 64);
+                let already_seen = *word & bit != 0;
+                *word |= bit;
+                already_seen
             } else {
-                seen.push(unit.id.0);
-                true
+                false
             };
-            if selected.is_none() || !inserted {
+            if !selected || duplicate {
                 return Err(vec![
                     Diagnostic::error(format!(
                         "parsed file {} does not match its selected source occurrence",
@@ -328,12 +322,13 @@ impl SourceSyntax {
             }
             items.push((unit.id, unit.items));
         }
-        if seen.len() != files.selected_files().count() {
+        if items.len() != files.selected_files().count() {
             return Err(vec![
                 Diagnostic::error("selected source is missing from the parsed stage")
                     .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
             ]);
         }
+        drop(seen);
         self.canonicalize_file_order(files, &mut items)?;
         Ok(items)
     }
@@ -351,41 +346,37 @@ impl SourceSyntax {
         files: &crate::source_inputs::SourceMap,
         items: &mut [(SourceId, SourceItems)],
     ) -> Result<(), Vec<Diagnostic>> {
-        if items.len() <= 1 {
+        // Admission already owns the logical names. A file without one (such
+        // as the default Build) falls back to its path.
+        let key = |id: SourceId| {
+            let file = files.get(id).expect("validated selected file");
+            let name = files
+                .logical_filename(id)
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            (file.package_identity.as_ref(), name, file.path.as_path())
+        };
+        if items.len() <= 1 || items.is_sorted_by_key(|(id, _)| key(*id)) {
             return Ok(());
         }
-        let mut keyed = Vec::with_capacity(items.len());
-        for (position, (id, _)) in items.iter().enumerate() {
-            let file = files.get(*id).ok_or_else(|| {
-                vec![
-                    Diagnostic::error("parsed file has no selected source occurrence")
-                        .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
-                ]
-            })?;
-            // A source with no logical filename, such as the default Build,
-            // is ordered by its path, which also separates two packages'
-            // files of one name when neither package has an identity.
-            let name = file.logical_filename().unwrap_or_default();
-            keyed.push((file.package_identity, name, file.path.as_path(), position));
+        // Sort only positions. The original position breaks ties, so equal
+        // keys keep capture order even with an unstable sort.
+        let mut order: Vec<_> = (0..items.len()).collect();
+        order.sort_unstable_by_key(|&position| (key(items[position].0), position));
+        // Follow each cycle from destination to source. A fixed point marks
+        // a row already in place and needs no separate visited table.
+        for start in 0..order.len() {
+            let mut destination = start;
+            while order[destination] != start {
+                let source = order[destination];
+                items.swap(destination, source);
+                order[destination] = destination;
+                destination = source;
+            }
+            order[destination] = destination;
         }
-        if keyed.is_sorted() {
-            return Ok(());
-        }
-        keyed.sort_unstable();
-        if keyed
-            .iter()
-            .enumerate()
-            .all(|(rank, (_, _, _, position))| rank == *position)
-        {
-            return Ok(());
-        }
-        let mut sorted: Vec<_> = keyed
-            .iter()
-            .map(|(_, _, _, position)| std::mem::take(&mut items[*position]))
-            .collect();
-        self.canonicalize_tree_roots(files, &sorted)?;
-        items.swap_with_slice(&mut sorted);
-        Ok(())
+        drop(order);
+        self.canonicalize_tree_roots(files, items)
     }
 
     fn canonicalize_tree_roots(
