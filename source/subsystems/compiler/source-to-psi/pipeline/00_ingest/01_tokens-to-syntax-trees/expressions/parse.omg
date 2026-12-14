@@ -192,9 +192,21 @@ public data Step [copy] {
 public data Goal [copy] {
     case Expression;
     case ConstInteger;
-    case ProofFact;
-    case NoStructLiteral;
+    case ProofFact(logical: bool);
+    case NoStructLiteral(logical: bool);
     case NoStructLiteralOrMembership;
+}
+
+// A default domain supplies a logical subject for both the expression
+// probe and its fallback fact. Nested constant goals do not inherit it.
+machine allows_logical_subject(
+    goal: Goal
+) -> bool {
+    match goal {
+        Goal::ProofFact { logical } -> logical,
+        Goal::NoStructLiteral { logical } -> logical,
+        _ -> false
+    }
 }
 
 // A suffix cast applies to the completed operand, including its borrow.
@@ -247,13 +259,35 @@ public machine advance(
                 false -> {}
             };
             let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-                true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, false),
+                true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, allows_logical_subject(stack.goal)),
                 false -> |lookahead|::PRIMARY_DISPATCH_ERR
             };
             let next: Step = match head {
+                |lookahead|::PRIMARY_DISPATCH_SELF -> {
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                        source_id: cursor.source_id as u64,
+                        span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                    };
+                    single_name(
+                        source,
+                        stream,
+                        cursor,
+                        |input|::cursor_advance(stream, cursor),
+                        generation,
+                        table,
+                        stack,
+                        depth,
+                        |identifiers|::ident_source_backed(generation, location)
+                    )
+                },
                 |lookahead|::PRIMARY_DISPATCH_ERR -> {
                     match |unary|::take_unary_prefix(source, stream, cursor) {
-                        |unary|::Take::Absent -> refuse(ExpressionError::ExpectedExpression, cursor),
+                        |unary|::Take::Absent ->
+                            match |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE {
+                                true -> refuse(ExpressionError::RetiredSelf, cursor),
+                                false -> refuse(ExpressionError::ExpectedExpression, cursor)
+                            },
                         |unary|::Take::Taken { prefix, location, rest } -> descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest)
                     }
                 },
@@ -958,7 +992,6 @@ machine primary(
         span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
     };
     transition {
-        code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE -> ExpressionResult::Refused { error: ExpressionError::RetiredSelf, site: cursor },
         table.count >= table.nodes.length -> ExpressionResult::Incomplete,
         head == |lookahead|::PRIMARY_DISPATCH_INTEGER -> {
             transition |literals|::take_integer_literal(source, stream, cursor) {
@@ -1270,7 +1303,6 @@ machine primary_identifier_head(
         |input|::IdentifierResult::Refused { .. } -> refuse(ExpressionError::ExpectedExpression, cursor),
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
-            let slot: u32 = table.path_count;
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
             transition {
                 code == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") ->
@@ -1279,14 +1311,31 @@ machine primary_identifier_head(
                         depth: depth
                     },
                 starts_constructor(code, stack, depth) -> begin_constructor(source, stream, rest, generation, table, stack, depth, member),
-                slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> Step::Stop { result: ExpressionResult::Incomplete },
-                _ -> {
-                    table.path_members[slot as u64] = member;
-                    table.path_count = slot + 1u32;
-                    let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
-                    primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, member, members)
-                }
+                _ -> single_name(source, stream, cursor, rest, generation, table, stack, depth, member)
             }
+        }
+    }
+}
+
+machine single_name(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    member: |identifiers|::Identifier
+) -> Step {
+    let slot: u32 = table.path_count;
+    transition slot < 4294967295u32 && (slot as u64) < table.path_members.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            table.path_members[slot as u64] = member;
+            table.path_count = slot + 1u32;
+            let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
+            primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, member, members)
         }
     }
 }

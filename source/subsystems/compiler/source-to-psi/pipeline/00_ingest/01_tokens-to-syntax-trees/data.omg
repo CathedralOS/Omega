@@ -1,6 +1,8 @@
 // declarations/data/data.rs. The item parser receives the cursor after
 // the data keyword and returns the first token belonging to the next item.
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
+use {stage01_machines_and_math_bindings}/facts.omg;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {stage01_parameters_and_properties}/properties.omg as props;
 use {stage01_parameters_and_properties}/callable.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -46,6 +48,7 @@ public machine parse_data_definition(
     cursor: |input|::ParserCursor,
     generation: u32,
     is_public: bool,
+    clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult
     crashes? Trap
@@ -61,7 +64,7 @@ public machine parse_data_definition(
                         |generics|::Result::Incomplete -> DataResult::Incomplete,
                         |generics|::Result::Refused { error, site } -> DataResult::Refused { error: |expected|::generic_error(stream, site, error) },
                         |generics|::Result::Parsed { binders, after_header } ->
-                            parse_data_header(source, stream, after_header, generation, member, binders, is_public, storage)
+                            parse_data_header(source, stream, after_header, generation, member, binders, is_public, clauses, storage)
                     }
                 }
             }
@@ -77,6 +80,7 @@ machine parse_data_header(
     name: |ids|::Identifier,
     parameters: |decl|::GenericParameters,
     is_public: bool,
+    clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult
     crashes? Trap
@@ -90,7 +94,7 @@ machine parse_data_header(
             transition {
                 code == EQUAL && |input|::cursor_code(stream, after) == MACHINE -> DataResult::Incomplete,
                 code == EQUAL -> parse_alias(source, stream, after, generation, name, parameters, is_public, properties.multiplicity, storage),
-                code == |input|::PUNCT_LEFT_BRACE -> {
+                code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) -> {
                     let owner: |decl|::DataDefinition = |decl|::DataDefinition {
                         name: name,
                         generics: parameters,
@@ -98,12 +102,51 @@ machine parse_data_header(
                         properties: properties,
                         ..
                     };
-                    parse_data_members(source, stream, after, generation, owner, storage.data_member_count, false, false, storage, |tokens|::COMPACT_MAX_TOKENS)
+                    let first: u32 = clauses.fact_count;
+                    parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, |tokens|::COMPACT_MAX_TOKENS)
                 },
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS || code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                     }
+            }
+        }
+    }
+}
+
+// All written requires lists contribute to one contiguous fact span.
+// The enclosing data owns the span directly, without a machine clause.
+machine parse_default_domain(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    owner: |decl|::DataDefinition,
+    first: u32,
+    clauses: @mutable |declarations|::ClausePage,
+    storage: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> DataResult
+    terminates by remaining
+    crashes? Trap
+{
+    let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> {
+            mutable definition: |decl|::DataDefinition = owner;
+            definition.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
+            parse_data_members(source, stream, start, generation, definition, storage.data_member_count, false, false, storage, |tokens|::COMPACT_MAX_TOKENS)
+        },
+        !|facts|::starts_requirement(source, stream, cursor) -> DataResult::Refused {
+                error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
+            },
+        remaining == 0 -> DataResult::Incomplete,
+        _ -> {
+            let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage);
+            transition |expected|::fact_result(stream, start, result) {
+                |expected|::FactResult::Parsed { rest } -> parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, remaining - 1),
+                |expected|::FactResult::Refused { error } -> DataResult::Refused { error: error },
+                |expected|::FactResult::Incomplete -> DataResult::Incomplete
             }
         }
     }

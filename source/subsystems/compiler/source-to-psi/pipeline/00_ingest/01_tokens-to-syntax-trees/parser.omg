@@ -214,7 +214,7 @@ machine parse_definition(
             }
         },
         _ -> {
-            transition |records|::parse_data_definition(source, stream, cursor, generation, visible, tables) {
+            transition |records|::parse_data_definition(source, stream, cursor, generation, visible, clauses, tables) {
                 |records|::DataResult::Parsed { item, rest } -> DefinitionResult::Parsed { root: Root::Data { item: item }, rest: rest },
                 |records|::DataResult::Refused { error } -> DefinitionResult::Refused { error: error },
                 |records|::DataResult::Incomplete -> DefinitionResult::Incomplete

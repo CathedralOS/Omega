@@ -67,9 +67,30 @@ machine clause_word_is_an_operand(
     }
 }
 
+public machine row_span(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> |spans|::PageHandleSpan {
+    transition first < end {
+        true -> |spans|::PageHandleSpan {
+                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                count: end - first
+            },
+        false -> |spans|::PageHandleSpan { .. }
+    }
+}
+
 data FactOwner [copy] {
+    case DefaultDomain;
     case Machine;
     case Capability;
+}
+
+machine item_keyword(
+    code: u8
+) -> bool {
+    code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA || code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE
 }
 
 machine boundary_at(
@@ -81,13 +102,12 @@ machine boundary_at(
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         cursor.pos >= cursor.end -> true,
+        owner in FactOwner::DefaultDomain -> code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor),
         owner in FactOwner::Capability -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
             cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[cursor.pos..cursor.end], word)
         },
-        _ ->
-            code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA || code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE
-                || clause_boundary(source, stream, cursor)
+        _ -> item_keyword(code) || clause_boundary(source, stream, cursor)
     }
 }
 
@@ -117,6 +137,35 @@ public machine clause_boundary(
                 _ -> !clause_word_is_an_operand(source, stream, cursor, word)
             }
         }
+    }
+}
+
+public machine starts_requirement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+        |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        "requires"
+    )
+}
+
+// declarations/data/data.rs requires a first fact even at a terminator.
+public machine parse_default_domain_facts(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let capacity: u64 = page.facts.length;
+    transition cursor.pos >= cursor.end {
+        true -> Result::MissingTerminator,
+        false -> parse_fact_list(FactOwner::DefaultDomain, source, stream, cursor, generation, page, table, capacity)
     }
 }
 
@@ -163,6 +212,14 @@ public machine parse_machine_facts(
     }
 }
 
+machine is_separator(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    code == |input|::PUNCT_COMMA || code == |input|::PUNCT_SEMICOLON
+}
+
 machine parse_fact_list(
     owner: FactOwner,
     source: @[u8],
@@ -189,11 +246,13 @@ machine parse_fact_list(
             transition {
                 remaining == 0 || end <= index || !record_spans(page, location, index as u64, end as u64) -> Result::Incomplete,
                 boundary_at(owner, source, stream, rest) -> parsed,
-                |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA -> {
+                is_separator(stream, rest) -> {
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition boundary_at(owner, source, stream, next) {
-                        true -> Result::Parsed { rest: next },
-                        false -> parse_fact_list(owner, source, stream, next, generation, page, table, remaining - 1)
+                    let code: u8 = |input|::cursor_code(stream, next);
+                    transition {
+                        |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON && (next.pos >= next.end || item_keyword(code)) -> parsed,
+                        boundary_at(owner, source, stream, next) -> Result::Parsed { rest: next },
+                        _ -> parse_fact_list(owner, source, stream, next, generation, page, table, remaining - 1)
                     }
                 },
                 // Only machine outcome clauses have a separate arrow grammar.
@@ -209,6 +268,7 @@ machine parse_fact_list(
 // operands. A synthetic connector has no operator span, so leave that
 // chain for the standalone fact grammar.
 machine subject(
+    logical_subject: bool,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -222,7 +282,7 @@ machine subject(
         stream,
         cursor,
         generation,
-        |expressions|::Goal::NoStructLiteral,
+        |expressions|::Goal::NoStructLiteral { logical: logical_subject },
         table
     );
     let logical: bool = match trial {
@@ -234,7 +294,7 @@ machine subject(
         false -> {
             |values|::rewind(@mutable table.expressions, before);
             |types|::rewind(@mutable table.type_references, types_before);
-            |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact, table)
+            |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact { logical: logical_subject }, table)
         }
     }
 }
@@ -294,7 +354,7 @@ machine classify(
                                 Suffix::Connector { at, pipe } -> classify(owner, source, stream, at, generation, false, alternatives || pipe, remaining - 1),
                                 Suffix::Unclosed -> Shape::Domains { alternatives: alternatives },
                                 Suffix::End { at } -> {
-                                    transition |input|::cursor_code(stream, at) == |input|::PUNCT_COMMA || boundary_at(owner, source, stream, at) {
+                                    transition is_separator(stream, at) || boundary_at(owner, source, stream, at) {
                                         true -> Shape::Domains { alternatives: alternatives },
                                         false -> Shape::Range
                                     }
@@ -495,7 +555,7 @@ machine parse_fact(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result {
     let capacity: u64 = page.facts.length;
-    transition subject(source, stream, cursor, generation, table) {
+    transition subject(owner in FactOwner::DefaultDomain, source, stream, cursor, generation, table) {
         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,

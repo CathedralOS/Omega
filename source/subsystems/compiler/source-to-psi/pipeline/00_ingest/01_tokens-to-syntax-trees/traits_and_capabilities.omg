@@ -5,7 +5,6 @@
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_machines_and_math_bindings}/facts.omg;
-use {stage01_machines_and_math_bindings}/clauses.omg as issues;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as heads;
@@ -452,20 +451,6 @@ machine parse_capability_state(
     }
 }
 
-machine row_span(
-    first: u32,
-    end: u32,
-    generation: u32
-) -> |spans|::PageHandleSpan {
-    transition first < end {
-        true -> |spans|::PageHandleSpan {
-                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
-                count: end - first
-            },
-        false -> |spans|::PageHandleSpan { .. }
-    }
-}
-
 // Only a braced state consumes the closing brace. Otherwise the next
 // state, entry field or capability closer belongs to capability_body.
 machine state_contracts(
@@ -501,7 +486,7 @@ machine state_contracts(
                     name: name,
                     parameters: parameters,
                     return_type: return_type,
-                    contracts: row_span(first, index, generation)
+                    contracts: |facts|::row_span(first, index, generation)
                 },
                 rest: rest
             }
@@ -514,8 +499,9 @@ machine state_contracts(
         _ -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let base: u32 = clauses.fact_count;
-            transition |facts|::parse_capability_facts(source, stream, start, generation, clauses, tables) {
-                |facts|::Result::Parsed { rest } -> {
+            let result: |facts|::Result = |facts|::parse_capability_facts(source, stream, start, generation, clauses, tables);
+            transition |expected|::fact_result(stream, start, result) {
+                |expected|::FactResult::Parsed { rest } -> {
                     let kind: |declarations|::ClauseKind = match head in |rules|::CapabilityContractHead::Requires {
                         true -> |declarations|::ClauseKind::Requires,
                         false -> |declarations|::ClauseKind::Ensures
@@ -523,7 +509,7 @@ machine state_contracts(
                     clauses.items[index as u64] = |declarations|::OperationalClause {
                         kind: kind,
                         binding: |ids|::ident_missing(),
-                        facts: row_span(base, clauses.fact_count, generation),
+                        facts: |facts|::row_span(base, clauses.fact_count, generation),
                         keyword: |spans|::SyntaxSourceSpan {
                             source_id: cursor.source_id as u64,
                             span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
@@ -535,17 +521,8 @@ machine state_contracts(
                     };
                     state_contracts(source, stream, next, generation, name, parameters, return_type, braced, first, index + 1u32, clauses, tables)
                 },
-                |facts|::Result::Expected { site, code } -> MemberResult::Refused { error: |expected|::token(stream, site, code) },
-                |facts|::Result::Expression { error, site } -> MemberResult::Refused { error: |expected|::expression_error(stream, site, error) },
-                |facts|::Result::ExpectedSeparator { site } ->
-                    MemberResult::Refused {
-                        error: |expected|::machine_clause(|issues|::Issue::ExpectedFactSeparator, |input|::expected_one_of_here(stream, site, 0u8).source_span)
-                    },
-                |facts|::Result::MissingSeparator { site } ->
-                    MemberResult::Refused {
-                        error: |expected|::machine_clause(|issues|::Issue::MissingFactSeparator, |input|::expected_one_of_here(stream, site, 0u8).source_span)
-                    },
-                _ -> MemberResult::Incomplete
+                |expected|::FactResult::Refused { error } -> MemberResult::Refused { error: error },
+                |expected|::FactResult::Incomplete -> MemberResult::Incomplete
             }
         }
     }
