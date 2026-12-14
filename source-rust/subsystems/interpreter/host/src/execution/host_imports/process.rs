@@ -1,11 +1,12 @@
 /*
 We admit and execute Linux kernel process-identity syscalls (`getpid`,
-`getpgid`) on matching Linux hosts.
+`getpgid`) and hosted C-library process-identity imports (`msvcrt.dll::_getpid`
+on Windows, `/usr/lib/libSystem.B.dylib::_getpid` on macOS) on matching hosts.
 
-Admission selects the syscall by exact target profile and Linux kernel number
-(`x86_64`: 39/121, `aarch64`: 172/155), checks the declaration and validated
-syscall ABI plan, and refuses any non-matching host before guest effects
-without substituting another OS's process query.
+Admission selects each operation by exact target profile and kernel number or
+foreign locator, checks the declaration and validated ABI plan, and refuses any
+non-matching host before guest effects without substituting another OS's
+process query.
 */
 
 use calling_conventions::{CallSignature, ValueShape};
@@ -192,6 +193,139 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
             TerminalEffectRejection::new(format!("host Linux process identity syscall: {error}"))
         })?;
         self.result(status)
+    }
+}
+
+pub(super) struct HostedProcessIdentityImport {
+    signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
+    word: IntegerType,
+}
+
+impl HostedProcessIdentityImport {
+    fn target_from_binding(binding: &NormalizedForeignCallBinding) -> Option<TargetProfile> {
+        let locator = binding.foreign_import_locator()?;
+        let target = locator.target();
+        let matched = match (target, locator.locator()) {
+            (
+                TargetProfile::WindowsX64 | TargetProfile::WindowsArm64,
+                ForeignLocatorCandidate::PeByName { library, export },
+            ) => library.as_slice() == b"msvcrt.dll" && export.as_slice() == b"_getpid",
+            (
+                TargetProfile::MacosArm64 | TargetProfile::MacosX64,
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name,
+                    symbol,
+                },
+            ) => {
+                install_name.as_slice() == b"/usr/lib/libSystem.B.dylib"
+                    && symbol.as_slice() == b"_getpid"
+            }
+            _ => false,
+        };
+        matched.then_some(target)
+    }
+
+    pub(super) fn admit(
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(target) = Self::target_from_binding(binding) else {
+            return Ok(None);
+        };
+        let invalid = super::unprovisioned(
+            "hosted process identity import differs from its exact declaration/ABI",
+        );
+        let word = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+        let scalar = ScalarType::Integer(word);
+        let signature = TerminalImportSignature::from(declaration);
+        let result = if signature.result.is_unit() {
+            None
+        } else if signature.result == BoundaryMachineResult::Scalar(scalar.into()) {
+            Some(ValueShape::integer(4, 4))
+        } else {
+            return Err(invalid());
+        };
+        if !signature.scalar_parameters.is_empty()
+            || !signature.structural_parameters.is_empty()
+            || !declaration.parameter_order.is_empty()
+        {
+            return Err(invalid());
+        }
+        super::admit_exact_foreign_call(
+            &signature,
+            declaration,
+            binding,
+            &CallSignature {
+                parameters: Vec::new(),
+                result,
+            },
+        )?;
+        if !super::host_supplies_target(target) {
+            return Err(TerminalRuntimeError::missing(
+                "runtime-hosted-process-identity",
+                format!(
+                    "hosted process identity import for {} requires a matching host",
+                    target.target_name(),
+                ),
+            ));
+        }
+        Ok(Some(Self {
+            signature,
+            boundary: declaration.id,
+            word,
+        }))
+    }
+
+    fn result(&self, pid: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        if self.signature.result.is_unit() {
+            return Ok(TerminalEffectResult::Unit);
+        }
+        let value = IntegerValue::Signed(i128::from(pid));
+        if !self.word.admits(value) {
+            return Err(TerminalEffectRejection::new(
+                "hosted process identity result exceeds its signed 32-bit carrier",
+            ));
+        }
+        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: self.word,
+            value,
+        }))
+    }
+}
+
+import_signature_via_clone!(HostedProcessIdentityImport);
+
+impl TerminalEffectHandler for HostedProcessIdentityImport {
+    handle_effect_requires_dispatch!(
+        "hosted process identity import requires authenticated scalar dispatch"
+    );
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid = super::refusal(
+            "hosted process ID arguments do not match the expected import signature",
+        );
+        let call = super::call_operands(effect, invalid)?;
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !call.arguments.is_empty()
+            || !call.structural_arguments.is_empty()
+            || !byte_buffers.is_empty()
+            || !storage_buffers.is_empty()
+        {
+            return Err(invalid());
+        }
+        let pid = i32::try_from(std::process::id()).map_err(|_| {
+            TerminalEffectRejection::new(
+                "hosted process identity result exceeds its signed 32-bit carrier",
+            )
+        })?;
+        self.result(pid)
     }
 }
 
@@ -1445,6 +1579,165 @@ mod tests {
         );
         assert!(
             LinuxProcessIdentityImport::admit(&getpid_decl, &unknown_binding)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    fn hosted_getpid_binding(
+        target: TargetProfile,
+        locator: ForeignLocatorCandidate,
+        policy: CallingPolicy,
+        signature: &CallSignature,
+    ) -> NormalizedForeignCallBinding {
+        let boundary_entry_plan = evaluate_ordinary_boundary_entry_plan(policy, signature)
+            .unwrap()
+            .plan()
+            .clone();
+        NormalizedForeignCallBinding {
+            mechanism: NormalizedForeignCallMechanism::BuildImport {
+                stack: target_vocabulary::NativeBindingStack::Hosted,
+                locator: target::normalize_foreign_locator(locator, target).unwrap(),
+                receipt: [1; 32],
+                requirement_identity: "HostProcessId::get".into(),
+            },
+            boundary_entry_plan,
+        }
+    }
+
+    #[test]
+    fn validates_hosted_getpid_plan_and_refuses_unavailable_target_host_before_execution() {
+        let i32_scalar = ScalarType::Integer(i32_type());
+        let getpid_decl = declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
+        let getpid_sig = CallSignature {
+            parameters: Vec::new(),
+            result: Some(ValueShape::integer(4, 4)),
+        };
+
+        for (target, policy, locator) in [
+            (
+                TargetProfile::WindowsX64,
+                CallingPolicy::MicrosoftX64,
+                ForeignLocatorCandidate::PeByName {
+                    library: b"msvcrt.dll".to_vec(),
+                    export: b"_getpid".to_vec(),
+                },
+            ),
+            (
+                TargetProfile::WindowsArm64,
+                CallingPolicy::Aapcs64,
+                ForeignLocatorCandidate::PeByName {
+                    library: b"msvcrt.dll".to_vec(),
+                    export: b"_getpid".to_vec(),
+                },
+            ),
+            (
+                TargetProfile::MacosArm64,
+                CallingPolicy::DarwinAapcs64,
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: b"_getpid".to_vec(),
+                },
+            ),
+            (
+                TargetProfile::MacosX64,
+                CallingPolicy::SystemVAMD64,
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: b"_getpid".to_vec(),
+                },
+            ),
+        ] {
+            let binding = hosted_getpid_binding(target, locator, policy, &getpid_sig);
+            let admitted = HostedProcessIdentityImport::admit(&getpid_decl, &binding);
+            if Some(target) == TargetProfile::host_if_supported() {
+                let adapter = admitted
+                    .unwrap()
+                    .expect("matching host should admit _getpid");
+                assert!(!adapter.serves_contained_execution());
+            } else {
+                let error = admitted
+                    .err()
+                    .expect("non-matching host must refuse before execution");
+                assert!(error.unavailable_before_guest_effects(), "{error}");
+                assert!(
+                    matches!(
+                        error,
+                        TerminalRuntimeError::MissingProvision {
+                            capability: "runtime-hosted-process-identity",
+                            ..
+                        }
+                    ),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_hosted_getpid_declaration_or_abi_on_every_host() {
+        let i32_scalar = ScalarType::Integer(i32_type());
+        let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let getpid_locator = ForeignLocatorCandidate::PeByName {
+            library: b"msvcrt.dll".to_vec(),
+            export: b"_getpid".to_vec(),
+        };
+        let getpid_sig = CallSignature {
+            parameters: Vec::new(),
+            result: Some(ValueShape::integer(4, 4)),
+        };
+
+        let wrong_result_decl =
+            declaration(Vec::new(), BoundaryMachineResult::Scalar(i64_scalar.into()));
+        let valid_binding = hosted_getpid_binding(
+            TargetProfile::WindowsX64,
+            getpid_locator.clone(),
+            CallingPolicy::MicrosoftX64,
+            &getpid_sig,
+        );
+        assert!(matches!(
+            HostedProcessIdentityImport::admit(&wrong_result_decl, &valid_binding),
+            Err(TerminalRuntimeError::InvalidProvision(
+                "hosted process identity import differs from its exact declaration/ABI"
+            ))
+        ));
+
+        let wrong_param_decl = declaration(
+            vec![i32_scalar],
+            BoundaryMachineResult::Scalar(i32_scalar.into()),
+        );
+        assert!(matches!(
+            HostedProcessIdentityImport::admit(&wrong_param_decl, &valid_binding),
+            Err(TerminalRuntimeError::InvalidProvision(
+                "hosted process identity import differs from its exact declaration/ABI"
+            ))
+        ));
+
+        let getpid_decl = declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
+        let wrong_policy_binding = hosted_getpid_binding(
+            TargetProfile::WindowsX64,
+            getpid_locator,
+            CallingPolicy::LinuxSyscallX86_64,
+            &getpid_sig,
+        );
+        assert!(matches!(
+            HostedProcessIdentityImport::admit(&getpid_decl, &wrong_policy_binding),
+            Err(TerminalRuntimeError::InvalidProvision(
+                "foreign call binding has no valid entry mechanism"
+            ))
+        ));
+
+        let unknown_binding = hosted_getpid_binding(
+            TargetProfile::WindowsX64,
+            ForeignLocatorCandidate::PeByName {
+                library: b"msvcrt.dll".to_vec(),
+                export: b"_getppid".to_vec(),
+            },
+            CallingPolicy::MicrosoftX64,
+            &getpid_sig,
+        );
+        assert!(
+            HostedProcessIdentityImport::admit(&getpid_decl, &unknown_binding)
                 .unwrap()
                 .is_none()
         );
