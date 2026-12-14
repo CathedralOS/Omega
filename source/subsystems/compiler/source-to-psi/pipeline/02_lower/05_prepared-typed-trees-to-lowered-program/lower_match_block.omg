@@ -314,6 +314,7 @@ data MatchFrame {
     pending: PendingArm;
     continuation: u8;
     assignment: ArmAssignment;
+    local: |binding|::Local;
 }
 
 // Each exit owns a distinct basic block. Child matches append their
@@ -372,6 +373,7 @@ const FINISH_ARM: u8 = 1;
 const CLOSE_ARM_BLOCK: u8 = 2;
 const RESUME_STATEMENTS: u8 = 3;
 const FINISH_ASSIGNMENT: u8 = 4;
+const FINISH_LOCAL: u8 = 5;
 
 // Resolve the destination before entering the right side. A child may
 // introduce a local with the same spelling before its arms join.
@@ -1210,6 +1212,24 @@ machine lower_nested_value(
         let target: ArmAssignment = assignment_at(src, ts, cur, base, ir);
         transition {
             cur == 0 || cur >= |lex|::TOK_LAST -> |lcor|::err_expr_d(ir, 176, pos),
+            cur < 4084 && |llfp|::begins_local(ts, cur, |lcor|::tok_kind(ts, cur)) -> {
+                let local: |binding|::Local = |binding|::prepare(src, prog, mono, ts, cur, base, ir);
+                let init: u64 = local.initializer;
+                transition {
+                    local.length > 0 && local.type_info.type_id != |psi|::TY_NONE && init > cur && init < 4088 && |lcor|::tok_kind(ts, init) == |lex|::TOK_MATCH && |llfp|::is_stmt_match_tok(ts, init) -> {
+                        // Keep the declaration out of scope until its initializer joins.
+                        stack.frames[level].local = local;
+                        enter_child(src, prog, mono, prov, ts, init, FINISH_LOCAL, pending, stack, level, base, ir)
+                    },
+                    _ -> {
+                        let after: u64 = lower_local(src, prog, mono, prov, ts, local, base, ir);
+                        transition after > cur {
+                            true -> run_arm_block(src, prog, mono, prov, ts, after, pending, stack, level, base, ir),
+                            _ -> |lcor|::err_expr_d(ir, 176, pos)
+                        }
+                    }
+                }
+            },
             target.rhs != 0 && target.type_id == |psi|::TY_NONE -> |lcor|::err_expr_d(ir, 176, target.position),
             target.rhs > 0 && target.rhs < 4088 && |lcor|::tok_kind(ts, target.rhs) == |lex|::TOK_MATCH && |llfp|::is_stmt_match_tok(ts, target.rhs) -> {
                 stack.frames[level].assignment = target;
@@ -1255,14 +1275,7 @@ machine lower_nested_value(
             };
             let statement: |calls|::StatementCall = |calls|::parse(src, ts, c, base);
             transition {
-                c < 4084 && |llfp|::begins_local(ts, c, k) -> {
-                    let local: |binding|::Local = |binding|::prepare(src, prog, mono, ts, c, base, ir);
-                    let after: u64 = lower_local(src, prog, mono, prov, ts, local, base, ir);
-                    transition after > c {
-                        true -> walk_statements(src, prog, mono, prov, ts, after, base, pos, ir),
-                        _ -> 0
-                    }
-                },
+                c < 4084 && |llfp|::begins_local(ts, c, k) -> c,
                 statement.expression > 0 -> {
                     let result: |calls|::LoweredCall = |calls|::lower(src, prog, mono, prov, ts, statement, base, ir);
                     transition result.next_token > c {
@@ -1887,6 +1900,7 @@ machine lower_nested_value(
         let ty: u16 = match {
             continuation == RESUME_STATEMENTS -> |psi|::TY_UNIT,
             continuation == FINISH_ASSIGNMENT -> stack.frames[level].assignment.type_id,
+            continuation == FINISH_LOCAL -> stack.frames[level].local.type_info.type_id,
             _ -> pending.result_type
         };
         transition start < 4088 && level < |psi|::MAX_BLOCKS - 1 {
@@ -1959,6 +1973,10 @@ machine lower_nested_value(
                 let pending: PendingArm = stack.frames[parent].pending;
                 let continuation: u8 = stack.frames[parent].continuation;
                 transition {
+                    continuation == FINISH_LOCAL -> {
+                        let next: u64 = |binding|::store(src, prog, mono, ts, stack.frames[parent].local, result, ir);
+                        run_arm_block(src, prog, mono, prov, ts, next, pending, stack, parent, base, ir)
+                    },
                     continuation == FINISH_ASSIGNMENT -> {
                         let next: u64 = commit_assignment(src, prog, ts, stack.frames[parent].assignment, result, ir);
                         run_arm_block(src, prog, mono, prov, ts, next, pending, stack, parent, base, ir)

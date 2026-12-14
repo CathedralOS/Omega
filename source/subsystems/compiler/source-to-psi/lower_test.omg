@@ -2466,6 +2466,30 @@ machine lower_match_subject_boundaries(
     require_true(|llfp|::token_after_match(stream, 1) == |lex|::TOK_EOF);
 }
 
+machine lower_nested_match_initializers(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let deep: @[u8] = "machine f(a:bool,b:bool) -> bool { match a { true -> match a { true -> { let x:bool=match b { true -> { let v:bool=b; v }, _ -> { false } }; x }, _ -> false }, _ -> false } }";
+    require_true(accepts_last_machine(deep, ts, prog, mono, ir));
+    let deeper: @[u8] = "machine f(a:bool,b:bool) -> bool { match a { true -> match a { true -> { let x:bool=match b { true -> { let y:bool=match b { true -> { b }, _ -> false }; y }, _ -> { false } }; x }, _ -> false }, _ -> false } }";
+    require_true(accepts_last_machine(deeper, ts, prog, mono, ir));
+    let second: @[u8] = "machine f(a:bool,b:bool) -> bool { match a { true -> match a { true -> { let x:bool=match b { true -> { b }, _ -> { false } }; let y:bool=match x { true -> { x }, _ -> { false } }; y }, _ -> false }, _ -> false } }";
+    require_true(accepts_last_machine(second, ts, prog, mono, ir));
+    let badtype: @[u8] = "machine f(a:bool,b:bool) -> bool { match a { true -> match a { true -> { let x:bool=match b { true -> { let v:bool=b; v }, _ -> { 4u64 } }; x }, _ -> false }, _ -> false } }";
+    require_true(!accepts_last_machine(badtype, ts, prog, mono, ir));
+    let leak: @[u8] = "machine f(a:bool,b:bool) -> bool { match a { true -> match a { true -> { let x:bool=match b { true -> { let v:bool=b; v }, _ -> { false } }; v }, _ -> false }, _ -> false } }";
+    require_true(!accepts_last_machine(leak, ts, prog, mono, ir));
+    let unbound: @[u8] = "machine f(a:bool,b:bool) -> bool { match a { true -> match a { true -> { let x:bool=match b { true -> { x }, _ -> { false } }; x }, _ -> false }, _ -> false } }";
+    require_true(!accepts_last_machine(unbound, ts, prog, mono, ir));
+}
+
 machine lower_nested_match_statements(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
