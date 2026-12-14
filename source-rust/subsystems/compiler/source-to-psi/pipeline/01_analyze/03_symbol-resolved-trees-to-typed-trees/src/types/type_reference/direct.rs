@@ -535,21 +535,33 @@ pub(crate) fn lower_fixed_array_type(
                 constant arrives as itself; an extent is known before the
                 program runs, so such a value is refused here.
             */
-            if symbol.is_valid()
-                && matches!(
-                    source_trees.symbols.get(*symbol).kind,
-                    symbols::SymbolKind::Parameter | symbols::SymbolKind::Local
-                )
-            {
+            use symbols::SymbolKind;
+            let kind = symbol
+                .is_valid()
+                .then(|| source_trees.symbols.get(*symbol).kind);
+            if matches!(kind, Some(SymbolKind::Parameter | SymbolKind::Local)) {
                 return Err(Diagnostic::error(format!(
                     "the extent of `[_; {name}]` is a runtime value: `{name}` is a parameter or local here, and an array extent is known before the program runs"
                 ))
                 .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
                 .with_source_span(name.source_span()));
             }
-            if symbol.is_valid()
-                && source_trees.symbols.get(*symbol).kind == symbols::SymbolKind::Const
+            // Value lookup also admits machines and named implementations.
+            // Neither supplies an integer just by naming it. Calls and other
+            // computed extents are expressions and follow their own path.
+            if name.is_source_backed()
+                && matches!(
+                    kind,
+                    None | Some(SymbolKind::Machine | SymbolKind::Conformance)
+                )
             {
+                return Err(Diagnostic::error(format!(
+                    "fixed-array length `{name}` must name an integer constant or a const parameter"
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
+                .with_source_span(name.source_span()));
+            }
+            if kind == Some(SymbolKind::Const) {
                 let declaration =
                     source_trees
                         .roots

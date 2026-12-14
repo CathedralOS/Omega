@@ -356,6 +356,52 @@ fn const_parameter_types_report_the_unresolved_name_in_the_declaring_file() {
 }
 
 #[test]
+fn named_array_lengths_require_a_constant_or_const_binder_at_the_written_path() {
+    let sizes = (
+        31,
+        "sizes.omg",
+        "public const COUNT: u64 = 2; public machine size() -> u64 { 2 }",
+    );
+    let registrar = |length: &str| {
+        format!(
+            "use sizes.omg as s;
+             boundary trait Registrar {{ machine install<const Selected: [u8; {length}]>() reaches none; }}"
+        )
+    };
+    for source in [
+        registrar("|s|::COUNT"),
+        "machine read<const N: u64>(bytes: [u8; N]) {}".to_owned(),
+        "const N: u64 = 2; data Table { bytes: [u8; N]; }".to_owned(),
+    ] {
+        packages(&[(31, "main.omg", &source), sizes], &[])
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+    for (source, name) in [
+        (registrar("Missing"), "Missing"),
+        (registrar("|s|::Missing"), "|s|::Missing"),
+        (registrar("|s|::size"), "|s|::size"),
+        ("data Table { bytes: [u8; Missing]; }".to_owned(), "Missing"),
+        (
+            "machine read(bytes: [[u8; Missing]; 2]) {}".to_owned(),
+            "Missing",
+        ),
+        ("data Bytes = [u8; Missing];".to_owned(), "Missing"),
+    ] {
+        let error = packages_diagnostic(&[(31, "main.omg", &source), sizes], &[])
+            .expect_err("a named length must supply an extent");
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::InvalidFixedArrayExtent
+            )),
+            "{source}: {error:?}"
+        );
+        let span = error.source_span.unwrap().span;
+        assert_eq!(&source[span.start..span.end], name);
+    }
+}
+
+#[test]
 fn const_trait_schema_parameter_does_not_materialize_runtime_operation_record() {
     let static_only = r#"
 public trait OpenPolicy {
