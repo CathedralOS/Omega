@@ -390,6 +390,42 @@ public machine test_copy_match_arms()
     require_true(|relocation|::same_source_span(middle.source_span, site));
 }
 
+public machine test_copy_expression_handle_list()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let last: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
+    let array: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
+    let copies: [|bcr|::ExpressionCopy; 4] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: first,
+            copied: |relocation|::PageHandle { arena_index: 5u32, generation: 8u32 }
+        },
+        |bcr|::ExpressionCopy {
+            source: last,
+            copied: |relocation|::PageHandle { arena_index: 7u32, generation: 8u32 }
+        },
+        |bcr|::ExpressionCopy {
+            source: array,
+            copied: |relocation|::PageHandle { arena_index: 9u32, generation: 8u32 }
+        }
+    ];
+    let elements: [|relocation|::PageHandle; 2] = [last, first];
+    let arguments: [|relocation|::PageHandle; 4] = [first, array, last, array];
+    mutable page: [|relocation|::PageHandle; 6];
+    let inner: |relocation|::PageHandleSpan = |bcr|::copy_expression_handle_list(@elements[..], @mutable page[..], 0u32, 6u32, @copies[..]);
+    require_true(inner.start.arena_index == 1u32 && inner.count == 2u32);
+    let outer: |relocation|::PageHandleSpan = |bcr|::copy_expression_handle_list(@arguments[..], @mutable page[..], 2u32, 6u32, @copies[..]);
+    require_true(outer.start.arena_index == 3u32 && outer.start.generation == 6u32 && outer.count == 4u32);
+    require_true(page[0].arena_index == 7u32 && page[1].arena_index == 5u32);
+    require_true(page[2].arena_index == 5u32 && page[3].arena_index == 9u32 && page[4].arena_index == 7u32 && page[5].arena_index == 9u32);
+    require_true(page[3].generation == 8u32 && page[5].generation == 8u32);
+    let empty: |relocation|::PageHandleSpan = |bcr|::copy_expression_handle_list(@elements[..0u64], @mutable page[..], 6u32, 6u32, @copies[..]);
+    require_true(empty.start.arena_index == 0u32 && empty.start.generation == 0u32 && empty.count == 0u32);
+}
+
 public machine test_copy_dispatch_subjects()
     satisfies PathsAndCopyingTests::run
     crashes? Trap

@@ -75,8 +75,8 @@ macro_rules! copied_state_signature {
 }
 
 // Insert the first item directly and reserve the rest of the row before
-// recursive copies can append nested matches to the same page.
-fn match_row_slots<T: Copy + Default>(first: T, remaining: usize) -> impl Iterator<Item = T> {
+// recursive copies can append nested rows to the same page.
+fn row_slots<T: Copy + Default>(first: T, remaining: usize) -> impl Iterator<Item = T> {
     std::iter::once(first).chain(std::iter::repeat_n(T::default(), remaining))
 }
 
@@ -861,24 +861,55 @@ impl SyntaxCopy<'_> {
         )
     }
 
+    pub(crate) fn copy_expression_handle_list(
+        &mut self,
+        other: &SyntaxTrees,
+        span: HandleSpan<ExpressionHandle>,
+    ) -> HandleSpan<ExpressionHandle> {
+        self.copy_expression_row(
+            other,
+            other.expressions.expression_handles(span),
+            |this, first, remaining| {
+                this.expressions
+                    .insert_expression_handles(row_slots(first, remaining))
+            },
+            |this, slot, value| this.expressions.set_expression_handle(slot, value),
+        )
+    }
+
     fn copy_dispatch_subjects(
         &mut self,
         other: &SyntaxTrees,
         subjects: HandleSpan<ExpressionHandle>,
     ) -> HandleSpan<ExpressionHandle> {
-        let Some((&first, remaining)) = other.statements.expression_handles(subjects).split_first()
-        else {
+        self.copy_expression_row(
+            other,
+            other.statements.expression_handles(subjects),
+            |this, first, remaining| {
+                this.statements
+                    .insert_expression_handles(row_slots(first, remaining))
+            },
+            |this, slot, value| this.statements.set_expression_handle(slot, value),
+        )
+    }
+
+    // Both tables store expression handles. Keep only slots across recursive
+    // copies so nested calls, arrays and dispatches cannot split the outer row.
+    fn copy_expression_row(
+        &mut self,
+        other: &SyntaxTrees,
+        source: &[ExpressionHandle],
+        insert_row: impl FnOnce(&mut Self, ExpressionHandle, usize) -> HandleSpan<ExpressionHandle>,
+        set: impl Fn(&mut Self, Handle<ExpressionHandle>, ExpressionHandle),
+    ) -> HandleSpan<ExpressionHandle> {
+        let Some((&first, remaining)) = source.split_first() else {
             return HandleSpan::empty();
         };
         let first = self.copy_expression_handle(other, first);
-        // Later subjects can contain blocks with dispatches of their own.
-        // Keep the outer row contiguous across those recursive writes.
-        let copied = self
-            .statements
-            .insert_expression_handles(match_row_slots(first, remaining.len()));
-        for (&subject, slot) in remaining.iter().zip(copied.handles().skip(1)) {
-            let subject = self.copy_expression_handle(other, subject);
-            self.statements.set_expression_handle(slot, subject);
+        let copied = insert_row(self, first, remaining.len());
+        for (&value, slot) in remaining.iter().zip(copied.handles().skip(1)) {
+            let value = self.copy_expression_handle(other, value);
+            set(self, slot, value);
         }
         copied
     }
@@ -895,7 +926,7 @@ impl SyntaxCopy<'_> {
         let first = self.copy_match_subject(other, first);
         let captures = self
             .expressions
-            .insert_match_captures(match_row_slots(first, remaining.len()));
+            .insert_match_captures(row_slots(first, remaining.len()));
         for (&source, slot) in remaining.iter().zip(captures.handles().skip(1)) {
             let capture = self.copy_match_subject(other, source);
             self.expressions.set_match_capture(slot, capture);
@@ -996,7 +1027,7 @@ impl SyntaxCopy<'_> {
         let first = self.copy_match_pattern(other, first);
         let copied = self
             .expressions
-            .insert_match_patterns(match_row_slots(first, remaining.len()));
+            .insert_match_patterns(row_slots(first, remaining.len()));
         for (&pattern, slot) in remaining.iter().zip(copied.handles().skip(1)) {
             if !matches!(pattern, MatchPattern::Wildcard) {
                 let pattern = self.copy_match_pattern(other, pattern);
@@ -1026,7 +1057,7 @@ impl SyntaxCopy<'_> {
         let first = self.copy_match_arm(other, first);
         let copied = self
             .expressions
-            .insert_match_arms(match_row_slots(first, remaining.len()));
+            .insert_match_arms(row_slots(first, remaining.len()));
         for (arm, slot) in remaining.iter().zip(copied.handles().skip(1)) {
             let arm = self.copy_match_arm(other, arm);
             self.expressions.set_match_arm(slot, arm);
@@ -1275,25 +1306,6 @@ impl SyntaxCopy<'_> {
         }
         self.expression_copies[source_position] = (handle, copied);
         copied
-    }
-
-    pub(crate) fn copy_expression_handle_list(
-        &mut self,
-        other: &SyntaxTrees,
-        span: HandleSpan<ExpressionHandle>,
-    ) -> HandleSpan<ExpressionHandle> {
-        if span.is_empty() {
-            return HandleSpan::empty();
-        }
-        let copied_handles: Vec<_> = other
-            .expressions
-            .expression_handles(span)
-            .iter()
-            .copied()
-            .map(|handle| self.copy_expression_handle(other, handle))
-            .collect();
-
-        self.expressions.insert_expression_handles(copied_handles)
     }
 
     fn copy_struct_field_span(
