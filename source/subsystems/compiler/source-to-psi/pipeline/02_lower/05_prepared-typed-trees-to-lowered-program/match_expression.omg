@@ -21,6 +21,7 @@ public data Frame {
     subject_type: u16;
     branch: u64;
     on_true: bool;
+    binding: u64;
     result_place: u64;
     result_type: u16;
     jumps: [u16; 256];
@@ -82,6 +83,7 @@ public machine begin(
     frame.count = 0;
     frame.branch = 0;
     frame.on_true = true;
+    frame.binding = 0;
     transition {
         token >= 4093 -> reject(body, frame.position),
         |core|::tok_kind(tokens, token + 1) == |lex|::TOK_LBRACE -> next_arm(source, program, tokens, token + 2, base, frame, body),
@@ -142,7 +144,17 @@ machine next_arm(
             operand(token)
         },
         frame.subject_type == |psi|::TY_BOOL && frame.count == 0 && literal && arrow -> split(frame.subject, kind == |lex|::TOK_TRUE, token + 2, frame, body),
-        frame.subject_type == |psi|::TY_BOOL -> reject(body, frame.position),
+        kind == |lex|::TOK_IDENT && arrow && token < 4093 && |psi|::int_bit_width(frame.subject_type) > 0 -> {
+            let bound: |leaf|::ArmBinding = |leaf|::bind_arm_subject(source, program, tokens, token, frame.subject, frame.subject_type, base, body);
+            frame.binding = bound.place;
+            frame.branch = bound.branch;
+            frame.phase = BODY;
+            transition bound.place != 0 {
+                true -> operand(token + 2),
+                _ -> reject(body, frame.position)
+            }
+        },
+        kind == |lex|::TOK_IDENT || frame.subject_type == |psi|::TY_BOOL -> reject(body, frame.position),
         _ -> {
             let pattern: |core|::ExprResult = |core|::lower_pat_int(source, program, tokens, token, frame.subject_type, base, body);
             transition pattern.val_id > 0 && pattern.next_tok < |lex|::TOK_LAST && |core|::tok_kind(tokens, pattern.next_tok) == |lex|::TOK_ARROW {
@@ -191,6 +203,13 @@ machine finish_arm(
 {
     let pos: u64 = frame.position;
     let count: u64 = frame.count;
+    match frame.binding > 0 {
+        true -> {
+            |core|::hide_scoped_places(frame.binding - 1, body);
+            frame.binding = 0;
+        },
+        _ -> {}
+    };
     let comma: bool = |core|::tok_kind(tokens, value.tok) == |lex|::TOK_COMMA;
     let token: u64 = match comma && value.tok < |lex|::TOK_LAST {
         true -> value.tok + 1,

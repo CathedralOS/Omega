@@ -77,6 +77,96 @@ public machine scalar_type_equation(
     }
 }
 
+// A subject-arm name is an immutable local. Check for a conflicting
+// visible local before installing it. File constants remain visible outside
+// this arm, and a qualified path can still test a constant by value.
+public data ArmBinding [copy] {
+    place: u64;
+    branch: u64;
+}
+
+public machine bind_arm_subject(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    value: u64,
+    ty: u16,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> ArmBinding
+    requires cur < 4093
+    terminates?
+{
+    let b_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
+    let b_len: u64 = |lcor|::tok_len(ts, cur);
+    let dup: u64 = |lcor|::lookup_place(src, ir, b_pos, b_len);
+    let pid: u64 = match dup == 0 {
+        true ->
+            push_named_place_typed(
+                src,
+                prog,
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 0,
+                    copy_kind: |arena|::COPY_COPY,
+                    lifetime_origin: 0,
+                    type_id: ty,
+                    elem_type: 0,
+                    name_start: b_pos,
+                    name_len: b_len,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: 1
+                },
+                b_pos
+            ),
+        _ -> 0
+    };
+    let sid: u64 = match pid > 0 {
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: ty, dst: pid, arg0: value, arg1: 0, imm: 0, src_tok: b_pos }, b_pos),
+        _ -> 0
+    };
+    transition {
+        sid == 0 -> ArmBinding { .. },
+        _ -> {
+            // Later arms are unreachable but must still be checked. Give
+            // them a false edge only when there is another arm to lower.
+            let end: u64 = arm_end(ts, cur + 2, 0);
+            let more: bool = end > 0 && end < 4094 && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA && |lcor|::tok_kind(ts, end + 1) != |lex|::TOK_RBRACE;
+            transition more {
+                true -> {
+                    let always: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, 1, b_pos, ir);
+                    let branch: u64 = |lcor|::open_match_arm(ir, always, true, b_pos);
+                    match branch != 0 {
+                        true -> ArmBinding { place: pid, branch: branch },
+                        _ -> ArmBinding { .. }
+                    }
+                },
+                _ -> ArmBinding { place: pid, branch: 0 }
+            }
+        }
+    }
+}
+
+public machine arm_end(
+    ts: @|lex|::TokenStream,
+    i: u64,
+    d: u64
+) -> u64
+    terminates?
+{
+    let k: u16 = |lcor|::tok_kind(ts, i);
+    transition {
+        i >= 4094 || i > ts.count || k == |lex|::TOK_EOF -> 0,
+        d == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RBRACE) -> i,
+        (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACE || k == |lex|::TOK_LBRACKET) && d < 4094 -> arm_end(ts, i + 1, d + 1),
+        (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACE || k == |lex|::TOK_RBRACKET) && d > 0 -> arm_end(ts, i + 1, d - 1),
+        _ -> arm_end(ts, i + 1, d)
+    }
+}
+
 // Allocate and index a named local place with exact aggregate or array sizing.
 public machine push_named_place_typed(
     src: @[u8],
