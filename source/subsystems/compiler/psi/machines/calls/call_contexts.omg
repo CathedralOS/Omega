@@ -51,11 +51,36 @@ public data CallFormation [copy] {
     tail_callee: u64;
 }
 
+public machine invocation_owner_is_direct(
+    owner: InvocationOwner
+) -> bool {
+    owner.kind == OWNER_OPERATION || owner.kind == OWNER_INVOKE_NO_NORMAL
+}
+
+public machine invocation_owner_valid(
+    owner: InvocationOwner
+) -> bool {
+    owner.id != 0 && (owner.kind == OWNER_CLEANUP || (invocation_owner_is_direct(owner) && owner.action_ordinal == 0))
+}
+
+// Rust derives Ord by variant, then the operation or edge ID, then
+// the cleanup ordinal. Direct owners have no ordinal payload.
+public machine invocation_owner_lt(
+    left: InvocationOwner,
+    right: InvocationOwner
+) -> bool {
+    transition {
+        left.kind != right.kind -> left.kind < right.kind,
+        left.id != right.id -> left.id < right.id,
+        _ -> left.kind == OWNER_CLEANUP && left.action_ordinal < right.action_ordinal
+    }
+}
+
 public machine invocation_owner_to_site(
     owner: InvocationOwner
 ) -> InvocationSite {
     transition {
-        owner.id == 0 -> InvocationSite { .. },
+        !invocation_owner_valid(owner) -> InvocationSite { .. },
         owner.kind == OWNER_OPERATION -> InvocationSite { kind: INV_SITE_OPERATION, id: owner.id, .. },
         owner.kind == OWNER_INVOKE_NO_NORMAL -> InvocationSite { kind: INV_SITE_INVOKE_NO_NORMAL, id: owner.id, .. },
         owner.kind == OWNER_CLEANUP -> InvocationSite {

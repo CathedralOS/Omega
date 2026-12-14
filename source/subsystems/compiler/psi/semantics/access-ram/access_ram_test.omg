@@ -1,3 +1,4 @@
+use {psi_machine_calls}/call_contexts.omg as calls;
 use access_ram_correspondence.omg as arc;
 use access_ram_origins.omg as aro;
 use flat_origin_index.omg as foi;
@@ -511,28 +512,28 @@ machine callee_caller_ranges_handle_empty_and_singleton_spans()
             caller_id: 3u64,
             position_block: 1u64,
             position_step: 0u32,
-            owner_id: 1u64
+            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 1u64, .. }
         },
         |foi|::CalleeCallerEdge {
             callee_id: 2u64,
             caller_id: 1u64,
             position_block: 1u64,
             position_step: 1u32,
-            owner_id: 2u64
+            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 2u64, .. }
         },
         |foi|::CalleeCallerEdge {
             callee_id: 2u64,
             caller_id: 3u64,
             position_block: 2u64,
             position_step: 0u32,
-            owner_id: 3u64
+            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 3u64, .. }
         },
         |foi|::CalleeCallerEdge {
             callee_id: 5u64,
             caller_id: 1u64,
             position_block: 1u64,
             position_step: 2u32,
-            owner_id: 4u64
+            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 4u64, .. }
         }
     ];
     let first: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 1u64);
@@ -640,6 +641,34 @@ machine flat_origins_keep_full_width_formation_ids()
     expect(private_entry.valid && private_entry.needs_plan_correspondence);
 }
 
+machine caller_range_keeps_cleanup_ordinals()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    let edge: u64 = 18446744073709551615u64;
+    let first: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
+        callee_id: 1,
+        caller_id: 1,
+        position_block: 1,
+        position_step: 0,
+        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_CLEANUP, id: edge, action_ordinal: 0 }
+    };
+    mutable last: |foi|::CalleeCallerEdge = first;
+    last.owner.action_ordinal = 4294967295u32;
+    let edges: [|foi|::CalleeCallerEdge; 2] = [first, last];
+    let span: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 2, 1);
+    transition span.start == 0 && span.count == 2 {
+        true -> {
+            let left: |calls|::InvocationSite = |calls|::invocation_owner_to_site(edges[span.start].owner);
+            let right: |calls|::InvocationSite = |calls|::invocation_owner_to_site(edges[span.start + 1].owner);
+            expect(left.id == edge && right.id == edge && left.action_ordinal == 0 && right.action_ordinal == 4294967295u32);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 machine caller_ranges_keep_full_width_ids_and_insertion_points()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
@@ -651,21 +680,21 @@ machine caller_ranges_keep_full_width_ids_and_insertion_points()
         caller_id: high,
         position_block: high,
         position_step: 0,
-        owner_id: high
+        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: high, .. }
     };
     let middle: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
         callee_id: high,
         caller_id: maximum,
         position_block: high,
         position_step: 4294967295u32,
-        owner_id: high
+        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: high, .. }
     };
     let last: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
         callee_id: maximum,
         caller_id: 1,
         position_block: 1,
         position_step: 1,
-        owner_id: 1
+        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 1, .. }
     };
     let edges: [|foi|::CalleeCallerEdge; 9] = [
         first,

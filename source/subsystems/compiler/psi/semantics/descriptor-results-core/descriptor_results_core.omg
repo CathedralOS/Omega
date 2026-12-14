@@ -5,6 +5,8 @@
 // - `DescriptorResultSlot::matching` longest-prefix lookup (empty, single-slot, narrowed-upper binary search)
 // - `DescriptorDefinition::has_independent_storage` & `DescriptorInvocation` callee selectors
 
+use {psi_machine_calls}/call_contexts.omg as calls;
+
 public const MULT_COPYABLE: u8 = 0u8;
 public const MULT_AFFINE: u8 = 1u8;
 public const MULT_LINEAR: u8 = 2u8;
@@ -19,10 +21,6 @@ public const SHAPE_ELEMENT_VIEW: u8 = 0u8;
 public const SHAPE_BORROWED_BYTE_VIEW: u8 = 1u8;
 public const SHAPE_BOUNDED_BYTE_VIEW: u8 = 2u8;
 public const SHAPE_OTHER: u8 = 3u8;
-
-public const OWNER_OPERATION: u8 = 0u8;
-public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
-public const OWNER_CLEANUP: u8 = 2u8;
 
 public const DEF_PARAMETER: u8 = 0u8;
 public const DEF_ARRIVAL: u8 = 1u8;
@@ -201,187 +199,150 @@ machine flat_map_dedup_loop(
     }
 }
 
-public data InvocationOwnerRow [copy] {
-    kind: u8;
-    edge_id: u64;
-    ordinal: u64;
-}
-
-public machine owner_is_direct(
-    o: InvocationOwnerRow
-) -> bool {
-    o.kind == OWNER_OPERATION || o.kind == OWNER_INVOKE_NO_NORMAL
-}
-
-public machine owner_lt(
-    a: InvocationOwnerRow,
-    b: InvocationOwnerRow
-) -> bool {
-    match a.kind != b.kind {
-        true -> a.kind < b.kind,
-        false ->
-            match a.edge_id != b.edge_id {
-                true -> a.edge_id < b.edge_id,
-                false -> a.ordinal < b.ordinal
-            }
-    }
-}
-
-// Mirrors `insert_invocation` compatibility check.
+// Like Rust's insert_invocation, this accepts a previously validated,
+// sorted roster. Appending a later action takes a single comparison.
 public machine can_insert_owner(
-    existing: @[InvocationOwnerRow],
-    incoming: InvocationOwnerRow
+    existing: @[|calls|::InvocationOwner],
+    incoming: |calls|::InvocationOwner
 ) -> bool {
-    match existing.length == 0u64 {
-        true -> true,
-        false ->
-            match owner_is_direct(incoming) || owner_is_direct(existing[0u64]) {
-                true -> false,
-                false -> !owner_present_loop(existing, incoming, 0u64)
-            }
+    transition {
+        !|calls|::invocation_owner_valid(incoming) -> false,
+        existing.length == 0 -> true,
+        |calls|::invocation_owner_is_direct(incoming) || |calls|::invocation_owner_is_direct(existing[0]) -> false,
+        |calls|::invocation_owner_lt(existing[existing.length - 1], incoming) -> true,
+        _ -> absent(existing, incoming, 0, existing.length)
     }
-}
 
-machine owner_present_loop(
-    existing: @[InvocationOwnerRow],
-    target: InvocationOwnerRow,
-    idx: u64
-) -> bool
-    requires idx <= existing.length
-    terminates by existing.length - idx
-{
-    match idx >= existing.length {
-        true -> false,
-        false -> {
-            let e: InvocationOwnerRow = existing[idx];
-            match e.kind == target.kind && e.edge_id == target.edge_id && e.ordinal == target.ordinal {
-                true -> true,
-                false -> owner_present_loop(existing, target, idx + 1u64)
+    machine absent(
+        existing: @[|calls|::InvocationOwner],
+        incoming: |calls|::InvocationOwner,
+        start: u64,
+        end: u64
+    ) -> bool
+        requires start <= end, end <= existing.length
+        terminates by end - start
+    {
+        transition start < end {
+            false -> true,
+            true -> {
+                let middle: u64 = start + (end - start) / 2;
+                transition {
+                    middle < start || middle >= end -> false,
+                    end - (middle + 1) >= end - start || middle - start >= end - start -> false,
+                    |calls|::invocation_owner_lt(existing[middle], incoming) -> absent(existing, incoming, middle + 1, end),
+                    |calls|::invocation_owner_lt(incoming, existing[middle]) -> absent(existing, incoming, start, middle),
+                    _ -> false
+                }
             }
         }
     }
 }
 
-// Mirrors `DescriptorMachine::validate_invocation_owners` for one step.
+// A zero successor represents an internal step (Rust None). It cannot
+// own a cleanup and does not participate in edge uniqueness.
 public machine validate_step_invocation_owners(
-    calls: @[InvocationOwnerRow],
+    owners: @[|calls|::InvocationOwner],
     is_normal_exit: bool,
     successor_edges: @[u64]
 ) -> bool {
-    match calls.length == 0u64 {
-        true -> false,
-        false ->
-            match calls.length >= 2u64 && !owners_strictly_ascending(calls, 1u64) {
-                true -> false,
-                false ->
-                    match owner_is_direct(calls[0u64]) {
-                        true -> calls.length == 1u64,
-                        false ->
-                            match is_normal_exit {
-                                true ->
-                                    match successor_edges.length != 0u64 {
-                                        true -> false,
-                                        false -> all_cleanup_same_edge(calls, calls[0u64].edge_id, 0u64)
-                                    },
-                                false ->
-                                    match has_duplicate_u64_pair(successor_edges, 0u64) {
-                                        true -> false,
-                                        false -> all_cleanup_in_successors(calls, successor_edges, 0u64)
-                                    }
-                            }
-                    }
-            }
+    transition {
+        owners.length == 0 -> false,
+        |calls|::invocation_owner_is_direct(owners[0]) -> owners.length == 1 && |calls|::invocation_owner_valid(owners[0]),
+        !valid_cleanups(owners, 0) -> false,
+        is_normal_exit -> successor_edges.length == 0 && owners[0].id == owners[owners.length - 1].id,
+        ordered_edges(successor_edges, 0, 0) -> match_edges(owners, successor_edges, 0, 0, true),
+        _ -> unique_edges(successor_edges, 0) && match_edges(owners, successor_edges, 0, 0, false)
     }
-}
 
-machine owners_strictly_ascending(
-    calls: @[InvocationOwnerRow],
-    idx: u64
-) -> bool
-    requires idx >= 1u64
-    requires idx <= calls.length
-    terminates by calls.length - idx
-{
-    match idx >= calls.length {
-        true -> true,
-        false ->
-            match owner_lt(calls[idx - 1u64], calls[idx]) {
-                true -> owners_strictly_ascending(calls, idx + 1u64),
-                false -> false
-            }
+    machine valid_cleanups(
+        owners: @[|calls|::InvocationOwner],
+        index: u64
+    ) -> bool
+        requires index <= owners.length
+        terminates by owners.length - index
+    {
+        transition {
+            index == owners.length -> true,
+            owners[index].kind != |calls|::OWNER_CLEANUP || !|calls|::invocation_owner_valid(owners[index]) -> false,
+            index > 0 && !|calls|::invocation_owner_lt(owners[index - 1], owners[index]) -> false,
+            _ -> valid_cleanups(owners, index + 1)
+        }
     }
-}
 
-machine all_cleanup_same_edge(
-    calls: @[InvocationOwnerRow],
-    expected_edge: u64,
-    idx: u64
-) -> bool
-    requires idx <= calls.length
-    terminates by calls.length - idx
-{
-    match idx >= calls.length {
-        true -> true,
-        false ->
-            match calls[idx].kind == OWNER_CLEANUP && calls[idx].edge_id == expected_edge {
-                true -> all_cleanup_same_edge(calls, expected_edge, idx + 1u64),
-                false -> false
-            }
+    machine ordered_edges(
+        edges: @[u64],
+        index: u64,
+        previous: u64
+    ) -> bool
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition {
+            index == edges.length -> true,
+            edges[index] == 0 -> ordered_edges(edges, index + 1, previous),
+            edges[index] <= previous -> false,
+            _ -> ordered_edges(edges, index + 1, edges[index])
+        }
     }
-}
 
-machine u64_in_prefix(
-    edges: @[u64],
-    limit: u64,
-    target: u64,
-    idx: u64
-) -> bool
-    requires limit <= edges.length
-    requires idx <= limit
-    terminates by limit - idx
-{
-    match idx >= limit {
-        true -> false,
-        false ->
-            match edges[idx] == target {
-                true -> true,
-                false -> u64_in_prefix(edges, limit, target, idx + 1u64)
-            }
+    machine unique_edges(
+        edges: @[u64],
+        index: u64
+    ) -> bool
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition {
+            index == edges.length -> true,
+            edges[index] != 0 && find_edge(@edges[0..index], 0, edges[index]) < index -> false,
+            _ -> unique_edges(edges, index + 1)
+        }
     }
-}
 
-machine has_duplicate_u64_pair(
-    edges: @[u64],
-    idx: u64
-) -> bool
-    requires idx <= edges.length
-    terminates by edges.length - idx
-{
-    match idx >= edges.length {
-        true -> false,
-        false ->
-            match u64_in_prefix(edges, idx, edges[idx], 0u64) {
-                true -> true,
-                false -> has_duplicate_u64_pair(edges, idx + 1u64)
-            }
+    machine find_edge(
+        edges: @[u64],
+        index: u64,
+        target: u64
+    ) -> u64
+        requires index <= edges.length
+        ensures result <= edges.length
+        terminates by edges.length - index
+    {
+        transition {
+            index == edges.length -> edges.length,
+            edges[index] == target -> index,
+            _ -> find_edge(edges, index + 1, target)
+        }
     }
-}
 
-machine all_cleanup_in_successors(
-    calls: @[InvocationOwnerRow],
-    successor_edges: @[u64],
-    idx: u64
-) -> bool
-    requires idx <= calls.length
-    terminates by calls.length - idx
-{
-    match idx >= calls.length {
-        true -> true,
-        false ->
-            match calls[idx].kind == OWNER_CLEANUP && u64_in_prefix(successor_edges, successor_edges.length, calls[idx].edge_id, 0u64) {
-                true -> all_cleanup_in_successors(calls, successor_edges, idx + 1u64),
-                false -> false
+    // Once the successors are ordered, keep the cursor on the last match
+    // so several actions on the same edge can use it.
+    machine match_edges(
+        owners: @[|calls|::InvocationOwner],
+        edges: @[u64],
+        index: u64,
+        cursor: u64,
+        ordered: bool
+    ) -> bool
+        requires index <= owners.length, cursor <= edges.length
+        terminates by owners.length - index
+    {
+        transition index == owners.length {
+            true -> true,
+            false -> {
+                let target: u64 = owners[index].id;
+                let found: u64 = match ordered {
+                    true -> advance_sorted_cursor(edges, cursor, target),
+                    false -> find_edge(edges, 0, target)
+                };
+                transition {
+                    found == edges.length -> false,
+                    edges[found] != target -> false,
+                    ordered -> match_edges(owners, edges, index + 1, found, true),
+                    _ -> match_edges(owners, edges, index + 1, 0, false)
+                }
             }
+        }
     }
 }
 

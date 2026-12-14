@@ -1997,6 +1997,56 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
 }
 
 #[test]
+fn cleanup_rosters_ignore_internal_steps_and_reject_duplicate_named_successors() {
+    use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
+
+    let mut module = TerminalModule::declarations();
+    module.machines.push(machine(1));
+    let position = (module.machines[0].entry, 0);
+    let mut graphs = terminal_borrowed_storage_graph(&module);
+    let graph = &mut graphs[0];
+    graph.normal_exits.clear();
+    let high = (1u64 << 32) + 1;
+    for (id, action_ordinal) in [(high, u32::MAX), (1, 0), (high, 0)] {
+        let call = DescriptorInvocation {
+            native_address_arguments: Vec::new(),
+            scalar_arguments: Vec::new(),
+            owner: DescriptorInvocationOwner::Cleanup {
+                edge: EdgeId::new(id).unwrap(),
+                action_ordinal,
+            },
+            target: DescriptorInvocationTarget::Machine(MachineId::new(2).unwrap()),
+            arguments: Vec::new(),
+            argument_contents: Vec::new(),
+            result: None,
+        };
+        graph.insert_call(position, call).unwrap();
+    }
+    let check = |graph: &mut crate::descriptor_results::DescriptorMachine, ids: &[u64]| {
+        graph.flow.get_mut(&position).unwrap().successors = ids
+            .iter()
+            .map(|&id| DescriptorFlowEdge {
+                borrowed_header_ends: Box::default(),
+                definitions: Vec::new(),
+                edge: EdgeId::new(id),
+                effects: Vec::new(),
+                target: position,
+                parameters: Vec::new(),
+                bindings: Vec::new(),
+            })
+            .collect();
+        graph.validate_invocation_owners().is_some()
+    };
+    assert!(check(graph, &[0, 1, 0, high]));
+    assert!(check(graph, &[high, 0, 1, 0]));
+    assert!(!check(graph, &[1, high, 1]));
+    assert!(!check(graph, &[1, 2, 3]));
+    assert!(check(graph, &[1, 2, 3, 4, 5, 6, 7, 8, high]));
+    assert!(check(graph, &[high, 8, 7, 6, 5, 4, 3, 2, 1]));
+    assert!(!check(graph, &[high, 8, 7, 6, 5, 4, 3, 8, 1]));
+}
+
+#[test]
 fn cleanup_calls_keep_exact_edges_action_order_and_unique_owners() {
     let body = machine(1);
     let mut module = TerminalModule::declarations();
