@@ -333,7 +333,7 @@ public machine store(
                 pti.elem_type,
                 local.extent
             ));
-            transition compatible && local.extent <= 16777216 {
+            match compatible && local.extent <= 16777216 {
                 true -> array_place(src, prog, local, ir),
                 _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
             }
