@@ -196,7 +196,7 @@ public machine encode_launch_header_and_rlimits(
     flags: u32,
     rlimits: @[LinuxRlimitEntry]
 ) -> LaunchEncodeResult {
-    match output.length < 12u64 || rlimits.length > 4294967295u64 {
+    match output.length < 12u64 || rlimits.length > 4294967295u64 || rlimits.length >(output.length - 12u64) / 20u64 {
         true -> LaunchEncodeResult { ok: false, bytes_written: 0u64 },
         false -> {
             write_u32_le(output, 0u64, LINUX_SPAWN_MAGIC);

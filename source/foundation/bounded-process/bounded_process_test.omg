@@ -443,8 +443,11 @@ public machine test_linux_spawn_trampoline_wire_and_relocation()
     require_true(payload[0u64] == 80u8 && payload[1u64] == 66u8 && payload[2u64] == 77u8 && payload[3u64] == 79u8);
     require_true(payload[4u64] == 5u8 && payload[8u64] == 2u8 && payload[12u64] == 4u8 && payload[32u64] == 7u8 && payload[36u64] == 64u8 && payload[44u64] == 128u8);
 
-    // Too-small buffer rejected cleanly.
-    require_true(!|lsw|::encode_launch_header_and_rlimits(@mutable payload[0u64..30u64], flags, @rlimits[..]).ok);
+    // Too-small buffer rejected cleanly without partial header/rlimit writes.
+    mutable short_payload: [u8; 30];
+    fill_a(@mutable short_payload[..], 0u64);
+    let short_res: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable short_payload[..], flags, @rlimits[..]);
+    require_true(!short_res.ok && short_res.bytes_written == 0u64 && short_payload[0u64] == 97u8 && short_payload[12u64] == 97u8);
 
     // 4. Spawn reply and 152-byte completion frame decoding.
     let reply_ok_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 122u8, 1u8, 0u8, 0u8]; // pid = 378

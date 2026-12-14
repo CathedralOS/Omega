@@ -551,6 +551,24 @@ public machine test_hierarchy_arena(
     // Corrupt parent pointer into a cycle (slot 0 -> supp -> k0 -> slot 0) and verify rejection.
     bufs.hier.links[1].parent = root.handle;
     require_true(!|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+
+    // Spoofing active_count = 0 must NOT bypass link/cycle validation.
+    let saved_active: u64 = bufs.hier.slots.active_count;
+    bufs.hier.slots.active_count = 0u64;
+    require_true(!|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+    bufs.hier.slots.active_count = saved_active;
+
+    // Restore acyclic link, then verify active_count mismatch and oversized slots.len fail closed.
+    bufs.hier.links[1].parent = |h|::handle_invalid();
+    require_true(|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+    bufs.hier.slots.active_count = 1u64;
+    require_true(!|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+    bufs.hier.slots.active_count = saved_active;
+
+    let saved_len: u64 = bufs.hier.slots.len;
+    bufs.hier.slots.len = |sa|::ARENA_MAX_SLOTS + 1u64;
+    require_true(!|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+    bufs.hier.slots.len = saved_len;
 }
 
 public machine test_ordered_root_arena(
