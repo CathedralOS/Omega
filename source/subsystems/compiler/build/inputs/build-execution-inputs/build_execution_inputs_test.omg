@@ -227,4 +227,45 @@ public machine test_restricted_build_request_projection()
     require_true(out_r[1u64].root_kind == |rr|::GRANT_ROOT_OTHER && out_r[1u64].other_identity == 99u64);
     require_true(out_r[2u64].root_kind == |rr|::GRANT_ROOT_SOURCE_INVENTORY && out_r[2u64].captured_inventory_id == 77u64);
     require_true(out_w[0u64].root_kind == |rr|::GRANT_ROOT_STAGED_OUTPUT);
+
+    // 4. Unknown fs_access_kind fails closed; RealScopedSponsored always reports filesystem sponsor.
+    let r_bad: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_GRANTED,
+        false,
+        5u8,
+        true,
+        false,
+        false,
+        5u16,
+        false,
+        0u64,
+        0u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_bad.status == |rr|::REQ_ERR_INVALID_ACCESS && !r_bad.has_request && r_bad.operation == |rr|::RESTRICTED_OP_NONE);
+
+    let r_spon: |rr|::RestrictedRequestOutcome = |rr|::project_restricted_build_request(
+        |es|::MODE_GRANTED,
+        false,
+        |rr|::FS_ACCESS_REAL_SCOPED_SPONSORED,
+        false,
+        false,
+        false,
+        5u16,
+        false,
+        0u64,
+        0u64,
+        @reads[..],
+        2u64,
+        @writes[..],
+        1u64,
+        @mutable out_r[..],
+        @mutable out_w[..]
+    );
+    require_true(r_spon.status == |rr|::REQ_OK && r_spon.has_request && r_spon.has_fs_sponsor);
 }

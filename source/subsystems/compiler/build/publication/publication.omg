@@ -241,7 +241,30 @@ public machine check_companion_files(
     companions: @[CompanionFileRow],
     pool: @[u8]
 ) -> u8 {
-    scan(output_filename, component_filenames, companions, pool, 0u64)
+    match component_spans_valid(component_filenames, pool, 0u64) {
+        false -> PUB_ERR_COMPANION_COLLISION,
+        true -> scan(output_filename, component_filenames, companions, pool, 0u64)
+    }
+
+    machine component_spans_valid(
+        comp_names: @[TextSpan],
+        pool: @[u8],
+        j: u64
+    ) -> bool
+        requires j <= comp_names.length
+        terminates by comp_names.length - j
+    {
+        transition j < comp_names.length {
+            true -> {
+                let s: TextSpan = comp_names[j];
+                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                    true -> component_spans_valid(comp_names, pool, j + 1u64),
+                    false -> false
+                }
+            },
+            _ -> true
+        }
+    }
 
     machine collides_with_components(
         comp_names: @[TextSpan],

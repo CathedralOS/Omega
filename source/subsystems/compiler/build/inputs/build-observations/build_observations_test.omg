@@ -269,4 +269,20 @@ machine test_restricted_request_and_snapshot_projection()
     );
     require_true(p_unscoped.has_request && p_unscoped.operation == |rr|::RESTRICTED_OP_UNSCOPED_FILESYSTEM);
     require_true(p_unscoped.read_grant_count == 0u64 && p_unscoped.write_grant_count == 0u64);
+
+    // Unknown filesystem_access fails closed with no restricted request.
+    let p_unknown: |rr|::RestrictedRequestSummary = |rr|::project_restricted_build_request(
+        |rr|::EXEC_MODE_GRANTED,
+        5u8,
+        false,
+        false,
+        true,
+        true,
+        false,
+        @reads[..],
+        @writes[..],
+        @mutable r_out[..],
+        @mutable w_out[..]
+    );
+    require_true(!p_unknown.has_request && !p_unknown.overflow && p_unknown.operation == |rr|::RESTRICTED_OP_NONE);
 }

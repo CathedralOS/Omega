@@ -24,6 +24,7 @@ public const GRANT_ROOT_OTHER: u8 = 2u8;
 
 public const REQ_OK: u8 = 0u8;
 public const REQ_ERR_CAPACITY: u8 = 1u8;
+public const REQ_ERR_INVALID_ACCESS: u8 = 2u8;
 
 public data FilesystemGrantRootRow [copy] {
     root_identity: u64;
@@ -154,42 +155,57 @@ public machine project_restricted_build_request(
                     res
                 },
                 _ -> {
-                    let needs_extra_read: bool = fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
-                    let total_reads_ok: bool = match needs_extra_read {
-                        true -> read_len < out_reads.length,
-                        _ -> read_len <= out_reads.length
-                    };
-                    transition !total_reads_ok || write_len > out_writes.length {
+                    let known_scoped: bool = fs_access_kind == FS_ACCESS_REAL_SCOPED || fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED || fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
+                    transition !known_scoped {
                         true -> {
-                            res.status = REQ_ERR_CAPACITY;
+                            res.status = REQ_ERR_INVALID_ACCESS;
+                            res.has_request = false;
+                            res.operation = RESTRICTED_OP_NONE;
                             res
                         },
                         _ -> {
-                            _ = map_grants(read_roots, read_len, has_scope_captured, scope_captured_id, out_reads, 0u64);
-                            _ = map_grants(write_roots, write_len, has_scope_captured, scope_captured_id, out_writes, 0u64);
-                            res.status = REQ_OK;
-                            res.has_request = true;
-                            res.operation = RESTRICTED_OP_SCOPED_FS;
-                            res.write_grant_count = write_len;
-                            res.has_fs_sponsor = match fs_access_kind == FS_ACCESS_REAL_SCOPED {
-                                true -> false,
-                                _ -> has_fs_sponsor
+                            let needs_extra_read: bool = fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
+                            let total_reads_ok: bool = match needs_extra_read {
+                                true -> read_len < out_reads.length,
+                                _ -> read_len <= out_reads.length
                             };
-                            transition needs_extra_read && read_len < out_reads.length {
+                            transition !total_reads_ok || write_len > out_writes.length {
                                 true -> {
-                                    out_reads[read_len] = RestrictedGrantRow {
-                                        root_kind: GRANT_ROOT_SOURCE_INVENTORY,
-                                        other_identity: 0u64,
-                                        has_canonical_metadata: true,
-                                        has_captured_inventory: true,
-                                        captured_inventory_id: captured_source_inventory_id
-                                    };
-                                    res.read_grant_count = read_len + 1u64;
+                                    res.status = REQ_ERR_CAPACITY;
                                     res
                                 },
                                 _ -> {
-                                    res.read_grant_count = read_len;
-                                    res
+                                    _ = map_grants(read_roots, read_len, has_scope_captured, scope_captured_id, out_reads, 0u64);
+                                    _ = map_grants(write_roots, write_len, has_scope_captured, scope_captured_id, out_writes, 0u64);
+                                    res.status = REQ_OK;
+                                    res.has_request = true;
+                                    res.operation = RESTRICTED_OP_SCOPED_FS;
+                                    res.write_grant_count = write_len;
+                                    res.has_fs_sponsor = match fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED {
+                                        true -> true,
+                                        _ ->
+                                            match fs_access_kind == FS_ACCESS_CAPTURED_SCOPED {
+                                                true -> has_fs_sponsor,
+                                                _ -> false
+                                            }
+                                    };
+                                    transition needs_extra_read && read_len < out_reads.length {
+                                        true -> {
+                                            out_reads[read_len] = RestrictedGrantRow {
+                                                root_kind: GRANT_ROOT_SOURCE_INVENTORY,
+                                                other_identity: 0u64,
+                                                has_canonical_metadata: true,
+                                                has_captured_inventory: true,
+                                                captured_inventory_id: captured_source_inventory_id
+                                            };
+                                            res.read_grant_count = read_len + 1u64;
+                                            res
+                                        },
+                                        _ -> {
+                                            res.read_grant_count = read_len;
+                                            res
+                                        }
+                                    }
                                 }
                             }
                         }
