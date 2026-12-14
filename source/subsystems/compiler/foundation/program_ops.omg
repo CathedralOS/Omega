@@ -3538,6 +3538,7 @@ public data StreamDeclIndex {
     requirement_count: u64;
     provider_member_count: u64;
     operation_count: u64;
+    service_count: u64;
     callback_count: u64;
     trait_sig_len: u64; // Always <= 65536.
     count: u64; // Number of occupied slots, excluding the sentinel.
@@ -3557,6 +3558,7 @@ public data StreamDeclIndex {
     requirements: [|ptab|::ReqClause; |ptab|::MAX_STREAM_REQUIREMENTS];
     provider_members: [|ptab|::StreamProviderMember; |ptab|::MAX_STREAM_OPERATIONS];
     operations: [|ptab|::StreamOperation; |ptab|::MAX_STREAM_OPERATIONS];
+    services: [|ptab|::StreamElement; |ptab|::MAX_STREAM_SERVICES];
     callbacks: [|ptab|::StreamNativeCallback; |ptab|::MAX_STREAM_CALLBACKS];
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
 }
@@ -3702,6 +3704,7 @@ public machine reset_stream_decl_index(
     sidx.requirement_count = 0;
     sidx.provider_member_count = 0;
     sidx.operation_count = 0;
+    sidx.service_count = 0;
     sidx.callback_count = 0;
     sidx.trait_sig_len = 0;
     sidx.overflow_count = 0;

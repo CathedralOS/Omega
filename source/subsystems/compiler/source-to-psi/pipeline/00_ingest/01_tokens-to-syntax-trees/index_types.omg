@@ -3646,9 +3646,10 @@ public machine parse_effect_name_list(
                     id_l,
                     @k_none[..]
                 );
+                let owner: u64 = prog.decls[did].file_id;
                 let r: |icor|::EffNameRes = match is_sep_kw {
                     true -> |icor|::EffNameRes { ok: true, add_mask: 0 },
-                    _ -> |icor|::resolve_one_eff_name(src, prog, ns, id_l, mode)
+                    _ -> |icor|::resolve_one_eff_name(src, prog, owner, p, ns, id_l, mode)
                 };
                 transition {
                     is_sep_kw && next_p > p && next_p <= end && (end - next_p) < (end - cur) -> walk(src, prog, did, next_p, end, mask, true, mode),
