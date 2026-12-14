@@ -2136,7 +2136,29 @@ machine restore_callable(
             _ -> 0
         };
         member.req_count = op.req_count as u64;
-        member.byte_size = op.return_type as u64;
+        // An operation may first be seen through a satisfaction or through
+        // a call. Either route must restore the same signature and result.
+        let nominal: bool = op.return_data_hash != 0 && (op.return_type == 0 || op.return_type >= 100);
+        member.byte_size = match nominal {
+            true -> 100,
+            _ -> op.return_type as u64
+        };
+        match nominal {
+            true -> {
+                member.const_val = op.return_data_hash;
+                member.alias_type_len = op.return_domain_hash;
+            },
+            _ -> {}
+        };
+        match op.is_boundary && owner > 0 && owner < |ptab|::MAX_DECLS {
+            true -> {
+                member.flags = match prog.decls[owner].kind == |ptab|::DECL_BOUNDARY {
+                    true -> |ptab|::FLAG_PUBLIC | |ptab|::FLAG_BOUNDARY_OP,
+                    _ -> |ptab|::FLAG_PUBLIC
+                };
+            },
+            _ -> {}
+        };
         transition prog.ok && restore_bounds(prog, sidx, op.first_req as u64, op.req_count as u64, name_start) && push_decl(prog, member, name_start) {
             true -> {
                 let did: u64 = prog.decl_count;
@@ -2144,6 +2166,7 @@ machine restore_callable(
                     true -> {
                         prog.effects.dirty = 1;
                         prog.effects.decl_op_flags[did] = op.flags;
+                        prog.effects.decl_reaches[did] = 0;
                         prog.effects.decl_crashes[did] = op.crashes_mask;
                         did
                     },

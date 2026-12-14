@@ -1919,6 +1919,51 @@ machine stream_subslice_calls(
     }
 }
 
+machine streamed_boundary_signatures(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "Service get result <= 1";
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    prog.file_count = 2;
+    prog.decl_count = 1;
+    prog.decls[1] = |ptab|::Decl { kind: |arena|::DECL_BOUNDARY, file_id: 2, name_len: 7, .. };
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    declarations.contract_count = 1;
+    declarations.contracts[0] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 12, len: 11 };
+    let op: |ptab|::StreamOperation = |ptab|::StreamOperation {
+        is_boundary: true,
+        return_data_hash: 71,
+        return_domain_hash: 83,
+        contract_count: 1,
+        flags: 1,
+        crashes_mask: 2,
+        ..
+    };
+    |fix|::require_true(|arena|::restore_stream_operation(src, prog, @declarations, 1, op, 8, 3) == 2);
+    |fix|::require_true(|arena|::restore_stream_operation(src, prog, @declarations, 1, op, 8, 3) == 2 && prog.decl_count == 2 && prog.contract_count == 1);
+    let sig: |ptab|::Decl = prog.decls[2];
+    |fix|::require_true(sig.file_id == 2 && sig.parent_decl == 1 && (sig.flags & |ptab|::FLAG_BOUNDARY_OP) != 0);
+    |fix|::require_true(sig.byte_size == 100 && sig.const_val == 71 && sig.alias_type_len == 83);
+    |fix|::require_true(sig.contract_count == 1 && sig.first_contract == 1 && prog.contracts[1].start == 12 && prog.contracts[1].len == 11);
+    |fix|::require_true(prog.effects.decl_op_flags[2] == 1 && prog.effects.decl_crashes[2] == 2);
+
+    // The same operation name in another owner can return a scalar. A
+    // retained spelling of that scalar must not turn it into a record.
+    prog.decl_count = 3;
+    prog.decls[3] = |ptab|::Decl { kind: |arena|::DECL_SATISFIES, file_id: 2, .. };
+    let scalar: |ptab|::StreamOperation = |ptab|::StreamOperation { is_boundary: true, return_type: 2, return_data_hash: 71, .. };
+    |fix|::require_true(|arena|::restore_stream_operation(src, prog, @declarations, 3, scalar, 8, 3) == 4);
+    let impl: |ptab|::Decl = prog.decls[4];
+    |fix|::require_true(impl.parent_decl == 3 && impl.byte_size == 2 && impl.const_val == 0 && (impl.flags & |ptab|::FLAG_BOUNDARY_OP) == 0);
+}
+
 machine streamed_provider_symbols(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

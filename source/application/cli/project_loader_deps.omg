@@ -3589,124 +3589,12 @@ public machine materialize_stream_stubs_for_file_ex(
             requires bnd_did < |arena|::MAX_DECLS
             terminates?
         {
-            let ex_sig: u64 = |arena|::lookup_decl_scoped(src, prog, bnd_did, 0, |arena|::DECL_MACHINE, false, op_s, op_l);
             let bfid: u64 = prog.decls[bnd_did].file_id;
-            let first_parameter: u64 = match ex_sig == 0 && op.param_count > 0 {
-                true -> |arena|::restore_stream_parameters(prog, sidx, op.first_param, op.param_count, op_s),
-                _ -> 0
-            };
-            let has_data_ret: bool = op.return_data_hash != 0 && (op.return_type == 0 || op.return_type >= 100);
-            let bsz: u64 = match op.return_type > 0 && op.return_type < 100 {
-                true -> (op.return_type as u64),
-                _ ->
-                    match has_data_ret {
-                        true -> 100,
-                        _ -> 0
-                    }
-            };
-            let cval: u64 = match has_data_ret {
-                true -> op.return_data_hash,
-                _ -> 0
-            };
-            let dhash: u64 = match has_data_ret {
-                true -> op.return_domain_hash,
-                _ -> 0
-            };
-            let sig_did: u64 = match ex_sig > 0 {
-                true -> ex_sig,
-                _ ->
-                    match (op.param_count == 0 || first_parameter > 0) && bfid > 0 && bfid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 {
-                        true ->
-                            push_op_decl(
-                                src,
-                                prog,
-                                bfid,
-                                bnd_did,
-                                |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP,
-                                op_s,
-                                op_l,
-                                first_parameter,
-                                op.param_count,
-                                bsz,
-                                cval,
-                                dhash,
-                                op
-                            ),
-                        _ -> 0
-                    }
-            };
+            let sig_did: u64 = |arena|::restore_stream_operation(src, prog, sidx, bnd_did, op, op_s, op_l);
             match sig_did > 0 && sig_did < |arena|::MAX_DECLS && bfid > 0 && bfid < |arena|::MAX_FILES {
                 true -> mat_task_sats(src, prog, sidx, bnd_did, sig_did, bfid, bnd_s, bnd_l, op_s, op_l, op),
                 _ -> {}
             };
-        }
-        machine push_op_decl(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            bfid: u64,
-            par_did: u64,
-            dflags: u8,
-            op_s: u64,
-            op_l: u64,
-            fp: u64,
-            pcnt: u64,
-            bsz: u64,
-            cval: u64,
-            dhash: u64,
-            op: |ptab|::StreamOperation
-        ) -> u64
-            requires bfid < |arena|::MAX_FILES, prog.decl_count < |arena|::MAX_DECLS - 1
-            terminates?
-        {
-            let d: |ptab|::Decl = |ptab|::Decl {
-                kind: |arena|::DECL_MACHINE,
-                flags: dflags,
-                copy_kind: |arena|::COPY_AFFINE,
-                ret_lifetime_origin: 0,
-                file_id: bfid,
-                parent_decl: par_did,
-                name_start: op_s,
-                name_len: op_l,
-                body_start: 0,
-                body_len: 0,
-                first_param: fp,
-                param_count: pcnt,
-                first_member: 0,
-                member_count: 0,
-                ret_type_start: 0,
-                ret_type_len: 0,
-                first_req: 0,
-                req_count: 0,
-                first_contract: 0,
-                contract_count: 0,
-                first_lifetime: 0,
-                lifetime_count: 0,
-                first_gparam: 0,
-                gparam_count: 0,
-                alias_type_start: 0,
-                alias_type_len: dhash,
-                mono_origin_decl: 0,
-                mono_id: 0,
-                byte_size: bsz,
-                align: 1,
-                const_val: cval
-            };
-            let ok: bool = |arena|::push_decl(prog, d, op_s);
-            let ndid: u64 = match ok {
-                true -> prog.decl_count,
-                _ -> 0
-            };
-            match ndid > 0 && ndid < |arena|::MAX_DECLS {
-                true -> {
-                    _ = |arena|::index_decl(src, prog, ndid);
-                    prog.effects.dirty = 1;
-                    prog.effects.decl_op_flags[ndid] = op.flags;
-                    prog.effects.decl_crashes[ndid] = op.crashes_mask;
-                    prog.effects.decl_reaches[ndid] = 0;
-                },
-                _ -> {}
-            };
-            ndid
         }
         machine mat_task_sats(
             src: @[u8],
@@ -3771,22 +3659,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let has_row: bool = sat_did > 0 && has_sat_row(src, prog, sat_did, op_nh, 1);
             match sslot > 0 && sat_did > 0 && sat_did < |arena|::MAX_DECLS && !has_row && prog.decl_count < |arena|::MAX_DECLS - 1 {
                 true -> {
-                    let sd: |ptab|::Decl = prog.decls[sig_did];
-                    let impl_did: u64 = push_op_decl(
-                        src,
-                        prog,
-                        bfid,
-                        sat_did,
-                        |arena|::FLAG_PUBLIC,
-                        op_s,
-                        op_l,
-                        sd.first_param,
-                        sd.param_count,
-                        sd.byte_size,
-                        sd.const_val,
-                        sd.alias_type_len,
-                        op
-                    );
+                    let impl_did: u64 = |arena|::restore_stream_operation(src, prog, sidx, sat_did, op, op_s, op_l);
                     match impl_did > 0 {
                         true -> {
                             _ = |arena|::push_sat_row(
