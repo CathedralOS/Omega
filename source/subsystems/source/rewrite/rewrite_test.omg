@@ -373,6 +373,11 @@ public machine test_rewrite_call_markers_dedup_and_refusals(
     workspace.edits.edit_count = 2u64;
     let bad_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@plain_call[..], @workspace.edits, @mutable workspace.output[..]);
     require_true(bad_apply.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS);
+
+    // 4. Negative twin: edit_count > MAX_PLANNED_EDITS fails closed instead of clamping to 64.
+    workspace.edits.edit_count = |plan|::MAX_PLANNED_EDITS + 1u64;
+    let over_cap: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@plain_call[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(over_cap.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED);
 }
 
 machine require_subslice_equal(

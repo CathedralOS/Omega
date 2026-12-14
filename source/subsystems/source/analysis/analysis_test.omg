@@ -1354,6 +1354,67 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         0u64
     );
     require_true(con_out.ok && con_scratch[5u64] && !con_scratch[6u64]);
+
+    // Negative twins: undersized pending_scratch, OOB declaration_identity, OOB fields range, and unknown shape_kind fail closed.
+    let overflow_out: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+        @prop_nodes[..],
+        4u64,
+        @empty_c_refs[..],
+        @prop_seeds[..],
+        1u64,
+        8u64,
+        @mutable pend_scratch[0u64..0u64],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        0u64
+    );
+    require_true(!overflow_out.ok);
+
+    mutable bad_decl_nodes: [|constraints|::ConstraintNode; 4] = prop_nodes;
+    bad_decl_nodes[2u64].declaration_identity = 8u32;
+    require_true(!|constraints|::collect_constrained_declarations(
+        @bad_decl_nodes[..],
+        4u64,
+        @empty_c_refs[..],
+        @prop_seeds[..],
+        1u64,
+        8u64,
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        0u64
+    ).ok);
+
+    mutable bad_fields_nodes: [|constraints|::ConstraintNode; 4] = prop_nodes;
+    bad_fields_nodes[2u64].fields_start = 10u64;
+    bad_fields_nodes[2u64].fields_count = 1u64;
+    require_true(!|constraints|::collect_constrained_declarations(
+        @bad_fields_nodes[..],
+        4u64,
+        @empty_c_refs[..],
+        @prop_seeds[..],
+        1u64,
+        8u64,
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        0u64
+    ).ok);
+
+    mutable bad_shape_nodes: [|constraints|::ConstraintNode; 4] = prop_nodes;
+    bad_shape_nodes[2u64].shape_kind = 99u8;
+    require_true(!|constraints|::collect_constrained_declarations(
+        @bad_shape_nodes[..],
+        4u64,
+        @empty_c_refs[..],
+        @prop_seeds[..],
+        1u64,
+        8u64,
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        0u64
+    ).ok);
 }
 
 // Mirrors `access/induction.rs` exhaustive 3-value witness oracle on a graph code.
