@@ -8,11 +8,19 @@ public data StaticName [copy] {
     path: |spans|::PageHandleSpan;
 }
 
+public data FixedArrayLength [copy] {
+    case Literal(value: u64);
+    case ConstParameter(name: |ids|::Identifier);
+    case Expression(type_reference: |spans|::PageHandle);
+}
+
 public data TypeReferenceNode [copy] {
     case Unit;
     case Named(name: StaticName);
     case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
     case Slice(element_type: |spans|::PageHandle);
+    case ConstExpression(expression: |spans|::PageHandle);
+    case FixedArray(element_type: |spans|::PageHandle, length: FixedArrayLength);
 }
 
 public data TypeReferenceTable {

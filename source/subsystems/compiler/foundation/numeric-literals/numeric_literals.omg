@@ -444,29 +444,35 @@ machine checked_mul_add_radix(
     }
 }
 
-public machine int_lit_from_parts(
+// Keep recognition independent of storage. A large magnitude retains
+// the significant digits in the input until a caller needs canonical text.
+public data IntegerDigits [copy] {
+    ok: bool;
+    literal: IntegerLiteral;
+    significant_start: u64;
+}
+
+public machine int_lit_digits(
     negative: bool,
     radix: u8,
-    digits: @[u8],
-    large_out: @mutable [u8]
-) -> IntegerParseResult {
+    digits: @[u8]
+) -> IntegerDigits {
     let valid_radix: bool = radix == RADIX_BINARY || radix == RADIX_OCTAL || radix == RADIX_DECIMAL || radix == RADIX_HEXADECIMAL;
     match !valid_radix {
-        true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
-        _ -> scan_digits(negative, radix, digits, large_out, 0u64, 0u64, true, false, digits.length)
+        true -> IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 },
+        _ -> scan_digits(negative, radix, digits, 0u64, 0u64, true, false, digits.length)
     }
 
     machine scan_digits(
         negative: bool,
         radix: u8,
         digits: @[u8],
-        large_out: @mutable [u8],
         digit_index: u64,
         mag: u64,
         fits: bool,
         saw_digit: bool,
         first_nonzero_index: u64
-    ) -> IntegerParseResult
+    ) -> IntegerDigits
         requires digit_index <= digits.length
         requires first_nonzero_index <= digits.length
         requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
@@ -476,11 +482,11 @@ public machine int_lit_from_parts(
             true -> {
                 let b: u8 = digits[digit_index];
                 match b == 95u8 {
-                    true -> scan_digits(negative, radix, digits, large_out, digit_index + 1u64, mag, fits, saw_digit, first_nonzero_index),
+                    true -> scan_digits(negative, radix, digits, digit_index + 1u64, mag, fits, saw_digit, first_nonzero_index),
                     _ -> {
                         let d: u8 = ascii_radix_digit(b, radix);
                         match d < radix {
-                            false -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
+                            false -> IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 },
                             _ -> {
                                 let next_nonzero: u64 = match first_nonzero_index == digits.length && b != 48u8 {
                                     true -> digit_index,
@@ -490,12 +496,11 @@ public machine int_lit_from_parts(
                                     true -> {
                                         let next_mag: OptU64 = checked_mul_add_radix(mag, radix, d as u64);
                                         match next_mag.some {
-                                            true ->
-                                                scan_digits(negative, radix, digits, large_out, digit_index + 1u64, next_mag.value, true, true, next_nonzero),
-                                            _ -> scan_digits(negative, radix, digits, large_out, digit_index + 1u64, 0u64, false, true, next_nonzero)
+                                            true -> scan_digits(negative, radix, digits, digit_index + 1u64, next_mag.value, true, true, next_nonzero),
+                                            _ -> scan_digits(negative, radix, digits, digit_index + 1u64, 0u64, false, true, next_nonzero)
                                         }
                                     },
-                                    _ -> scan_digits(negative, radix, digits, large_out, digit_index + 1u64, 0u64, false, true, next_nonzero)
+                                    _ -> scan_digits(negative, radix, digits, digit_index + 1u64, 0u64, false, true, next_nonzero)
                                 }
                             }
                         }
@@ -503,62 +508,57 @@ public machine int_lit_from_parts(
                 }
             },
             _ ->
-                match !saw_digit {
-                    true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
-                    _ ->
-                        match fits {
-                            true ->
-                                IntegerParseResult {
-                                    ok: true,
-                                    literal: IntegerLiteral {
-                                        is_large: false,
-                                        magnitude: mag,
-                                        radix: radix,
-                                        negative: negative && mag != 0u64,
-                                        has_landing: false,
-                                        landing: default_landing()
-                                    },
-                                    large_len: 0u64
-                                },
-                            _ -> emit_large(negative, radix, digits, first_nonzero_index, large_out)
-                        }
+                IntegerDigits {
+                    ok: saw_digit,
+                    literal: IntegerLiteral {
+                        is_large: !fits,
+                        magnitude: mag,
+                        radix: radix,
+                        negative: negative && (!fits || mag != 0u64),
+                        has_landing: false,
+                        landing: default_landing()
+                    },
+                    significant_start: first_nonzero_index
                 }
         }
     }
+}
+
+public machine int_lit_from_parts(
+    negative: bool,
+    radix: u8,
+    digits: @[u8],
+    large_out: @mutable [u8]
+) -> IntegerParseResult {
+    let parsed: IntegerDigits = int_lit_digits(negative, radix, digits);
+    transition {
+        !parsed.ok -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
+        !parsed.literal.is_large -> IntegerParseResult { ok: true, literal: parsed.literal, large_len: 0u64 },
+        parsed.significant_start <= digits.length -> emit_large(parsed.literal, digits, parsed.significant_start, large_out),
+        _ -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 }
+    }
 
     machine emit_large(
-        negative: bool,
-        radix: u8,
+        literal: IntegerLiteral,
         digits: @[u8],
         start_index: u64,
         out: @mutable [u8]
     ) -> IntegerParseResult
         requires start_index <= digits.length
     {
-        let r0: |cb|::WriteResult = match negative {
+        let r0: |cb|::WriteResult = match literal.negative {
             true -> |cb|::write_byte(out, 0u64, 45u8),
             _ -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
         };
         let r1: |cb|::WriteResult = match r0.ok {
-            true -> write_radix_prefix(out, r0.next_pos, radix),
+            true -> write_radix_prefix(out, r0.next_pos, literal.radix),
             _ -> r0
         };
         match !r1.ok {
             true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
             _ -> {
                 let r2: |cb|::WriteResult = copy_sig(digits, start_index, out, r1.next_pos);
-                IntegerParseResult {
-                    ok: r2.ok,
-                    literal: IntegerLiteral {
-                        is_large: true,
-                        magnitude: 0u64,
-                        radix: radix,
-                        negative: negative,
-                        has_landing: false,
-                        landing: default_landing()
-                    },
-                    large_len: r2.next_pos
-                }
+                IntegerParseResult { ok: r2.ok, literal: literal, large_len: r2.next_pos }
             }
         }
     }

@@ -8,6 +8,8 @@ machine build(
     builder.product = BuildProduct::Package { name: "source_parser_expressions" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = builder.tests.group::<|ctest|::ContextTests::run>();
     _ = builder.tests.group::<|parse_test|::ExpressionListTests::run>();
 }

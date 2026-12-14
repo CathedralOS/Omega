@@ -9,7 +9,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
-use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -18,12 +18,6 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 const EQUAL: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
 const DATA: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_DATA;
 const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
-
-public data DataStorage {
-    types: |types|::TypeReferenceTable;
-    entries: [|decl|::DataMember; 128];
-    count: u64;
-}
 
 public data DataItem [copy] {
     case Definition(definition: |decl|::DataDefinition);
@@ -50,7 +44,7 @@ public machine parse_data_definition(
     cursor: |input|::ParserCursor,
     generation: u32,
     is_public: bool,
-    storage: @mutable DataStorage
+    storage: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> DataResult::Refused { error: |expected|::identifier(refusal) },
@@ -71,7 +65,7 @@ machine parse_data_header(
     generation: u32,
     name: |ids|::Identifier,
     is_public: bool,
-    storage: @mutable DataStorage
+    storage: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult {
     transition |props|::parse_property_brackets(source, stream, cursor) {
         |props|::PropertyResult::Expected { site, code } -> DataResult::Refused { error: |expected|::token(stream, site, code) },
@@ -81,10 +75,10 @@ machine parse_data_header(
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
             transition {
                 code == EQUAL && |input|::cursor_code(stream, after) == MACHINE -> DataResult::Incomplete,
-                code == EQUAL -> parse_alias(source, stream, after, generation, name, is_public, properties.multiplicity, @mutable storage.types),
+                code == EQUAL -> parse_alias(source, stream, after, generation, name, is_public, properties.multiplicity, storage),
                 code == |input|::PUNCT_LEFT_BRACE -> {
                     let owner: |decl|::DataDefinition = |decl|::DataDefinition { name: name, is_public: is_public, properties: properties, .. };
-                    parse_data_members(source, stream, after, generation, owner, storage.count, false, false, storage, |tokens|::COMPACT_MAX_TOKENS)
+                    parse_data_members(source, stream, after, generation, owner, storage.data_member_count, false, false, storage, |tokens|::COMPACT_MAX_TOKENS)
                 },
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS || code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
                 _ -> DataResult::Refused {
@@ -103,7 +97,7 @@ machine parse_alias(
     name: |ids|::Identifier,
     is_public: bool,
     multiplicity: u8,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult {
     transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, table) {
         |refs|::TypeResult::Incomplete -> DataResult::Incomplete,
@@ -153,15 +147,15 @@ machine parse_data_members(
     start: u64,
     fields: bool,
     cases: bool,
-    storage: @mutable DataStorage,
+    storage: @mutable |trees|::SyntaxTreeTables,
     remaining: u64
 ) -> DataResult
     terminates by remaining
 {
-    let slot: u64 = storage.count;
+    let slot: u64 = storage.data_member_count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        start > slot || slot > storage.entries.length -> DataResult::Incomplete,
+        start > slot || slot > storage.data_members.length -> DataResult::Incomplete,
         code == |input|::PUNCT_RIGHT_BRACE && fields && cases -> refused(stream, cursor, |expected|::DataError::Mixed),
         code == |input|::PUNCT_RIGHT_BRACE -> {
             mutable definition: |decl|::DataDefinition = owner;
@@ -177,14 +171,14 @@ machine parse_data_members(
                 rest: |input|::cursor_advance(stream, cursor)
             }
         },
-        remaining == 0 || slot >= storage.entries.length || code == DATA || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH -> DataResult::Incomplete,
+        remaining == 0 || slot >= storage.data_members.length || code == DATA || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH -> DataResult::Incomplete,
         _ -> {
-            transition parse_member(source, stream, cursor, generation, @mutable storage.types) {
+            transition parse_member(source, stream, cursor, generation, storage) {
                 MemberResult::Incomplete -> DataResult::Incomplete,
                 MemberResult::Refused { error } -> DataResult::Refused { error: error },
                 MemberResult::Parsed { entry, rest } -> {
-                    storage.entries[slot] = entry;
-                    storage.count = slot + 1;
+                    storage.data_members[slot] = entry;
+                    storage.data_member_count = slot + 1;
                     let next: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest
@@ -212,7 +206,7 @@ machine parse_member(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> MemberResult {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
@@ -282,7 +276,7 @@ machine parse_field(
     cursor: |input|::ParserCursor,
     generation: u32,
     name: |ids|::Identifier,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> MemberResult {
     transition |input|::cursor_code(stream, cursor) == DATA {
         true -> MemberResult::Incomplete,

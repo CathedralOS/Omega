@@ -9,7 +9,7 @@ use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as spans;
 use clauses.omg;
 use {stage01_parameters_and_properties}/callable.omg;
-use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public data MachineResult [copy] {
     case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor);
@@ -23,7 +23,7 @@ public machine parse_machine(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
-    table: @mutable |types|::TypeReferenceTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     is_public: bool,
@@ -45,7 +45,7 @@ machine parse_machine_path(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
-    table: @mutable |types|::TypeReferenceTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
