@@ -89,6 +89,17 @@ fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
 }
 
 #[test]
+fn uninvoked_symbols_still_validate_lifetime_order() {
+    let tokens = crate::frontend_fixture::Lexer::new("<T, 'late>")
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    assert!(try_parse_static_symbol_application(&mut syntax, input).is_err());
+}
+
+#[test]
 fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
     for spelling in [
         "::<Outer<T>()",
