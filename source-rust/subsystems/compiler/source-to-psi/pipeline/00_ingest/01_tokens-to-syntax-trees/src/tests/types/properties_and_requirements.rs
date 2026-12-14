@@ -54,6 +54,48 @@ fn retired_capability_entry_names_the_boundary_provider_migration() {
 }
 
 #[test]
+fn capability_states_keep_their_own_contracts_and_member_boundaries() {
+    for first_state in [
+        "{ requires true; ensures true }",
+        "requires true /* gap */ ensures true",
+    ] {
+        let source = format!(
+            "capability Current {{ state read() {first_state} state write() requires true; entry: bool; }}"
+        );
+        let syntax = crate::tests::parse_source(&source);
+        let Some(Item::Capability(capability)) = syntax.root_items().next() else {
+            panic!("expected capability");
+        };
+        let [
+            CapabilityMember::State(read),
+            CapabilityMember::State(write),
+            CapabilityMember::Field(field),
+        ] = syntax.items.capability_members(capability.members)
+        else {
+            panic!("expected two states and an entry field");
+        };
+        let [requires, ensures] = syntax.items.capability_contracts(read.contracts) else {
+            panic!("expected two contracts on read");
+        };
+        assert!(matches!(requires.kind, CapabilityContractKind::Requires));
+        assert!(matches!(ensures.kind, CapabilityContractKind::Ensures));
+        let [requires] = syntax.items.capability_contracts(write.contracts) else {
+            panic!("expected one contract on write");
+        };
+        assert!(matches!(requires.kind, CapabilityContractKind::Requires));
+        assert_eq!(field.name.as_str(&syntax), "entry");
+    }
+    for tail in ["state write()", "entry: bool;", ""] {
+        let source = format!("capability Current {{ state read() {{ requires true; {tail}");
+        let error = crate::tests::parse_error(&source);
+        assert!(
+            error.message.contains("expected capability contract"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn ordinary_entry_named_calls_do_not_become_retired_members() {
     for body in [
         "entry();",

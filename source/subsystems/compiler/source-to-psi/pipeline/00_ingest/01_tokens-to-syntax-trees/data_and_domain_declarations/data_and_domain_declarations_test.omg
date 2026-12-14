@@ -1,5 +1,9 @@
 use data_identity_and_members.omg;
-use domain_and_import_rules.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use domain_and_import_rules.omg as rules;
 
 public trait Stage01DataAndDomainDeclarationsTests {
     machine run()
@@ -226,81 +230,78 @@ machine test_data_identity_mode_validation()
     assert_true(|data_identity_and_members|::validate_data_members_and_identities(duplicate_retired, 3u64).verdict == |data_identity_and_members|::IDENTITY_REFUSE_DUPLICATE_FIELD_IDENTITY);
 }
 
-machine test_domain_and_capability_clause_dispatch()
+machine test_domain_fact_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
-    assert_true(|domain_and_import_rules|::is_domain_requires_terminator(
-        |domain_and_import_rules|::WORD_ACCESS,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        true,
-        false
-    ));
-    assert_true(!|domain_and_import_rules|::is_domain_requires_terminator(
-        |domain_and_import_rules|::WORD_PUBLIC,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        true,
-        false
-    ));
-    assert_true(|domain_and_import_rules|::is_domain_requires_terminator(
-        |domain_and_import_rules|::WORD_PUBLIC,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        false,
-        false
-    ));
+    let name: [u8; 2] = [|tokens|::KIND_COMMENT_BLOCK, |tokens|::KIND_IDENTIFIER];
+    let declaration: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC)];
+    let body: [u8; 1] = [|delimiters|::LEFT_BRACE];
+    let invalid: [u8; 1] = [|tokens|::TAG_INVALID];
+    assert_true(|rules|::domain_requires_terminator(@name[..], "access", true, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..], "satisfies", true, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..], "established", true, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..], "operator", false, false));
+    assert_true(!|rules|::domain_requires_terminator(@name[..], "operator", true, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..], "domain", false, false));
+    assert_true(!|rules|::domain_requires_terminator(@name[..], "domain", true, false));
+    assert_true(!|rules|::domain_requires_terminator(@name[..], "Check", false, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..], "Check", false, true));
+    assert_true(!|rules|::domain_requires_terminator(@name[..], "Check", true, true));
+    assert_true(|rules|::domain_requires_terminator(@declaration[..], "public", false, false));
+    assert_true(!|rules|::domain_requires_terminator(@declaration[..], "public", true, false));
+    assert_true(|rules|::domain_requires_terminator(@body[..], "", true, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..1u64], "", true, false));
+    assert_true(!|rules|::domain_requires_terminator(@invalid[..], "", false, false));
+}
 
-    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
-        |domain_and_import_rules|::WORD_OTHER,
-        |domain_and_import_rules|::PUNCTUATION_SEMICOLON,
-        false,
-        false,
-        false
-    ) == |domain_and_import_rules|::DOMAIN_ACCESS_NONE_SEMICOLON);
-    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
-        |domain_and_import_rules|::WORD_ACCESS,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        true,
-        false
-    ) == |domain_and_import_rules|::DOMAIN_ACCESS_POLICY_CLAUSE);
-    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
-        |domain_and_import_rules|::WORD_SATISFIES,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        true,
-        false
-    ) == |domain_and_import_rules|::DOMAIN_ACCESS_REFUSE_LATE_SATISFIES);
-    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
-        |domain_and_import_rules|::WORD_ESTABLISHED,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        true,
-        false
-    ) == |domain_and_import_rules|::DOMAIN_ACCESS_REFUSE_RETIRED_ESTABLISHED);
-    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
-        |domain_and_import_rules|::WORD_MACHINE,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false,
-        true,
-        false
-    ) == |domain_and_import_rules|::DOMAIN_ACCESS_NONE_NEXT_DECLARATION);
+machine test_domain_access_policy()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    let name: [u8; 1] = [|tokens|::KIND_IDENTIFIER];
+    let declaration: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_MACHINE)];
+    let semicolon: [u8; 1] = [|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON)];
+    let body: [u8; 1] = [|delimiters|::LEFT_BRACE];
+    assert_true(|rules|::classify_domain_access_policy(@semicolon[..], "", false, false) in |rules|::DomainAccess::Semicolon);
+    assert_true(|rules|::classify_domain_access_policy(@body[..], "", true, false) in |rules|::DomainAccess::BodyBlock);
+    assert_true(|rules|::classify_domain_access_policy(@name[..], "access", true, false) in |rules|::DomainAccess::Policy);
+    assert_true(|rules|::classify_domain_access_policy(@name[..], "satisfies", true, false) in |rules|::DomainAccess::LateSatisfies);
+    assert_true(|rules|::classify_domain_access_policy(@name[..], "established", true, false) in |rules|::DomainAccess::RetiredEstablished);
+    assert_true(|rules|::classify_domain_access_policy(@declaration[..], "machine", true, false) in |rules|::DomainAccess::NextDeclaration);
+    assert_true(|rules|::classify_domain_access_policy(@declaration[..], "machine", false, false) in |rules|::DomainAccess::ExpectedSemicolon);
+    assert_true(|rules|::classify_domain_access_policy(@name[..0u64], "", true, false) in |rules|::DomainAccess::NextDeclaration);
+    assert_true(|rules|::classify_domain_access_policy(@name[..0u64], "", false, false) in |rules|::DomainAccess::ExpectedSemicolon);
+}
 
-    assert_true(|domain_and_import_rules|::classify_capability_contract(|domain_and_import_rules|::WORD_REQUIRES) == |domain_and_import_rules|::CAPABILITY_CONTRACT_REQUIRES);
-    assert_true(|domain_and_import_rules|::classify_capability_contract(|domain_and_import_rules|::WORD_ENSURES) == |domain_and_import_rules|::CAPABILITY_CONTRACT_ENSURES);
-    assert_true(|domain_and_import_rules|::classify_capability_contract(|domain_and_import_rules|::WORD_BOUNDARY) == |domain_and_import_rules|::CAPABILITY_CONTRACT_REFUSE_BOUNDARY);
-    assert_true(|domain_and_import_rules|::is_capability_contract_terminator(
-        |domain_and_import_rules|::WORD_STATE,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false
-    ));
-    assert_true(!|domain_and_import_rules|::is_capability_contract_terminator(
-        |domain_and_import_rules|::WORD_OTHER,
-        |domain_and_import_rules|::PUNCTUATION_NONE,
-        false
-    ));
+machine test_capability_contract_and_state_boundaries()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    let identifier: u8 = |tokens|::KIND_IDENTIFIER;
+    let name: [u8; 2] = [|tokens|::KIND_WHITESPACE, identifier];
+    let member: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_STATE)];
+    let close: [u8; 1] = [|delimiters|::RIGHT_BRACE];
+    let semicolon: [u8; 1] = [|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON)];
+    assert_true(|rules|::classify_capability_contract(identifier, "requires") in |rules|::CapabilityContractHead::Requires);
+    assert_true(|rules|::classify_capability_contract(identifier, "ensures") in |rules|::CapabilityContractHead::Ensures);
+    assert_true(|rules|::classify_capability_contract(identifier, "boundary") in |rules|::CapabilityContractHead::RetiredBoundary);
+    assert_true(|rules|::classify_capability_contract(|tokens|::KIND_STRING_LITERAL, "requires") in |rules|::CapabilityContractHead::Unexpected);
+    assert_true(|rules|::capability_contract_terminator(@member[..], "state"));
+    assert_true(|rules|::capability_contract_terminator(@name[..], "entry"));
+    assert_true(|rules|::capability_contract_terminator(@name[..], "ensures"));
+    assert_true(|rules|::capability_contract_terminator(@name[..], "boundary"));
+    assert_true(!|rules|::capability_contract_terminator(@name[..], "value"));
+    assert_true(|rules|::capability_contract_terminator(@semicolon[..], ""));
+    assert_true(!|rules|::stops_capability_state(@semicolon[..], "", false));
+    assert_true(|rules|::stops_capability_state(@member[..], "state", false));
+    assert_true(!|rules|::stops_capability_state(@member[..], "state", true));
+    assert_true(|rules|::stops_capability_state(@name[..], "entry", false));
+    assert_true(!|rules|::stops_capability_state(@name[..], "entry", true));
+    assert_true(|rules|::stops_capability_state(@close[..], "", true));
+    assert_true(|rules|::stops_capability_state(@close[..], "", false));
+    assert_true(|rules|::stops_capability_state(@name[..1u64], "", false));
+    assert_true(!|rules|::stops_capability_state(@name[..1u64], "", true));
 }
 
 machine test_import_packed_contracts_and_duplicate_aliases()
@@ -308,29 +309,29 @@ machine test_import_packed_contracts_and_duplicate_aliases()
     crashes? Trap
 {
     let rooted_components: [u64; 8] = [
-        |domain_and_import_rules|::PATH_SEGMENT_LANGUAGE,
-        |domain_and_import_rules|::PATH_SEGMENT_CORE,
-        |domain_and_import_rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
+        |rules|::PATH_SEGMENT_LANGUAGE,
+        |rules|::PATH_SEGMENT_CORE,
+        |rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
         0u64,
         0u64,
         0u64,
         0u64,
         0u64
     ];
-    assert_true(|domain_and_import_rules|::is_packed_contract_import_path(true, |domain_and_import_rules|::PATH_SEGMENT_OMEGA, rooted_components, 3u64));
-    assert_true(!|domain_and_import_rules|::is_packed_contract_import_path(true, |domain_and_import_rules|::PATH_SEGMENT_OTHER, rooted_components, 3u64));
+    assert_true(|rules|::is_packed_contract_import_path(true, |rules|::PATH_SEGMENT_OMEGA, rooted_components, 3u64));
+    assert_true(!|rules|::is_packed_contract_import_path(true, |rules|::PATH_SEGMENT_OTHER, rooted_components, 3u64));
 
     let unrooted_components: [u64; 8] = [
-        |domain_and_import_rules|::PATH_SEGMENT_OMEGA,
-        |domain_and_import_rules|::PATH_SEGMENT_LANGUAGE,
-        |domain_and_import_rules|::PATH_SEGMENT_CORE,
-        |domain_and_import_rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
+        |rules|::PATH_SEGMENT_OMEGA,
+        |rules|::PATH_SEGMENT_LANGUAGE,
+        |rules|::PATH_SEGMENT_CORE,
+        |rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
         0u64,
         0u64,
         0u64,
         0u64
     ];
-    assert_true(|domain_and_import_rules|::is_packed_contract_import_path(false, 0u64, unrooted_components, 4u64));
+    assert_true(|rules|::is_packed_contract_import_path(false, 0u64, unrooted_components, 4u64));
 
     let unique_aliases: [u64; 12] = [
         11u64,
@@ -346,8 +347,8 @@ machine test_import_packed_contracts_and_duplicate_aliases()
         0u64,
         0u64
     ];
-    assert_true(!|domain_and_import_rules|::has_duplicate_import_alias(unique_aliases, 1u64));
-    assert_true(!|domain_and_import_rules|::has_duplicate_import_alias(unique_aliases, 3u64));
+    assert_true(!|rules|::has_duplicate_import_alias(unique_aliases, 1u64));
+    assert_true(!|rules|::has_duplicate_import_alias(unique_aliases, 3u64));
 
     let duplicate_aliases: [u64; 12] = [
         11u64,
@@ -363,5 +364,5 @@ machine test_import_packed_contracts_and_duplicate_aliases()
         0u64,
         0u64
     ];
-    assert_true(|domain_and_import_rules|::has_duplicate_import_alias(duplicate_aliases, 3u64));
+    assert_true(|rules|::has_duplicate_import_alias(duplicate_aliases, 3u64));
 }
