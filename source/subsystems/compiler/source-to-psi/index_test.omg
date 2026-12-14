@@ -2898,6 +2898,63 @@ machine index_qualified_unsigned_constants(
     require_true(prog.decls[2].alias_type_len > 0 || prog.decls[2].const_val == 257);
 }
 
+machine index_const_array_lengths(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::scan_file("boundary trait T { machine f<const N: u32, const A: [[u8; N]; N]>() reaches none; }", ts, prog));
+    require_true(|index|::scan_file("trait T<const N: u64> { machine f<const A: [u8; N]>(); }", ts, prog));
+    require_true(|index|::scan_file("machine f<const A: [u8; N]>() {} const N: u64 = 4;", ts, prog));
+    require_true(|index|::scan_file("machine f<const A: [u8; N], const N: u64>() {}", ts, prog));
+    require_true(|index|::scan_file("machine f<const N: u64, const A: [u8; N + 1]>() {}", ts, prog));
+    require_true(!|index|::scan_file("machine f<const A: [[u8; Missing]; 2]>() {}", ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED
+        && prog.err_pos == 25 && prog.err_len == 7);
+    require_true(!|index|::scan_file("const N: u64 = 1; machine f<const N: bool, const A: [u8; N]>() {}", ts, prog));
+    require_true(!|index|::scan_file("machine f<const N: i32, const A: [u8; N]>() {}", ts, prog));
+    require_true(!|index|::scan_file("machine f<T, const A: [u8; T]>() {}", ts, prog));
+    require_true(!|index|::scan_file("machine f<const N: u64>() {} machine g<const A: [u8; N]>() {}", ts, prog));
+    require_true(!|index|::scan_file("const N: bool = true; machine f<const A: [u8; N]>() {}", ts, prog));
+    require_true(!|index|::scan_file("const N: i32 = -1; machine f<const A: [u8; N]>() {}", ts, prog));
+
+    let streamed: @[u8] = "boundary trait T { machine f<const A: [u8; Missing]>() reaches none; }";
+    |arena|::reset_program(prog);
+    let file: u64 = |index|::begin_stream_file_batch(streamed, 0, 0, 0, 0, 0, streamed.length, prog);
+    require_true(file > 0 && streamed.length > 0 && |index|::scan_stream_item(streamed, 0, streamed.length, ts, prog));
+    require_true(!|index|::finish_stream_file_batch(streamed, file, ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+}
+
+machine index_qualified_const_array_lengths(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let selected: @[u8] = "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; const CAP: u64 = 3; machine f<const A: [u8; |sizes|::CAP]>() {}";
+    let missing: @[u8] = "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; const Other: u64 = 3; machine f<const A: [u8; |sizes|::Other]>() {}";
+    require_true(check_project(selected, ts, prog));
+    require_true(!check_project(missing, ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED && prog.err_pos == 117 && prog.err_len == 14);
+
+    machine check_project(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        crashes? Trap
+        terminates?
+    {
+        |arena|::reset_program(prog);
+        require_true(src.length > 47 && |index|::scan_file_in_pkg_deferred(src, |arena|::PKG_ROOT, 0, 9, 8, 47, src.length - 47, ts, prog));
+        require_true(|index|::scan_file_in_pkg_deferred(src, |arena|::PKG_ROOT, 0, 0, 9, 17, 30, ts, prog));
+        |index|::finalize_project_refs(src, prog)
+    }
+}
+
 machine index_qualified_array_extent(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
