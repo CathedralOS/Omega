@@ -1,0 +1,209 @@
+// token_input/cursor.rs::parse_path_handle_span. The file selector and
+// its declaration form one head. Subsequent names are separate members.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+use postfix.omg;
+
+public const PIPE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE;
+const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
+
+public data PathResult [copy] {
+    case Parsed(name: |ids|::Identifier, members: |rel|::PageHandleSpan, rest: |input|::ParserCursor);
+    case Expected(expected: u8, site: |input|::ParserCursor);
+    case Full;
+}
+
+public machine parse_path_handle_span(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> PathResult {
+    let base: u32 = table.path_count;
+    transition |input|::cursor_code(stream, start) == PIPE {
+        false -> append_members(source, stream, start, start, generation, table, base, 1, |tokens|::COMPACT_MAX_TOKENS),
+        true -> {
+            let alias: |input|::ParserCursor = |input|::cursor_advance(stream, start);
+            transition |input|::take_identifier(stream, alias, generation) {
+                |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { expected: |tokens|::KIND_IDENTIFIER, site: alias },
+                |input|::IdentifierResult::Taken { rest,.. } -> {
+                    let separator: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition {
+                        |input|::cursor_code(stream, rest) != PIPE -> PathResult::Expected { expected: PIPE, site: rest },
+                        |input|::cursor_code(stream, separator) != SEPARATOR -> PathResult::Expected { expected: SEPARATOR, site: separator },
+                        _ ->
+                            append_members(
+                                source,
+                                stream,
+                                start,
+                                |input|::cursor_advance(stream, separator),
+                                generation,
+                                table,
+                                base,
+                                5,
+                                |tokens|::COMPACT_MAX_TOKENS
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_members(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    base: u32,
+    head_tokens: u64,
+    remaining: u64
+) -> PathResult
+    requires head_tokens <= 5
+    terminates by remaining
+{
+    let slot: u32 = table.path_count;
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { expected: |tokens|::KIND_IDENTIFIER, site: cursor },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let part: |ids|::Identifier = match slot == base && head_tokens == 5 {
+                true -> spelling(source, stream, start, cursor, generation, head_tokens, @mutable table.path_text),
+                false -> member
+            };
+            transition {
+                part.kind == |ids|::IDENT_KIND_MISSING || slot < base || slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> PathResult::Full,
+                _ -> {
+                    table.path_members[slot as u64] = part;
+                    table.path_count = slot + 1u32;
+                    transition |postfix|::at_path_member(stream, rest) {
+                        true -> {
+                            transition remaining > 0 {
+                                false -> PathResult::Full,
+                                true ->
+                                    append_members(
+                                        source,
+                                        stream,
+                                        start,
+                                        |input|::cursor_advance(stream, rest),
+                                        generation,
+                                        table,
+                                        base,
+                                        head_tokens,
+                                        remaining - 1
+                                    )
+                            }
+                        },
+                        false -> {
+                            let extra: u64 = (slot - base) as u64;
+                            let name: |ids|::Identifier = match slot == base {
+                                true -> part,
+                                false -> spelling(source, stream, start, cursor, generation, head_tokens + 2 * extra, @mutable table.path_text)
+                            };
+                            transition name.kind == |ids|::IDENT_KIND_MISSING || extra + 1 > 4294967295u64 - (base as u64) {
+                                true -> PathResult::Full,
+                                false -> PathResult::Parsed {
+                                        name: name,
+                                        members: |values|::appended_span(base, generation, extra + 1),
+                                        rest: rest
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reuse contiguous source bytes. Only a path containing trivia needs a
+// normalized spelling in the file's owned identifier storage.
+machine spelling(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    last: |input|::ParserCursor,
+    generation: u32,
+    token_count: u64,
+    arena: @mutable |ids|::IdentifierTextArena
+) -> |ids|::Identifier {
+    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+        source_id: first.source_id as u64,
+        span: |rel|::SyntaxSpan {
+            start: |tokens|::stream_span(stream, first.pos).start as u64,
+            end: |tokens|::stream_span(stream, last.pos).end as u64
+        }
+    };
+    transition {
+        first.pos > last.pos || last.pos >= |tokens|::COMPACT_MAX_TOKENS -> |ids|::ident_missing(),
+        last.pos - first.pos + 1 == token_count -> |ids|::ident_source_backed(generation, location),
+        _ -> {
+            let base: u64 = arena.owned_len;
+            let end: u64 = copy_tokens(source, stream, first, last.pos, @mutable arena.owned_bytes[..], base, token_count);
+            transition end > base {
+                false -> |ids|::ident_missing(),
+                true -> {
+                    arena.owned_len = end;
+                    |ids|::Identifier {
+                        kind: |ids|::IDENT_KIND_OWNED,
+                        owned_start: base,
+                        owned_len: end - base,
+                        source_span: location,
+                        ..
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_tokens(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    last: u64,
+    out: @mutable [u8],
+    start: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let first: u64 = span.start as u64;
+    let end: u64 = span.end as u64;
+    transition {
+        remaining == 0 || cursor.pos > last || end <= first || end > source.length || start > out.length -> 0,
+        end - first > out.length - start -> 0,
+        _ -> {
+            let next: u64 = start + (end - first);
+            copy_bytes(@source[first..end], @mutable out[start..next], 0);
+            transition cursor.pos == last {
+                true -> next,
+                false -> copy_tokens(source, stream, |input|::cursor_advance(stream, cursor), last, out, next, remaining - 1)
+            }
+        }
+    }
+}
+
+machine copy_bytes(
+    source: @[u8],
+    out: @mutable [u8],
+    index: u64
+)
+    requires index <= source.length, source.length <= out.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            out[index] = source[index];
+            copy_bytes(source, out, index + 1)
+        },
+        false -> {}
+    }
+}

@@ -4,6 +4,7 @@ use operators.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use {source_parser_token_input}/token_input.omg as input;
 use postfix.omg;
+use paths.omg;
 use {source_parser_token_input}/literals.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
@@ -311,18 +312,14 @@ machine primary(
                 |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE },
                 |input|::cursor_advance(stream, cursor)
             ),
-        code == |tokens|::KIND_IDENTIFIER -> {
-            transition |input|::take_identifier(stream, cursor, generation) {
-                |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition |input|::cursor_code(stream, rest) == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(
-                            |text|::spelling(source, span),
-                            "utf16"
-                        ) {
-                        true -> utf16_literal(stream, rest, location.span.start, generation, table),
-                        false -> insert(table, generation, location, |values|::ExpressionNode::Name { name: member }, rest)
-                    }
-                },
-                _ -> ExpressionResult::Incomplete
+        code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") ->
+            utf16_literal(stream, |input|::cursor_advance(stream, cursor), location.span.start, generation, table),
+        code == |tokens|::KIND_IDENTIFIER || code == |paths|::PIPE -> {
+            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
+                |paths|::PathResult::Full -> ExpressionResult::Incomplete,
+                |paths|::PathResult::Expected { expected, site } -> ExpressionResult::Expected { code: expected, site: site },
+                |paths|::PathResult::Parsed { name, members, rest } ->
+                    insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members }, rest)
             }
         },
         _ -> ExpressionResult::Incomplete
