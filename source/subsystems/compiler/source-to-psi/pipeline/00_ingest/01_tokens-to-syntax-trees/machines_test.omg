@@ -586,7 +586,7 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
             false -> check(false),
             true -> {
                 transition table.nodes[slot - 1] {
-                    |values|::ExpressionNode::Integer { value, digits } -> check(value.magnitude == expected && !value.has_landing && !value.negative),
+                    |values|::ExpressionNode::Integer { value, digits,.. } -> check(value.magnitude == expected && !value.has_landing && !value.negative),
                     _ -> check(false)
                 }
             }

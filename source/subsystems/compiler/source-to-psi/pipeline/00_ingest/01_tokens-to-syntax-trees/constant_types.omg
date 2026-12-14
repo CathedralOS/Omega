@@ -22,19 +22,55 @@ machine needs_typing(
 
 // Use the validated literal span. The FloatSpelling default format is
 // not a suffix, and a trailing exponent does not land the literal.
+data FloatSuffix [copy] {
+    case Anonymous;
+    case F32;
+    case F64;
+}
+
 machine float_suffix(
     source: @[u8],
-    spelling: |floats|::FloatSpelling
-) -> @[u8] {
+    spelling: @|floats|::FloatSpelling
+) -> FloatSuffix {
     let start: u64 = spelling.span_start as u64;
     let end: u64 = spelling.span_end as u64;
-    transition start + 3 < end && end <= source.length {
-        false -> "",
+    let n: u64 = spelling.owned_len;
+    transition {
+        spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED && start + 3 < end && end <= source.length -> suffix_kind(@source[end - 3..end]),
+        spelling.kind == |floats|::FLOAT_KIND_OWNED && n > 3 && n <= spelling.owned_bytes.length -> suffix_kind(@spelling.owned_bytes[n - 3..n]),
+        _ -> FloatSuffix::Anonymous
+    }
+}
+
+machine suffix_kind(
+    suffix: @[u8]
+) -> FloatSuffix {
+    transition {
+        |keywords|::lexeme_equals(suffix, "f32") -> FloatSuffix::F32,
+        |keywords|::lexeme_equals(suffix, "f64") -> FloatSuffix::F64,
+        _ -> FloatSuffix::Anonymous
+    }
+}
+
+machine shown_operand(
+    table: @|values|::ExpressionTable,
+    value: |spans|::PageHandle
+) -> |spans|::PageHandle
+    terminates by value.arena_index
+{
+    let index: u64 = value.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> |spans|::PageHandle { .. },
         true -> {
-            let suffix: @[u8] = @source[end - 3..end];
-            transition |keywords|::lexeme_equals(suffix, "f32") || |keywords|::lexeme_equals(suffix, "f64") {
-                true -> suffix,
-                false -> ""
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Unary { expression } -> {
+                    transition expression.operand.arena_index < value.arena_index {
+                        true -> shown_operand(table, expression.operand),
+                        false -> |spans|::PageHandle { .. }
+                    }
+                },
+                _ -> value
             }
         }
     }
@@ -47,15 +83,16 @@ public machine initializer_shown_type(
     region: |input|::SourceSpan,
     first: u64
 ) -> Result {
-    let index: u64 = value.arena_index as u64;
+    let shown: |spans|::PageHandle = shown_operand(@tables.expressions, value);
+    let index: u64 = shown.arena_index as u64;
     transition first < index && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> Result::Incomplete,
         true -> {
             let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
             transition node {
                 |values|::ExpressionNode::Boolean { .. } -> named(@mutable tables.type_references, value.generation, region, "bool"),
-                |values|::ExpressionNode::Integer { value as literal, digits } -> {
-                    let end: u64 = tables.expressions.spans[index - 1].span.end;
+                |values|::ExpressionNode::Integer { value as literal, digits, spelling_end } -> {
+                    let end: u64 = spelling_end;
                     transition {
                         !literal.has_landing -> Result::Anonymous,
                         digits.end < end && end <= source.length -> named(@mutable tables.type_references, value.generation, region, @source[digits.end..end]),
@@ -63,10 +100,10 @@ public machine initializer_shown_type(
                     }
                 },
                 |values|::ExpressionNode::Float { spelling } -> {
-                    let name: @[u8] = float_suffix(source, spelling);
-                    transition name.length == 0 {
-                        true -> Result::Anonymous,
-                        false -> named(@mutable tables.type_references, value.generation, region, name)
+                    transition float_suffix(source, @spelling) {
+                        FloatSuffix::Anonymous -> Result::Anonymous,
+                        FloatSuffix::F32 -> named(@mutable tables.type_references, value.generation, region, "f32"),
+                        FloatSuffix::F64 -> named(@mutable tables.type_references, value.generation, region, "f64")
                     }
                 },
                 |values|::ExpressionNode::Binary { .. } -> {
@@ -99,7 +136,8 @@ machine wholly_anonymous(
             let node: |values|::ExpressionNode = expressions.nodes[index];
             let anonymous: bool = match node {
                 |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
-                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, spelling).length == 0,
+                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, @spelling) in FloatSuffix::Anonymous,
+                |values|::ExpressionNode::Unary { .. } -> true,
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false
             };

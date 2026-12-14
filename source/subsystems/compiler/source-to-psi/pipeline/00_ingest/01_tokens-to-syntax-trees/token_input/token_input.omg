@@ -4,6 +4,9 @@
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/identifiers.omg;
@@ -443,4 +446,27 @@ machine take_literal(
             }
         }
     }
+}
+
+public data ReferenceAccess [copy] {
+    mode: u8;
+    rest: ParserCursor;
+}
+
+public machine take_reference_access(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> ReferenceAccess {
+    let word: @[u8] = |text|::spelling(source, |cm|::stream_span(stream, cursor.pos));
+    let access: u8 = match {
+        |keywords|::lexeme_equals(word, "mutable") -> |semantics|::REF_MUTABLE,
+        |keywords|::lexeme_equals(word, "write") -> |semantics|::REF_WRITE_ONLY,
+        _ -> |semantics|::REF_SHARED
+    };
+    let rest: ParserCursor = match access == |semantics|::REF_SHARED {
+        true -> cursor,
+        _ -> cursor_advance(stream, cursor)
+    };
+    ReferenceAccess { mode: access, rest: rest }
 }
