@@ -166,7 +166,9 @@ machine test_lex_neg_bad_int_literals(
     let r6: bool = !|lex|::lex_slice(@s6[..], ts) && !ts.ok && ts.err_pos == 0;
     let r7: bool = !|lex|::lex_slice(@s7[..], ts) && !ts.ok && ts.err_pos == 0;
     let floats: bool = |lex|::lex_slice("1.0f32 1e2f64", ts) && ts.count == 2 && ts.tokens[1].kind == |lex|::TOK_FLOAT && ts.tokens[2].kind == |lex|::TOK_FLOAT;
-    r1 && r2 && r3 && r4 && r5 && r6 && r7 && floats && !|lex|::lex_slice("1f32", ts) && !|lex|::lex_slice("2f64", ts)
+    let bad_suffix: bool = !|lex|::lex_slice("x 1f32", ts) && ts.err_pos == 2 && ts.err_len == 4 && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX;
+    let fresh: bool = |lex|::lex_slice("1u8", ts) && ts.err_len == 0 && ts.err_kind == 0;
+    r1 && r2 && r3 && r4 && r5 && r6 && r7 && floats && bad_suffix && fresh && !|lex|::lex_slice("2f64", ts) && !|lex|::lex_slice("1f32", ts)
 }
 
 machine test_lex_use_digit_components(

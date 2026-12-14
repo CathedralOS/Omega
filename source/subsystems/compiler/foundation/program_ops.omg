@@ -224,6 +224,8 @@ public data ProgramArena {
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
     err_len: u64; // Nonzero when the failing source span is known.
     err_kind: u8; // Optional CHK_* verdict code for Pass 1 semantic failures (e.g. CHK_COPY_CONTAINS_NONCOPY).
+    err_parse: u8; // PARSE_* syntax detail, independent of a checker verdict.
+    err_token: u16; // Offending token kind for an unexpected-token diagnostic.
     ok: bool; // True only when Pass 1 completed cleanly.
 }
 
@@ -3136,6 +3138,8 @@ public machine fail_program(
     prog.ok = false;
     prog.err_pos = pos;
     prog.err_len = 0;
+    prog.err_parse = 0;
+    prog.err_token = 0;
     false
 }
 
@@ -3178,6 +3182,8 @@ public machine fail_program_span(
 ) -> bool {
     prog.ok = false;
     prog.err_kind = kind;
+    prog.err_parse = 0;
+    prog.err_token = 0;
     prog.err_pos = pos;
     prog.err_len = length;
     false

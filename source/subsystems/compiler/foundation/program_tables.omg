@@ -154,6 +154,25 @@ public const CHK_SYNTAX_DEPTH: u8 = 251;
 public const CHK_EXPECT_INDEX_CLOSE: u8 = 252;
 public const CHK_INCLUSIVE_RANGE_END: u8 = 253;
 public const CHK_UNTYPED_CONSTANT: u8 = 254;
+
+// Parser expectations are local to source syntax. They do not consume
+// checker verdict codes. Only expectations with a found token carry its kind.
+public const PARSE_IDENTIFIER: u8 = 1;
+public const PARSE_ASSIGN: u8 = 2;
+public const PARSE_SEMI: u8 = 3;
+public const PARSE_RPAREN: u8 = 4;
+public const PARSE_RBRACKET: u8 = 5;
+public const PARSE_RANGLE: u8 = 6;
+public const PARSE_EOF: u8 = 7;
+public const PARSE_STATIC_ARGUMENT: u8 = 8;
+public const PARSE_GENERIC_CALL: u8 = 9;
+public const PARSE_INTEGER_SUFFIX: u8 = 10;
+public const PARSE_INTEGER_LITERAL: u8 = 11;
+public const PARSE_ADD_PATH: u8 = 12;
+public const PARSE_REMOVE_PATH: u8 = 13;
+public const PARSE_KEEP_PATH: u8 = 14;
+public const PARSE_REMOVE_AFTER_TYPE: u8 = 15;
+public const PARSE_KEEP_AFTER_TYPE: u8 = 16;
 public const CHK_SIMD_LANE_OOB: u8 = 85;
 public const CHK_SIMD_SHAPE_MISMATCH: u8 = 86;
 public const CHK_SIMD_ALIGN: u8 = 87;

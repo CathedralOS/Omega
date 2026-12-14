@@ -588,6 +588,8 @@ machine reset_program_ex(
     prog.err_pos = 0;
     prog.err_len = 0;
     prog.err_kind = 0;
+    prog.err_parse = 0;
+    prog.err_token = 0;
     prog.ok = false;
     |pops|::reset_effects(@mutable prog.effects, prev_decls);
     |pops|::reset_term(@mutable prog.term, prev_decls);

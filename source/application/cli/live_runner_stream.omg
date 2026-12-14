@@ -261,12 +261,14 @@ public machine os_handle_source_parse_leaf(
     ts.err_pos = 0;
     prog.ok = true;
     prog.err_kind = 0;
+    prog.err_parse = 0;
+    prog.err_token = 0;
     prog.err_pos = 0;
     prog.err_len = 0;
     let rc: u8 = |cli_spec|::cli_source_parse(src, true, ts, prog);
     transition {
         rc == |cli_spec|::EXIT_COMPLETE -> 0,
-        prog.err_len > 0 && prog.err_pos < src.length && prog.err_len <= src.length - prog.err_pos -> {
+        (prog.err_len > 0 || prog.err_parse != 0 || prog.err_kind == |ptab|::CHK_EXPECTED_EXPRESSION) && prog.err_pos <= src.length && prog.err_len <= src.length - prog.err_pos -> {
             let end: u64 = prog.err_pos + prog.err_len;
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(src, prog.err_pos);
             |stderr_svc|::ErrorConsole::write(path);
@@ -275,10 +277,21 @@ public machine os_handle_source_parse_leaf(
             |stderr_svc|::ErrorConsole::write(":");
             |lr_hlp|::write_err_u64(pos.column);
             |stderr_svc|::ErrorConsole::write(": ");
-            |stderr_svc|::ErrorConsole::write(|diagnostics|::chk_message(prog.err_kind));
-            match prog.err_kind == |ptab|::CHK_EXPECT_INDEX_CLOSE && prog.err_pos <= end && end <= src.length {
-                true -> {
-                    |stderr_svc|::ErrorConsole::write(", found punctuation `");
+            match prog.err_parse != 0 {
+                true -> |stderr_svc|::ErrorConsole::write(|diagnostics|::parse_message(prog.err_parse)),
+                _ -> |stderr_svc|::ErrorConsole::write(|diagnostics|::chk_message(prog.err_kind))
+            };
+            let found: u16 = prog.err_token;
+            match {
+                found == |lex|::TOK_STRING -> |stderr_svc|::ErrorConsole::write(", found string literal"),
+                (found != |lex|::TOK_EOF || prog.err_kind == |ptab|::CHK_EXPECT_INDEX_CLOSE) && prog.err_pos <= end && end <= src.length -> {
+                    let label: @[u8] = match {
+                        found == |lex|::TOK_IDENT -> ", found identifier `",
+                        found == |lex|::TOK_INT || found == |lex|::TOK_FLOAT -> ", found numeric literal `",
+                        |lex|::is_word_token(found) -> ", found keyword `",
+                        _ -> ", found punctuation `"
+                    };
+                    |stderr_svc|::ErrorConsole::write(label);
                     |stderr_svc|::ErrorConsole::write(@src[prog.err_pos..end]);
                     |stderr_svc|::ErrorConsole::write("`");
                 },
