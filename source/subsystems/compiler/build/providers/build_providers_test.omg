@@ -181,6 +181,13 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
         bufs.binding.permissions[0u64].requirement_identity,
         bufs.binding.permissions[1u64].requirement_identity
     ) < 0i8);
+    // Negative twin: OOB identity index or OOB span returns CMP_ERR_OOB (2i8), never 0i8 (equal).
+    require_true(|acc|::id_table_cmp(@bufs.binding.identities, 99u32, 0u32) == |acc|::CMP_ERR_OOB);
+    mutable bad_span_ids: |acc|::IdentityTable;
+    bad_span_ids.count = 2u64;
+    bad_span_ids.spans[0u64] = |acc|::TextSpan { start: 4090u32, len: 20u32 };
+    bad_span_ids.spans[1u64] = |acc|::TextSpan { start: 0u32, len: 1u32 };
+    require_true(|acc|::id_table_cmp(@bad_span_ids, 0u32, 1u32) == |acc|::CMP_ERR_OOB);
 
     // Overlapping source spans summing past MAX_IDENT_BYTES fail atomically without wiping prior permissions.
     mutable ovf_ids: |acc|::IdentityTable;
