@@ -660,12 +660,20 @@ public data FixedArrayShape [copy] {
     element: u16;
 }
 
+// Stable across source windows. A record name is local to its package
+// and declaring file, even when another record has the same layout.
+public data StreamElement [copy] {
+    name_hash: u64;
+    record_target: u64;
+}
+
 public data CallableTable {
     alias_parameters: [u16; 4096]; // Prefix owned by the alias, before machine binders.
     dirty: u8; // 1 if any callable alias metadata was written (O(1) fast-path skip)
     flags: [u8; 4096]; // CALLF_* bitmask per DeclId
     ret_ty: [u16; 4096]; // Resolved return TypeId per DeclId
     result_array: [FixedArrayShape; 4096];
+    pending_result_element: [StreamElement; 4096];
     family_count: [u8; 4096]; // Finite value-family tuple count (0 if ordinary callable)
 }
 
@@ -2302,7 +2310,7 @@ public const MAX_STREAM_CONTRACTS: u64 = 32768;
 // previous file window. Signatures without contracts omit the name.
 public data StreamParameter [copy] {
     array_count: u32;
-    element_name: u64; // Declaring name hash for a nominal slice element.
+    element_name: u64; // Declaring name hash for a nominal slice or array element.
     record_target: u64; // Same package and file identity as a record field or return value.
     elem_type: u16;
     name_start: u32;
@@ -2352,6 +2360,7 @@ public data StreamOperation [copy] {
 // and effects that participate in operation refinement.
 public data StreamMachineSignature [copy] {
     result_array: FixedArrayShape;
+    result_element: StreamElement;
     return_hash: u64;
     parameter_hash: u64;
     first_req: u16;
@@ -2518,7 +2527,7 @@ public machine resolve_stream_type(
     l: u64
 ) -> StreamType {
     transition {
-        s < 1000000000 && l >= 2 && s < src.length && src[s] == 91 -> StreamType { type_id: 6, .. },
+        s < 1000000000 && l >= 2 && s < src.length && l <= src.length - s && src[s] == 91 -> bracket(src, s + 1, s + l, s + l, s + l, 6),
         s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> {
             let end: u64 = match l <= src.length - s {
                 true -> s + l,
@@ -2545,7 +2554,18 @@ public machine resolve_stream_type(
     {
         transition {
             p < end && space(src[p]) -> reference(src, p + 1, end, is_mut),
-            p < end && src[p] == 91 -> bracket(src, p + 1, end, end, end, is_mut),
+            p < end && src[p] == 91 ->
+                bracket(
+                    src,
+                    p + 1,
+                    end,
+                    end,
+                    end,
+                    match is_mut {
+                        true -> STREAM_MUTABLE_SLICE,
+                        _ -> 10
+                    }
+                ),
             _ -> borrow(is_mut)
         }
     }
@@ -2574,24 +2594,21 @@ public machine resolve_stream_type(
         end: u64,
         first: u64,
         after: u64,
-        is_mut: bool
+        container: u16
     ) -> StreamType
         requires p <= end, end <= src.length
         terminates by end - p
     {
         transition {
             p >= end -> StreamType { .. },
-            src[p] == 59 -> borrow(is_mut),
-            src[p] == 93 -> {
+            src[p] == 59 && container != 6 -> borrow(container == STREAM_MUTABLE_SLICE),
+            src[p] == 59 || src[p] == 93 -> {
                 let elem: u16 = match first < after && after <= p {
                     true -> stream_builtin(src, first, after - first),
                     _ -> 0
                 };
                 StreamType {
-                    type_id: match is_mut {
-                        true -> STREAM_MUTABLE_SLICE,
-                        _ -> 10
-                    },
+                    type_id: container,
                     elem_type: elem,
                     element_start: first,
                     element_length: match first < after && after <= p {
@@ -2600,7 +2617,7 @@ public machine resolve_stream_type(
                     }
                 }
             },
-            space(src[p]) -> bracket(src, p + 1, end, first, after, is_mut),
+            space(src[p]) -> bracket(src, p + 1, end, first, after, container),
             _ ->
                 bracket(
                     src,
@@ -2611,7 +2628,7 @@ public machine resolve_stream_type(
                         _ -> first
                     },
                     p + 1,
-                    is_mut
+                    container
                 )
         }
     }

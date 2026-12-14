@@ -2,7 +2,7 @@
 
 ## Fixed array values
 
-The [signature reader](../../00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. The streamed signature can carry builtin elements across source windows. Nominal elements require a declaration in the receiving arena.
+The [signature reader](../../00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.
 
 [Array bindings](lower_stmts.omg) and [call arguments](lower_leaf_path.omg) use [the value's producer](../../../../psi/psi.omg) to recover that shape. A read or move takes its shape from the source place. A call takes it from the callee's result. Domain changes preserve the underlying shape. A generic binding can need substitution before its result type is known.
 

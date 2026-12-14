@@ -2340,6 +2340,56 @@ machine stream_array_call_results(
     |fix|::require_true(!check_window_call(retyped, @mutable pool, @sidx, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
 }
 
+machine stream_array_record_elements(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable declarations: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(prog);
+    record_stream_source(
+        @mutable pool,
+        @mutable declarations,
+        ts,
+        prog,
+        0,
+        "helper.omg",
+        "public data Item [copy] { value:u8; }",
+        "public machine pair(x:[Item; 2]) -> [Item; 2] { x }"
+    );
+    let name: u64 = |arena|::fnv1a_span("Item", 0, 4);
+    |fix|::require_true(declarations.count == 2 && declarations.param_ty_count == 1 && declarations.parameters[0].element_name == name && declarations.entries[2].signature.result_element.name_hash == name);
+
+    // The caller now occupies the declaration slot formerly used by Item.
+    let binding: @[u8] = "use helper.omg as p;";
+    let caller: @[u8] = "machine caller(x:[|p|::Item; 2]) -> [|p|::Item; 2] { let y:[|p|::Item; 2] = |p|::pair(x); y }";
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let mid: u64 = base + binding.length;
+    let size: u64 = binding.length + caller.length;
+    let end: u64 = base + size;
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(write_pool_at(@mutable pool, binding, base) && write_pool_at(@mutable pool, caller, mid));
+    let file: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog);
+    |fix|::require_true(file > 0 && |pl_stm|::scan_file_item(@mutable pool, size, base, mid, ts, prog, @declarations));
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, mid, end, ts, prog, @declarations));
+    let src: @[u8] = @pool.buf[0..end];
+    |fix|::require_true(finish_scanned_window(src, file, ts, prog, @declarations, true));
+    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, src, prog, @declarations, ts, |arena|::PKG_ROOT, 1, |pl_deps|::StreamDemand::Bodies);
+    |fix|::require_true(|pl_stm|::resolve_restored_batch_layouts(src, prog));
+    |mono|::reset_mono(mono);
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
+    |fix|::require_true(|lower|::lower_machine_mono(src, prog, mono, 1, @sub, 0, ts, ir) && |chk|::check_machine(prog, ir, cs));
+}
+
 machine stream_array_parameters(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

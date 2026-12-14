@@ -1765,8 +1765,27 @@ public machine materialize_stream_stubs_for_file_ex(
         }
     }
 
-    // A stream parameter carries a symbol, never another file's arena ID.
-    // Resolve in the declaring scope before lowering examines call arguments.
+    // Parameters and results identify an element in its declaring file.
+    // Only a declaration in the current arena can supply the local type ID.
+    machine resolve_element(
+        pool: @|pl_pool|::ProjectPool,
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        current: u64,
+        target: u64,
+        name: u64
+    ) -> u16
+        terminates?
+    {
+        let file: u64 = resolve_record_file(pool, src, prog, current, target, true);
+        let data_id: u64 = find_or_mat_data_by_hash_for_file(src, prog, sidx, current, file, name, true);
+        match data_id > 0 && data_id < |arena|::MAX_DECLS {
+            true -> ((|psi|::TY_DATA_BASE as u64) + data_id) as u16,
+            _ -> |psi|::TY_NONE
+        }
+    }
+
     machine resolve_element_types(
         pool: @|pl_pool|::ProjectPool,
         src: @[u8],
@@ -1784,11 +1803,10 @@ public machine materialize_stream_stubs_for_file_ex(
                 match parameter.pending_element && slot < sidx.param_ty_count && slot < |ptab|::MAX_STREAM_PARAMS {
                     true -> {
                         let summary: |ptab|::StreamParameter = sidx.parameters[slot];
-                        let target: u64 = resolve_record_file(pool, src, prog, current, summary.record_target, true);
-                        let data_id: u64 = find_or_mat_data_by_hash_for_file(src, prog, sidx, current, target, summary.element_name, true);
-                        match data_id > 0 && data_id < |arena|::MAX_DECLS {
+                        let element: u16 = resolve_element(pool, src, prog, sidx, current, summary.record_target, summary.element_name);
+                        match element != |psi|::TY_NONE {
                             true -> {
-                                prog.params[id].elem_type = ((|psi|::TY_DATA_BASE as u64) + data_id) as u16;
+                                prog.params[id].elem_type = element;
                                 prog.params[id].pending_element = false;
                                 prog.params[id].stream_slot = 0;
                             },
@@ -1829,6 +1847,15 @@ public machine materialize_stream_stubs_for_file_ex(
             terminates?
         {
             let d: |ptab|::Decl = prog.decls[did];
+            let symbol: |ptab|::StreamElement = prog.callables.pending_result_element[did];
+            match d.kind == |arena|::DECL_MACHINE && symbol.name_hash != 0 {
+                true -> {
+                    let element: u16 = resolve_element(pool, src, prog, sidx, cur_fid, symbol.record_target, symbol.name_hash);
+                    prog.callables.result_array[did].element = element;
+                    prog.callables.pending_result_element[did] = |ptab|::StreamElement { .. };
+                },
+                _ -> {}
+            };
             match d.kind == |arena|::DECL_MACHINE && d.body_len == 0 && d.ret_type_len == 0 && d.byte_size == 100 && d.const_val != 0 {
                 true -> {
                     let rhash: u64 = d.const_val;
@@ -2925,6 +2952,7 @@ public machine materialize_stream_stubs_for_file_ex(
             match pushed && new_did > 0 && new_did < |arena|::MAX_DECLS && e.kind == |arena|::DECL_MACHINE {
                 true -> {
                     prog.callables.result_array[new_did] = e.signature.result_array;
+                    prog.callables.pending_result_element[new_did] = e.signature.result_element;
                 },
                 _ -> {}
             };
