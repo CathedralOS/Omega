@@ -16,6 +16,7 @@ use type_reference_dispatch.omg as dispatch;
 use static_names.omg as names;
 use arguments.omg as args;
 use casts.omg;
+use {source_parser_expressions}/membership.omg;
 
 const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
@@ -428,6 +429,18 @@ machine finish_argument(
                 false -> {
                     transition call.target {
                         |args|::Target::Generic { lifetimes } -> finish_generic(source, stream, cursor, call.name, lifetimes, range, table),
+                        |args|::Target::Membership { test } -> {
+                            mutable complete: |membership|::Test = test;
+                            complete.node.domain_arguments = range;
+                            Step::Expression {
+                                next: |expressions|::Step::Membership {
+                                    action: |membership|::Action::Publish {
+                                        test: complete,
+                                        rest: |input|::cursor_advance(stream, cursor)
+                                    }
+                                }
+                            }
+                        },
                         |args|::Target::Cast { site } -> {
                             mutable cast: |casts|::Site = site;
                             cast.node.semantic_domain = |types|::DomainConstraint { name: call.name, arguments: range };
@@ -998,6 +1011,35 @@ machine advance_type(
     transition step {
         Step::Expression { next } -> {
             transition next {
+                |expressions|::Step::Membership { action } -> {
+                    transition action {
+                        |membership|::Action::Arguments { test, cursor } -> {
+                            transition test.depth <= stack.expressions.frames.length {
+                                false -> Step::Stop { result: TypeResult::Incomplete },
+                                true -> {
+                                    stack.expressions.base = test.depth + 1;
+                                    let call: |args|::Application = |args|::Application {
+                                        target: |args|::Target::Membership { test: test },
+                                        start: stack.pending.argument_count,
+                                        ..
+                                    };
+                                    Step::Enter { frame: TypeFrame::Application { call: call }, rest: cursor }
+                                }
+                            }
+                        },
+                        _ -> {
+                            match action {
+                                |membership|::Action::Publish { test,.. } -> {
+                                    stack.expressions.base = test.base;
+                                },
+                                _ -> {}
+                            };
+                            Step::Expression {
+                                next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
+                            }
+                        }
+                    }
+                },
                 |expressions|::Step::Block { opening, depth as level } -> {
                     transition depth == 0 {
                         true -> Step::Block { opening: opening, depth: level },

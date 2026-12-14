@@ -4,10 +4,12 @@
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
 use casts.omg;
+use {source_parser_expressions}/membership.omg;
 
 public data Target [copy] {
     case Generic(lifetimes: |spans|::PageHandleSpan);
     case Domain(base: |spans|::PageHandle, first: u64);
+    case Membership(test: |membership|::Test);
     case Cast(site: |casts|::Site);
 }
 

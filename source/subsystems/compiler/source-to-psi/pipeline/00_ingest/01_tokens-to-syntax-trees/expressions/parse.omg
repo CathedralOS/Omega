@@ -1,6 +1,7 @@
 // expressions/parse.rs. Each expression publishes one handle and the
 // remaining cursor. Preserve source spans independently of the value.
 use operators.omg;
+use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
 use calls.omg;
@@ -166,6 +167,7 @@ data Frame [copy] {
 }
 
 public data Step [copy] {
+    case Membership(action: |membership|::Action);
     case Block(opening: |input|::ParserCursor, depth: u64);
     case AppliedRequirement(cursor: |input|::ParserCursor, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
@@ -179,6 +181,7 @@ public data Goal [copy] {
     case ConstInteger;
     case ProofFact;
     case NoStructLiteral;
+    case NoStructLiteralOrMembership;
 }
 
 // A suffix cast applies to the completed operand, including its borrow.
@@ -201,6 +204,26 @@ public machine advance(
     transition step {
         Step::Stop { .. } -> step,
         Step::AppliedRequirement { .. } -> step,
+        Step::Membership { action } -> {
+            transition action {
+                |membership|::Action::Path { test } -> Step::Membership { action: |membership|::read_path(source, stream, table, test) },
+                |membership|::Action::Arguments { .. } -> step,
+                |membership|::Action::Publish { test, rest } -> Step::Membership { action: |membership|::publish(stream, table, test, rest) },
+                |membership|::Action::Complete { value, rest, depth } -> {
+                    // A domain test closes the arithmetic chain. Parentheses
+                    // can make the boolean result a new arithmetic operand.
+                    let next: |operators|::Operator = |operators|::next_operator(stream, rest);
+                    transition |operators|::is_arithmetic(next.infix) {
+                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                        false -> chain_operand(source, stream, generation, table, stack, depth, value, rest)
+                    }
+                },
+                |membership|::Action::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                |membership|::Action::Expected { code, site } -> Step::Stop {
+                        result: ExpressionResult::Expected { code: code, site: site }
+                    }
+            }
+        },
         Step::Cast { .. } -> step,
         Step::Block { .. } -> step,
         Step::Operand { cursor, depth } -> {
@@ -379,6 +402,27 @@ machine outer_chain(
     }
 }
 
+// Reduce unary and arithmetic frames before taking "in". Logical
+// operators and comparisons wait for the complete membership chain.
+machine accepts_membership(
+    stack: @ExpressionStack,
+    depth: u64
+) -> bool {
+    let restricted: bool = (stack.goal in Goal::ProofFact) || (stack.goal in Goal::NoStructLiteralOrMembership) || (stack.goal in Goal::ConstInteger);
+    transition {
+        restricted && outer_chain(stack, depth) -> false,
+        depth == stack.base -> true,
+        depth <= stack.base || depth > stack.frames.length -> false,
+        _ -> {
+            transition stack.frames[depth - 1] {
+                Frame::Prefix { .. } -> false,
+                Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
+                _ -> true
+            }
+        }
+    }
+}
+
 machine chain_operand(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -396,8 +440,12 @@ machine chain_operand(
         false -> found
     };
     let code: u8 = |input|::cursor_code(stream, rest);
-    transition depth > stack.base && depth <= stack.frames.length {
-        true -> {
+    transition {
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") && accepts_membership(stack, depth) ->
+            Step::Membership {
+                action: |membership|::begin(stream, rest, right, stack.base, depth)
+            },
+        depth > stack.base && depth <= stack.frames.length -> {
             let frame: Frame = stack.frames[depth - 1];
             // Prefixes reduce after postfixes and before any infix.
             // Lists, groups and indexes wait for a complete operand.
@@ -415,17 +463,7 @@ machine chain_operand(
                                     }
                             }
                         },
-                        Frame::Match { state } -> {
-                            // A membership suffix still belongs to
-                            // the operand, not to the separator between match arms.
-                            transition (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-                                    |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
-                                    "in"
-                                )) {
-                                true -> Step::Stop { result: ExpressionResult::Incomplete },
-                                false -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest)
-                            }
-                        },
+                        Frame::Match { state } -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest),
                         Frame::Arguments { purpose, items, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -503,7 +541,7 @@ machine chain_operand(
                 }
             }
         },
-        false -> {
+        _ -> {
             let index: u64 = right.arena_index as u64;
             let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
             // At the outer level the contract parser owns the next word or body.
@@ -1226,7 +1264,7 @@ machine primary_path_head(
 machine before_body(
     goal: Goal
 ) -> bool {
-    (goal in Goal::ProofFact) || (goal in Goal::NoStructLiteral)
+    (goal in Goal::ProofFact) || (goal in Goal::NoStructLiteral) || (goal in Goal::NoStructLiteralOrMembership)
 }
 
 machine starts_constructor(

@@ -214,21 +214,23 @@ public machine cursor_source_span_until(
             }
         }
     }
+}
 
-    machine trim_trailing_trivia(
-        stream: @|cm|::CompactTokenStream,
-        first_token: u64,
-        token_end: u64
-    ) -> u64
-        requires first_token < token_end && token_end <= |cm|::COMPACT_MAX_TOKENS
-        ensures result > first_token && result <= token_end
-        terminates by token_end - first_token
-    {
-        let last_token: u64 = token_end - 1u64;
-        transition last_token > first_token && |cm|::compact_is_trivia(stream.kinds[last_token]) {
-            true -> trim_trailing_trivia(stream, first_token, last_token),
-            false -> token_end
-        }
+// Given a consumed semantic token and the next cursor, return the
+// exclusive token bound before any trailing whitespace or comments.
+public machine trim_trailing_trivia(
+    stream: @|cm|::CompactTokenStream,
+    first_token: u64,
+    token_end: u64
+) -> u64
+    requires first_token < token_end && token_end <= |cm|::COMPACT_MAX_TOKENS
+    ensures result > first_token && result <= token_end
+    terminates by token_end - first_token
+{
+    let last_token: u64 = token_end - 1u64;
+    transition last_token > first_token && |cm|::compact_is_trivia(stream.kinds[last_token]) {
+        true -> trim_trailing_trivia(stream, first_token, last_token),
+        false -> token_end
     }
 }
 

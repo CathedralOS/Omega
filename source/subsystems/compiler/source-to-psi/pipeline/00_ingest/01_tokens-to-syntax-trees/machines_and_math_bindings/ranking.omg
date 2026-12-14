@@ -117,7 +117,11 @@ machine collect(
     transition index < scratch.length {
         false -> Result::Incomplete,
         true -> {
-            transition |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::NoStructLiteral, table) {
+            let goal: |expressions|::Goal = match tuple {
+                true -> |expressions|::Goal::NoStructLiteral,
+                false -> |expressions|::Goal::NoStructLiteralOrMembership
+            };
+            transition |refs|::parse_expression_handle(source, stream, cursor, generation, goal, table) {
                 |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
@@ -166,7 +170,7 @@ machine take_range(
         false -> Result::Parsed { rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_expression_handle(source, stream, first, generation, |expressions|::Goal::NoStructLiteral, table) {
+            transition |refs|::parse_expression_handle(source, stream, first, generation, |expressions|::Goal::NoStructLiteralOrMembership, table) {
                 |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
@@ -177,7 +181,14 @@ machine take_range(
                         false -> Result::MissingSeparator { site: separator },
                         true -> {
                             let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-                            transition |refs|::parse_expression_handle(source, stream, last, generation, |expressions|::Goal::NoStructLiteral, table) {
+                            transition |refs|::parse_expression_handle(
+                                    source,
+                                    stream,
+                                    last,
+                                    generation,
+                                    |expressions|::Goal::NoStructLiteralOrMembership,
+                                    table
+                                ) {
                                 |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
                                 |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                                 |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },

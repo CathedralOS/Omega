@@ -1832,7 +1832,7 @@ CLI_DEPENDENCIES = {
     'wide_integer_arithmetic_and_shifts': (),
     'wide_integer_storage_and_abi': (),
     'source_admission': ('compiler_foundation', 'omega_source_text', 'wire',),
-    'source_parser_expressions': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
+    'source_parser_expressions': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'stage01_patterns_and_membership', 'syntax_trees_text',),
     'source_parser_token_input': ('compiler_foundation', 'psi_tokens', 'syntax_trees_text',),
     'stage01_data_and_domain_declarations': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
     'syntax_trees_text': ('compiler_foundation',),
