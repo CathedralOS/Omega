@@ -22,6 +22,7 @@ public const META_ROOT_IS_NOT_DIRECTORY: u8 = 8;
 public const META_MISSING_PARENT_DIRECTORY: u8 = 9;
 public const META_PARENT_IS_NOT_DIRECTORY: u8 = 10;
 public const META_INVALID_RANGE: u8 = 11;
+public const META_INVALID_ROW_KIND: u8 = 12;
 
 const U64_MAX: u64 = 18446744073709551615;
 const I64_MAX_AS_U64: u64 = 9223372036854775807;
@@ -361,66 +362,71 @@ public machine validate_metadata_index(
         transition row_index < rs.length {
             true -> {
                 let r: MetadataRowRef = rs[row_index];
-                match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
-                    true -> {
-                        let p: @[u8] = @ps[r.path_start..r.path_start + r.path_len];
-                        match canonical_filesystem_metadata_path_is_canonical(p, true) {
-                            true ->
-                                match total_path_bytes <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT && p.length <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT - total_path_bytes {
+                match r.kind > ROW_SYMLINK {
+                    true -> META_INVALID_ROW_KIND,
+                    _ ->
+                        match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
+                            true -> {
+                                let p: @[u8] = @ps[r.path_start..r.path_start + r.path_len];
+                                match canonical_filesystem_metadata_path_is_canonical(p, true) {
                                     true ->
-                                        match row_logical_byte_length(r) <= I64_MAX_AS_U64 {
+                                        match total_path_bytes <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT && p.length <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT - total_path_bytes {
                                             true ->
-                                                match row_index == 0 {
+                                                match row_logical_byte_length(r) <= I64_MAX_AS_U64 {
                                                     true ->
-                                                        match p.length == 0 {
+                                                        match row_index == 0 {
                                                             true ->
-                                                                match r.kind == ROW_DIRECTORY {
-                                                                    true -> check_rows(rs, ps, 1, total_path_bytes, false, 0),
-                                                                    _ -> META_ROOT_IS_NOT_DIRECTORY
+                                                                match p.length == 0 {
+                                                                    true ->
+                                                                        match r.kind == ROW_DIRECTORY {
+                                                                            true -> check_rows(rs, ps, 1, total_path_bytes, false, 0),
+                                                                            _ -> META_ROOT_IS_NOT_DIRECTORY
+                                                                        },
+                                                                    _ -> META_MISSING_ROOT_DIRECTORY
                                                                 },
-                                                            _ -> META_MISSING_ROOT_DIRECTORY
-                                                        },
-                                                    _ -> {
-                                                        let prev: MetadataRowRef = rs[row_index - 1];
-                                                        match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
-                                                            true ->
-                                                                match cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], p) < 0i8 {
-                                                                    true -> {
-                                                                        let pr: ParentCheckResult = verify_parent(
-                                                                            rs,
-                                                                            ps,
-                                                                            row_index,
-                                                                            p,
-                                                                            has_cached_parent,
-                                                                            cached_parent_idx
-                                                                        );
-                                                                        match pr.code == META_OK {
-                                                                            true ->
-                                                                                check_rows(
+                                                            _ -> {
+                                                                let prev: MetadataRowRef = rs[row_index - 1];
+                                                                match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start
+                                                                        && prev.path_start <= U64_MAX - prev.path_len {
+                                                                    true ->
+                                                                        match cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], p) < 0i8 {
+                                                                            true -> {
+                                                                                let pr: ParentCheckResult = verify_parent(
                                                                                     rs,
                                                                                     ps,
-                                                                                    row_index + 1,
-                                                                                    total_path_bytes + p.length,
-                                                                                    pr.has_parent,
-                                                                                    pr.parent_idx
-                                                                                ),
-                                                                            _ -> pr.code
-                                                                        }
-                                                                    },
-                                                                    _ -> META_DUPLICATE_OR_UNSORTED_PATH
-                                                                },
-                                                            _ -> META_INVALID_RANGE
-                                                        }
-                                                    }
+                                                                                    row_index,
+                                                                                    p,
+                                                                                    has_cached_parent,
+                                                                                    cached_parent_idx
+                                                                                );
+                                                                                match pr.code == META_OK {
+                                                                                    true ->
+                                                                                        check_rows(
+                                                                                            rs,
+                                                                                            ps,
+                                                                                            row_index + 1,
+                                                                                            total_path_bytes + p.length,
+                                                                                            pr.has_parent,
+                                                                                            pr.parent_idx
+                                                                                        ),
+                                                                                    _ -> pr.code
+                                                                                }
+                                                                            },
+                                                                            _ -> META_DUPLICATE_OR_UNSORTED_PATH
+                                                                        },
+                                                                    _ -> META_INVALID_RANGE
+                                                                }
+                                                            }
+                                                        },
+                                                    _ -> META_LENGTH_EXCEEDS_I64
                                                 },
-                                            _ -> META_LENGTH_EXCEEDS_I64
+                                            _ -> META_PATH_BYTES_LIMIT_EXCEEDED
                                         },
-                                    _ -> META_PATH_BYTES_LIMIT_EXCEEDED
-                                },
-                            _ -> META_INVALID_PATH
+                                    _ -> META_INVALID_PATH
+                                }
+                            },
+                            _ -> META_INVALID_RANGE
                         }
-                    },
-                    _ -> META_INVALID_RANGE
                 }
             },
             _ -> META_OK

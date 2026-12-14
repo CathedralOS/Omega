@@ -106,16 +106,23 @@ public machine with_source_completion_accounting(
                     let merged: u64 = saturating_add_receipts(prior_receipts, failure.receipt_count);
                     failure_from_source_completion(failure.diagnostic_count, merged)
                 },
-                false -> {
-                    let merged: u64 = saturating_add_receipts(prior_receipts, failure.receipt_count);
-                    CompileFailureSummary {
-                        kind: FAILURE_CONSENT_REQUIRED,
-                        diagnostic_count: failure.diagnostic_count,
-                        receipt_count: merged,
-                        consent_request_count: failure.consent_request_count,
-                        site_program_tag: failure.site_program_tag
+                false ->
+                    match failure.kind == FAILURE_CONSENT_REQUIRED {
+                        true -> {
+                            let merged: u64 = saturating_add_receipts(prior_receipts, failure.receipt_count);
+                            CompileFailureSummary {
+                                kind: FAILURE_CONSENT_REQUIRED,
+                                diagnostic_count: failure.diagnostic_count,
+                                receipt_count: merged,
+                                consent_request_count: failure.consent_request_count,
+                                site_program_tag: failure.site_program_tag
+                            }
+                        },
+                        false -> {
+                            let merged: u64 = saturating_add_receipts(prior_receipts, failure.receipt_count);
+                            failure_from_source_completion(failure.diagnostic_count, merged)
+                        }
                     }
-                }
             }
     }
 }
@@ -134,8 +141,7 @@ machine attach_context_loop(
         true -> {
             let row: DiagnosticRow = rows[row_index];
             match row.has_build_context {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     rows[row_index] = DiagnosticRow {
                         code: row.code,
@@ -146,8 +152,7 @@ machine attach_context_loop(
             };
             attach_context_loop(rows, count, context_id, row_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

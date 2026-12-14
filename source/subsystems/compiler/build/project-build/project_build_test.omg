@@ -1425,4 +1425,22 @@ public machine test_recursive_planning_chain_success_cycle_and_issuer_refusal()
     );
     require_true(issuer_outcome.failure.status == |project_build|::BUILD_ERR_SUCCESSOR_WRONG_ISSUER);
     require_true(issuer_outcome.stages_completed == 1u64);
+
+    // Unknown activation step kind fails closed instead of falling through to PREPARE.
+    let bad_step_events: [|project_build|::ActivationStepEvent; 1] = [sample_empty_step(99u8, 1u64, 0u64)];
+    let bad_step_outcome: |project_build|::RecursivePlanningOutcome = |project_build|::run_recursive_planning_chain(
+        @valid_chain[0..1],
+        1u64,
+        @bad_step_events[..],
+        @issued_requests[..],
+        1u64,
+        |project_build|::default_planning_service_grants(),
+        @eval_programs[..],
+        1u64,
+        @mutable prep_programs[..],
+        @mutable prep_stages[..],
+        @mutable prep_entries[..],
+        @mutable out_deps[..]
+    );
+    require_true(bad_step_outcome.failure.status == |project_build|::BUILD_ERR_UNKNOWN_ACTIVATION_STEP);
 }

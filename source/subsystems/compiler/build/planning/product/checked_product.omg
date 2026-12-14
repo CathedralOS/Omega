@@ -10,6 +10,8 @@ public const CHECKED_ERR_DEPLOYMENT_FAILED: u8 = 3u8;
 public const CHECKED_ERR_UNREQUESTED_ROW_FAILED: u8 = 4u8;
 public const CHECKED_ERR_NO_CHECKED_PROGRAM: u8 = 5u8;
 public const CHECKED_ERR_CAPACITY_EXHAUSTED: u8 = 6u8;
+public const CHECKED_ERR_INVALID_TARGET: u8 = 7u8;
+public const CHECKED_ERR_DUPLICATE_TARGET: u8 = 8u8;
 
 // Supported TargetProfile bitmask (`0..=10`: 11 profiles total).
 public const ALL_SUPPORTED_PROFILES_MASK: u16 = 2047u16;
@@ -234,48 +236,62 @@ public machine checked_product_apply_row(
     error_count: u64,
     program_id: u64
 ) -> u8 {
-    match selected {
-        true ->
-            match state.deployment_count < rows.length {
-                true -> {
-                    let row_index: u64 = state.deployment_count;
-                    rows[row_index] = CheckedDeploymentRow {
-                        target: target,
-                        ok: ok,
-                        has_program: ok && has_program,
-                        advisory_count: match ok {
-                            true -> advisory_count,
-                            false -> 0u64
-                        },
-                        error_count: match ok {
-                            true -> 0u64,
-                            false -> error_count
-                        },
-                        program_id: match ok && has_program {
-                            true -> program_id,
-                            false -> 0u64
-                        }
-                    };
-                    state.deployment_count = row_index + 1u64;
-                    CHECKED_OK
-                },
-                false -> CHECKED_ERR_CAPACITY_EXHAUSTED
-            },
+    match target >= 11u8 {
+        true -> CHECKED_ERR_INVALID_TARGET,
         false ->
-            match !state.unrequested_ok {
-                true -> CHECKED_OK,
-                false ->
-                    match ok {
+            match selected {
+                true ->
+                    match state.deployment_count <= rows.length {
+                        false -> CHECKED_ERR_CAPACITY_EXHAUSTED,
                         true -> {
-                            state.unrequested_advisory_count = saturating_add(state.unrequested_advisory_count, advisory_count);
-                            CHECKED_OK
-                        },
-                        false -> {
-                            state.unrequested_ok = false;
-                            state.unrequested_advisory_count = 0u64;
-                            state.unrequested_error_count = error_count;
-                            CHECKED_OK
+                            let existing: u64 = find_deployment_index(@rows[..], state.deployment_count, target, 0u64);
+                            match existing < state.deployment_count {
+                                true -> CHECKED_ERR_DUPLICATE_TARGET,
+                                false ->
+                                    match state.deployment_count < rows.length {
+                                        true -> {
+                                            let row_index: u64 = state.deployment_count;
+                                            rows[row_index] = CheckedDeploymentRow {
+                                                target: target,
+                                                ok: ok,
+                                                has_program: ok && has_program,
+                                                advisory_count: match ok {
+                                                    true -> advisory_count,
+                                                    false -> 0u64
+                                                },
+                                                error_count: match ok {
+                                                    true -> 0u64,
+                                                    false -> error_count
+                                                },
+                                                program_id: match ok && has_program {
+                                                    true -> program_id,
+                                                    false -> 0u64
+                                                }
+                                            };
+                                            state.deployment_count = row_index + 1u64;
+                                            CHECKED_OK
+                                        },
+                                        false -> CHECKED_ERR_CAPACITY_EXHAUSTED
+                                    }
+                            }
                         }
+                    },
+                false ->
+                    match !state.unrequested_ok {
+                        true -> CHECKED_OK,
+                        false ->
+                            match ok {
+                                true -> {
+                                    state.unrequested_advisory_count = saturating_add(state.unrequested_advisory_count, advisory_count);
+                                    CHECKED_OK
+                                },
+                                false -> {
+                                    state.unrequested_ok = false;
+                                    state.unrequested_advisory_count = 0u64;
+                                    state.unrequested_error_count = error_count;
+                                    CHECKED_OK
+                                }
+                            }
                     }
             }
     }

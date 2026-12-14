@@ -272,6 +272,20 @@ public machine test_checked_product_partitioning_and_queries()
     require_true(q_poisoned.status == |checked_product|::CHECKED_ERR_UNREQUESTED_ROW_FAILED && q_poisoned.error_count == 5u64);
     require_true(|checked_product|::checked_product_outgoing_operations_program(cp, @rows[..], |observations|::TARGET_PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_DEPLOYMENT_NOT_SELECTED);
     require_true(|checked_product|::checked_product_into_native_program(cp, @rows[..], |observations|::TARGET_PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_UNREQUESTED_ROW_FAILED);
+
+    // Invalid target profile and duplicate selected target row fail closed.
+    require_true(|checked_product|::checked_product_apply_row(@mutable cp, @mutable rows[..], 99u8, true, true, false, 0u64, 0u64, 0u64) == |checked_product|::CHECKED_ERR_INVALID_TARGET);
+    require_true(|checked_product|::checked_product_apply_row(
+        @mutable cp,
+        @mutable rows[..],
+        |observations|::TARGET_PROFILE_LINUX_X64,
+        true,
+        true,
+        false,
+        0u64,
+        0u64,
+        0u64
+    ) == |checked_product|::CHECKED_ERR_DUPLICATE_TARGET);
 }
 
 public machine test_service_closure_and_sort_dedup_fast_paths()

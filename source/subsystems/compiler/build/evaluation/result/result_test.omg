@@ -23,46 +23,50 @@ public machine test_compile_failure_and_observation_equivalence()
     let consent: |cf|::CompileFailureSummary = |cf|::failure_from_consent_required(77u64, 2u64, 0u64);
     let kept: |cf|::CompileFailureSummary = |cf|::with_source_completion_accounting(consent, 3u64);
     match kept.kind == |cf|::FAILURE_CONSENT_REQUIRED {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match kept.consent_request_count == 2u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match kept.receipt_count == 3u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match |cf|::has_source_completion_accounting(kept) {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match |cf|::into_diagnostics_count(kept) == 2u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let plain: |cf|::CompileFailureSummary = |cf|::failure_from_source_completion(2u64, 0u64);
     match plain.kind == |cf|::FAILURE_DIAGNOSTICS {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     let upgraded: |cf|::CompileFailureSummary = |cf|::with_source_completion_accounting(plain, 4u64);
     match upgraded.kind == |cf|::FAILURE_SOURCE_COMPLETION {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match upgraded.receipt_count == 4u64 {
-        true -> {
-        },
+        true -> {},
+        false -> fail()
+    };
+    let unknown_fail: |cf|::CompileFailureSummary = |cf|::CompileFailureSummary {
+        kind: 99u8,
+        diagnostic_count: 1u64,
+        receipt_count: 2u64,
+        consent_request_count: 0u64,
+        site_program_tag: 0u64
+    };
+    let unknown_merged: |cf|::CompileFailureSummary = |cf|::with_source_completion_accounting(unknown_fail, 3u64);
+    match unknown_merged.kind == |cf|::FAILURE_SOURCE_COMPLETION && unknown_merged.receipt_count == 5u64 {
+        true -> {},
         false -> fail()
     };
 
@@ -72,18 +76,15 @@ public machine test_compile_failure_and_observation_equivalence()
     ];
     _ = |cf|::in_build_context(upgraded, @mutable rows[..], 2u64, 42u64);
     match rows[0u64].has_build_context {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match rows[0u64].build_context_id == 42u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match rows[1u64].build_context_id == 99u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -132,14 +133,12 @@ public machine test_compile_failure_and_observation_equivalence()
         generated_sources_hash: 1400u64
     };
     match |cfg|::same_computed_config_observations(c1, c2) {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match |cfg|::computed_config_eq(c1, c2) {
         true -> fail(),
-        false -> {
-        }
+        false -> {}
     };
 
     let e1: |cfg|::EvaluatedBuildSummary = |cfg|::EvaluatedBuildSummary {
@@ -167,8 +166,7 @@ public machine test_compile_failure_and_observation_equivalence()
     let deps1: [|cfg|::DependencyValidationEntry; 1] = [|cfg|::DependencyValidationEntry { purpose: 1u8, inputs_hash: 66u64, config: c1 }];
     let deps2: [|cfg|::DependencyValidationEntry; 1] = [|cfg|::DependencyValidationEntry { purpose: 1u8, inputs_hash: 66u64, config: c2 }];
     match |cfg|::same_evaluated_build_observations(e1, @preps1[..], 1u64, @deps1[..], 1u64, e2, @preps2[..], 1u64, @deps2[..], 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 }
@@ -203,22 +201,19 @@ public machine test_bundled_record_streaming_expectations()
 
     let st_pol: |lim|::RecordStatus = |br|::write_test_engine_policy(@mutable writer, @mutable wire[..], |br|::ENGINE_POLICY_REQUIRED);
     match st_pol.code == |lim|::REC_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let st_val: |lim|::RecordStatus = |br|::write_subject_validation(@mutable writer, @mutable wire[..], |cfg|::SUBJECT_NEEDS_OWNER_CHECK);
     match st_val.code == |lim|::REC_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let st_exp: |lim|::RecordStatus = |br|::write_test_file_expectations(@mutable writer, @mutable wire[..], @pool[..], @entries[..], 3u64);
     match st_exp.code == |lim|::REC_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -228,72 +223,60 @@ public machine test_bundled_record_streaming_expectations()
             mutable reader: |rr|::RecordReader;
             let st_init: |lim|::RecordStatus = |rr|::rr_init(@mutable reader, written, limits);
             match st_init.code == |lim|::REC_OK {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
 
             let pol_r: |br|::ReadTagResult = |br|::read_test_engine_policy(@mutable reader, @wire[0u64..written]);
             match pol_r.status.code == |lim|::REC_OK {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match pol_r.tag == |br|::ENGINE_POLICY_REQUIRED {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
 
             let val_r: |br|::ReadTagResult = |br|::read_subject_validation(@mutable reader, @wire[0u64..written]);
             match val_r.status.code == |lim|::REC_OK {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match val_r.tag == |cfg|::SUBJECT_NEEDS_OWNER_CHECK {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
 
             mutable decoded: [|br|::TestFileExpectationEntry; 4];
             let exp_r: |br|::ReadExpectationsResult = |br|::read_test_file_expectations(@mutable reader, @wire[0u64..written], @mutable decoded[..]);
             match exp_r.status.code == |lim|::REC_OK {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match exp_r.count == 3u64 {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match decoded[0u64].kind == |br|::FILE_EXPECT_OBSERVE {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match decoded[1u64].kind == |br|::FILE_EXPECT_MISSING {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match decoded[2u64].kind == |br|::FILE_EXPECT_BYTES {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
             match decoded[2u64].bytes.len == 5u64 {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
 
             let fin: |lim|::RecordStatus = |rr|::rr_finish(@reader, @wire[0u64..written]);
             match fin.code == |lim|::REC_OK {
-                true -> {
-                },
+                true -> {},
                 false -> fail()
             };
         },

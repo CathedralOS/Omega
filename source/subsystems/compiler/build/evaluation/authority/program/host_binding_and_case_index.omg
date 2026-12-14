@@ -15,6 +15,7 @@ public const BINDING_FILESYSTEM: u8 = 3u8;
 public const HOST_BINDING_OK: u8 = 0u8;
 public const HOST_BINDING_CONFLICT: u8 = 1u8;
 public const HOST_BINDING_CAPACITY: u8 = 2u8;
+public const HOST_BINDING_INVALID_KIND: u8 = 3u8;
 
 public data CaseNameSpan [copy] {
     start: u64;
@@ -231,8 +232,7 @@ machine shift_case_spans_right(
             seen[cursor] = seen[prev];
             shift_case_spans_right(seen, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -258,8 +258,7 @@ public machine register_case_name(
                         true -> {
                             match search.index < seen_len {
                                 true -> shift_case_spans_right(seen, search.index, seen_len),
-                                false -> {
-                                }
+                                false -> {}
                             };
                             seen[search.index] = target;
                             RegisterCaseResult { status: CASE_OK, new_len: seen_len + 1u64 }
@@ -409,8 +408,7 @@ machine shift_bindings_right(
             entries[cursor] = entries[prev];
             shift_bindings_right(entries, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -422,30 +420,34 @@ public machine record_host_binding(
 ) -> RecordBindingResult
     requires len <= entries.length
 {
-    let search: BindingSearchResult = search_host_binding_tail_first(@entries[0u64..len], boundary);
-    match search.found {
-        true ->
-            match search.index < len {
+    match kind != BINDING_REQUEST && kind != BINDING_BINDING && kind != BINDING_FILESYSTEM {
+        true -> RecordBindingResult { status: HOST_BINDING_INVALID_KIND, new_len: len },
+        false -> {
+            let search: BindingSearchResult = search_host_binding_tail_first(@entries[0u64..len], boundary);
+            match search.found {
                 true ->
-                    match entries[search.index].kind == kind {
-                        true -> RecordBindingResult { status: HOST_BINDING_OK, new_len: len },
+                    match search.index < len {
+                        true ->
+                            match entries[search.index].kind == kind {
+                                true -> RecordBindingResult { status: HOST_BINDING_OK, new_len: len },
+                                false -> RecordBindingResult { status: HOST_BINDING_CONFLICT, new_len: len }
+                            },
                         false -> RecordBindingResult { status: HOST_BINDING_CONFLICT, new_len: len }
                     },
-                false -> RecordBindingResult { status: HOST_BINDING_CONFLICT, new_len: len }
-            },
-        false ->
-            match len < entries.length && search.index <= len {
-                true -> {
-                    match search.index < len {
-                        true -> shift_bindings_right(entries, search.index, len),
-                        false -> {
-                        }
-                    };
-                    entries[search.index] = HostBindingEntry { boundary: boundary, kind: kind };
-                    RecordBindingResult { status: HOST_BINDING_OK, new_len: len + 1u64 }
-                },
-                false -> RecordBindingResult { status: HOST_BINDING_CAPACITY, new_len: len }
+                false ->
+                    match len < entries.length && search.index <= len {
+                        true -> {
+                            match search.index < len {
+                                true -> shift_bindings_right(entries, search.index, len),
+                                false -> {}
+                            };
+                            entries[search.index] = HostBindingEntry { boundary: boundary, kind: kind };
+                            RecordBindingResult { status: HOST_BINDING_OK, new_len: len + 1u64 }
+                        },
+                        false -> RecordBindingResult { status: HOST_BINDING_CAPACITY, new_len: len }
+                    }
             }
+        }
     }
 }
 

@@ -79,6 +79,7 @@ public const BUILD_ERR_ACTIVATION_NO_RETURN_STEP: u8 = 33u8;
 public const BUILD_ERR_OBSERVE_DECLARATION_FAILED: u8 = 34u8;
 public const BUILD_ERR_SETTLE_WORKSPACE_FAILED: u8 = 35u8;
 public const BUILD_ERR_SOURCE_RESULT_FAILED: u8 = 36u8;
+public const BUILD_ERR_UNKNOWN_ACTIVATION_STEP: u8 = 37u8;
 
 public data PlanningServiceGrants [copy] {
     has_query_service: bool;
@@ -2158,116 +2159,127 @@ public machine run_activation_steps(
                                                                 )
                                                             }
                                                         },
-                                                    false -> {
-                                                        let preparing_context: u8 = DIAGNOSTIC_CONTEXT_PREPARING_DEPENDENCY;
-                                                        let dependency_grant: BuildFailureRecord = default_services_prepare_dependency(granted_services);
-                                                        match dependency_grant.status != BUILD_STATUS_OK {
+                                                    false ->
+                                                        match event.step_kind != TERMINAL_BUILD_STEP_PREPARE {
                                                             true ->
                                                                 ActivationRunOutcome {
-                                                                    failure: dependency_grant,
-                                                                    diagnostic_context: preparing_context,
+                                                                    failure: refusal(BUILD_ERR_UNKNOWN_ACTIVATION_STEP),
+                                                                    diagnostic_context: current_context,
                                                                     interpret_us: after_step_us,
                                                                     recorded_dependency_count: recorded_count,
                                                                     steps_executed: next_executed
                                                                 },
-                                                            false ->
-                                                                match !event.prepare_service_ok {
+                                                            false -> {
+                                                                let preparing_context: u8 = DIAGNOSTIC_CONTEXT_PREPARING_DEPENDENCY;
+                                                                let dependency_grant: BuildFailureRecord = default_services_prepare_dependency(granted_services);
+                                                                match dependency_grant.status != BUILD_STATUS_OK {
                                                                     true ->
                                                                         ActivationRunOutcome {
-                                                                            failure: refusal(BUILD_ERR_PREPARE_DEPENDENCY_FAILED),
+                                                                            failure: dependency_grant,
                                                                             diagnostic_context: preparing_context,
                                                                             interpret_us: after_step_us,
                                                                             recorded_dependency_count: recorded_count,
                                                                             steps_executed: next_executed
                                                                         },
-                                                                    false -> {
-                                                                        let registration: RegisteredAliasLookup = find_registered_dependency_alias(
-                                                                            requests,
-                                                                            request_count,
-                                                                            event.prepare_purpose,
-                                                                            event.prepare_request_ordinal
-                                                                        );
-                                                                        match !registration.found {
+                                                                    false ->
+                                                                        match !event.prepare_service_ok {
                                                                             true ->
                                                                                 ActivationRunOutcome {
-                                                                                    failure: refusal(BUILD_ERR_DEPENDENCY_NO_ISSUED_REGISTRATION),
+                                                                                    failure: refusal(BUILD_ERR_PREPARE_DEPENDENCY_FAILED),
                                                                                     diagnostic_context: preparing_context,
                                                                                     interpret_us: after_step_us,
                                                                                     recorded_dependency_count: recorded_count,
                                                                                     steps_executed: next_executed
                                                                                 },
                                                                             false -> {
-                                                                                let dependency: PreparedDependencyAnswer = event.prepared_dependency;
-                                                                                let alias_matches: bool = match registration.has_explicit_alias {
-                                                                                    true -> registration.explicit_alias_hash == dependency.alias_hash,
-                                                                                    false ->
-                                                                                        dependency.inputs.has_root_package_name && dependency.inputs.root_package_name_hash == dependency.alias_hash
-                                                                                };
-                                                                                match !alias_matches {
+                                                                                let registration: RegisteredAliasLookup = find_registered_dependency_alias(
+                                                                                    requests,
+                                                                                    request_count,
+                                                                                    event.prepare_purpose,
+                                                                                    event.prepare_request_ordinal
+                                                                                );
+                                                                                match !registration.found {
                                                                                     true ->
                                                                                         ActivationRunOutcome {
-                                                                                            failure: refusal(BUILD_ERR_DEPENDENCY_ALIAS_MISMATCH),
+                                                                                            failure: refusal(BUILD_ERR_DEPENDENCY_NO_ISSUED_REGISTRATION),
                                                                                             diagnostic_context: preparing_context,
                                                                                             interpret_us: after_step_us,
                                                                                             recorded_dependency_count: recorded_count,
                                                                                             steps_executed: next_executed
                                                                                         },
-                                                                                    false ->
-                                                                                        match !event.prepare_record_ok {
+                                                                                    false -> {
+                                                                                        let dependency: PreparedDependencyAnswer = event.prepared_dependency;
+                                                                                        let alias_matches: bool = match registration.has_explicit_alias {
+                                                                                            true -> registration.explicit_alias_hash == dependency.alias_hash,
+                                                                                            false ->
+                                                                                                dependency.inputs.has_root_package_name && dependency.inputs.root_package_name_hash == dependency.alias_hash
+                                                                                        };
+                                                                                        match !alias_matches {
                                                                                             true ->
                                                                                                 ActivationRunOutcome {
-                                                                                                    failure: refusal(BUILD_ERR_DEPENDENCY_RECORD_FAILED),
+                                                                                                    failure: refusal(BUILD_ERR_DEPENDENCY_ALIAS_MISMATCH),
                                                                                                     diagnostic_context: preparing_context,
                                                                                                     interpret_us: after_step_us,
                                                                                                     recorded_dependency_count: recorded_count,
                                                                                                     steps_executed: next_executed
                                                                                                 },
                                                                                             false ->
-                                                                                                match recorded_count >= out_dependencies.length {
+                                                                                                match !event.prepare_record_ok {
                                                                                                     true ->
                                                                                                         ActivationRunOutcome {
-                                                                                                            failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
+                                                                                                            failure: refusal(BUILD_ERR_DEPENDENCY_RECORD_FAILED),
                                                                                                             diagnostic_context: preparing_context,
                                                                                                             interpret_us: after_step_us,
                                                                                                             recorded_dependency_count: recorded_count,
                                                                                                             steps_executed: next_executed
                                                                                                         },
-                                                                                                    false -> {
-                                                                                                        out_dependencies[recorded_count] = RecordedDependencySelection {
-                                                                                                            purpose: event.prepare_purpose,
-                                                                                                            request_ordinal: event.prepare_request_ordinal,
-                                                                                                            package_identity: dependency.inputs.root_package_identity,
-                                                                                                            inputs_digest: dependency.inputs.identity_digest,
-                                                                                                            has_child_build_source: dependency.has_child_build_source,
-                                                                                                            child_build_source_digest: dependency.child_build_source_digest,
-                                                                                                            has_generated_handoff: dependency.has_generated_handoff,
-                                                                                                            generated_handoff_digest: dependency.generated_handoff_digest
-                                                                                                        };
-                                                                                                        step_loop(
-                                                                                                            events,
-                                                                                                            base_offset,
-                                                                                                            total_steps,
-                                                                                                            next_executed,
-                                                                                                            requests,
-                                                                                                            request_count,
-                                                                                                            granted_services,
-                                                                                                            can_describe_product,
-                                                                                                            measure_timings,
-                                                                                                            after_step_us,
-                                                                                                            DIAGNOSTIC_CONTEXT_RESUMING_BUILD,
-                                                                                                            out_dependencies,
-                                                                                                            recorded_count + 1u64
-                                                                                                        )
-                                                                                                    }
+                                                                                                    false ->
+                                                                                                        match recorded_count >= out_dependencies.length {
+                                                                                                            true ->
+                                                                                                                ActivationRunOutcome {
+                                                                                                                    failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
+                                                                                                                    diagnostic_context: preparing_context,
+                                                                                                                    interpret_us: after_step_us,
+                                                                                                                    recorded_dependency_count: recorded_count,
+                                                                                                                    steps_executed: next_executed
+                                                                                                                },
+                                                                                                            false -> {
+                                                                                                                out_dependencies[recorded_count] = RecordedDependencySelection {
+                                                                                                                    purpose: event.prepare_purpose,
+                                                                                                                    request_ordinal: event.prepare_request_ordinal,
+                                                                                                                    package_identity: dependency.inputs.root_package_identity,
+                                                                                                                    inputs_digest: dependency.inputs.identity_digest,
+                                                                                                                    has_child_build_source: dependency.has_child_build_source,
+                                                                                                                    child_build_source_digest: dependency.child_build_source_digest,
+                                                                                                                    has_generated_handoff: dependency.has_generated_handoff,
+                                                                                                                    generated_handoff_digest: dependency.generated_handoff_digest
+                                                                                                                };
+                                                                                                                step_loop(
+                                                                                                                    events,
+                                                                                                                    base_offset,
+                                                                                                                    total_steps,
+                                                                                                                    next_executed,
+                                                                                                                    requests,
+                                                                                                                    request_count,
+                                                                                                                    granted_services,
+                                                                                                                    can_describe_product,
+                                                                                                                    measure_timings,
+                                                                                                                    after_step_us,
+                                                                                                                    DIAGNOSTIC_CONTEXT_RESUMING_BUILD,
+                                                                                                                    out_dependencies,
+                                                                                                                    recorded_count + 1u64
+                                                                                                                )
+                                                                                                            }
+                                                                                                        }
                                                                                                 }
                                                                                         }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
-                                                                    }
                                                                 }
+                                                            }
                                                         }
-                                                    }
                                                 }
                                         }
                                 }

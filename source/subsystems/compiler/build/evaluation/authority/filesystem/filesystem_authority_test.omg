@@ -144,6 +144,18 @@ public machine test_metadata_index_and_staging()
     ];
     require_true(|md|::validate_metadata_index(1u32, @rows[..], @paths[..]) == |md|::META_OK);
     require_true(|md|::validate_metadata_index(2u32, @rows[..], @paths[..]) == |md|::META_UNSUPPORTED_POLICY);
+    require_true(|gr|::field_semantic_width_bits(99u8) == 0u16);
+    let bad_kind_rows: [|md|::MetadataRowRef; 2] = [
+        rows[0],
+        |md|::MetadataRowRef {
+            path_start: 0,
+            path_len: 3,
+            kind: 99u8,
+            executable: false,
+            logical_byte_length: 0
+        }
+    ];
+    require_true(|md|::validate_metadata_index(1u32, @bad_kind_rows[..], @paths[..]) == |md|::META_INVALID_ROW_KIND);
 
     // Lookup finds head "", interior "kit/api.omg" (index 2), tail "kit/sub/b.omg" (index 5),
     // and rejects interior gap and above-tail misses.

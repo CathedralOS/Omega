@@ -63,11 +63,15 @@ public machine logical_handle_identity_is_valid(
 public machine field_semantic_width_bits(
     field: u8
 ) -> u16 {
-    match field {
-        1u8 -> 32u16,
-        4u8 -> 32u16,
-        5u8 -> 32u16,
-        _ -> 64u16
+    match field >= 14u8 {
+        true -> 0u16,
+        _ ->
+            match field {
+                1u8 -> 32u16,
+                4u8 -> 32u16,
+                5u8 -> 32u16,
+                _ -> 64u16
+            }
     }
 }
 
