@@ -28,6 +28,7 @@ public data TypePosition [copy] {
     case BindingAnnotation;
     case WithoutDomainSuffix;
     case Effect;
+    case TraitApplication;
 }
 
 public data TypeError [copy] {
@@ -277,7 +278,10 @@ machine finish_generic(
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let next: u8 = |input|::cursor_code(stream, rest);
             let location: |spans|::SyntaxSpan = table.names[index - 1].source_span.span;
-            let kind: u32 = match name.path.count == 1 && name.qualifier.kind == |ids|::IDENT_KIND_MISSING && location.start < location.end && location.end <= source.length {
+            // A conformance names a trait, even if its spelling matches a
+            // built-in type. The caller owns the following ::requirement.
+            let kind: u32 = match !post_check.trait_application && name.path.count == 1 && name.qualifier.kind == |ids|::IDENT_KIND_MISSING && location.start < location.end
+                    && location.end <= source.length {
                 true -> |dispatch|::classify_generic_type_completion(@source[location.start..location.end], lifetimes.count as u64, arguments.count as u64),
                 false -> |dispatch|::GENERIC_COMPLETION_GENERIC
             };
@@ -289,7 +293,7 @@ machine finish_generic(
                             site: rest
                         }
                     },
-                next == |input|::PUNCT_LEFT_BRACKET ->
+                !post_check.trait_application && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {
                             error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
@@ -297,7 +301,7 @@ machine finish_generic(
                         }
                     },
                 // A bounded expression receiver has its own selection frame.
-                post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) ->
+                !post_check.trait_application && post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) ->
                     Step::Selection {
                         post_check: post_check,
                         position: |generic|::SelectionPosition::Type
@@ -571,11 +575,11 @@ machine enter_type(
         kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
                 result: TypeResult::Refused { error: inline_callable_error(), site: cursor }
             },
-        _ -> enter_named(source, stream, cursor, generation, tables, start, allows_some, true)
+        _ -> enter_named(source, stream, cursor, generation, tables, start, allows_some, TypePosition::Ordinary)
     }
 }
 
-// Effect references start with exactly one (possibly file-qualified)
+// Effect and trait references start with exactly one (possibly file-qualified)
 // declaration name. Their arguments still use the ordinary type grammar.
 machine enter_named(
     source: @[u8],
@@ -585,16 +589,16 @@ machine enter_named(
     tables: @mutable |trees|::SyntaxTreeTables,
     start: u64,
     allows_some: bool,
-    allow_members: bool
+    position: TypePosition
 ) -> Step {
     let names_before: u64 = tables.type_references.used;
-    transition |names|::parse_static_name(stream, cursor, generation, allow_members, @mutable tables.type_references) {
+    transition |names|::parse_static_name(stream, cursor, generation, position in TypePosition::Ordinary, @mutable tables.type_references) {
         |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
         |names|::NameResult::Expected { site, code } -> expected(site, code),
         |names|::NameResult::Parsed { name, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             transition {
-                next == |input|::PUNCT_LEFT_BRACKET ->
+                !(position in TypePosition::TraitApplication) && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {
                             error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
@@ -606,6 +610,7 @@ machine enter_named(
                     types_before.used = names_before;
                     let post_check: |args|::NamedPostCheck = |args|::NamedPostCheck {
                         authored: cursor,
+                        trait_application: position in TypePosition::TraitApplication,
                         types_before: types_before,
                         values_before: |values|::checkpoint(@tables.expressions)
                     };
@@ -929,7 +934,8 @@ machine parse(
     mutable stack: Stack;
     initialize(@mutable stack, tables.expressions.field_count);
     stack.without_domain_suffix = match start {
-        Start::Type { position } -> (position in TypePosition::WithoutDomainSuffix) || (position in TypePosition::Effect),
+        Start::Type { position } ->
+            (position in TypePosition::WithoutDomainSuffix) || (position in TypePosition::Effect) || (position in TypePosition::TraitApplication),
         _ -> false
     };
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
@@ -937,7 +943,8 @@ machine parse(
     let first: Step = match start {
         Start::Type { position } ->
             match position {
-                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, 0, false, false),
+                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
+                TypePosition::TraitApplication -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
                 _ -> enter_type(source, stream, cursor, generation, tables, 0, position in TypePosition::BindingAnnotation)
             },
         Start::Expression { goal } -> {
@@ -1262,6 +1269,7 @@ machine advance_type(
                                         frame: TypeFrame::SelectedReceiver {
                                             post_check: |args|::NamedPostCheck {
                                                 authored: rest,
+                                                trait_application: false,
                                                 types_before: |types|::checkpoint(@tables.type_references),
                                                 values_before: |values|::checkpoint(@tables.expressions)
                                             }

@@ -939,3 +939,57 @@ public machine test_invalid_service_rows_rewind_declaration_pages()
     check(file.roots.count == 0 && file.roots.clauses.used == 0 && file.roots.tables.type_references.count == 0);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.qualifiers.used == 0);
 }
+
+public machine test_realization_keeps_applied_trait_member_and_alias()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() satisfies |lib|::Trait<'a, Vec<T>, 3>::run as x reaches Log {} use lib.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.realization_count == 1 && file.roots.qualifiers.used == 1);
+    match file.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.satisfies_clause.arena_index == 1 && declaration.satisfies_clause.generation == 1);
+            check(declaration.service_reaches.count == 1 && declaration.clauses.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let binding: |declarations|::SatisfiesClause = file.roots.clauses.realizations[0];
+    check(binding.requirement.source_span.span.start == 51 && binding.alias.source_span.span.start == 58);
+    check(binding.trait_reference.arena_index == 4);
+    match file.roots.tables.type_references.nodes[3] {
+        |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+            check(base_name.path.count == 1 && base_name.qualifier.source_span.span.start == 23);
+            check(lifetime_arguments.count == 1 && arguments.count == 2 && arguments.start.arena_index == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine outer() satisfies A::a { machine inner() satisfies B::b {} }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.realization_count == 2 && file.roots.tables.nested_machines.items[0].satisfies_clause.arena_index == 2);
+    check(file.roots.clauses.realizations[1].alias.source_span.span.end == 0);
+    check(|syntax|::parse_text("boundary machine f() satisfies T::run;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() satisfies Slice<T>::run {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Generic);
+}
+
+public machine test_realization_refusals_rewind_the_declaration()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() satisfies T::run;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() satisfies T::run reaches <= Log;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine + f() satisfies T::run {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() satisfies T::foo via X {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() satisfies T::foo, T::bar {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() satisfies T::foo reaches none satisfies T::bar {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() satisfies T::foo as {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() satisfies T::foo {} machine g() satisfies |lib|::T<U> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.realization_count == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.type_references.argument_count == 0 && file.roots.qualifiers.used == 0);
+}

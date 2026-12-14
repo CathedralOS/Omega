@@ -1039,6 +1039,40 @@ machine clause_message(
         },
         |clauses|::Issue::RetiredCrashNone -> |src|::append_bytes(out, 0, "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes"),
         |clauses|::Issue::RetiredEffects -> |src|::append_bytes(out, 0, "the `effects` reach clause is retired; write `reaches <Service> + ...`"),
+        |clauses|::Issue::BareTrait { head } -> {
+            let name: @[u8] = |text|::spelling(source, head);
+            let first: u64 = |src|::append_bytes(out, 0, "bare `satisfies ");
+            let bound: u64 = |src|::append_bytes(out, first, name);
+            let advice: u64 = |src|::append_bytes(out, bound, "` on a machine is retired; bind one exact requirement as `satisfies ");
+            let again: u64 = |src|::append_bytes(out, advice, name);
+            |src|::append_bytes(out, again, "::requirement`")
+        },
+        |clauses|::Issue::MultipleRequirements ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a machine can declare at most one requirement; bind multiple requirements with a selection row or `(machine satisfies Trait::member)`"
+            ),
+        |clauses|::Issue::OperatorRealization ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a machine with a `satisfies` clause is a realization and cannot declare an operator token; the satisfied requirement owns the token binding"
+            ),
+        |clauses|::Issue::BodylessRealization ->
+            |src|::append_bytes(out, 0, "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`"),
+        |clauses|::Issue::LateRequirement { method } -> {
+            let prefix: u64 = match method {
+                true ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "expected one of `requires`, `ensures`, `reaches`, `invokes`, `suspends`, `suspends?`, `blocks`, `blocks?`, `crashes`, `crashes?`, `terminates?`, `;`, `{`, found "
+                    ),
+                false -> |src|::append_bytes(out, 0, machine_clause_expectation())
+            };
+            |src|::append_bytes(out, prefix, "identifier `satisfies`")
+        },
         |clauses|::Issue::RetiredVia ->
             |src|::append_bytes(out, 0, "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`"),
         |clauses|::Issue::BareTermination ->
@@ -1074,8 +1108,7 @@ machine clause_message(
         |clauses|::Issue::MissingBody { found } -> {
             let wanted: @[u8] = match found == |input|::PUNCT_RIGHT_BRACE {
                 true -> "expected one of `;`, `{`, found ",
-                false ->
-                    "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found "
+                false -> machine_clause_expectation()
             };
             let prefix: u64 = |src|::append_bytes(out, 0, wanted);
             clause_found(found, out, prefix)
@@ -1185,6 +1218,11 @@ public machine statement_error(
     }
 }
 
+machine machine_clause_expectation(
+) -> @[u8] {
+    "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found "
+}
+
 machine clause_found(
     found: u8,
     out: @mutable [u8],
@@ -1197,6 +1235,11 @@ machine clause_found(
         |tokens|::TokenKind::Punctuation { punctuation } -> {
             let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");
             let end: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
+            |src|::append_bytes(out, end, "`")
+        },
+        |tokens|::TokenKind::Keyword { keyword } -> {
+            let opening: u64 = |src|::append_bytes(out, prefix, "keyword `");
+            let end: u64 = |src|::append_bytes(out, opening, |keywords|::keyword_lexeme(keyword));
             |src|::append_bytes(out, end, "`")
         },
         _ -> |src|::append_bytes(out, prefix, "EOF")

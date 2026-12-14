@@ -101,7 +101,15 @@ machine parse_prefix(
                         end: members[(used + n - 1u32) as u64].source_span.span.end
                     };
                     transition {
-                        declaration.service_reach_is_installation_bound && declaration.bodyless && !declaration.boundary -> invalid_bound(stream, rest, false),
+                        declaration.service_reach_is_installation_bound && declaration.bodyless && (!declaration.boundary || declaration.satisfies_clause.arena_index != 0) ->
+                            invalid_bound(stream, rest, declaration.boundary),
+                        declaration.bodyless && !declaration.boundary && declaration.satisfies_clause.arena_index != 0 ->
+                            Result::Refused {
+                                error: |expected|::machine_clause(
+                                    |contracts|::Issue::BodylessRealization,
+                                    |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                )
+                            },
                         !|qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) ->
                             Result::Incomplete,
                         _ -> Result::Parsed { declaration: declaration, rest: rest, next_member: used + n }

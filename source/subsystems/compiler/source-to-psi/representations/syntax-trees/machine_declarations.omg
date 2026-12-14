@@ -33,7 +33,17 @@ public data OperationalClause [copy] {
     facts: |spans|::PageHandleSpan;
 }
 
+// A realization binds one named requirement. Its trait reference owns
+// the qualified name, lifetime arguments and static arguments.
+public data SatisfiesClause [copy] {
+    trait_reference: |spans|::PageHandle;
+    requirement: |ids|::Identifier;
+    alias: |ids|::Identifier;
+}
+
 public data ClausePage {
+    realizations: [SatisfiesClause; 128];
+    realization_count: u32;
     items: [OperationalClause; 128];
     facts: [ProofFact; 128];
     fact_spans: [|spans|::SyntaxSourceSpan; 128];
@@ -63,6 +73,7 @@ public data Machine [copy] {
     path: |spans|::PageHandleSpan;
     parameters: |spans|::PageHandleSpan;
     return_type: |spans|::PageHandle;
+    satisfies_clause: |spans|::PageHandle;
     is_public: bool;
     bodyless: bool;
     statements: |spans|::PageHandleSpan;

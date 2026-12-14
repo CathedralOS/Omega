@@ -277,7 +277,7 @@ machine parse_contracts(
 ) -> MachineResult
     crashes? Trap
 {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page, table) {
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, trait_name.kind != |ids|::IDENT_KIND_MISSING, page, table) {
         |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
             let requirement: bool = trait_name.kind != |ids|::IDENT_KIND_MISSING;
             transition {

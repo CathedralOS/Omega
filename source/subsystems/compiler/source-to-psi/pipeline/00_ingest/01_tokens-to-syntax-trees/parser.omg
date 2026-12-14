@@ -60,6 +60,7 @@ public machine clear(
     roots.signatures.used = 0;
     roots.clauses.used = 0;
     roots.clauses.fact_count = 0;
+    roots.clauses.realization_count = 0;
     roots.parameters.used = 0;
     roots.used = 0;
     roots.import_count = 0;
