@@ -3210,6 +3210,16 @@ machine lower_width_integer_literal(
     require_true(|index|::scan_file(@invalid[..], tokens, program));
     let invalid_declaration: u64 = find_last_machine_did(program);
     require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
+
+    let narrow: @[u8] = "const LOW: i<7> = -64i7; machine read() -> i7 { LOW }";
+    require_true(|driver|::check_source(narrow, tokens, program, body, @mutable check_state));
+    require_true(body.insts[1].op == |psi|::OP_CONST_INT && body.insts[1].type_id == |psi|::width_int_tid(true, 7) && body.insts[1].arg0 == 1
+        && body.insts[1].imm == 64);
+    require_true(|driver|::check_source("const A = 1u1 + 0; machine read() -> u1 { A }", tokens, program, body, @mutable check_state));
+    require_true(!|driver|::check_source("const HIGH = 128u7; machine read() -> u7 { HIGH }", tokens, program, body, @mutable check_state));
+    require_true(!|driver|::check_source("const LOW = -65i7; machine read() -> i7 { LOW }", tokens, program, body, @mutable check_state));
+    require_true(|driver|::check_source("machine read(x: i7) -> u8 { match x { -2i7 -> 1, _ -> 0 } }", tokens, program, body, @mutable check_state));
+    require_true(!|driver|::check_source("machine read(x: i7) -> u8 { match x { 2i6 -> 1, _ -> 0 } }", tokens, program, body, @mutable check_state));
 }
 
 machine lower_fixed_empty_array_in_record(
@@ -3441,6 +3451,12 @@ machine lower_const_array_division(
     require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].count == 4);
     let words: |pops|::StaticAggregate = program.static_aggregates[1];
     require_true(words.values[0] == 0u64 -% 3 && words.values[1] == 3 && words.values[2] == 0u64 -% 1 && words.values[3] == 0u64 -% 7);
+    let narrow: @[u8] = "machine take<const A: [u7; 2]>() {} machine probe() { take::<([5u7, 126u7 + 1])>(); }";
+    require_true(|index|::scan_file(narrow, tokens, program));
+    let narrow_caller: u64 = find_last_machine_did(program);
+    require_true(lower_plain(narrow, program, specializations, narrow_caller, tokens, machine_ir) && machine_ir.ok);
+    require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].element == |psi|::width_int_tid(false, 7) && program.static_aggregates[1].values[1] == 127);
+    refused("machine take<const A: [u7; 1]>() {} machine probe() { take::<([128u7])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [i32; 1]>() {} machine probe() { take::<([-2147483648i32 % -1])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([1u8 as bool as u64])>(); }", tokens, program, specializations, machine_ir);
     refused("machine take<const A: [u64; 1]>() {} machine probe() { take::<([(5 / 2) * 2 as u64])>(); }", tokens, program, specializations, machine_ir);

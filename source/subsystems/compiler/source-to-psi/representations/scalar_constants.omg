@@ -1,6 +1,7 @@
 // Shared by declaration indexing and constant argument specialization.
 // The readers retain their own name lookup, spelling and precedence state.
 use {compiler_psi}/psi.omg;
+use {omega_source}/lexer.omg as lex;
 use {omega_bignum}/bignum.omg as bn;
 use {typed_trees_const_eval_and_canonical}/const_integer_eval.omg as integers;
 use {stage04_const_value_substitution}/const_value_substitution.omg as substitution;
@@ -23,6 +24,31 @@ public data Operand [copy] {
     // Valid from the first anonymous fractional division until an explicit
     // landing, even if the reduced denominator has since returned to one.
     exact: |bn|::BigRational;
+}
+
+// One-bit integer carriers and bool have the same bit width.
+public machine fixed_integer(
+    carrier: u16
+) -> bool {
+    carrier != |psi|::TY_BOOL && |psi|::int_bit_width(carrier) != 0
+}
+
+public machine suffix_to_type(
+    suf_kind: u8
+) -> u16 {
+    transition {
+        suf_kind == |lex|::INT_SUF_U8 -> |psi|::TY_U8,
+        suf_kind == |lex|::INT_SUF_U16 -> |psi|::TY_U16,
+        suf_kind == |lex|::INT_SUF_U32 -> |psi|::TY_U32,
+        suf_kind == |lex|::INT_SUF_U64 -> |psi|::TY_U64,
+        suf_kind == |lex|::INT_SUF_I8 -> |psi|::TY_I8,
+        suf_kind == |lex|::INT_SUF_I16 -> |psi|::TY_I16,
+        suf_kind == |lex|::INT_SUF_I32 -> |psi|::TY_I32,
+        suf_kind == |lex|::INT_SUF_I64 -> |psi|::TY_I64,
+        suf_kind > |lex|::INT_SUF_UW_BASE && suf_kind <= |lex|::INT_SUF_UW_BASE + 64 -> |psi|::width_int_tid(false, (suf_kind - |lex|::INT_SUF_UW_BASE) as u64),
+        suf_kind > |lex|::INT_SUF_IW_BASE && suf_kind <= |lex|::INT_SUF_IW_BASE + 64 -> |psi|::width_int_tid(true, (suf_kind - |lex|::INT_SUF_IW_BASE) as u64),
+        _ -> |psi|::TY_NONE
+    }
 }
 
 public machine maximum_value(

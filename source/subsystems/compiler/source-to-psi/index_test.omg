@@ -3668,6 +3668,39 @@ machine index_signed_wide_expressions(
     require_true(!|index|::scan_file("const LOW: i64 = -9223372036854775808i64; const BAD: i64 = -LOW;", tokens, program));
 }
 
+machine index_fixed_integer_widths(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "const A: u<8> = 255u8; const B: i<8> = -128i8; const C: u< 7 > = 90u7; const D = C + 22; const E: i<7> = -31i7 / 2; const F = (100u8 as u13) * 2;";
+    require_true(|index|::scan_file(source, tokens, program) && program.decl_count == 6);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(source, program, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 6 && declarations.overflow_count == 0);
+    require_true(declarations.entries[1].ret_ty == |psi|::TY_U8 && declarations.entries[1].const_val == 255);
+    require_true(declarations.entries[2].ret_ty == |psi|::TY_I8 && declarations.entries[2].const_val == 0u64 -% 128);
+    require_true(declarations.entries[3].ret_ty == |psi|::width_int_tid(false, 7) && declarations.entries[4].ret_ty == declarations.entries[3].ret_ty
+        && declarations.entries[4].const_val == 112);
+    require_true(declarations.entries[5].ret_ty == |psi|::width_int_tid(true, 7) && declarations.entries[5].const_val == 0u64 -% 15);
+    require_true(declarations.entries[6].ret_ty == |psi|::width_int_tid(false, 13) && declarations.entries[6].const_val == 200);
+    let bits: @[u8] = "const A: u<1> = 1u1 + 0; const B: i<1> = -1i1 + 0; const C = A & 1; const D = B >> 0;";
+    require_true(|index|::scan_file(bits, tokens, program) && program.decl_count == 4);
+    require_true(program.decls[3].const_val == 1 && program.decls[4].const_val == 0u64 -% 1);
+    require_true(!|index|::scan_file("const BAD: u<8> = 3u7;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i<7> = 3u7;", tokens, program));
+    require_true(!|index|::scan_file("const BAD: i<32> = 2147483648;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = 127u7 + 1 - 1;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = -64i7 / -1;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = 128u7 as u8;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = 1i1 as i8;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = 1u1 as bool;", tokens, program));
+}
+
 machine index_literal_constant_carriers(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena

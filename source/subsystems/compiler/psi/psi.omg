@@ -51,19 +51,19 @@ public const PLACE_BUCKET_MASK: u64 = PLACE_BUCKET_CAP - 1;
 public const TY_NONE: u16 = 0;
 public const TY_UNIT: u16 = 1;
 public const TY_BOOL: u16 = 2;
-public const TY_U8: u16 = 3;
-public const TY_U32: u16 = 4;
-public const TY_U64: u16 = 5;
+public const TY_U8: u16 = |program_tables|::TY_U8;
+public const TY_U32: u16 = |program_tables|::TY_U32;
+public const TY_U64: u16 = |program_tables|::TY_U64;
 public const TY_ARRAY: u16 = 6; // Fixed array `[T; N]` (elem_type on Place, len = field_count).
 public const TY_BORROW: u16 = 7; // Shared borrow `@T`.
 public const TY_BORROW_MUT: u16 = 8; // Mutable borrow `@mutable T`.
-public const TY_U16: u16 = 9; // Unsigned 16-bit integer.
+public const TY_U16: u16 = |program_tables|::TY_U16; // Unsigned 16-bit integer.
 public const TY_SLICE: u16 = 10; // Borrowed slice `@[u8]`.
 // Slots 11..=12 reserved (wrapping scalars use TY_QUAL_BASE + slot).
-public const TY_I8: u16 = 13; // Signed 8-bit integer.
-public const TY_I16: u16 = 14; // Signed 16-bit integer.
-public const TY_I32: u16 = 15; // Signed 32-bit integer.
-public const TY_I64: u16 = 16; // Signed 64-bit integer.
+public const TY_I8: u16 = |program_tables|::TY_I8; // Signed 8-bit integer.
+public const TY_I16: u16 = |program_tables|::TY_I16; // Signed 16-bit integer.
+public const TY_I32: u16 = |program_tables|::TY_I32; // Signed 32-bit integer.
+public const TY_I64: u16 = |program_tables|::TY_I64; // Signed 64-bit integer.
 public const TY_NEVER: u16 = 17; // Bottom type `Never` (uninhabited, 0 bytes).
 public const TY_BORROW_WRITE: u16 = 18; // Write-only borrow `@write T`.
 public const TY_PROP: u16 = 19; // |proof|::Strict<v> (0 bytes, TYF_ERASED).
@@ -100,9 +100,9 @@ public const TY_CODE_LAYOUT: u16 = 31; // Native code_layout::<M>() late metadat
 public const TY_BUILTIN_MAX: u16 = 31;
 public const TY_INT_WIDTH_MAX: u16 = 64;
 
-public const TY_UINT_BASE: u16 = 1000;
+public const TY_UINT_BASE: u16 = |program_tables|::TY_UINT_BASE;
 public const TY_UINT_SPAN: u16 = TY_INT_WIDTH_MAX + 1;
-public const TY_SINT_BASE: u16 = 1100;
+public const TY_SINT_BASE: u16 = |program_tables|::TY_SINT_BASE;
 public const TY_SINT_SPAN: u16 = TY_INT_WIDTH_MAX + 1;
 public const TY_QUAL_BASE: u16 = 2000;
 public const TY_QUAL_SPAN: u16 = |program_arena|::MAX_QUAL_TYPES as u16;
@@ -193,19 +193,7 @@ public machine width_int_tid(
     is_signed: bool,
     bit_width: u64
 ) -> u16 {
-    transition {
-        !is_signed && bit_width == 8 -> TY_U8,
-        !is_signed && bit_width == 16 -> TY_U16,
-        !is_signed && bit_width == 32 -> TY_U32,
-        !is_signed && bit_width == 64 -> TY_U64,
-        is_signed && bit_width == 8 -> TY_I8,
-        is_signed && bit_width == 16 -> TY_I16,
-        is_signed && bit_width == 32 -> TY_I32,
-        is_signed && bit_width == 64 -> TY_I64,
-        !is_signed && bit_width >= 1 && bit_width <= 64 -> (TY_UINT_BASE + (bit_width as u16)),
-        is_signed && bit_width >= 1 && bit_width <= 64 -> (TY_SINT_BASE + (bit_width as u16)),
-        _ -> TY_NONE
-    }
+    |program_tables|::width_int_tid(is_signed, bit_width)
 }
 
 public machine int_bit_width(
@@ -1545,9 +1533,9 @@ public machine valid_erased_havoc(
         true -> {
             let dst: u64 = ins.dst;
             let ty: u16 = ins.type_id;
-            ins.op == OP_HAVOC_INT && (body.inst_flags[index] & INST_ERASED) != 0 && ins.arg0 == 0 && ins.arg1 == 0 && ins.imm == 0
-                && (ty == TY_U32 || ty == TY_U64) && dst > 0 && dst <= body.val_count && dst < MAX_VALS && body.vals[dst].type_id == ty
-                && body.vals[dst].kind == VAL_OP_RESULT && body.vals[dst].def_inst == index
+            ins.op == OP_HAVOC_INT && (body.inst_flags[index] & INST_ERASED) != 0 && ins.arg0 == 0 && ins.arg1 == 0 && ins.imm == 0 && (ty == TY_U32
+                || ty == TY_U64) && dst > 0 && dst <= body.val_count && dst < MAX_VALS && body.vals[dst].type_id == ty && body.vals[dst].kind == VAL_OP_RESULT
+                && body.vals[dst].def_inst == index
         },
         _ -> false
     }

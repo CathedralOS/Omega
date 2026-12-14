@@ -1,5 +1,6 @@
 // Compiler foundation ProgramArena, ProviderTable, POD records, and core constants.
 use {omega}/language/core/numeric/numeric_policy.omg;
+use numerics/integer_carrier.omg;
 
 public const DECL_NONE: u8 = 0;
 public const DECL_DATA: u8 = 1;
@@ -2608,12 +2609,6 @@ public machine resolve_stream_type(
         }
     }
 
-    machine space(
-        b: u8
-    ) -> bool {
-        b == 32 || b == 9 || b == 10 || b == 13
-    }
-
     machine bracket(
         src: @[u8],
         p: u64,
@@ -2660,39 +2655,92 @@ public machine resolve_stream_type(
     }
 }
 
-machine stream_builtin(
+machine space(
+    b: u8
+) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+// Stream summaries and Psi must use identical IDs even after the source
+// spelling is gone. Only widths representable in a single word have an ID here.
+public const TY_U8: u16 = 3;
+public const TY_U16: u16 = 9;
+public const TY_U32: u16 = 4;
+public const TY_U64: u16 = 5;
+public const TY_I8: u16 = 13;
+public const TY_I16: u16 = 14;
+public const TY_I32: u16 = 15;
+public const TY_I64: u16 = 16;
+public const TY_UINT_BASE: u16 = 1000;
+public const TY_SINT_BASE: u16 = 1100;
+
+public machine width_int_tid(
+    is_signed: bool,
+    bit_width: u64
+) -> u16 {
+    transition {
+        !is_signed && bit_width == 8 -> TY_U8,
+        !is_signed && bit_width == 16 -> TY_U16,
+        !is_signed && bit_width == 32 -> TY_U32,
+        !is_signed && bit_width == 64 -> TY_U64,
+        is_signed && bit_width == 8 -> TY_I8,
+        is_signed && bit_width == 16 -> TY_I16,
+        is_signed && bit_width == 32 -> TY_I32,
+        is_signed && bit_width == 64 -> TY_I64,
+        !is_signed && bit_width >= 1 && bit_width <= 64 -> (TY_UINT_BASE + (bit_width as u16)),
+        is_signed && bit_width >= 1 && bit_width <= 64 -> (TY_SINT_BASE + (bit_width as u16)),
+        _ -> 0
+    }
+}
+
+public machine stream_builtin(
     src: @[u8],
     s: u64,
     l: u64
 ) -> u16 {
-    let k_bool: [u8; 4] = "bool";
-    let k_u8: [u8; 2] = "u8";
-    let k_u16: [u8; 3] = "u16";
-    let k_u32: [u8; 3] = "u32";
-    let k_u64: [u8; 3] = "u64";
-    let k_i8: [u8; 2] = "i8";
-    let k_i16: [u8; 3] = "i16";
-    let k_i32: [u8; 3] = "i32";
-    let k_i64: [u8; 3] = "i64";
-    let k_f32: [u8; 3] = "f32";
-    let k_f64: [u8; 3] = "f64";
-    let k_nev: [u8; 5] = "Never";
-    let k_addr: [u8; 7] = "address";
     transition {
-        l == 0 -> 1, // TY_UNIT
-        canon_span_eq_lit(src, s, l, @k_bool[..]) -> 2,
-        canon_span_eq_lit(src, s, l, @k_u8[..]) -> 3,
-        canon_span_eq_lit(src, s, l, @k_u32[..]) -> 4,
-        canon_span_eq_lit(src, s, l, @k_u64[..]) -> 5,
-        canon_span_eq_lit(src, s, l, @k_u16[..]) -> 9,
-        canon_span_eq_lit(src, s, l, @k_i8[..]) -> 13,
-        canon_span_eq_lit(src, s, l, @k_i16[..]) -> 14,
-        canon_span_eq_lit(src, s, l, @k_i32[..]) -> 15,
-        canon_span_eq_lit(src, s, l, @k_i64[..]) -> 16,
-        canon_span_eq_lit(src, s, l, @k_nev[..]) -> 17,
-        canon_span_eq_lit(src, s, l, @k_addr[..]) -> 24,
-        canon_span_eq_lit(src, s, l, @k_f32[..]) -> 25,
-        canon_span_eq_lit(src, s, l, @k_f64[..]) -> 26,
+        l == 0 -> 1,
+        l >= 2 && s < src.length && l <= src.length - s && (src[s] == 117 || src[s] == 105) -> integer_type(@src[s..s + l]),
+        canon_span_eq_lit(src, s, l, "bool") -> 2,
+        canon_span_eq_lit(src, s, l, "Never") -> 17,
+        canon_span_eq_lit(src, s, l, "address") -> 24,
+        canon_span_eq_lit(src, s, l, "f32") -> 25,
+        canon_span_eq_lit(src, s, l, "f64") -> 26,
         _ -> 0
+    }
+
+    machine integer_type(
+        name: @[u8]
+    ) -> u16 {
+        let parsed: |integer_carrier|::OptFixedInteger = match name.length >= 4 && name[1] == 60 && name[name.length - 1] == 62 {
+            true -> angle_width(name, 2, name.length - 1),
+            _ -> |integer_carrier|::fixed_int_from_decimal_spelling(name)
+        };
+        match parsed.some {
+            true -> width_int_tid(|integer_carrier|::fixed_int_is_signed(parsed.carrier), parsed.carrier.width),
+            _ -> 0
+        }
+    }
+
+    machine angle_width(
+        name: @[u8],
+        first: u64,
+        end: u64
+    ) -> |integer_carrier|::OptFixedInteger
+        requires name.length >= 4, first > 0, first <= end, end <= name.length
+        terminates by end - first
+    {
+        transition {
+            first >= end -> |integer_carrier|::OptFixedInteger { .. },
+            space(name[first]) -> angle_width(name, first + 1, end),
+            space(name[end - 1]) -> angle_width(name, first, end - 1),
+            _ -> {
+                let sign: u8 = match name[0] == 105 {
+                    true -> |integer_carrier|::SIGN_SIGNED,
+                    _ -> |integer_carrier|::SIGN_UNSIGNED
+                };
+                |integer_carrier|::fixed_int_from_decimal_digits(sign, @name[first..end])
+            }
+        }
     }
 }

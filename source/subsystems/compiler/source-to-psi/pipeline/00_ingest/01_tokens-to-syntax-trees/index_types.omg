@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/scalar_constants.omg as scalars;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations/imports.omg;
 use representations/binding_relevance.omg as relevance;
@@ -1481,14 +1482,18 @@ public machine scan_const(
                     true -> flags | |ptab|::FLAG_CONST_NEGATIVE,
                     _ -> flags
                 };
-                let annotation_ok: bool = match {
-                    t_l == 0 -> false,
-                    literal.suffix != |lex|::INT_SUF_NONE -> |icor|::const_suffix_ok(src, t_s, t_l, literal.suffix),
-                    _ -> literal.type_length == 0 || |icor|::spans_eq(src, t_s, t_l, literal.type_start, literal.type_length)
-                };
+                let declared: u16 = |ptab|::stream_builtin(src, t_s, t_l);
+                let actual: u16 = |ptab|::stream_builtin(src, literal.type_start, literal.type_length);
+                let annotation_ok: bool = t_l > 0 && (literal.type_length == 0 || (|scalars|::fixed_integer(actual) && declared == actual) || |icor|::spans_eq(
+                    src,
+                    t_s,
+                    t_l,
+                    literal.type_start,
+                    literal.type_length
+                ));
                 transition {
                     !literal.ok -> |icor|::fail_zero(prog, |icor|::tok_start(ts, first)),
-                    (|icor|::span_eq_lit(src, t_s, t_l, "i32") || (t_l == 0 && |icor|::span_eq_lit(src, literal.type_start, literal.type_length, "i32"))) && (literal.magnitude > 2147483648 || (!literal.negative && literal.magnitude == 2147483648)) ->
+                    (declared == |psi|::TY_I32 || (t_l == 0 && actual == |psi|::TY_I32)) && !|scalars|::fits(literal.magnitude, |psi|::TY_I32, literal.negative) ->
                         |icor|::fail_zero(prog, |icor|::tok_start(ts, first)),
                     annotation_ok -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, value, prog),
                     t_l == 0 && literal.type_length > 0 ->

@@ -7,123 +7,13 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/mono_core.omg as mcor;
+use representations/scalar_constants.omg as scalars;
 
 public data PatConstResult [copy] {
     val_id: u64;
     type_id: u16;
     next_tok: u64;
-}
-
-machine resolve_const_scalar_type(
-    src: @[u8],
-    s: u64,
-    l: u64
-) -> u16 {
-    transition l {
-        2 ->
-            match s < 1000000000 && s + 2 <= src.length {
-                true -> check2(src, s),
-                _ -> |psi|::TY_NONE
-            },
-        3 ->
-            match s < 1000000000 && s + 3 <= src.length {
-                true -> check3(src, s),
-                _ -> |psi|::TY_NONE
-            },
-        4 ->
-            match s < 1000000000 && s + 4 <= src.length {
-                true -> check4(src, s),
-                _ -> |psi|::TY_NONE
-            },
-        _ -> |psi|::TY_NONE
-    }
-    machine check2(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 2 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        transition b0 {
-            117 ->
-                match b1 == 56 {
-                    true -> |psi|::TY_U8,
-                    _ -> |psi|::TY_NONE
-                },
-            105 ->
-                match b1 == 56 {
-                    true -> |psi|::TY_I8,
-                    _ -> |psi|::TY_NONE
-                },
-            _ -> |psi|::TY_NONE
-        }
-    }
-    machine check3(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 3 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let b2: u8 = src[s + 2];
-        transition b0 {
-            117 ->
-                match b1 == 54 && b2 == 52 {
-                    true -> |psi|::TY_U64,
-                    _ ->
-                        match b1 == 51 && b2 == 50 {
-                            true -> |psi|::TY_U32,
-                            _ ->
-                                match b1 == 49 && b2 == 54 {
-                                    true -> |psi|::TY_U16,
-                                    _ -> |psi|::TY_NONE
-                                }
-                        }
-                },
-            105 ->
-                match b1 == 54 && b2 == 52 {
-                    true -> |psi|::TY_I64,
-                    _ ->
-                        match b1 == 51 && b2 == 50 {
-                            true -> |psi|::TY_I32,
-                            _ ->
-                                match b1 == 49 && b2 == 54 {
-                                    true -> |psi|::TY_I16,
-                                    _ -> |psi|::TY_NONE
-                                }
-                        }
-                },
-            73 ->
-                match b1 == 110 && b2 == 116 {
-                    true -> |psi|::TY_INT,
-                    _ -> |psi|::TY_NONE
-                },
-            78 ->
-                match b1 == 97 && b2 == 116 {
-                    true -> |psi|::TY_NAT,
-                    _ -> |psi|::TY_NONE
-                },
-            82 ->
-                match b1 == 97 && b2 == 116 {
-                    true -> |psi|::TY_RAT,
-                    _ -> |psi|::TY_NONE
-                },
-            _ -> |psi|::TY_NONE
-        }
-    }
-    machine check4(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 4 <= src.length
-    {
-        transition src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108 {
-            true -> |psi|::TY_BOOL,
-            _ -> |psi|::TY_NONE
-        }
-    }
 }
 
 machine tok_kind(
@@ -163,22 +53,6 @@ machine tok_len(
     transition i <= ts.count && i < |lex|::TOK_CAP {
         true -> ts.tokens[i].len,
         _ -> 0
-    }
-}
-
-machine suffix_to_type(
-    suf_kind: u8
-) -> u16 {
-    transition {
-        suf_kind == |lex|::INT_SUF_U8 -> |psi|::TY_U8,
-        suf_kind == |lex|::INT_SUF_U16 -> |psi|::TY_U16,
-        suf_kind == |lex|::INT_SUF_U32 -> |psi|::TY_U32,
-        suf_kind == |lex|::INT_SUF_U64 -> |psi|::TY_U64,
-        suf_kind == |lex|::INT_SUF_I8 -> |psi|::TY_I8,
-        suf_kind == |lex|::INT_SUF_I16 -> |psi|::TY_I16,
-        suf_kind == |lex|::INT_SUF_I32 -> |psi|::TY_I32,
-        suf_kind == |lex|::INT_SUF_I64 -> |psi|::TY_I64,
-        _ -> |psi|::TY_NONE
     }
 }
 
@@ -359,9 +233,10 @@ public machine lower_int_or_const_pat(
         let d: |ptab|::Decl = prog.decls[cid];
         let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
             true -> (d.byte_size as u16),
-            _ -> resolve_const_scalar_type(src, d.ret_type_start, d.ret_type_len)
+            _ -> |mcor|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len)
         };
-        let ty_ok: bool = cty != |psi|::TY_NONE && (ty == |psi|::TY_NONE || cty == ty) && (cty != |psi|::TY_BOOL || d.const_val <= 1);
+        let scalar: bool = |psi|::int_bit_width(cty) > 0 || cty == |psi|::TY_INT || cty == |psi|::TY_NAT || cty == |psi|::TY_RAT;
+        let ty_ok: bool = scalar && (ty == |psi|::TY_NONE || cty == ty) && (cty != |psi|::TY_BOOL || d.const_val <= 1) && (d.flags & |ptab|::FLAG_CONST_DEFERRED) == 0;
         let operand: |ptab|::ConstantOperand = |ptab|::constant_operand(d);
         transition ty_ok {
             true -> emit_const_val(cty, operand.negative, operand.magnitude, p_pos, next_i, ir),
@@ -385,12 +260,13 @@ public machine lower_int_or_const_pat(
         let p_pos: u64 = tok_abs_start(ts, tok_i, base);
         let p_len: u64 = tok_len(ts, tok_i);
         let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, p_pos, p_len);
-        let sty: u16 = suffix_to_type(parsed.suf_kind);
+        let sty: u16 = |scalars|::suffix_to_type(parsed.suf_kind);
         let neg_f: u64 = match is_neg {
             true -> 1,
             _ -> 0
         };
-        let ok: bool = tok_i < |lex|::TOK_LAST && tok_kind(ts, tok_i) == |lex|::TOK_INT && parsed.ok && (sty == |psi|::TY_NONE || sty == ty);
+        let ok: bool = tok_i < |lex|::TOK_LAST && tok_kind(ts, tok_i) == |lex|::TOK_INT && parsed.ok && (parsed.suf_kind == |lex|::INT_SUF_NONE
+            || (sty != |psi|::TY_NONE && sty == ty));
         transition ok && tok_i < |lex|::TOK_LAST {
             true -> emit_const_val(ty, neg_f, parsed.val, p_pos, tok_i + 1, ir),
             _ -> fail_pat(ir, p_pos)

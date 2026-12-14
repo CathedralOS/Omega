@@ -5,6 +5,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/scalar_constants.omg as scalars;
 use representations/layout.omg as lay;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
@@ -80,42 +81,7 @@ public machine resolve_builtin_type(
 ) -> u16
     terminates?
 {
-    let builtin: u16 = |mono|::resolve_fast_builtin(src, start, len);
-    transition builtin == |psi|::TY_NONE && len >= 2 && len <= 3 && start < src.length && len <= src.length - start {
-        true -> resolve_spelled_width(src, start, len),
-        _ -> builtin
-    }
-
-    machine resolve_spelled_width(
-        src: @[u8],
-        start: u64,
-        length: u64
-    ) -> u16
-        requires length >= 2, length <= 3, start < src.length, length <= src.length - start
-        terminates?
-    {
-        let first_index: u64 = start + 1;
-        let final_index: u64 = start + (length - 1);
-        transition first_index < src.length && final_index < src.length {
-            true -> {
-                let prefix: u8 = src[start];
-                let first_digit: u8 = src[first_index];
-                let final_digit: u8 = src[final_index];
-                transition (prefix == 117 || prefix == 105) && first_digit >= 49 && first_digit <= 57 && final_digit >= 48 && final_digit <= 57 {
-                    true -> {
-                        let leading_width: u64 = (first_digit - 48) as u64;
-                        let width: u64 = match length == 2 {
-                            true -> leading_width,
-                            _ -> leading_width * 10 + ((final_digit - 48) as u64)
-                        };
-                        |psi|::width_int_tid(prefix == 105, width)
-                    },
-                    _ -> |psi|::TY_NONE
-                }
-            },
-            _ -> |psi|::TY_NONE
-        }
-    }
+    |mono|::resolve_fast_builtin(src, start, len)
 }
 
 public machine is_int_type(
@@ -1041,26 +1007,12 @@ public machine stok_len(
     }
 }
 
-// --- Integer suffix mapper (delegates parsing to lexer's shared parse_int_span) ---
-
 public machine suffix_to_type(
     suf_kind: u8
 ) -> u16
     terminates?
 {
-    transition {
-        suf_kind == |lex|::INT_SUF_U8 -> |psi|::TY_U8,
-        suf_kind == |lex|::INT_SUF_U16 -> |psi|::TY_U16,
-        suf_kind == |lex|::INT_SUF_U32 -> |psi|::TY_U32,
-        suf_kind == |lex|::INT_SUF_U64 -> |psi|::TY_U64,
-        suf_kind == |lex|::INT_SUF_I8 -> |psi|::TY_I8,
-        suf_kind == |lex|::INT_SUF_I16 -> |psi|::TY_I16,
-        suf_kind == |lex|::INT_SUF_I32 -> |psi|::TY_I32,
-        suf_kind == |lex|::INT_SUF_I64 -> |psi|::TY_I64,
-        suf_kind > |lex|::INT_SUF_UW_BASE && suf_kind <= |lex|::INT_SUF_UW_BASE + 64 -> |psi|::width_int_tid(false, (suf_kind - |lex|::INT_SUF_UW_BASE) as u64),
-        suf_kind > |lex|::INT_SUF_IW_BASE && suf_kind <= |lex|::INT_SUF_IW_BASE + 64 -> |psi|::width_int_tid(true, (suf_kind - |lex|::INT_SUF_IW_BASE) as u64),
-        _ -> |psi|::TY_NONE
-    }
+    |scalars|::suffix_to_type(suf_kind)
 }
 
 // --- Quoted-byte string escape decoder (\", \\, \n, \r, \t, \0, \xHH) ---
