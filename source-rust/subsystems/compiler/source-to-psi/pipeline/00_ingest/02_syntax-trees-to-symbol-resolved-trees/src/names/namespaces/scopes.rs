@@ -1007,6 +1007,10 @@ impl LexicalRequirements<'_> {
         }
     }
 
+    pub(in crate::names) fn has_scopes(&self) -> bool {
+        self.requirements.is_some()
+    }
+
     /*
         The trait's own requirement wins, as its own declaration shadows an
         inherited one of the same name. An overloaded or inherited-ambiguous

@@ -84,7 +84,12 @@ pub(in crate::names) fn assign_transition_target_symbols(
     let target_name = path.last();
     named.unresolved_name = if let Some((target, receiver)) = path.split_last() {
         crate::names::expressions::unresolved_call_name(
-            symbols, machine, parameters, receiver, target,
+            symbols,
+            machine,
+            parameters,
+            receiver,
+            SymbolHandle::invalid(),
+            target,
         )
     } else {
         Default::default()

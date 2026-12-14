@@ -216,13 +216,21 @@ fn compute_unresolved_call_name(
     call: &TableCallExpression,
 ) -> crate::source_symbols::UnresolvedName {
     if !call.receiver.is_valid() {
-        unresolved_call_name(symbols, machine, parameters, &[], &call.target)
+        unresolved_call_name(
+            symbols,
+            machine,
+            parameters,
+            &[],
+            SymbolHandle::invalid(),
+            &call.target,
+        )
     } else if let ExpressionNode::Name(path) = expression_table.expression(call.receiver) {
         unresolved_call_name(
             symbols,
             machine,
             parameters,
             expression_table.name_path_members(path.members),
+            path.symbol,
             &call.target,
         )
     } else {
@@ -250,16 +258,39 @@ pub(in crate::names) fn retain_unresolved_call(
 
 /// Calls and values share the same lexical frontier. A retained callable
 /// value is an unserved selection, never evidence that its name is absent.
+/// A call qualified by a resolved trait checks that trait's full requirement
+/// scope (including inherited requirements) so a missing member is retained as
+/// `NoVisibleDeclaration` while an overloaded family stays `Ambiguous`.
 pub(in crate::names) fn unresolved_call_name(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
     receiver: &[DiagnosticName],
+    receiver_symbol: SymbolHandle,
     target: &DiagnosticName,
 ) -> crate::source_symbols::UnresolvedName {
     let head = receiver.first().unwrap_or(target);
     if lexical_value_head(machine, parameters, head.as_str(), !receiver.is_empty()).is_valid() {
         return Default::default();
+    }
+    if !receiver.is_empty()
+        && receiver_symbol.is_valid()
+        && symbols.get(receiver_symbol).kind == SymbolKind::Trait
+        && machine.lexical_requirements.has_scopes()
+    {
+        return match machine.lexical_requirements.lookup_in(
+            symbols,
+            receiver_symbol,
+            target.as_str(),
+        ) {
+            crate::names::scopes::RequirementLookup::NotFound => {
+                crate::source_symbols::UnresolvedName::NoVisibleDeclaration
+            }
+            crate::names::scopes::RequirementLookup::Ambiguous => {
+                crate::source_symbols::UnresolvedName::Ambiguous
+            }
+            crate::names::scopes::RequirementLookup::Unique(_) => Default::default(),
+        };
     }
     crate::names::paths::unresolved_scoped_call_name(symbols, machine.symbol, receiver, target)
 }

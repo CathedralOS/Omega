@@ -1876,3 +1876,120 @@ machine same(left: i32 in Compared, right: i32 in Compared) -> bool { left == ri
         "{error:?}"
     );
 }
+
+#[test]
+fn nonexistent_trait_and_block_calls_record_undeclared_call_name() {
+    use crate::source_state::deferred_refusals::DeferredRequest;
+
+    let refusal = |program: &crate::source_state::TypedTrees, name: &str| {
+        let caller = program
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .unwrap();
+        program
+            .deferred_refusal(caller.symbol)
+            .map(|row| row.request)
+    };
+
+    let boundary_module = r#"
+public boundary trait ProcessExit {
+    machine exit_process(return_code: i32) reaches ProcessExit;
+}
+"#;
+    let client = r#"
+use host/process_exit.omg as process_exit;
+
+trait RegularService {
+    machine ping(code: u8);
+}
+
+trait OverloadedService {
+    machine send(value: u32);
+    machine send(value: u64);
+}
+
+machine valid_transition(flag: bool) reaches |process_exit|::ProcessExit {
+    transition flag {
+        true -> {
+            |process_exit|::ProcessExit::exit_process(0i32);
+        },
+        false -> {}
+    }
+}
+
+machine missing_boundary_statement() {
+    |process_exit|::ProcessExit::exit(0u8);
+}
+
+machine missing_boundary_transition(flag: bool) {
+    transition flag {
+        true -> {
+            |process_exit|::ProcessExit::exit(0u8);
+        },
+        false -> {}
+    }
+}
+
+machine missing_boundary_match(flag: bool) -> u8 {
+    match flag {
+        true -> {
+            |process_exit|::ProcessExit::exit(0u8);
+            1u8
+        },
+        false -> 0u8
+    }
+}
+
+machine missing_trait_transition(flag: bool) {
+    transition flag {
+        true -> {
+            RegularService::nonexistent(0u8);
+        },
+        false -> {}
+    }
+}
+
+machine missing_bare_transition(flag: bool) {
+    transition flag {
+        true -> {
+            no_such_machine();
+        },
+        false -> {}
+    }
+}
+
+machine overloaded_trait_mismatch(flag: bool) {
+    transition flag {
+        true -> {
+            OverloadedService::send(flag);
+        },
+        false -> {}
+    }
+}
+"#;
+
+    let program = typed(&[
+        ("host/process_exit.omg", boundary_module),
+        ("client.omg", client),
+    ]);
+    assert_eq!(refusal(&program, "valid_transition"), None);
+    for missing_caller in [
+        "missing_boundary_statement",
+        "missing_boundary_transition",
+        "missing_boundary_match",
+        "missing_trait_transition",
+        "missing_bare_transition",
+    ] {
+        assert_eq!(
+            refusal(&program, missing_caller),
+            Some(DeferredRequest::UndeclaredCallName),
+            "{missing_caller}"
+        );
+    }
+    assert_eq!(
+        refusal(&program, "overloaded_trait_mismatch"),
+        Some(DeferredRequest::UnresolvedCallTarget),
+        "overloaded trait call with incompatible argument stays unresolved rather than undeclared"
+    );
+}
