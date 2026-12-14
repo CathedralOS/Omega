@@ -50,7 +50,7 @@ use syntax_trees::expression::{
     TableMatchField, TableRangeExpression, TableStructLiteral, TableStructLiteralField,
 };
 use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
-use syntax_trees::statement::TableOutcomeProofSelector;
+use syntax_trees::statement::{DispatchPattern, TableOutcomeProofSelector};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use tokens::{KeywordKind, PunctuationKind};
 
@@ -152,6 +152,7 @@ pub(crate) fn run<'tokens, 'source>(
     if let Some(file) = input.file {
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
+        debug_assert!(machine.pending_patterns.is_empty());
         file.expression.set(machine);
     }
     result
@@ -319,6 +320,7 @@ struct MatchFrame<'tokens, 'source> {
     start: Input<'tokens, 'source>,
     subject_base: usize,
     tuple: bool,
+    pattern_base: usize,
     arm_base: usize,
     arm_start: Input<'tokens, 'source>,
     phase: MatchPhase,
@@ -350,6 +352,7 @@ pub(crate) struct Machine<'tokens, 'source> {
     // A nested match drains only its own suffix into the syntax arenas.
     // The enclosing match keeps its partial rows and subjects in place.
     pending_subjects: Vec<Handle<MatchSubjectCapture>>,
+    pending_patterns: Vec<DispatchPattern>,
     pending_arms: Vec<TableMatchArm>,
 }
 
@@ -1182,6 +1185,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         start,
                         subject_base: self.pending_subjects.len(),
                         tuple,
+                        pattern_base: self.pending_patterns.len(),
                         arm_base: self.pending_arms.len(),
                         arm_start: start,
                         phase: MatchPhase::Subject,
@@ -1599,7 +1603,12 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     input,
                 ));
             }
-            let (row, rest) = parse_dispatch_row(syntax_trees, input, subjects.iter().copied())?;
+            let (row, rest) = parse_dispatch_row(
+                syntax_trees,
+                input,
+                subjects.iter().copied(),
+                &mut self.pending_patterns,
+            )?;
             return self.match_after_pattern(syntax_trees, state, row, rest);
         }
         let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
@@ -1658,9 +1667,11 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         let value = rewrite_row_bindings(syntax_trees, value, &row.bindings);
-        let patterns = syntax_trees
-            .expressions
-            .insert_match_patterns(row.patterns.into_vec().into_iter().map(|slot| slot.pattern));
+        let patterns = syntax_trees.expressions.insert_match_patterns(
+            self.pending_patterns
+                .drain(state.pattern_base..)
+                .map(|slot| slot.pattern),
+        );
         self.pending_arms.push(TableMatchArm {
             patterns,
             guard: row.guard,

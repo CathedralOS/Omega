@@ -121,7 +121,7 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
 #[test]
 fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
     let source = "match (a, match b { _ -> b }) {
-        (0, _) -> 1, _ -> match { true -> 2, _ -> 3 }
+        (0, _) -> match c { 1 -> 1, _ -> 0 }, _ -> match { true -> 2, _ -> 3 }
     };";
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
@@ -145,7 +145,22 @@ fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
     let [first, fallback] = table.match_arms(outer.arms) else {
         panic!("expected both outer arms")
     };
-    assert_eq!(table.match_patterns(first.patterns).len(), 2);
+    assert!(matches!(
+        table.match_patterns(first.patterns),
+        [MatchPattern::Value(_), MatchPattern::Wildcard]
+    ));
+    assert!(fallback.patterns.is_empty());
+    let ExpressionNode::Match(nested) = table.expression(first.value) else {
+        panic!("expected a match in the first arm")
+    };
+    let [value, default] = table.match_arms(nested.arms) else {
+        panic!("expected both inner arms")
+    };
+    assert!(matches!(
+        table.match_patterns(value.patterns),
+        [MatchPattern::Value(_)]
+    ));
+    assert!(default.patterns.is_empty());
     let ExpressionNode::Match(guarded) = table.expression(fallback.value) else {
         panic!("expected a subjectless fallback")
     };

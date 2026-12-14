@@ -11,6 +11,22 @@ public data TableMatchArm [copy] {
     source_span: |rel|::SyntaxSourceSpan;
 }
 
+public data MatchPattern [copy] {
+    case Wildcard;
+    case Value(value: |rel|::PageHandle);
+    case Destructure(pattern: TableDestructurePattern);
+}
+
+public data TableDestructurePattern [copy] {
+    subject_binding: |rel|::PageHandle;
+    application_type: |rel|::PageHandle;
+    head: |rel|::PageHandle;
+    fields: |rel|::PageHandleSpan;
+    has_rest: bool;
+    guard: |rel|::PageHandle;
+    proof_selectors: |rel|::PageHandleSpan;
+}
+
 public data MatchFieldAction [copy] {
     case Waive;
     case Bind(binding: |identifiers|::Identifier);

@@ -75,7 +75,6 @@ impl Decomposition {
 
 pub(crate) struct ParsedRow {
     pub(crate) guard: ExpressionHandle,
-    pub(crate) patterns: Box<[DispatchPattern]>,
     pub(crate) bindings: Vec<BoundField>,
 }
 
@@ -83,16 +82,28 @@ impl ParsedRow {
     pub(crate) fn guard(guard: ExpressionHandle) -> Self {
         Self {
             guard,
-            patterns: Box::default(),
             bindings: Vec::new(),
         }
     }
 }
 
+// A fresh transition row becomes a boxed slice. Match scratch can
+// grow geometrically for wider or nested rows.
+fn reserve_row(patterns: &mut Vec<DispatchPattern>, count: usize) {
+    if patterns.capacity() == 0 {
+        patterns.reserve_exact(count);
+    } else {
+        patterns.reserve(count);
+    }
+}
+
+// Append only this row's components. Matches reuse the buffer across arms
+// and transitions take ownership of the row, including its captures.
 pub(crate) fn parse_dispatch_row<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     mut subjects: impl ExactSizeIterator<Item = Handle<MatchSubjectCapture>>,
+    patterns: &mut Vec<DispatchPattern>,
 ) -> ParseResult<'tokens, 'source, ParsedRow> {
     let (pattern_input, rest) =
         input.split_at_top_level_punctuation(PunctuationKind::Arrow, "expected `->`")?;
@@ -108,18 +119,13 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
                 .collect::<Vec<_>>();
         let guard = parse_row_guard(syntax_trees, tail, &bindings)?;
         let pattern = decomposition.into_pattern(syntax_trees, pattern_input, &bindings)?;
-        return Ok((
-            ParsedRow {
-                guard,
-                patterns: Box::new([pattern]),
-                bindings,
-            },
-            rest,
-        ));
+        reserve_row(patterns, 1);
+        patterns.push(pattern);
+        return Ok((ParsedRow { guard, bindings }, rest));
     }
 
     if subject_count >= 2 && pattern_input.at_punctuation(PunctuationKind::LeftParen) {
-        let condition = parse_tuple_pattern_arm(syntax_trees, pattern_input, subjects)?;
+        let condition = parse_tuple_pattern_arm(syntax_trees, pattern_input, subjects, patterns)?;
         return Ok((condition, rest));
     }
 
@@ -166,10 +172,11 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         )));
     }
 
+    reserve_row(patterns, 1);
+    patterns.push(value_pattern(component));
     Ok((
         ParsedRow {
             guard,
-            patterns: Box::new([value_pattern(component)]),
             bindings: Vec::new(),
         },
         rest,
@@ -180,10 +187,12 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     mut subjects: impl ExactSizeIterator<Item = Handle<MatchSubjectCapture>>,
+    patterns: &mut Vec<DispatchPattern>,
 ) -> Result<ParsedRow, ParseError> {
     let mut cursor = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     let subject_count = subjects.len();
-    let mut patterns = Vec::with_capacity(subject_count);
+    let pattern_base = patterns.len();
+    reserve_row(patterns, subject_count);
     let mut all_bindings = Vec::new();
     while !cursor.at_punctuation(PunctuationKind::RightParen) {
         let Some(subject) = subjects.next() else {
@@ -219,10 +228,10 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
     }
     let cursor = cursor.take_punctuation(PunctuationKind::RightParen, ")")?;
-    if patterns.len() != subject_count {
+    let count = patterns.len() - pattern_base;
+    if count != subject_count {
         return Err(input.error_here(format!(
-            "pattern arity {} does not match subject arity {subject_count}",
-            patterns.len()
+            "pattern arity {count} does not match subject arity {subject_count}"
         )));
     }
 
@@ -244,7 +253,6 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
 
     Ok(ParsedRow {
         guard: parse_row_guard(syntax_trees, cursor, &all_bindings)?,
-        patterns: patterns.into_boxed_slice(),
         bindings: all_bindings,
     })
 }

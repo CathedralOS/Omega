@@ -30,7 +30,9 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     let mut input = after_subjects.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut arms = Vec::new();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, captures.handles())?;
+        let mut patterns = Vec::new();
+        let (condition, rest) =
+            parse_dispatch_row(syntax_trees, input, captures.handles(), &mut patterns)?;
         let source_span = rest
             .first_source_span()
             .expect("recognized transition arrow has a source token");
@@ -77,7 +79,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         // Tuple transitions evaluate the row guard after all component tests.
         let guard = if !condition.guard.is_valid() {
             TransitionGuardNode::Always
-        } else if let [slot] = &mut *condition.patterns
+        } else if let [slot] = patterns.as_mut_slice()
             && let MatchPattern::Destructure(pattern) = &mut slot.pattern
         {
             pattern.guard = condition.guard;
@@ -86,7 +88,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
             TransitionGuardNode::When(condition.guard)
         };
         arms.push(DispatchArm {
-            patterns: condition.patterns,
+            patterns: patterns.into_boxed_slice(),
             guard,
             target,
             source_span,
