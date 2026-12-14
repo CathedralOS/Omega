@@ -13,8 +13,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -80,6 +78,11 @@ public machine test_value_pieces_expansion_sorting_and_gap_rejection()
     // Mismatched total byte_size (14 instead of 13) refuses.
     let bad: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 14u32, @mutable pieces[..]);
     assert_eq_u64(bad.status, |bv|::BR_STATUS_UNSUPPORTED_TRANSPORT);
+
+    // Negative twin: unknown loc_kind (>= 3) fails closed instead of falling through as LOC_INDIRECT.
+    let bad_kind_locs: [|bv|::ValueLocationSpec; 1] = [|bv|::ValueLocationSpec { loc_kind: 99u64, reg_id: 1u64, stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 8u32, indirect_ptr_is_reg: true, indirect_has_copy: false }];
+    let bad_kind_res: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@bad_kind_locs[..], true, 8u32, @mutable pieces[..]);
+    assert_eq_u64(bad_kind_res.status, |bv|::BR_STATUS_UNSUPPORTED_TRANSPORT);
 }
 
 public machine test_overaligned_home_allocation_and_dynamic_mask_lowering()
