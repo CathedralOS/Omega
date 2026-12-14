@@ -1280,8 +1280,7 @@ public machine register_build_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let pfx_ok: bool = pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
-            && ns <= |pl_pool|::POOL_CAP && nl <= |pl_pool|::POOL_CAP - ns;
+        let pfx_ok: bool = pool.has_lib_root && ns <= |pl_pool|::POOL_CAP && nl <= |pl_pool|::POOL_CAP - ns;
         transition pfx_ok {
             true -> blocks? mk_bundled(pool, parent_pid, rds, rdl, deps, i, ns, nl, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP)
@@ -1300,7 +1299,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?

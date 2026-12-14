@@ -1863,8 +1863,7 @@ public machine load_project_from_disk(
             _ -> {}
         };
         let has_sys: bool = |arena|::resolve_pkg_dep("system", prog, |arena|::PKG_ROOT, 0, 6) != |arena|::PKG_INVALID;
-        match !has_sys && pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
-                && blocks? |pl_pool|::load_catalog(pool) {
+        match !has_sys && blocks? |pl_pool|::load_catalog(pool) {
             true -> prereg_system_standalone(pool, prog),
             _ -> {}
         };
@@ -2031,7 +2030,6 @@ public machine load_project_from_disk(
         pool: @mutable |pl_pool|::ProjectPool,
         prog: @mutable |pops|::ProgramArena
     )
-        requires pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
         terminates?
     {
         mutable dbuf: [u8; 512];
