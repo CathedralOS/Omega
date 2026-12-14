@@ -365,124 +365,123 @@ public machine test_execution_state_qualifications_and_step_loop()
     require_true(yield_done.should_retire_access_views && yield_done.should_return_yield);
 }
 
-public machine test_flat_visited_machines_and_scalar_entry_conditions()
+public machine test_machine_reachability_tracks_catalog_slots_across_sparse_word_boundaries()
     satisfies InterpreterExecutionCapabilitiesTests::run
     crashes? Trap
 {
-    mutable visited: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let r1: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], 0u64, 30u64);
-    require_true(r1.inserted && r1.new_count == 1u64);
-    let r2: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r1.new_count, 10u64);
-    require_true(r2.inserted && r2.new_count == 2u64);
-    let r3: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r2.new_count, 20u64);
-    require_true(r3.inserted && r3.new_count == 3u64);
+    mutable catalog: [u64; 66] = zero_value::<[u64; 66]>();
+    catalog[0] = 1;
+    fill_sparse_ids(@mutable catalog[..], 1);
+    catalog[65] = |cap|::U64_MAXIMUM;
+    require_true(|cap|::machine_reachability_word_count(0) == 0);
+    require_true(|cap|::machine_reachability_word_count(64) == 1);
+    require_true(|cap|::machine_reachability_word_count(66) == 2);
+    mutable visited: [u64; 2] = [0u64, 0u64];
+    let short: |cap|::VisitedInsertResult = |cap|::visit_machine(@catalog[..], @mutable visited[0..1], 1);
+    require_true(!short.ok && !short.inserted);
+    visit_all(@catalog[..], @mutable visited[..], 66);
+    require_true(!|cap|::machine_was_visited(@catalog[..], @visited[0..1], 1));
+    let missing: |cap|::VisitedInsertResult = |cap|::visit_machine(@catalog[..], @mutable visited[..], 2);
+    let invalid: |cap|::VisitedInsertResult = |cap|::visit_machine(@catalog[..], @mutable visited[..], 0);
+    require_true(!missing.ok && !invalid.ok);
+    require_true(!|cap|::machine_was_visited(@catalog[..], @visited[..], 2));
+    require_true(!|cap|::machine_was_visited(@catalog[..], @visited[..], 0));
 
-    // Negative twin: duplicate insert is a no-op (not overflowed) and sorted order stays [10, 20, 30].
-    let dup: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r3.new_count, 20u64);
-    require_true(!dup.inserted && !dup.overflowed && dup.new_count == 3u64);
-    require_true(visited[0u64] == 10u64 && visited[1u64] == 20u64 && visited[2u64] == 30u64);
-
-    // Capacity overflow distinguishes overflowed = true from duplicate insert.
-    mutable tiny_visited: [u64; 1] = [10u64];
-    let ovf_ins: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable tiny_visited[..], 1u64, 20u64);
-    require_true(!ovf_ins.inserted && ovf_ins.overflowed && ovf_ins.new_count == 1u64);
-
-    let rows: [|cap|::ScalarEntryConditionRow; 4] = [
-        |cap|::ScalarEntryConditionRow {
-            application_id: 1u64,
-            entry_machine_id: 10u64,
-            has_condition: true
-        },
-        |cap|::ScalarEntryConditionRow {
-            application_id: 2u64,
-            entry_machine_id: 20u64,
-            has_condition: false
-        },
-        |cap|::ScalarEntryConditionRow {
-            application_id: 3u64,
-            entry_machine_id: 99u64,
-            has_condition: true
-        },
-        |cap|::ScalarEntryConditionRow {
-            application_id: 4u64,
-            entry_machine_id: 30u64,
-            has_condition: true
+    machine fill_sparse_ids(
+        catalog: @mutable [u64],
+        slot: u64
+    )
+        requires slot <= 65, catalog.length == 66
+        terminates by 65 - slot
+    {
+        transition slot < 65 {
+            false -> {},
+            true -> {
+                catalog[slot] = 511 + slot;
+                fill_sparse_ids(catalog, slot + 1)
+            }
         }
-    ];
-    mutable out_apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
-        @rows[..],
-        4u64,
-        @visited[..],
-        dup.new_count,
-        @mutable out_apps[..]
-    );
-    require_true(kept.ok && kept.count == 2u64);
-    require_true(out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+    }
 
-    // Undersized condition output slice fails closed instead of silently truncating.
-    mutable tiny_apps: [u64; 1] = [0u64];
-    let trunc_kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
-        @rows[..],
-        4u64,
-        @visited[..],
-        dup.new_count,
-        @mutable tiny_apps[..]
-    );
-    require_true(!trunc_kept.ok);
+    machine visit_all(
+        catalog: @[u64],
+        visited: @mutable [u64],
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= catalog.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                let machine_id: u64 = catalog[remaining - 1];
+                require_true(!|cap|::machine_was_visited(catalog, visited, machine_id));
+                let first: |cap|::VisitedInsertResult = |cap|::visit_machine(catalog, visited, machine_id);
+                require_true(first.ok && first.inserted);
+                require_true(|cap|::machine_was_visited(catalog, visited, machine_id));
+                let duplicate: |cap|::VisitedInsertResult = |cap|::visit_machine(catalog, visited, machine_id);
+                require_true(duplicate.ok && !duplicate.inserted);
+                visit_all(catalog, visited, remaining - 1)
+            }
+        }
+    }
 }
 
-public machine test_dense_visited_idset_and_scalar_conditions()
+public machine test_reachable_scalar_entry_conditions_keep_declaration_order()
     satisfies InterpreterExecutionCapabilitiesTests::run
     crashes? Trap
 {
-    mutable visited: |cap|::DenseVisitedIdSet = |cap|::dense_visited_empty();
-    require_true(|cap|::dense_visited_insert(@mutable visited, 30u64));
-    require_true(|cap|::dense_visited_insert(@mutable visited, 10u64));
-    require_true(|cap|::dense_visited_insert(@mutable visited, 200u64));
-    require_true(|cap|::dense_visited_insert(@mutable visited, 512u64));
-    require_true(!|cap|::dense_visited_insert(@mutable visited, 200u64));
-    require_true(!|cap|::dense_visited_insert(@mutable visited, 512u64));
-    require_true(!visited.overflowed);
-    require_true(|cap|::dense_visited_contains(@visited, 10u64));
-    require_true(|cap|::dense_visited_contains(@visited, 200u64));
-    require_true(|cap|::dense_visited_contains(@visited, 512u64));
-    require_true(!|cap|::dense_visited_contains(@visited, 99u64));
-    require_true(!|cap|::dense_visited_contains(@visited, 777u64));
-
+    let catalog: [u64; 4] = [10u64, 99u64, 200u64, 512u64];
+    mutable visited: [u64; 1] = [0u64];
+    require_true(|cap|::visit_machine(@catalog[..], @mutable visited[..], 512).inserted);
+    require_true(|cap|::visit_machine(@catalog[..], @mutable visited[..], 10).inserted);
+    require_true(|cap|::visit_machine(@catalog[..], @mutable visited[..], 200).inserted);
     let rows: [|cap|::ScalarEntryConditionRow; 4] = [
+        |cap|::ScalarEntryConditionRow { application_id: 1, entry_machine_id: 10, has_condition: true },
         |cap|::ScalarEntryConditionRow {
-            application_id: 1u64,
-            entry_machine_id: 10u64,
-            has_condition: true
-        },
-        |cap|::ScalarEntryConditionRow {
-            application_id: 2u64,
-            entry_machine_id: 200u64,
+            application_id: 2,
+            entry_machine_id: 200,
             has_condition: false
         },
+        |cap|::ScalarEntryConditionRow { application_id: 3, entry_machine_id: 99, has_condition: true },
         |cap|::ScalarEntryConditionRow {
-            application_id: 3u64,
-            entry_machine_id: 99u64,
-            has_condition: true
-        },
-        |cap|::ScalarEntryConditionRow {
-            application_id: 4u64,
-            entry_machine_id: 512u64,
+            application_id: 4,
+            entry_machine_id: 512,
             has_condition: true
         }
     ];
-    mutable out_apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions_idset(@rows[..], 4u64, @visited, @mutable out_apps[..]);
-    require_true(kept.ok && kept.count == 2u64 && out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+    mutable applications: [u64; 2] = [0u64, 0u64];
+    let kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(@rows[..], @catalog[..], @visited[..], @mutable applications[..]);
+    require_true(kept.ok && kept.count == 2 && applications[0] == 1 && applications[1] == 4);
+    let short_output: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
+        @rows[..],
+        @catalog[..],
+        @visited[..],
+        @mutable applications[0..1]
+    );
+    require_true(!short_output.ok && short_output.count == 1);
+    let short_visited: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
+        @rows[..],
+        @catalog[..],
+        @visited[0..0],
+        @mutable applications[..]
+    );
+    require_true(!short_visited.ok && short_visited.count == 0);
+    let invalid: [|cap|::ScalarEntryConditionRow; 1] = [|cap|::ScalarEntryConditionRow { application_id: 0, entry_machine_id: 10, has_condition: true }];
+    let rejected: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
+        @invalid[..],
+        @catalog[..],
+        @visited[..],
+        @mutable applications[..]
+    );
+    require_true(!rejected.ok && rejected.count == 0);
+}
 
-    // Overflowed DenseVisitedIdSet fails closed during condition collection.
-    visited.overflow_count = |cap|::DENSE_VISITED_OVERFLOW_CAP;
-    require_true(!|cap|::dense_visited_insert(@mutable visited, 999u64));
-    require_true(visited.overflowed);
-    let ovf_kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions_idset(@rows[..], 4u64, @visited, @mutable out_apps[..]);
-    require_true(!ovf_kept.ok);
-
+public machine test_mixed_host_atom_aliases_and_unknown_claim_origins_are_rejected()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+{
     // Unrestricted + Affine/Linear pair sharing the same opaque_identity must refuse aliasing.
     let mixed_atoms: [|sat|::SortedProjectedHostAtom; 2] = [
         |sat|::SortedProjectedHostAtom {

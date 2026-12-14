@@ -7,7 +7,7 @@ use terminal_semantics::callable_values::{
     BoundCallableValues, CallableValuePreparationError, CallableValueView,
 };
 use terminal_semantics::descriptor_results::{FlatIdMap, terminal_access_origin_graph};
-use terminal_semantics::{AccessRamOriginAnalysis, ModuleAnalyses};
+use terminal_semantics::{AccessRamOriginAnalysis, MachineReachability, ModuleAnalyses};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalUnsupportedCapability {
@@ -521,13 +521,19 @@ fn check_reach(
     // Filled only while collecting witnesses. Each pending callee receives
     // the ordinal of the machine that scheduled it.
     let mut pending_parents = Vec::new();
-    let mut visited = arena::IdSet::<MachineId>::new();
+    let mut visited = MachineReachability::new(&program.catalogs);
     let mut block_positions: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
     let mut blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
     let mut visited_blocks: Vec<bool> = Vec::new();
     while let Some(machine_id) = pending.pop() {
         let parent = pending_parents.pop();
-        if !visited.insert(machine_id) {
+        let (machine, first_visit) =
+            visited
+                .visit(machine_id)
+                .ok_or(TerminalInterpretError::VerifiedCallTargetMissing(
+                    machine_id,
+                ))?;
+        if !first_visit {
             continue;
         }
         let ordinal = paths.as_deref_mut().map(|paths| {
@@ -543,7 +549,6 @@ fn check_reach(
                 }
             }
         };
-        let machine = program.verified_machine(machine_id)?;
         if machine.declaration.is_some()
             && scalar_scope
                 .is_some_and(|scope| !scope.admits_machine(&program.catalogs, machine_id))
@@ -1021,14 +1026,12 @@ fn check_reach(
             .collect();
         let graph = terminal_access_origin_graph(&program.catalogs, &selected_calls);
         if let Some(graph) = graph {
-            let visited_machines: Vec<MachineId> = visited.iter().collect();
-            let mut origins =
-                AccessRamOriginAnalysis::new(&program.catalogs, &graph, &visited_machines, entry)
-                    .with_private_entry_roots(
-                        private_entry_ram
-                            .iter()
-                            .map(|recipe| recipe.input().clone()),
-                    );
+            let mut origins = AccessRamOriginAnalysis::new(&visited, &graph, entry)
+                .with_private_entry_roots(
+                    private_entry_ram
+                        .iter()
+                        .map(|recipe| recipe.input().clone()),
+                );
             let mut internally_bound = Vec::new();
             let mut unresolved = Vec::new();
             for (machine, position, boundary, arguments) in access_candidates {

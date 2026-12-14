@@ -619,9 +619,8 @@ public machine retain_excluding_sorted_u64(
 }
 
 public data VisitedInsertResult [copy] {
+    ok: bool;
     inserted: bool;
-    overflowed: bool;
-    new_count: u64;
 }
 
 public data ConditionCollectResult [copy] {
@@ -670,234 +669,106 @@ machine lower_bound_u64(
     }
 }
 
-machine shift_u64_right(
-    values: @mutable [u64],
-    insert_at: u64,
-    cursor: u64
-)
-    requires insert_at <= cursor
-    requires cursor < values.length
-    terminates by cursor - insert_at
-{
-    transition cursor > insert_at {
-        false -> {},
-        true -> {
-            let prev: u64 = cursor - 1u64;
-            values[cursor] = values[prev];
-            shift_u64_right(values, insert_at, prev)
-        }
-    }
-}
-
-// Mirrors `capabilities.rs` flat sorted `visited: Vec<MachineId>` insertion (no BTreeSet).
-public machine insert_visited_machine_sorted(
-    visited: @mutable [u64],
-    visited_count: u64,
+// The admitted catalog is sorted by nonzero machine ID. Resolve common
+// dense IDs directly and keep sparse IDs in the same catalog-sized bitset.
+// Return catalog.length on a miss.
+machine machine_position(
+    catalog: @[u64],
     machine_id: u64
-) -> VisitedInsertResult
-    requires visited_count <= visited.length
-    ensures result.new_count <= visited.length
+) -> u64
+    ensures result <= catalog.length
 {
-    let slot: u64 = lower_bound_u64(@visited[0u64..visited_count], 0u64, visited_count, machine_id);
-    match slot < visited_count && visited[slot] == machine_id {
-        true -> VisitedInsertResult { inserted: false, overflowed: false, new_count: visited_count },
-        false ->
-            match visited_count < visited.length && slot <= visited_count {
-                true -> {
-                    shift_u64_right(visited, slot, visited_count);
-                    visited[slot] = machine_id;
-                    VisitedInsertResult {
-                        inserted: true,
-                        overflowed: false,
-                        new_count: visited_count + 1u64
-                    }
-                },
-                false -> VisitedInsertResult { inserted: false, overflowed: true, new_count: visited_count }
-            }
-    }
-}
-
-machine filter_scalar_conditions_loop(
-    rows: @[ScalarEntryConditionRow],
-    row_count: u64,
-    row_index: u64,
-    visited: @[u64],
-    visited_count: u64,
-    out_applications: @mutable [u64],
-    write_count: u64
-) -> ConditionCollectResult
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    requires visited_count <= visited.length
-    requires write_count <= out_applications.length
-    ensures result.count <= out_applications.length
-    terminates by row_count - row_index
-{
-    transition row_index < row_count {
-        false -> ConditionCollectResult { ok: true, count: write_count },
-        true -> {
-            let row: ScalarEntryConditionRow = rows[row_index];
-            let keep: bool = row.has_condition && sorted_u64_contains(visited, 0u64, visited_count, row.entry_machine_id);
-            transition keep {
-                true ->
-                    match write_count < out_applications.length {
-                        true -> {
-                            out_applications[write_count] = row.application_id;
-                            filter_scalar_conditions_loop(rows, row_count, row_index + 1u64, visited, visited_count, out_applications, write_count + 1u64)
-                        },
-                        false -> ConditionCollectResult { ok: false, count: write_count }
-                    },
-                false -> filter_scalar_conditions_loop(rows, row_count, row_index + 1u64, visited, visited_count, out_applications, write_count)
+    transition {
+        machine_id == 0 -> catalog.length,
+        machine_id > 0 && machine_id <= catalog.length && catalog[machine_id - 1] == machine_id -> machine_id - 1,
+        _ -> {
+            let slot: u64 = lower_bound_u64(catalog, 0, catalog.length, machine_id);
+            match slot < catalog.length && catalog[slot] == machine_id {
+                true -> slot,
+                false -> catalog.length
             }
         }
     }
 }
 
-// Mirrors `capabilities.rs` scalar entry condition filtering against flat sorted `visited`.
+public machine machine_reachability_word_count(
+    machine_count: u64
+) -> u64 {
+    match machine_count == 0 {
+        true -> 0,
+        false -> (machine_count - 1) / 64 + 1
+    }
+}
+
+// Supply zeroed words for a new traversal. A duplicate is a successful
+// visit. Missing machine IDs and insufficient scratch stop the walk.
+public machine visit_machine(
+    catalog: @[u64],
+    visited: @mutable [u64],
+    machine_id: u64
+) -> VisitedInsertResult {
+    let slot: u64 = machine_position(catalog, machine_id);
+    let word: u64 = slot / 64;
+    match slot < catalog.length && word < visited.length && machine_reachability_word_count(catalog.length) <= visited.length {
+        false -> VisitedInsertResult { .. },
+        true -> {
+            let mask: u64 = 1u64 << (slot % 64);
+            let first_visit: bool = (visited[word] & mask) == 0;
+            visited[word] = visited[word] | mask;
+            VisitedInsertResult { ok: true, inserted: first_visit }
+        }
+    }
+}
+
+public machine machine_was_visited(
+    catalog: @[u64],
+    visited: @[u64],
+    machine_id: u64
+) -> bool {
+    let slot: u64 = machine_position(catalog, machine_id);
+    let word: u64 = slot / 64;
+    machine_reachability_word_count(catalog.length) <= visited.length && slot < catalog.length && word < visited.length && (visited[word] & (1u64 << (slot % 64))) != 0
+}
+
 public machine collect_reachable_scalar_entry_conditions(
     rows: @[ScalarEntryConditionRow],
-    row_count: u64,
+    catalog: @[u64],
     visited: @[u64],
-    visited_count: u64,
-    out_applications: @mutable [u64]
+    applications: @mutable [u64]
 ) -> ConditionCollectResult
-    requires row_count <= rows.length
-    requires visited_count <= visited.length
-    ensures result.count <= out_applications.length
+    ensures result.count <= applications.length
 {
-    filter_scalar_conditions_loop(rows, row_count, 0u64, visited, visited_count, out_applications, 0u64)
-}
-
-// O(1) dense bitset + sparse overflow set mirroring `arena::IdSet` in
-// `capabilities.rs` (reachable machines) and `boundary_effects/results.rs` (visited types).
-public const DENSE_VISITED_LIMIT: u64 = 256u64;
-public const DENSE_VISITED_OVERFLOW_CAP: u64 = 32u64;
-
-public data DenseVisitedIdSet [copy] {
-    words: [u64; 4];
-    overflow: [u64; 32];
-    overflow_count: u64;
-    overflowed: bool;
-}
-
-public machine dense_visited_empty(
-) -> DenseVisitedIdSet {
-    zero_value::<DenseVisitedIdSet>()
-}
-
-machine dense_visited_overflow_contains(
-    set: @DenseVisitedIdSet,
-    target_id: u64,
-    entry_index: u64
-) -> bool
-    requires entry_index <= DENSE_VISITED_OVERFLOW_CAP
-    terminates by DENSE_VISITED_OVERFLOW_CAP - entry_index
-{
-    match entry_index < set.overflow_count && entry_index < DENSE_VISITED_OVERFLOW_CAP {
-        false -> false,
-        true ->
-            match set.overflow[entry_index] == target_id {
-                true -> true,
-                false -> dense_visited_overflow_contains(set, target_id, entry_index + 1u64)
-            }
+    transition machine_reachability_word_count(catalog.length) <= visited.length {
+        false -> ConditionCollectResult { .. },
+        true -> collect(rows, catalog, visited, applications, 0, 0)
     }
-}
 
-public machine dense_visited_contains(
-    set: @DenseVisitedIdSet,
-    target_id: u64
-) -> bool {
-    match target_id < DENSE_VISITED_LIMIT {
-        true -> {
-            let word_index: u64 = target_id >> 6u64;
-            let bit_mask: u64 = 1u64 << (target_id & 63u64);
-            (set.words[word_index] & bit_mask) != 0u64
-        },
-        false -> dense_visited_overflow_contains(set, target_id, 0u64)
-    }
-}
-
-public machine dense_visited_insert(
-    set: @mutable DenseVisitedIdSet,
-    target_id: u64
-) -> bool {
-    match target_id < DENSE_VISITED_LIMIT {
-        true -> {
-            let word_index: u64 = target_id >> 6u64;
-            let bit_mask: u64 = 1u64 << (target_id & 63u64);
-            match (set.words[word_index] & bit_mask) != 0u64 {
-                true -> false,
-                false -> {
-                    set.words[word_index] = set.words[word_index] | bit_mask;
-                    true
+    machine collect(
+        rows: @[ScalarEntryConditionRow],
+        catalog: @[u64],
+        visited: @[u64],
+        applications: @mutable [u64],
+        row_index: u64,
+        count: u64
+    ) -> ConditionCollectResult
+        requires row_index <= rows.length, count <= applications.length
+        ensures result.count <= applications.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            false -> ConditionCollectResult { ok: true, count: count },
+            true -> {
+                let row: ScalarEntryConditionRow = rows[row_index];
+                transition {
+                    !row.has_condition || !machine_was_visited(catalog, visited, row.entry_machine_id) ->
+                        collect(rows, catalog, visited, applications, row_index + 1, count),
+                    count < applications.length && row.application_id != 0 -> {
+                        applications[count] = row.application_id;
+                        collect(rows, catalog, visited, applications, row_index + 1, count + 1)
+                    },
+                    _ -> ConditionCollectResult { ok: false, count: count }
                 }
             }
-        },
-        false ->
-            match dense_visited_overflow_contains(set, target_id, 0u64) {
-                true -> false,
-                false ->
-                    match set.overflow_count < DENSE_VISITED_OVERFLOW_CAP {
-                        false -> {
-                            set.overflowed = true;
-                            false
-                        },
-                        true -> {
-                            let entry_index: u64 = set.overflow_count;
-                            set.overflow[entry_index] = target_id;
-                            set.overflow_count = entry_index + 1u64;
-                            true
-                        }
-                    }
-            }
-    }
-}
-
-machine filter_scalar_conditions_idset_loop(
-    rows: @[ScalarEntryConditionRow],
-    row_count: u64,
-    row_index: u64,
-    visited: @DenseVisitedIdSet,
-    out_applications: @mutable [u64],
-    write_count: u64
-) -> ConditionCollectResult
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    requires write_count <= out_applications.length
-    ensures result.count <= out_applications.length
-    terminates by row_count - row_index
-{
-    transition row_index < row_count {
-        false -> ConditionCollectResult { ok: true, count: write_count },
-        true -> {
-            let row: ScalarEntryConditionRow = rows[row_index];
-            let keep: bool = row.has_condition && dense_visited_contains(visited, row.entry_machine_id);
-            transition keep {
-                true ->
-                    match write_count < out_applications.length {
-                        true -> {
-                            out_applications[write_count] = row.application_id;
-                            filter_scalar_conditions_idset_loop(rows, row_count, row_index + 1u64, visited, out_applications, write_count + 1u64)
-                        },
-                        false -> ConditionCollectResult { ok: false, count: write_count }
-                    },
-                false -> filter_scalar_conditions_idset_loop(rows, row_count, row_index + 1u64, visited, out_applications, write_count)
-            }
         }
-    }
-}
-
-public machine collect_reachable_scalar_entry_conditions_idset(
-    rows: @[ScalarEntryConditionRow],
-    row_count: u64,
-    visited: @DenseVisitedIdSet,
-    out_applications: @mutable [u64]
-) -> ConditionCollectResult
-    requires row_count <= rows.length
-    ensures result.count <= out_applications.length
-{
-    match visited.overflowed || visited.overflow_count > DENSE_VISITED_OVERFLOW_CAP {
-        true -> ConditionCollectResult { ok: false, count: 0u64 },
-        false -> filter_scalar_conditions_idset_loop(rows, row_count, 0u64, visited, out_applications, 0u64)
     }
 }
