@@ -261,4 +261,9 @@ machine checked_path_request_publication(
     ir.insts[1].type_id = |psi|::TY_DATA_BASE + 6;
     |parity|::require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.op_build_request[1] == 0);
+
+    // Failed append must not mark the module as a build invocation.
+    |pw_cod|::reset_psi_module(m);
+    cs.ok = false;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && !m.build_invocation);
 }

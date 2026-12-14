@@ -26,7 +26,12 @@ public machine publish_checked_build(
             transition file > 0 {
                 true -> {
                     let ok: bool = walk(source, declarations, file, bodies, checks, program, 0);
-                    program.build_invocation = true;
+                    match ok {
+                        true -> {
+                            program.build_invocation = true;
+                        },
+                        false -> {}
+                    };
                     ok
                 },
                 _ -> false
@@ -73,7 +78,12 @@ public machine publish_checked_build_machine(
     transition file > 0 {
         true -> {
             let ok: bool = append_machine(source, declarations, file, body, checked, program);
-            program.build_invocation = true;
+            match ok {
+                true -> {
+                    program.build_invocation = true;
+                },
+                false -> {}
+            };
             ok
         },
         _ -> false

@@ -3,10 +3,10 @@
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/admission/`:
 // - `checking.rs`
 // - `admission.rs`
-// `BuildSubjectValidation` tags (`checking.rs`).
-public const SUBJECT_VAL_CHECKED: u8 = 0u8;
+// `BuildSubjectValidation` tags (`checking.rs`), matching `evaluation_config.omg`.
+public const SUBJECT_VAL_ENTRY_ONLY: u8 = 0u8;
 public const SUBJECT_VAL_NEEDS_OWNER_CHECK: u8 = 1u8;
-public const SUBJECT_VAL_ENTRY_ONLY: u8 = 2u8;
+public const SUBJECT_VAL_CHECKED: u8 = 2u8;
 
 // Status codes for checking and Build program admission.
 public const CHECK_OK: u8 = 0u8;
@@ -25,6 +25,7 @@ public const CHECK_ERR_MISSING_SELECTIONS: u8 = 12u8;
 public const CHECK_ERR_SELECTIONS_REFUSED: u8 = 13u8;
 public const CHECK_ERR_ARTIFACT_ONLY_CONTRACT: u8 = 14u8;
 public const CHECK_ERR_CAPACITY: u8 = 15u8;
+public const CHECK_ERR_INVALID_SUBJECT_VALIDATION: u8 = 16u8;
 
 // ---------------------------------------------------------------------------
 // 1. Rejoined Build constant settlement (`checking.rs`)
@@ -65,34 +66,43 @@ public machine precheck_rejoined_build_slice(
     subject_validation: u8,
     reads: @[ConstantReadRow]
 ) -> SettlePrecheckOutcome {
-    match folded_under_providers {
+    match subject_validation > SUBJECT_VAL_CHECKED {
         true -> SettlePrecheckOutcome {
-                status: CHECK_ERR_FOLDED_UNDER_PROVIDERS,
+                status: CHECK_ERR_INVALID_SUBJECT_VALIDATION,
                 refusal_count: 1u64,
                 check_subject: false
             },
-        _ ->
-            match reads.length == 0u64 && subject_validation != SUBJECT_VAL_NEEDS_OWNER_CHECK {
+        false ->
+            match folded_under_providers {
                 true -> SettlePrecheckOutcome {
-                        status: CHECK_OK_NOOP,
-                        refusal_count: 0u64,
+                        status: CHECK_ERR_FOLDED_UNDER_PROVIDERS,
+                        refusal_count: 1u64,
                         check_subject: false
                     },
-                _ -> {
-                    let bad: u64 = count_bad_reads(reads, 0u64, 0u64);
-                    match bad > 0u64 {
+                _ ->
+                    match reads.length == 0u64 && subject_validation != SUBJECT_VAL_NEEDS_OWNER_CHECK {
                         true -> SettlePrecheckOutcome {
-                                status: CHECK_ERR_UNREJOINABLE_CONSTANTS,
-                                refusal_count: bad,
+                                status: CHECK_OK_NOOP,
+                                refusal_count: 0u64,
                                 check_subject: false
                             },
-                        _ -> SettlePrecheckOutcome {
-                                status: CHECK_OK_SETTLE,
-                                refusal_count: 0u64,
-                                check_subject: subject_validation != SUBJECT_VAL_ENTRY_ONLY
+                        _ -> {
+                            let bad: u64 = count_bad_reads(reads, 0u64, 0u64);
+                            match bad > 0u64 {
+                                true -> SettlePrecheckOutcome {
+                                        status: CHECK_ERR_UNREJOINABLE_CONSTANTS,
+                                        refusal_count: bad,
+                                        check_subject: false
+                                    },
+                                _ ->
+                                    SettlePrecheckOutcome {
+                                        status: CHECK_OK_SETTLE,
+                                        refusal_count: 0u64,
+                                        check_subject: subject_validation != SUBJECT_VAL_ENTRY_ONLY
+                                    }
                             }
+                        }
                     }
-                }
             }
     }
 
@@ -233,8 +243,7 @@ machine sort_resolved(
             insert_val(rows, i);
             sort_resolved(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_val(
@@ -254,12 +263,10 @@ machine sort_resolved(
                         rs[j] = tmp;
                         insert_val(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -432,21 +439,26 @@ public data SourceIdentityRow [copy] {
     package_owner_id: u64;
 }
 
+data RejoinLookup [copy] {
+    found: bool;
+    original_id: u32;
+}
+
 machine find_rejoined_original(
     rejoins: @[SourceRejoinEdge],
     selected_id: u32,
     idx: u64
-) -> u32
+) -> RejoinLookup
     requires idx <= rejoins.length
     terminates by rejoins.length - idx
 {
     transition idx < rejoins.length {
         true ->
             match rejoins[idx].selected_id == selected_id {
-                true -> rejoins[idx].original_id,
+                true -> RejoinLookup { found: true, original_id: rejoins[idx].original_id },
                 _ -> find_rejoined_original(rejoins, selected_id, idx + 1u64)
             },
-        _ -> 0u32
+        _ -> RejoinLookup { found: false, original_id: 0u32 }
     }
 }
 
@@ -482,10 +494,10 @@ public machine check_unbind_provisional_owner(
     match !has_declaration {
         true -> CHECK_OK,
         _ -> {
-            let orig: u32 = find_rejoined_original(rejoins, checked_source.source_id, 0u64);
-            let rejoined: bool = orig != 0u32;
+            let orig: RejoinLookup = find_rejoined_original(rejoins, checked_source.source_id, 0u64);
+            let rejoined: bool = orig.found;
             let target_id: u32 = match rejoined {
-                true -> orig,
+                true -> orig.original_id,
                 _ -> checked_source.source_id
             };
             let uidx: u64 = find_source_row(unowned_sources, target_id, 0u64);

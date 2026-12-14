@@ -66,15 +66,37 @@ public data PublishedBehaviorExclusion [copy] {
     span_len: u32;
 }
 
+public data PublishBehaviorExclusionResult [copy] {
+    ok: bool;
+    exclusion: PublishedBehaviorExclusion;
+}
+
 public machine behavior_exclusion_publish(
     authored: AuthoredBehaviorExclusion
-) -> PublishedBehaviorExclusion {
-    PublishedBehaviorExclusion {
-        kind: authored.kind,
-        value_code: authored.value_code,
-        service_identity_id: authored.service_identity_id,
-        span_start: authored.span_start,
-        span_len: authored.span_len
+) -> PublishBehaviorExclusionResult {
+    match authored.kind <= EXCL_SERVICE {
+        true ->
+            PublishBehaviorExclusionResult {
+                ok: true,
+                exclusion: PublishedBehaviorExclusion {
+                    kind: authored.kind,
+                    value_code: authored.value_code,
+                    service_identity_id: authored.service_identity_id,
+                    span_start: authored.span_start,
+                    span_len: authored.span_len
+                }
+            },
+        false ->
+            PublishBehaviorExclusionResult {
+                ok: false,
+                exclusion: PublishedBehaviorExclusion {
+                    kind: 0u8,
+                    value_code: 0u32,
+                    service_identity_id: 0u32,
+                    span_start: 0u32,
+                    span_len: 0u32
+                }
+            }
     }
 }
 

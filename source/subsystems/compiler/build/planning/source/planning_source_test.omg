@@ -14,8 +14,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -132,6 +131,13 @@ public machine test_product_query_dependencies_and_frontiers()
         |product_queries|::QueryFrontierKey { base_inputs_digest: 33u64, frontier_digest: 99u64 },
         0u64
     ) == 2u64);
+
+    // Positive/negative twins for find_query_input_frontier: frontier_index == binding_count must be found (no sentinel collision).
+    let bindings: [|product_queries|::QueryInputFrontierBinding; 1] = [|product_queries|::QueryInputFrontierBinding { inputs_digest: 777u64, frontier_index: 1u64 }];
+    let hit_b: |product_queries|::QueryInputFrontierLookup = |product_queries|::find_query_input_frontier(@bindings[..], 1u64, 777u64, 0u64);
+    require_true(hit_b.found && hit_b.frontier_index == 1u64);
+    let miss_b: |product_queries|::QueryInputFrontierLookup = |product_queries|::find_query_input_frontier(@bindings[..], 1u64, 888u64, 0u64);
+    require_true(!miss_b.found);
 }
 
 public machine test_source_orchestration_and_successor_providers()

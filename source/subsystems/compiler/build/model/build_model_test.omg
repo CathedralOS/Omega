@@ -174,10 +174,21 @@ public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
     |acc|::lease_truncate_cells(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 1u64);
     require_true(bufs.sponsor_a.live_storage_cells == 1u64 && bufs.sponsor_a.live_payload_bytes == 8u64);
 
-    // Sibling invocation lease cannot be absorbed into left.
+    // Sibling invocation lease cannot be absorbed into left, grown/shrunk against inv_a, or released against inv_a.
     mutable sib: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
     require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_b, 1u64, 0u64, @mutable sib).error == |c|::ACC_OK);
     require_true(|acc|::lease_absorb(@mutable left, @mutable sib).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|acc|::lease_grow(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable sib, 1u64, 0u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|acc|::lease_shrink(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable sib, 1u64, 0u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable sib);
+    require_true(sib.cells == 1u64 && bufs.inv_b.live_storage_cells == 1u64);
+
+    // Cross-sponsor invocation charges are rejected fail-closed.
+    require_true(|acc|::sponsor_new(99u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    require_true(|acc|::invocation_charge_work(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|acc|::invocation_charge_build_log_bytes(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|acc|::invocation_charge_fs_attempt(@mutable bufs.sponsor_b, @mutable bufs.inv_a).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|acc|::invocation_charge_result_custody(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
 
     |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_b, @mutable sib);
     |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left);
@@ -354,8 +365,12 @@ public machine test_build_time_value_retained_cells_and_payload_bytes(
         span_start: 10u32,
         span_len: 20u32
     };
-    let pub_ex: |val|::PublishedBehaviorExclusion = |val|::behavior_exclusion_publish(authored);
-    require_true(pub_ex.kind == |val|::EXCL_CRASH_CAUSE && pub_ex.value_code == 3u32 && pub_ex.span_start == 10u32 && pub_ex.span_len == 20u32);
+    let pub_res: |val|::PublishBehaviorExclusionResult = |val|::behavior_exclusion_publish(authored);
+    require_true(pub_res.ok && pub_res.exclusion.kind == |val|::EXCL_CRASH_CAUSE && pub_res.exclusion.value_code == 3u32 && pub_res.exclusion.span_start == 10u32
+        && pub_res.exclusion.span_len == 20u32);
+    mutable bad_auth: |val|::AuthoredBehaviorExclusion = authored;
+    bad_auth.kind = 99u8;
+    require_true(!|val|::behavior_exclusion_publish(bad_auth).ok);
 }
 
 public machine test_admitted_invocation_receipt_and_pending_conditions(
@@ -645,4 +660,13 @@ public machine test_sponsored_and_unsponsored_work_meters(
     require_true(!|wk|::meter_is_sponsored(@free_meter));
     require_true(|wk|::meter_charge_unsponsored(@mutable free_meter, 100u64) == |wk|::WORK_METER_OK);
     require_true(free_meter.total_units == 100u64 && bufs.inv_a.work_units == 9u64);
+
+    // Sponsored meter rejects cross-invocation and cross-sponsor charges/flushes without mutating state.
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 22u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_b) == |c|::ACC_OK);
+    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_b, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_b) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(|acc|::sponsor_new(77u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(bufs.inv_b.work_units == 0u64 && bufs.sponsor_b.work_units == 0u64 && meter.total_units == 9u64);
 }

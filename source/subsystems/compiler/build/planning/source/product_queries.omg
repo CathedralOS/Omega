@@ -119,12 +119,17 @@ public machine validate_product_query_dependencies(
     validate_query_dependencies_step(requests, request_count, 0u64, dependencies, dependency_count, 0u64, selected_packages_out)
 }
 
+public data QueryInputFrontierLookup [copy] {
+    found: bool;
+    frontier_index: u64;
+}
+
 public machine find_query_input_frontier(
     bindings: @[QueryInputFrontierBinding],
     binding_count: u64,
     target_inputs_digest: u64,
     binding_index: u64
-) -> u64
+) -> QueryInputFrontierLookup
     requires binding_count <= bindings.length
     requires binding_index <= binding_count
     terminates by binding_count - binding_index
@@ -132,10 +137,13 @@ public machine find_query_input_frontier(
     match binding_index < binding_count {
         true ->
             match bindings[binding_index].inputs_digest == target_inputs_digest {
-                true -> bindings[binding_index].frontier_index,
+                true -> QueryInputFrontierLookup {
+                        found: true,
+                        frontier_index: bindings[binding_index].frontier_index
+                    },
                 false -> find_query_input_frontier(bindings, binding_count, target_inputs_digest, binding_index + 1u64)
             },
-        false -> binding_count
+        false -> QueryInputFrontierLookup { found: false, frontier_index: 0u64 }
     }
 }
 

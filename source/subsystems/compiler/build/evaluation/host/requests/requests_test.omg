@@ -478,4 +478,90 @@ public machine test_workspace_catalogs_and_dependency_options()
         true -> {},
         false -> fail()
     };
+
+    // Unknown option kind must fail closed with OPT_ERR_INVALID_OPTION instead of granting inherit_network.
+    mutable bad_sets: [|opts|::IssuedOptionRow; 1];
+    bad_sets[0u64] = |opts|::IssuedOptionRow {
+        opaque_identity: |opts|::SET_BASE,
+        structural_type: 22u64,
+        prior: |opts|::NO_PRIOR_SET,
+        kind: 99u8,
+        service_slot: 0u64,
+        span_a: sp_app,
+        span_b: sp_app
+    };
+    let bad_kind_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @bad_sets[..],
+        1u64,
+        |opts|::SET_BASE,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match bad_kind_summary.status == |opts|::OPT_ERR_INVALID_OPTION && !bad_kind_summary.inherit_network {
+        true -> {},
+        false -> fail()
+    };
+
+    // Out-of-bounds PathSpans fail closed instead of bypassing duplicate detection.
+    let oob_span: |wc|::PathSpan = |wc|::PathSpan { offset: 10u64, len: 5u64 };
+    let bad_def: |opts|::OptionIssueResult = |opts|::issue_deferred_service(@pool[..], @mutable deferred[..], @mutable deferred_count, oob_span, 11u64);
+    match bad_def.status == |opts|::OPT_ERR_INVALID_PATH {
+        true -> {},
+        false -> fail()
+    };
+
+    bad_sets[0u64].kind = |opts|::OPTION_PROGRAM;
+    bad_sets[0u64].span_a = oob_span;
+    let bad_prog_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @bad_sets[..],
+        1u64,
+        |opts|::SET_BASE,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match bad_prog_summary.status == |opts|::OPT_ERR_INVALID_PATH {
+        true -> {},
+        false -> fail()
+    };
+
+    let c_oob: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(
+        @mutable members[..],
+        @mutable member_count,
+        0u64,
+        7u64,
+        oob_span.offset,
+        oob_span.len,
+        7u64
+    );
+    mutable oob_out: [|wc|::PathSpan; 4];
+    let res_oob: |wc|::CatalogResolveResult = |wc|::resolve_workspace_paths(
+        @members[..],
+        member_count,
+        @pool[..],
+        c_oob.opaque_identity,
+        7u64,
+        @mutable oob_out[..]
+    );
+    match res_oob.status == |wc|::CATALOG_ERR_INVALID_PATH {
+        true -> {},
+        false -> fail()
+    };
 }

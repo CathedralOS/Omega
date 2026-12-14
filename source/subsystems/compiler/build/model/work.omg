@@ -9,6 +9,7 @@ public const WORK_METER_ERR_QUANTUM_ZERO: u8 = 1u8;
 public const WORK_METER_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
 public const WORK_METER_ERR_OVERFLOW: u8 = 3u8;
 public const WORK_METER_ERR_EXHAUSTED: u8 = 4u8;
+public const WORK_METER_ERR_ACCOUNT_MISMATCH: u8 = 5u8;
 
 public data EvaluationWorkMeter [copy] {
     invocation_id: u64;
@@ -82,19 +83,28 @@ public machine meter_flush_sponsored(
     sponsor: @mutable |acc|::BuildEvaluationSponsor,
     inv: @mutable |acc|::EvaluationInvocationAccount
 ) -> u8 {
-    match meter.pending_units == 0u64 || !meter.sponsored {
+    match !meter.sponsored {
         true -> WORK_METER_OK,
-        _ -> {
-            let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, meter.pending_units);
-            match res.error {
-                0u8 -> {
-                    meter.pending_units = 0u64;
-                    WORK_METER_OK
-                },
-                5u8 -> WORK_METER_ERR_OVERFLOW,
-                _ -> WORK_METER_ERR_EXHAUSTED
+        false ->
+            match meter.invocation_id == inv.invocation_id && inv.sponsor_id == sponsor.sponsor_id {
+                false -> WORK_METER_ERR_ACCOUNT_MISMATCH,
+                true ->
+                    match meter.pending_units == 0u64 {
+                        true -> WORK_METER_OK,
+                        _ -> {
+                            let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, meter.pending_units);
+                            match res.error {
+                                0u8 -> {
+                                    meter.pending_units = 0u64;
+                                    WORK_METER_OK
+                                },
+                                5u8 -> WORK_METER_ERR_OVERFLOW,
+                                8u8 -> WORK_METER_ERR_ACCOUNT_MISMATCH,
+                                _ -> WORK_METER_ERR_EXHAUSTED
+                            }
+                        }
+                    }
             }
-        }
     }
 }
 
@@ -116,28 +126,33 @@ public machine meter_charge_sponsored(
                     meter.total_units = next_total.value;
                     WORK_METER_OK
                 },
-                _ -> {
-                    let should_pay: bool = !meter.has_quantum || next_pending.value >= meter.quantum;
-                    match should_pay {
+                _ ->
+                    match meter.invocation_id == inv.invocation_id && inv.sponsor_id == sponsor.sponsor_id {
+                        false -> WORK_METER_ERR_ACCOUNT_MISMATCH,
                         true -> {
-                            let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, next_pending.value);
-                            match res.error {
-                                0u8 -> {
-                                    meter.pending_units = 0u64;
+                            let should_pay: bool = !meter.has_quantum || next_pending.value >= meter.quantum;
+                            match should_pay {
+                                true -> {
+                                    let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, next_pending.value);
+                                    match res.error {
+                                        0u8 -> {
+                                            meter.pending_units = 0u64;
+                                            meter.total_units = next_total.value;
+                                            WORK_METER_OK
+                                        },
+                                        5u8 -> WORK_METER_ERR_OVERFLOW,
+                                        8u8 -> WORK_METER_ERR_ACCOUNT_MISMATCH,
+                                        _ -> WORK_METER_ERR_EXHAUSTED
+                                    }
+                                },
+                                _ -> {
+                                    meter.pending_units = next_pending.value;
                                     meter.total_units = next_total.value;
                                     WORK_METER_OK
-                                },
-                                5u8 -> WORK_METER_ERR_OVERFLOW,
-                                _ -> WORK_METER_ERR_EXHAUSTED
+                                }
                             }
-                        },
-                        _ -> {
-                            meter.pending_units = next_pending.value;
-                            meter.total_units = next_total.value;
-                            WORK_METER_OK
                         }
                     }
-                }
             }
     }
 }
