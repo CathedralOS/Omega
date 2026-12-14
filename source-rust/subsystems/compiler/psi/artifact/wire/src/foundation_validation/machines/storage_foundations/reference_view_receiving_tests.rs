@@ -355,7 +355,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     );
     // Saving the field loan before recasting it must give the same answer
     // as a direct view. Its u64 presentation alone cannot prove eight bytes.
-    let saved = |module: &TerminalModule, replaced: bool, moved: bool| {
+    let saved = |module: &TerminalModule, replaced, moved, intermediate| {
         let mut body = machine.clone();
         let define = |body: &mut TerminalMachine, mut op: Operation| {
             let next = body.blocks[0].operations.len() as u64 + 1;
@@ -403,6 +403,21 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
                 ..formation.clone()
             });
         }
+        if let Some(previous) = intermediate {
+            // A second cast must still measure the field behind the first view.
+            let mut view = formation.clone();
+            let OperationKind::EstablishReference {
+                source,
+                storage: Some(storage),
+            } = &mut view.kind
+            else {
+                unreachable!()
+            };
+            source.place = descriptor;
+            source.path = vec![StructuralPathSegment::Referent];
+            *storage = previous;
+            descriptor = define(&mut body, view);
+        }
         if moved {
             let mut transfer = formation.clone();
             transfer.kind = OperationKind::MoveStructuralValue {
@@ -424,13 +439,20 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         body.blocks[0].operations.push(child.clone());
         validate_establish_reference(module, &body, &child)
     };
+    let whole = |bits| ReferenceStorageView {
+        byte_offset: offset,
+        window_end: None,
+        stored_scalar: Some(scalar(bits)),
+    };
     for moved in [false, true] {
-        assert_eq!(
-            saved(&module, false, moved),
-            Err(CodecError::MalformedStructuralFoundation(
-                "reference establishment has incompatible source storage geometry"
-            ))
-        );
+        for intermediate in [None, Some(whole(64)), Some(whole(32))] {
+            assert_eq!(
+                saved(&module, false, moved, intermediate),
+                Err(CodecError::MalformedStructuralFoundation(
+                    "reference establishment has incompatible source storage geometry"
+                ))
+            );
+        }
     }
     let StructuralTypeShape::Record { fields, storage } =
         &mut module.types.structural_types[2].shape
@@ -450,14 +472,26 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         Ok(())
     );
 
+    let shifted = ReferenceStorageView {
+        byte_offset: ValueId::new(2).unwrap(),
+        ..whole(64)
+    };
+    assert_eq!(
+        saved(&module, false, false, Some(shifted)),
+        Err(CodecError::MalformedStructuralFoundation(
+            "reference establishment has incompatible source storage geometry"
+        ))
+    );
     for moved in [false, true] {
-        assert_eq!(saved(&module, false, moved), Ok(()));
-        assert_eq!(
-            saved(&module, true, moved),
-            Err(CodecError::MalformedStructuralFoundation(
-                "reference view crossing requires its captured physical storage correspondence"
-            ))
-        );
+        for intermediate in [None, Some(whole(64))] {
+            assert_eq!(saved(&module, false, moved, intermediate), Ok(()));
+            assert_eq!(
+                saved(&module, true, moved, intermediate),
+                Err(CodecError::MalformedStructuralFoundation(
+                    "reference view crossing requires its captured physical storage correspondence"
+                ))
+            );
+        }
     }
     // The source producer marks shared references as copyable. The
     // importer must retain that permission without granting it to
