@@ -1655,6 +1655,45 @@ fn x86_peephole_elides_redundant_cmp_across_flag_preserving_insns() {
 }
 
 #[test]
+fn x86_folds_same_width_loads_into_integer_multiply() {
+    use super::x86_peephole::optimize_x86_64_region;
+    let fold = |load: &[u8], multiply: &[u8], live: u16| {
+        let mut fragment = make_x86_single_block_fragment(&[load, multiply]);
+        let rows = &mut fragment.blocks[0].instructions;
+        optimize_x86_64_region(rows, false, live);
+        (rows[0].bytes.clone(), rows[1].bytes.clone())
+    };
+    // r14 = [rsp+32], r13 *= r14. The result and flags stay live.
+    let load = &[0x4c, 0x8b, 0x74, 0x24, 0x20];
+    let multiply = &[0x4d, 0x0f, 0xaf, 0xee];
+    assert_eq!(
+        fold(load, multiply, 1 << 13),
+        (vec![], vec![0x4c, 0x0f, 0xaf, 0x6c, 0x24, 0x20])
+    );
+    // Immediate IMUL replaces its input, even if the result is live.
+    assert_eq!(
+        fold(load, &[0x4d, 0x6b, 0xf6, 0xed], 1 << 14),
+        (vec![], vec![0x4c, 0x6b, 0x74, 0x24, 0x20, 0xed])
+    );
+    // Keep both extended address registers and the full 32-bit immediate.
+    assert_eq!(
+        fold(&[0x43, 0x8b, 0x04, 0x88], &[0x69, 0xd0, 1, 2, 3, 4], 1 << 2),
+        (vec![], vec![0x43, 0x69, 0x14, 0x88, 1, 2, 3, 4])
+    );
+    for (instruction, live) in [
+        (multiply.as_slice(), u16::MAX), // loaded value also escapes
+        (&[0x4d, 0x0f, 0xaf, 0xf6], 0),  // square reads the destination
+        (&[0x45, 0x0f, 0xaf, 0xee], 0),  // different operand widths
+        (&[0x4d, 0x0f, 0xaf, 0xf5], 0),  // load feeds the left operand
+    ] {
+        assert_eq!(
+            fold(load, instruction, live),
+            (load.to_vec(), instruction.to_vec())
+        );
+    }
+}
+
+#[test]
 fn x86_peephole_folds_mov_and_test_into_single_test() {
     // 1. Positive (`sig_step` pattern): `mov %r9, %r13; and $0x1, %r13; test %r13, %r13`
     //    followed by overwriting `%r13` -> single `testb $0x1, %r9b` (`41 f6 c1 01`).
