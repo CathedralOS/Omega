@@ -194,36 +194,53 @@ impl JoinedSyntaxPath for [Identifier] {
 mod tests {
     use super::{Identifier, IdentifierText, JoinedSyntaxPath};
     use crate::text_owner::SyntaxTextOwner;
+    use crate::{PageRelocation, SyntaxRelocate};
     use source_text::{SourceId, SourceSpan, Span};
     use std::sync::Arc;
 
     #[test]
     fn exact_paths_reuse_the_retained_source() {
         let mut owner = SyntaxTextOwner::default();
-        let source = owner.retain(Arc::from("foo::bar::z"));
-        let members = [(0, 3), (5, 8), (10, 11)].map(|(start, end)| {
+        let source = owner.retain(Arc::from("catalog::Batch::encode"));
+        let members = [(0, 7), (9, 14), (16, 22)].map(|(start, end)| {
             Identifier::source_backed(source, SourceSpan::new(SourceId(1), Span::new(start, end)))
         });
 
         let single = Identifier::from_path(&owner, &members[..1]);
         assert!(matches!(single.text, IdentifierText::SourceBacked { .. }));
-        assert_eq!(single.as_str(&owner), "foo");
+        assert_eq!(single.as_str(&owner), "catalog");
         assert_eq!(single.source_span(), members[0].source_span());
 
-        let joined = Identifier::from_path(&owner, &members);
+        let mut joined = Identifier::from_path(&owner, &members);
         assert!(matches!(joined.text, IdentifierText::SourceBacked { .. }));
-        assert_eq!(joined.as_str(&owner), "foo::bar::z");
-        assert_eq!(joined.source_span().span, Span::new(0, 11));
-        assert_eq!(joined.trailing_span(1).span, Span::new(10, 11));
+        assert_eq!(joined.as_str(&owner), "catalog::Batch::encode");
+        assert_eq!(joined.source_span().span, Span::new(0, 22));
+        assert_eq!(joined.trailing_span("encode".len()).span, Span::new(16, 22));
         let suffix = Identifier::from_path(&owner, &members[1..]);
         assert!(std::ptr::eq(
             suffix.as_str(&owner),
-            &joined.as_str(&owner)[5..]
+            &joined.as_str(&owner)[9..]
         ));
 
         let empty: [Identifier; 0] = [];
         assert_eq!(empty.joined_path_with_in(&owner, "::"), "");
-        assert_eq!(members[..1].joined_path_with_in(&owner, "."), "foo");
+        assert_eq!(members[..1].joined_path_with_in(&owner, "."), "catalog");
+
+        // A page and a retained text handle may have the same generation.
+        joined.relocate(&PageRelocation {
+            from_generation: source.generation(),
+            generation: source.generation() + 1,
+            from_source: SourceId(1),
+            source: SourceId(9),
+        });
+        assert_eq!(
+            joined.source_span(),
+            SourceSpan::new(SourceId(9), Span::new(0, 22))
+        );
+        assert!(
+            matches!(joined.text, IdentifierText::SourceBacked { source: retained } if retained == source)
+        );
+        assert_eq!(joined.as_str(&owner), "catalog::Batch::encode");
     }
 
     #[test]

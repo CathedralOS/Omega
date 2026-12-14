@@ -25,9 +25,13 @@ impl<T> SyntaxRelocate for Handle<T> {
 }
 impl<T> SyntaxRelocate for HandleSpan<T> {
     fn relocate(&mut self, relocation: &PageRelocation) {
+        if self.is_empty() {
+            *self = Self::empty();
+            return;
+        }
         let mut start = self.start();
         start.relocate(relocation);
-        *self = HandleSpan::from_parts_or_empty(start, self.count());
+        *self = Self::from_parts(start, self.count());
     }
 }
 impl SyntaxRelocate for SourceId {
@@ -120,3 +124,35 @@ coordinate_free!(
     language_core::CallableContractAxes,
     semantic_vocabulary::CrashCause,
 );
+
+#[cfg(test)]
+mod tests {
+    use super::{HandleSpan, PageRelocation, SourceId, SyntaxRelocate};
+    use crate::expression::ExpressionHandle;
+
+    #[test]
+    fn relocation_moves_only_the_admitted_page_and_clears_empty_spans() {
+        let relocation = PageRelocation {
+            from_generation: 7,
+            generation: 42,
+            from_source: SourceId(1),
+            source: SourceId(9),
+        };
+        let start = ExpressionHandle::from_parts(5, 7);
+        let mut local = HandleSpan::from_parts(start, 3);
+        let mut empty = HandleSpan::from_parts(start, 0);
+        let mut other_page = ExpressionHandle::from_parts(5, 8);
+        let mut missing = ExpressionHandle::invalid();
+
+        local.relocate(&relocation);
+        empty.relocate(&relocation);
+        other_page.relocate(&relocation);
+        missing.relocate(&relocation);
+
+        assert_eq!(local.start(), ExpressionHandle::from_parts(5, 42));
+        assert_eq!(local.count(), 3);
+        assert_eq!(empty, HandleSpan::empty());
+        assert_eq!(other_page, ExpressionHandle::from_parts(5, 8));
+        assert_eq!(missing, ExpressionHandle::invalid());
+    }
+}

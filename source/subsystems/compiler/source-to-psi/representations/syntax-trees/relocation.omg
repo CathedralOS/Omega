@@ -36,44 +36,47 @@ public data PageRelocation [copy] {
 }
 
 public machine relocate_handle(
-    h: PageHandle,
-    reloc: PageRelocation
+    handle: PageHandle,
+    relocation: PageRelocation
 ) -> PageHandle {
-    match h.generation == reloc.from_generation {
-        true -> PageHandle { arena_index: h.arena_index, generation: reloc.generation },
-        _ -> h
+    match handle.generation == relocation.from_generation {
+        true -> PageHandle {
+                arena_index: handle.arena_index,
+                generation: relocation.generation
+            },
+        _ -> handle
     }
 }
 
 public machine relocate_handle_span(
     span: PageHandleSpan,
-    reloc: PageRelocation
+    relocation: PageRelocation
 ) -> PageHandleSpan {
     match span.count == 0u32 {
-        true -> PageHandleSpan {
-                start: PageHandle { arena_index: 0u32, generation: 0u32 },
-                count: 0u32
-            },
-        _ -> PageHandleSpan { start: relocate_handle(span.start, reloc), count: span.count }
+        true -> PageHandleSpan { .. },
+        _ -> PageHandleSpan {
+                start: relocate_handle(span.start, relocation),
+                count: span.count
+            }
     }
 }
 
 public machine relocate_source_id(
     source_id: u64,
-    reloc: PageRelocation
+    relocation: PageRelocation
 ) -> u64 {
-    match source_id == reloc.from_source {
-        true -> reloc.source,
+    match source_id == relocation.from_source {
+        true -> relocation.source,
         _ -> source_id
     }
 }
 
 public machine relocate_source_span(
-    s: SyntaxSourceSpan,
-    reloc: PageRelocation
+    source_span: SyntaxSourceSpan,
+    relocation: PageRelocation
 ) -> SyntaxSourceSpan {
     SyntaxSourceSpan {
-        source_id: relocate_source_id(s.source_id, reloc),
-        span: s.span
+        source_id: relocate_source_id(source_span.source_id, relocation),
+        span: source_span.span
     }
 }
