@@ -211,7 +211,7 @@ machine scan_dynamic_allocations(
                                 _ -> U64_MAX_SUPPLY
                             };
                             let overlaps: bool = row.extent.address_space == supply.extent.address_space && row.extent.era == supply.extent.era
-                                && ranges_overlap(row.extent.base, row_end, supply.extent.base, supply_end);
+                                && (!row_end_valid || ranges_overlap(row.extent.base, row_end, supply.extent.base, supply_end));
                             transition overlaps {
                                 true ->
                                     ScanAllocationsOutcome {
@@ -300,13 +300,14 @@ machine scan_dynamic_descriptors(
                             },
                         false -> {
                             let same_alloc: bool = check_existing_allocation && row.binding.allocation_slot == existing_allocation_slot;
+                            let binding_overflows: bool = row.binding.offset > U64_MAX_SUPPLY - row.binding.length;
                             let other_end: u64 = row.binding.offset +% row.binding.length;
-                            let overlaps: bool = same_alloc && row.binding.offset <= U64_MAX_SUPPLY - row.binding.length && ranges_overlap(
+                            let overlaps: bool = same_alloc && (binding_overflows || ranges_overlap(
                                 row.binding.offset,
                                 other_end,
                                 request_offset,
                                 request_offset_end
-                            );
+                            ));
                             transition overlaps {
                                 true -> ScanDescriptorsOutcome {
                                         status: SUPPLY_ERR_OWNER_OVERLAP,

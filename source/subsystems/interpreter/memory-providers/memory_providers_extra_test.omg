@@ -252,6 +252,54 @@ machine test_lifecycle_initialization_and_rejection_claim_transport()
         2u64
     );
     assert_true(rej_partial.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+
+    // Unknown owner_kind, multiplicity, receipt overflow, and unknown rejection_tag fail closed.
+    mutable bad_owner_input: |life|::InitializationPlanInput = run_input;
+    bad_owner_input.owner_kind = 99u8;
+    assert_true(|life|::complete_access_initialization_plan(bad_owner_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
+
+    mutable bad_mult_input: |life|::InitializationPlanInput = input;
+    bad_mult_input.extent_multiplicity = 99u8;
+    assert_true(|life|::complete_access_initialization_plan(bad_mult_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
+
+    mutable overflow_receipt_input: |life|::InitializationPlanInput = input;
+    overflow_receipt_input.custody_claim_count = 18446744073709551615u64;
+    overflow_receipt_input.completion_receipt_count = 0u64;
+    assert_true(|life|::complete_access_initialization_plan(overflow_receipt_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+
+    mutable bad_rej_op: |life|::RejectionOperandInput = good_op;
+    bad_rej_op.parameter_multiplicity = 99u8;
+    let rej_bad_mult: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_MISALIGNED,
+        bad_rej_op,
+        good_op,
+        @transported[..],
+        2u64,
+        @result_hashes[..],
+        @result_active[..],
+        3u64,
+        2u64
+    );
+    assert_true(rej_bad_mult.status == |life|::LIFECYCLE_ERR_MALFORMED);
+
+    let rej_bad_tag: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        0u8,
+        good_op,
+        good_op,
+        @transported[..],
+        2u64,
+        @result_hashes[..],
+        @result_active[..],
+        3u64,
+        2u64
+    );
+    assert_true(rej_bad_tag.status == |life|::LIFECYCLE_ERR_MALFORMED);
 }
 
 machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
@@ -394,6 +442,27 @@ machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
         @mutable descriptors[..]
     );
     assert_true(bind_overflow.status == |supply|::SUPPLY_ERR_REQUEST_OVERFLOW);
+
+    // Overflowing existing live descriptor binding on the same allocation fails closed.
+    descriptors[3u64] = |supply|::DynamicDescriptorRow {
+        live: true,
+        owner_place_id: 200u64,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: bind1.allocation_slot,
+            offset: |supply|::U64_MAX_SUPPLY,
+            length: 16u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    };
+    let bind_corrupt_desc: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        106u64,
+        req_third,
+        supply_a,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(bind_corrupt_desc.status == |supply|::SUPPLY_ERR_OWNER_OVERLAP);
 }
 
 machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation()

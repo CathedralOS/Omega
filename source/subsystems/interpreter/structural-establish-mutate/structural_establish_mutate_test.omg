@@ -39,16 +39,20 @@ machine test_establishment_and_host_reference_tree()
     let aff: |est|::EstablishOutcome = |est|::establish_structural_local(lin.state, 2u64, |est|::MULT_AFFINE);
     assert_true(aff.status == |est|::EST_OK && !aff.routed_to_linear_home);
     assert_true(aff.state.affine_frontier[2u64]);
+    let bad_mult_est: |est|::EstablishOutcome = |est|::establish_structural_local(aff.state, 4u64, 99u64);
+    assert_true(bad_mult_est.status == |est|::EST_MALFORMED);
 
-    // Idempotent byte literal re-establishment succeeds for identical digest/type, fails on mismatch.
+    // Idempotent byte literal re-establishment succeeds for identical digest/type, fails on mismatch or dual occupancy.
     let lit1: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(aff.state, 3u64, 10u64, 999u64, true);
     assert_true(lit1.status == |est|::EST_OK);
     let lit_same: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 3u64, 10u64, 999u64, true);
     assert_true(lit_same.status == |est|::EST_OK);
     let lit_diff: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 3u64, 10u64, 1000u64, true);
     assert_true(lit_diff.status == |est|::EST_MALFORMED);
+    let lit_on_linear: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 1u64, 10u64, 999u64, true);
+    assert_true(lit_on_linear.status == |est|::EST_MALFORMED);
 
-    // Root Resident with Aggregate child is admitted; nested Resident is refused.
+    // Root Resident with Aggregate child is admitted; nested Resident or unknown payload is refused.
     let res_node: |est|::HostReferenceNode = |est|::HostReferenceNode {
         payload_kind: |est|::PAYLOAD_RESIDENT,
         first_child: 1u64,
@@ -59,6 +63,7 @@ machine test_establishment_and_host_reference_tree()
         first_child: 0u64,
         child_count: 0u64
     };
+    let unknown_node: |est|::HostReferenceNode = |est|::HostReferenceNode { payload_kind: 99u64, first_child: 0u64, child_count: 0u64 };
     let ok_tree: [|est|::HostReferenceNode; 8] = [
         res_node,
         agg_node,
@@ -79,8 +84,30 @@ machine test_establishment_and_host_reference_tree()
         agg_node,
         agg_node
     ];
+    let bad_root_tree: [|est|::HostReferenceNode; 8] = [
+        unknown_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node
+    ];
+    let bad_child_tree: [|est|::HostReferenceNode; 8] = [
+        agg_node,
+        unknown_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node
+    ];
     assert_true(|est|::validate_host_reference_tree(ok_tree, 2u64) == |est|::EST_OK);
     assert_true(|est|::validate_host_reference_tree(bad_tree, 2u64) == |est|::EST_MALFORMED);
+    assert_true(|est|::validate_host_reference_tree(bad_root_tree, 2u64) == |est|::EST_MALFORMED);
+    assert_true(|est|::validate_host_reference_tree(bad_child_tree, 2u64) == |est|::EST_MALFORMED);
 
     // Direct scalar lookup vs zeroed-array fallback.
     let stored_p: [bool; 8] = [true, false, false, false, false, false, false, false];
@@ -108,6 +135,7 @@ machine test_scalar_store_and_move_validation()
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_LINEAR, |fm|::MULT_LINEAR, true, false, false) == |fm|::MUT_OK);
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_SHARED, false, |fm|::MULT_LINEAR, |fm|::MULT_LINEAR, true, false, false) == |fm|::MUT_MALFORMED);
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_AFFINE, |fm|::MULT_LINEAR, false, true, false) == |fm|::MUT_MALFORMED);
+    assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, 99u64, 99u64, true, false, false) == |fm|::MUT_MALFORMED);
 }
 
 machine test_field_move_checks_only_required_memberships()
@@ -217,8 +245,10 @@ machine test_enclosing_membership_repair()
         exact_owner,
         exact_owner
     ];
-    let last: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(full, 9u64, 50u64, false, 8u64, 16u64);
-    assert_true(last.status == |fm|::MUT_OK && last.repaired_count == 8u64 && last.owners[7u64].whole_qual_mask == 8u64);
+    let exact_cap: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(full, 8u64, 50u64, false, 8u64, 16u64);
+    assert_true(exact_cap.status == |fm|::MUT_OK && exact_cap.repaired_count == 8u64 && exact_cap.owners[7u64].whole_qual_mask == 8u64);
+    let over_cap: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(full, 9u64, 50u64, false, 8u64, 16u64);
+    assert_true(over_cap.status == |fm|::MUT_MALFORMED && over_cap.repaired_count == 0u64);
     let partial: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(full, 7u64, 50u64, false, 8u64, 16u64);
     assert_true(partial.repaired_count == 7u64 && partial.owners[7u64].whole_qual_mask == 1u64);
 }
@@ -357,6 +387,7 @@ machine test_vacant_local_case_roster_and_resident_referent_contracts()
     // Borrowed byte view allows whole qualifications, no projected qualifications.
     assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_BORROWED_BYTE_VIEW, 0u64, 0u64, 1u64, @mixed_rows[..], 0u64) == |ec|::VACANT_LOCAL_OK);
     assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_BORROWED_BYTE_VIEW, 0u64, 0u64, 1u64, @elem_rows[..], 1u64) == |ec|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(|ec|::validate_vacant_structural_local_contract(99u8, 0u64, 0u64, 0u64, @mixed_rows[..], 0u64) == |ec|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
 
     // 2. Zero-allocation chained case constructor roster matching.
     let common_fields: [|ec|::CaseFieldSpec; 2] = [

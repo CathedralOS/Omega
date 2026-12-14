@@ -564,7 +564,9 @@ public machine complete_access_initialization_plan(
     backing_state: |backing|::BackingState,
     residents: @[|storage|::ResidentSlotMeta]
 ) -> InitializationPlanOutcome {
-    transition input.binding.has_resident {
+    let valid_owner: bool = input.owner_kind == OWNER_EXTENT || input.owner_kind == OWNER_RUN;
+    let valid_mults: bool = input.extent_multiplicity <= MULTIPLICITY_LINEAR && input.value_multiplicity <= MULTIPLICITY_LINEAR;
+    transition input.binding.has_resident || !valid_owner || !valid_mults {
         true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
         false -> {
             let has_granted: bool = domain_set_contains(extent_domains, input.granted_domain);
@@ -573,8 +575,9 @@ public machine complete_access_initialization_plan(
             transition !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 || !has_granted || !has_vacant || has_resident_dom {
                 true -> fail_initialization(LIFECYCLE_ERR_CLAIM_TRANSFER, extent_domains, input.binding, backing_state),
                 false -> {
+                    let receipt_overflow: bool = input.extent_claim_count > 18446744073709551615u64 - input.custody_claim_count;
                     let expected_receipts: u64 = input.extent_claim_count +% input.custody_claim_count;
-                    transition input.completion_receipt_count != expected_receipts {
+                    transition receipt_overflow || input.completion_receipt_count != expected_receipts {
                         true -> fail_initialization(LIFECYCLE_ERR_RECEIPT_MISMATCH, extent_domains, input.binding, backing_state),
                         false -> {
                             let extent_transfer_bad: bool = input.extent_multiplicity != MULTIPLICITY_UNRESTRICTED && !input.extent_transfers;
@@ -718,7 +721,7 @@ public machine complete_access_initialization_plan(
 machine validate_rejection_operand(
     operand: RejectionOperandInput
 ) -> u8 {
-    transition operand.source_access != ACCESS_OWNED || operand.parameter_access != ACCESS_OWNED {
+    transition operand.source_access != ACCESS_OWNED || operand.parameter_access != ACCESS_OWNED || operand.parameter_multiplicity > MULTIPLICITY_LINEAR {
         true -> LIFECYCLE_ERR_MALFORMED,
         false -> {
             transition operand.actual_type_id != operand.expected_type_id {
@@ -842,6 +845,7 @@ public machine reject_access_transfer_plan(
     requires result_claim_count <= result_claim_path_hashes.length
     requires result_claim_count <= result_claim_active.length
 {
+    let valid_rejection_tag: bool = rejection_tag == REJECTION_INCOMPATIBLE_SUPPLY || rejection_tag == REJECTION_OUT_OF_RANGE || rejection_tag == REJECTION_MISALIGNED;
     transition has_loan_completions {
         true -> RejectionCheckOutcome {
                 status: LIFECYCLE_ERR_CONTENT_MISMATCH,
@@ -849,7 +853,7 @@ public machine reject_access_transfer_plan(
                 received_count: 0u64
             },
         false -> {
-            transition result_place_in_use || has_result_establishments {
+            transition !valid_rejection_tag || result_place_in_use || has_result_establishments {
                 true -> RejectionCheckOutcome {
                         status: LIFECYCLE_ERR_MALFORMED,
                         failure_tag: 0u8,

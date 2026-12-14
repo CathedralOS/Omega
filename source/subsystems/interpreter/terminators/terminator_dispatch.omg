@@ -14,6 +14,7 @@ public data EdgeStructArg [copy] {
 public data SuccessorSelection [copy] {
     cloned_args: bool;
     runtime_resolved_count: u64;
+    capacity_exceeded: bool;
 }
 
 // Mirrors `settle_successor_with_scalars`: avoids cloning structural arguments
@@ -22,12 +23,29 @@ public machine prepare_successor_arguments(
     args: [EdgeStructArg; 8],
     count: u64
 ) -> SuccessorSelection {
-    let needs_clone: bool = any_runtime_index(args, 0u64, count);
-    transition (!needs_clone) {
-        true -> SuccessorSelection { cloned_args: false, runtime_resolved_count: 0u64 },
+    transition (count > MAX_EDGE_STRUCT_ARGS) {
+        true -> SuccessorSelection {
+                cloned_args: false,
+                runtime_resolved_count: 0u64,
+                capacity_exceeded: true
+            },
         false -> {
-            let resolved: u64 = count_runtime_indices(args, 0u64, count, 0u64);
-            SuccessorSelection { cloned_args: true, runtime_resolved_count: resolved }
+            let needs_clone: bool = any_runtime_index(args, 0u64, count);
+            transition (!needs_clone) {
+                true -> SuccessorSelection {
+                        cloned_args: false,
+                        runtime_resolved_count: 0u64,
+                        capacity_exceeded: false
+                    },
+                false -> {
+                    let resolved: u64 = count_runtime_indices(args, 0u64, count, 0u64);
+                    SuccessorSelection {
+                        cloned_args: true,
+                        runtime_resolved_count: resolved,
+                        capacity_exceeded: false
+                    }
+                }
+            }
         }
     }
 }

@@ -235,8 +235,7 @@ machine remove_delta_at(
         terminates by delta_count - 1u64 - write_index
     {
         transition write_index + 1u64 < delta_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 delta_entries[write_index] = delta_entries[write_index + 1u64];
                 shift_left(delta_entries, delta_count, write_index + 1u64)
@@ -266,8 +265,7 @@ machine insert_delta_at(
         terminates by cursor_index - insert_index
     {
         transition cursor_index > insert_index {
-            false -> {
-            },
+            false -> {},
             true -> {
                 delta_entries[cursor_index] = delta_entries[cursor_index - 1u64];
                 shift_right(delta_entries, insert_index, cursor_index - 1u64)
@@ -390,9 +388,15 @@ public machine frontier_discard(
     }
 }
 
+public data FrontierMergeResult [copy] {
+    merged_count: u64;
+    capacity_exceeded: bool;
+}
+
 data MergeCursor [copy] {
     delta_index: u64;
     out_count: u64;
+    capacity_exceeded: bool;
 }
 
 // Mirrors `CleanupFrontier::entries` and `ProjectedTransfers::commit`:
@@ -403,9 +407,9 @@ public machine frontier_merge_canonical(
     delta_entries: @[FrontierDeltaEntry],
     delta_count: u64,
     merged_out: @mutable [u64]
-) -> u64
+) -> FrontierMergeResult
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
-    ensures result <= merged_out.length
+    ensures result.merged_count <= merged_out.length
     reaches none
 {
     merge_base(base_entries, base_count, delta_entries, delta_count, merged_out, 0u64, 0u64, 0u64)
@@ -423,16 +427,28 @@ public machine frontier_merge_canonical(
         terminates by delta_count - delta_index
     {
         transition delta_index < delta_count {
-            false -> MergeCursor { delta_index: delta_index, out_count: out_count },
+            false -> MergeCursor {
+                    delta_index: delta_index,
+                    out_count: out_count,
+                    capacity_exceeded: false
+                },
             true -> {
                 let delta_row: FrontierDeltaEntry = delta_entries[delta_index];
                 match delta_row.entry_id < limit_entry_id {
-                    false -> MergeCursor { delta_index: delta_index, out_count: out_count },
+                    false -> MergeCursor {
+                            delta_index: delta_index,
+                            out_count: out_count,
+                            capacity_exceeded: false
+                        },
                     true ->
                         match delta_row.is_added {
                             true ->
                                 match out_count < merged_out.length {
-                                    false -> MergeCursor { delta_index: delta_index, out_count: out_count },
+                                    false -> MergeCursor {
+                                            delta_index: delta_index,
+                                            out_count: out_count,
+                                            capacity_exceeded: true
+                                        },
                                     true -> {
                                         merged_out[out_count] = delta_row.entry_id;
                                         emit_deltas_before(delta_entries, delta_count, merged_out, limit_entry_id, delta_index + 1u64, out_count + 1u64)
@@ -451,19 +467,19 @@ public machine frontier_merge_canonical(
         merged_out: @mutable [u64],
         delta_index: u64,
         out_count: u64
-    ) -> u64
+    ) -> FrontierMergeResult
         requires delta_count <= delta_entries.length && delta_index <= delta_count && out_count <= merged_out.length
-        ensures result <= merged_out.length
+        ensures result.merged_count <= merged_out.length
         terminates by delta_count - delta_index
     {
         transition delta_index < delta_count {
-            false -> out_count,
+            false -> FrontierMergeResult { merged_count: out_count, capacity_exceeded: false },
             true -> {
                 let delta_row: FrontierDeltaEntry = delta_entries[delta_index];
                 match delta_row.is_added {
                     true ->
                         match out_count < merged_out.length {
-                            false -> out_count,
+                            false -> FrontierMergeResult { merged_count: out_count, capacity_exceeded: true },
                             true -> {
                                 merged_out[out_count] = delta_row.entry_id;
                                 emit_remaining_deltas(delta_entries, delta_count, merged_out, delta_index + 1u64, out_count + 1u64)
@@ -484,13 +500,13 @@ public machine frontier_merge_canonical(
         base_index: u64,
         delta_index: u64,
         out_count: u64
-    ) -> u64
+    ) -> FrontierMergeResult
         requires base_count <= base_entries.length
             && delta_count <= delta_entries.length
             && base_index <= base_count
             && delta_index <= delta_count
             && out_count <= merged_out.length
-        ensures result <= merged_out.length
+        ensures result.merged_count <= merged_out.length
         terminates by base_count - base_index
     {
         transition base_index < base_count {
@@ -498,15 +514,47 @@ public machine frontier_merge_canonical(
             true -> {
                 let base_id: u64 = base_entries[base_index];
                 let advanced: MergeCursor = emit_deltas_before(delta_entries, delta_count, merged_out, base_id, delta_index, out_count);
-                transition advanced.delta_index < delta_count {
-                    true -> {
-                        let delta_row: FrontierDeltaEntry = delta_entries[advanced.delta_index];
-                        match delta_row.entry_id == base_id {
-                            true ->
-                                match delta_row.is_added {
+                transition advanced.capacity_exceeded {
+                    true -> FrontierMergeResult { merged_count: advanced.out_count, capacity_exceeded: true },
+                    false -> {
+                        transition advanced.delta_index < delta_count {
+                            true -> {
+                                let delta_row: FrontierDeltaEntry = delta_entries[advanced.delta_index];
+                                match delta_row.entry_id == base_id {
                                     true ->
+                                        match delta_row.is_added {
+                                            true ->
+                                                match advanced.out_count < merged_out.length {
+                                                    false -> FrontierMergeResult { merged_count: advanced.out_count, capacity_exceeded: true },
+                                                    true -> {
+                                                        merged_out[advanced.out_count] = base_id;
+                                                        merge_base(
+                                                            base_entries,
+                                                            base_count,
+                                                            delta_entries,
+                                                            delta_count,
+                                                            merged_out,
+                                                            base_index + 1u64,
+                                                            advanced.delta_index + 1u64,
+                                                            advanced.out_count + 1u64
+                                                        )
+                                                    }
+                                                },
+                                            false ->
+                                                merge_base(
+                                                    base_entries,
+                                                    base_count,
+                                                    delta_entries,
+                                                    delta_count,
+                                                    merged_out,
+                                                    base_index + 1u64,
+                                                    advanced.delta_index + 1u64,
+                                                    advanced.out_count
+                                                )
+                                        },
+                                    false ->
                                         match advanced.out_count < merged_out.length {
-                                            false -> advanced.out_count,
+                                            false -> FrontierMergeResult { merged_count: advanced.out_count, capacity_exceeded: true },
                                             true -> {
                                                 merged_out[advanced.out_count] = base_id;
                                                 merge_base(
@@ -516,26 +564,16 @@ public machine frontier_merge_canonical(
                                                     delta_count,
                                                     merged_out,
                                                     base_index + 1u64,
-                                                    advanced.delta_index + 1u64,
+                                                    advanced.delta_index,
                                                     advanced.out_count + 1u64
                                                 )
                                             }
-                                        },
-                                    false ->
-                                        merge_base(
-                                            base_entries,
-                                            base_count,
-                                            delta_entries,
-                                            delta_count,
-                                            merged_out,
-                                            base_index + 1u64,
-                                            advanced.delta_index + 1u64,
-                                            advanced.out_count
-                                        )
-                                },
+                                        }
+                                }
+                            },
                             false ->
                                 match advanced.out_count < merged_out.length {
-                                    false -> advanced.out_count,
+                                    false -> FrontierMergeResult { merged_count: advanced.out_count, capacity_exceeded: true },
                                     true -> {
                                         merged_out[advanced.out_count] = base_id;
                                         merge_base(
@@ -551,24 +589,7 @@ public machine frontier_merge_canonical(
                                     }
                                 }
                         }
-                    },
-                    false ->
-                        match advanced.out_count < merged_out.length {
-                            false -> advanced.out_count,
-                            true -> {
-                                merged_out[advanced.out_count] = base_id;
-                                merge_base(
-                                    base_entries,
-                                    base_count,
-                                    delta_entries,
-                                    delta_count,
-                                    merged_out,
-                                    base_index + 1u64,
-                                    advanced.delta_index,
-                                    advanced.out_count + 1u64
-                                )
-                            }
-                        }
+                    }
                 }
             }
         }

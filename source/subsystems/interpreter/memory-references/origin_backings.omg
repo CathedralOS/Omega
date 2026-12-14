@@ -29,14 +29,19 @@ public machine access_covers(
     available: u8,
     requested: u8
 ) -> bool {
-    transition (available == requested || available == ACCESS_OWNED) {
-        true -> true,
+    transition (available > ACCESS_WRITE_ONLY_BORROW || requested > ACCESS_WRITE_ONLY_BORROW) {
+        true -> false,
         false -> {
-            transition (available == ACCESS_MUTABLE_BORROW) {
-                true -> {
-                    requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
-                },
-                false -> false
+            transition (available == requested || available == ACCESS_OWNED) {
+                true -> true,
+                false -> {
+                    transition (available == ACCESS_MUTABLE_BORROW) {
+                        true -> {
+                            requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
+                        },
+                        false -> false
+                    }
+                }
             }
         }
     }

@@ -253,7 +253,8 @@ public machine authorize_ram_transfer(
     requested_width_bits: u16
 ) -> u8 {
     let valid_borrow: bool = reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW || reference.access == |origin_backings|::ACCESS_SHARED_BORROW;
-    transition (!valid_borrow) {
+    let valid_tags: bool = accessor_kind <= ACCESSOR_SWAP && slot.observation <= OBSERVATION_OPAQUE;
+    transition (!valid_borrow || !valid_tags) {
         true -> PLACED_ERR_MALFORMED,
         false -> {
             let source_polarity: u8 = match reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW {
@@ -338,20 +339,31 @@ public machine validate_access_backing(
             }
         },
         false -> {
-            transition (captured.ram_home_kind == RAM_HOME_FRAME) {
-                true -> {
-                    transition (frame_machine_id == captured.home_machine_id && frame_allocation_matches) {
-                        true -> PLACED_ERR_OK,
-                        false -> PLACED_ERR_MALFORMED
-                    }
-                },
+            transition (captured.storage_kind != ACCESS_STORAGE_RAM) {
+                true -> PLACED_ERR_MALFORMED,
                 false -> {
-                    transition (!execution_result_is_none) {
-                        true -> PLACED_ERR_MALFORMED,
-                        false -> {
-                            transition (find_private_entry_loop(private_entries, private_entry_count, 0u64, captured.recipe_id, captured.allocation_identity)) {
+                    transition (captured.ram_home_kind == RAM_HOME_FRAME) {
+                        true -> {
+                            transition (frame_machine_id == captured.home_machine_id && frame_allocation_matches) {
                                 true -> PLACED_ERR_OK,
                                 false -> PLACED_ERR_MALFORMED
+                            }
+                        },
+                        false -> {
+                            transition (captured.ram_home_kind != RAM_HOME_PRIVATE_ENTRY || !execution_result_is_none) {
+                                true -> PLACED_ERR_MALFORMED,
+                                false -> {
+                                    transition (find_private_entry_loop(
+                                            private_entries,
+                                            private_entry_count,
+                                            0u64,
+                                            captured.recipe_id,
+                                            captured.allocation_identity
+                                        )) {
+                                        true -> PLACED_ERR_OK,
+                                        false -> PLACED_ERR_MALFORMED
+                                    }
+                                }
                             }
                         }
                     }

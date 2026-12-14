@@ -78,7 +78,7 @@ public machine plan_placed_scalar_execution(
 ) -> PlacedScalarExecutionPlan
     requires ram_field_count <= |placed|::PLACED_MAX_RAM_FIELDS
 {
-    transition (!boundary_preflight_ok) {
+    transition (!boundary_preflight_ok || accessor_kind > |placed|::ACCESSOR_SWAP) {
         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
         false -> {
             let write_requires_unit: bool = accessor_kind == |placed|::ACCESSOR_WRITE && (!declaration_result_is_unit || !operation_result_is_unit);
@@ -131,90 +131,97 @@ public machine plan_placed_scalar_execution(
                                     }
                                 },
                                 false -> {
-                                    let field_index: u64 = |placed|::find_ram_field_by_slot(ram_fields, ram_field_count, 0u64, slot.access_slot);
-                                    transition (field_index >= ram_field_count) {
+                                    transition (reference.storage_kind != |placed|::ACCESS_STORAGE_RAM) {
                                         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                         false -> {
-                                            let source_row: |placed|::AccessRamFieldRow = ram_fields[field_index];
-                                            transition (source_row.codec_is_structural) {
+                                            let field_index: u64 = |placed|::find_ram_field_by_slot(ram_fields, ram_field_count, 0u64, slot.access_slot);
+                                            transition (field_index >= ram_field_count) {
                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                 false -> {
-                                                    let has_projection: bool = reference.projection_length > 0u64;
-                                                    transition (has_projection && !projected_region_valid) {
-                                                        true -> scalar_plan_error(|placed|::PLACED_ERR_ACCESS_REFERENCE),
+                                                    let source_row: |placed|::AccessRamFieldRow = ram_fields[field_index];
+                                                    transition (source_row.codec_is_structural) {
+                                                        true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                         false -> {
-                                                            let selected_offset: u64 = match has_projection {
-                                                                true -> projected_byte_offset,
-                                                                false -> source_row.byte_offset
-                                                            };
-                                                            let selected_logical: u64 = match has_projection {
-                                                                true -> projected_logical_scalar,
-                                                                false -> source_row.logical_scalar
-                                                            };
-                                                            let selected_stored: u64 = match has_projection {
-                                                                true -> projected_stored_scalar,
-                                                                false -> source_row.stored_scalar
-                                                            };
-                                                            let auth_error: u8 = |placed|::authorize_ram_transfer(
-                                                                reference,
-                                                                slot,
-                                                                accessor_kind,
-                                                                selected_offset,
-                                                                source_row.transfer_width_bits
-                                                            );
-                                                            transition (auth_error != |placed|::PLACED_ERR_OK) {
-                                                                true -> scalar_plan_error(auth_error),
+                                                            let has_projection: bool = reference.projection_length > 0u64;
+                                                            transition (has_projection && !projected_region_valid) {
+                                                                true -> scalar_plan_error(|placed|::PLACED_ERR_ACCESS_REFERENCE),
                                                                 false -> {
-                                                                    let transfer_width_bits: u16 = source_row.transfer_width_bits;
-                                                                    let width_bytes: u64 = (transfer_width_bits / 8u16) as u64;
-                                                                    let geometry_bad: bool = width_bytes == 0u64 || transfer_width_bits % 8u16 != 0u16
-                                                                        || selected_offset > |placed|::PLACED_U64_MAX - width_bytes || selected_offset + width_bytes > reference.source_byte_length
-                                                                        || reference.byte_offset > |placed|::PLACED_U64_MAX - selected_offset
-                                                                        || !source_is_record || !source_field_exists;
-                                                                    transition (geometry_bad) {
-                                                                        true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
+                                                                    let selected_offset: u64 = match has_projection {
+                                                                        true -> projected_byte_offset,
+                                                                        false -> source_row.byte_offset
+                                                                    };
+                                                                    let selected_logical: u64 = match has_projection {
+                                                                        true -> projected_logical_scalar,
+                                                                        false -> source_row.logical_scalar
+                                                                    };
+                                                                    let selected_stored: u64 = match has_projection {
+                                                                        true -> projected_stored_scalar,
+                                                                        false -> source_row.stored_scalar
+                                                                    };
+                                                                    let auth_error: u8 = |placed|::authorize_ram_transfer(
+                                                                        reference,
+                                                                        slot,
+                                                                        accessor_kind,
+                                                                        selected_offset,
+                                                                        source_row.transfer_width_bits
+                                                                    );
+                                                                    transition (auth_error != |placed|::PLACED_ERR_OK) {
+                                                                        true -> scalar_plan_error(auth_error),
                                                                         false -> {
-                                                                            let projection_home_bad: bool = has_projection && (reference.ram_home_kind != |placed|::RAM_HOME_FRAME
-                                                                                || !frame_home_scalar_matches);
-                                                                            transition (projection_home_bad) {
+                                                                            let transfer_width_bits: u16 = source_row.transfer_width_bits;
+                                                                            let width_bytes: u64 = (transfer_width_bits / 8u16) as u64;
+                                                                            let geometry_bad: bool = width_bytes == 0u64 || transfer_width_bits % 8u16 != 0u16
+                                                                                || selected_offset > |placed|::PLACED_U64_MAX - width_bytes || selected_offset + width_bytes > reference.source_byte_length
+                                                                                || reference.byte_offset > |placed|::PLACED_U64_MAX - selected_offset
+                                                                                || !source_is_record || !source_field_exists;
+                                                                            transition (geometry_bad) {
                                                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                 false -> {
-                                                                                    let is_read_or_take: bool = accessor_kind == |placed|::ACCESSOR_READ
-                                                                                        || accessor_kind == |placed|::ACCESSOR_TAKE;
-                                                                                    let is_write_or_swap: bool = accessor_kind == |placed|::ACCESSOR_WRITE
-                                                                                        || accessor_kind == |placed|::ACCESSOR_SWAP;
-                                                                                    let arguments_ok: bool = (is_read_or_take && scalar_argument_count == 0u64)
-                                                                                        || (is_write_or_swap && scalar_argument_count == 1u64
-                                                                                        && incoming_scalar_type == source_row.logical_scalar && incoming_satisfies_field);
-                                                                                    transition (!arguments_ok) {
+                                                                                    let projection_home_bad: bool = has_projection && (reference.ram_home_kind != |placed|::RAM_HOME_FRAME
+                                                                                        || !frame_home_scalar_matches);
+                                                                                    transition (projection_home_bad) {
                                                                                         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                         false -> {
-                                                                                            let qualified_write: bool = is_write_or_swap && (reference.source_has_qualifications
-                                                                                                || reference.source_has_projected_qualifications);
-                                                                                            transition (qualified_write) {
-                                                                                                true ->
-                                                                                                    scalar_plan_error(|placed|::PLACED_ERR_UNSUPPORTED_VARIANT),
+                                                                                            let is_read_or_take: bool = accessor_kind == |placed|::ACCESSOR_READ
+                                                                                                || accessor_kind == |placed|::ACCESSOR_TAKE;
+                                                                                            let is_write_or_swap: bool = accessor_kind == |placed|::ACCESSOR_WRITE
+                                                                                                || accessor_kind == |placed|::ACCESSOR_SWAP;
+                                                                                            let arguments_ok: bool = (is_read_or_take && scalar_argument_count == 0u64)
+                                                                                                || (is_write_or_swap && scalar_argument_count == 1u64
+                                                                                                && incoming_scalar_type == source_row.logical_scalar
+                                                                                                && incoming_satisfies_field);
+                                                                                            transition (!arguments_ok) {
+                                                                                                true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                                 false -> {
-                                                                                                    let storage_route: u8 = match has_projection {
-                                                                                                        true -> SCALAR_ROUTE_RAM_PROJECTED_FRAME,
-                                                                                                        false -> SCALAR_ROUTE_RAM_DIRECT_FIELD
-                                                                                                    };
-                                                                                                    let result_kind: u8 = match accessor_kind == |placed|::ACCESSOR_WRITE {
-                                                                                                        true -> EFFECT_RESULT_UNIT,
-                                                                                                        false -> EFFECT_RESULT_SCALAR
-                                                                                                    };
-                                                                                                    PlacedScalarExecutionPlan {
-                                                                                                        ok: true,
-                                                                                                        error_code: |placed|::PLACED_ERR_OK,
-                                                                                                        storage_route: storage_route,
-                                                                                                        result_kind: result_kind,
-                                                                                                        performs_read: accessor_kind != |placed|::ACCESSOR_WRITE,
-                                                                                                        performs_write: is_write_or_swap,
-                                                                                                        selected_byte_offset: selected_offset,
-                                                                                                        transfer_byte_width: width_bytes,
-                                                                                                        logical_scalar: selected_logical,
-                                                                                                        stored_scalar: selected_stored,
-                                                                                                        source_field: source_row.source_field
+                                                                                                    let qualified_write: bool = is_write_or_swap
+                                                                                                        && (reference.source_has_qualifications
+                                                                                                        || reference.source_has_projected_qualifications);
+                                                                                                    transition (qualified_write) {
+                                                                                                        true ->
+                                                                                                            scalar_plan_error(|placed|::PLACED_ERR_UNSUPPORTED_VARIANT),
+                                                                                                        false -> {
+                                                                                                            let storage_route: u8 = match has_projection {
+                                                                                                                true -> SCALAR_ROUTE_RAM_PROJECTED_FRAME,
+                                                                                                                false -> SCALAR_ROUTE_RAM_DIRECT_FIELD
+                                                                                                            };
+                                                                                                            let result_kind: u8 = match accessor_kind == |placed|::ACCESSOR_WRITE {
+                                                                                                                true -> EFFECT_RESULT_UNIT,
+                                                                                                                false -> EFFECT_RESULT_SCALAR
+                                                                                                            };
+                                                                                                            PlacedScalarExecutionPlan {
+                                                                                                                ok: true,
+                                                                                                                error_code: |placed|::PLACED_ERR_OK,
+                                                                                                                storage_route: storage_route,
+                                                                                                                result_kind: result_kind,
+                                                                                                                performs_read: accessor_kind != |placed|::ACCESSOR_WRITE,
+                                                                                                                performs_write: is_write_or_swap,
+                                                                                                                selected_byte_offset: selected_offset,
+                                                                                                                transfer_byte_width: width_bytes,
+                                                                                                                logical_scalar: selected_logical,
+                                                                                                                stored_scalar: selected_stored,
+                                                                                                                source_field: source_row.source_field
+                                                                                                            }
+                                                                                                        }
                                                                                                     }
                                                                                                 }
                                                                                             }

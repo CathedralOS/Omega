@@ -148,7 +148,8 @@ public machine establish_structural_local(
     place: u64,
     multiplicity: u64
 ) -> EstablishOutcome {
-    transition (place >= MAX_PLACES || result_place_in_use(st, place)) {
+    let bad_mult: bool = multiplicity != MULT_UNRESTRICTED && multiplicity != MULT_AFFINE && multiplicity != MULT_LINEAR;
+    transition (place >= MAX_PLACES || bad_mult || result_place_in_use(st, place)) {
         true -> EstablishOutcome {
                 status: EST_MALFORMED,
                 state: st,
@@ -193,32 +194,42 @@ public machine establish_byte_sequence_literal(
                 routed_to_linear_home: false
             },
         false -> {
-            transition (st.structural_values[place]) {
-                true -> {
-                    let same: bool = st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
-                    transition (same) {
-                        true -> EstablishOutcome { status: EST_OK, state: st, routed_to_linear_home: false },
-                        false -> EstablishOutcome {
-                                status: EST_MALFORMED,
-                                state: st,
+            let other_occupancy: bool = st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place];
+            transition (other_occupancy) {
+                true -> EstablishOutcome {
+                        status: EST_MALFORMED,
+                        state: st,
+                        routed_to_linear_home: false
+                    },
+                false -> {
+                    transition (st.structural_values[place]) {
+                        true -> {
+                            let same: bool = st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
+                            transition (same) {
+                                true -> EstablishOutcome { status: EST_OK, state: st, routed_to_linear_home: false },
+                                false -> EstablishOutcome {
+                                        status: EST_MALFORMED,
+                                        state: st,
+                                        routed_to_linear_home: false
+                                    }
+                            }
+                        },
+                        false ->
+                            EstablishOutcome {
+                                status: EST_OK,
+                                state: PlaceOccupancy {
+                                    structural_values: set_bool_8(st.structural_values, place, true),
+                                    linear_homes: st.linear_homes,
+                                    scalar_arrays: st.scalar_arrays,
+                                    live_claims: st.live_claims,
+                                    affine_frontier: st.affine_frontier,
+                                    literal_digest: set_u64_8(st.literal_digest, place, digest),
+                                    literal_type: set_u64_8(st.literal_type, place, structural_type)
+                                },
                                 routed_to_linear_home: false
                             }
                     }
-                },
-                false ->
-                    EstablishOutcome {
-                        status: EST_OK,
-                        state: PlaceOccupancy {
-                            structural_values: set_bool_8(st.structural_values, place, true),
-                            linear_homes: st.linear_homes,
-                            scalar_arrays: st.scalar_arrays,
-                            live_claims: st.live_claims,
-                            affine_frontier: st.affine_frontier,
-                            literal_digest: set_u64_8(st.literal_digest, place, digest),
-                            literal_type: set_u64_8(st.literal_type, place, structural_type)
-                        },
-                        routed_to_linear_home: false
-                    }
+                }
             }
         }
     }
@@ -232,7 +243,14 @@ public machine validate_host_reference_tree(
 ) -> u64 {
     transition (node_count == 0u64 || node_count > MAX_REF_NODES) {
         true -> EST_MALFORMED,
-        false -> check_nested_non_resident(nodes, 1u64, node_count)
+        false -> {
+            let root_kind: u64 = nodes[0u64].payload_kind;
+            let root_valid: bool = root_kind == PAYLOAD_AGGREGATE || root_kind == PAYLOAD_RESIDENT || root_kind == PAYLOAD_ZEROED;
+            transition (!root_valid) {
+                true -> EST_MALFORMED,
+                false -> check_nested_non_resident(nodes, 1u64, node_count)
+            }
+        }
     }
 }
 
@@ -247,7 +265,9 @@ machine check_nested_non_resident(
     transition (idx >= count || idx >= MAX_REF_NODES) {
         true -> EST_OK,
         false -> {
-            transition (nodes[idx].payload_kind == PAYLOAD_RESIDENT) {
+            let kind: u64 = nodes[idx].payload_kind;
+            let nested_valid: bool = kind == PAYLOAD_AGGREGATE || kind == PAYLOAD_ZEROED;
+            transition (!nested_valid) {
                 true -> EST_MALFORMED,
                 false -> check_nested_non_resident(nodes, idx + 1u64, count)
             }

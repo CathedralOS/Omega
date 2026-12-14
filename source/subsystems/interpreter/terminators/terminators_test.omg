@@ -34,11 +34,15 @@ machine test_terminator_dispatch_and_bounds()
 
     // Static-only structural arguments avoid cloning completely.
     let no_clone: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, plain, plain, plain, plain, plain, plain, plain], 3u64);
-    assert_true(!no_clone.cloned_args && no_clone.runtime_resolved_count == 0u64);
+    assert_true(!no_clone.cloned_args && no_clone.runtime_resolved_count == 0u64 && !no_clone.capacity_exceeded);
 
     // Dynamic index triggers clone & resolves exactly the dynamic arguments.
     let with_dyn: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, dyn_arg, dyn_arg, plain, plain, plain, plain, plain], 3u64);
-    assert_true(with_dyn.cloned_args && with_dyn.runtime_resolved_count == 2u64);
+    assert_true(with_dyn.cloned_args && with_dyn.runtime_resolved_count == 2u64 && !with_dyn.capacity_exceeded);
+
+    // Exceeding MAX_EDGE_STRUCT_ARGS fails closed with capacity_exceeded.
+    let overflow_args: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, plain, plain, plain, plain, plain, plain, plain], 9u64);
+    assert_true(overflow_args.capacity_exceeded && !overflow_args.cloned_args && overflow_args.runtime_resolved_count == 0u64);
 
     // Strictly ascending live claim lower bound passes; unsorted or missing fails.
     let live: [u64; 8] = [5u64, 10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -68,6 +72,22 @@ machine test_return_completion_and_opened_owner()
     );
     assert_true(no_norm.status == |rc|::COMP_NO_NORMAL_RETURNED);
 
+    // Unknown caller kind must fail closed as malformed rather than falling through.
+    assert_true(|rc|::check_normal_return_allowed(99u64) == |rc|::COMP_MALFORMED);
+    let unknown_caller: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        99u64,
+        |rc|::RET_VAL_STRUCTURAL,
+        0u64,
+        0u64,
+        false,
+        false,
+        10u64,
+        0u64,
+        false,
+        false
+    );
+    assert_true(unknown_caller.status == |rc|::COMP_MALFORMED);
+
     let unsettled: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
         |rc|::CALLER_SCALAR,
         |rc|::RET_VAL_SCALAR,
@@ -96,6 +116,34 @@ machine test_return_completion_and_opened_owner()
         false
     );
     assert_true(scalar_ok.status == |rc|::COMP_OK && scalar_ok.skipped_empty_retire_vec && scalar_ok.installed_type == 7u64);
+
+    // Scalar-array return rejects an already-occupied destination place.
+    let array_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_STRUCTURAL,
+        |rc|::RET_VAL_SCALAR_ARRAY,
+        0u64,
+        0u64,
+        false,
+        false,
+        15u64,
+        0u64,
+        false,
+        false
+    );
+    assert_true(array_ok.status == |rc|::COMP_OK && array_ok.installed_type == 15u64);
+    let array_occupied: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+        |rc|::CALLER_STRUCTURAL,
+        |rc|::RET_VAL_SCALAR_ARRAY,
+        0u64,
+        0u64,
+        false,
+        false,
+        15u64,
+        0u64,
+        false,
+        true
+    );
+    assert_true(array_occupied.status == |rc|::COMP_MALFORMED);
 
     // Opened-owner structural return rebinds to public_owner_type and refuses byte/view bindings.
     let opened_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
@@ -146,6 +194,7 @@ machine test_structural_return_range_frontier()
     assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 5u64));
     assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 9u64));
     assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 12u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(@live, 9u64, 12u64));
 
     // Out-of-range place matches empty expected with 0 rows inspected.
     let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 12u64, @live, 0u64);
@@ -172,14 +221,17 @@ machine test_structural_return_range_frontier()
     let wrong_path: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @reversed, 2u64);
     assert_true(!wrong_path.matches && wrong_path.rows_inspected == 1u64);
     let full: [|sr|::ReturnFrontierRow; 8] = [r0, r0, r0, r0, r0, r0, r0, r0];
-    let capped: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@full, 9u64, 1u64, @full, 9u64);
-    assert_true(capped.matches && capped.rows_inspected == 8u64);
+    let full_ok: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@full, 8u64, 1u64, @full, 8u64);
+    assert_true(full_ok.matches && full_ok.rows_inspected == 8u64);
+    let over_cap: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@full, 9u64, 1u64, @full, 9u64);
+    assert_true(!over_cap.matches && over_cap.rows_inspected == 0u64);
 
-    // Cleanup action touching returned source place is rejected.
+    // Cleanup action touching returned source place or exceeding capacity is rejected.
     let acts: [u64; 8] = [1u64, 5u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|sr|::cleanup_touches_source(@acts, 3u64, 5u64));
     assert_true(!|sr|::cleanup_touches_source(@acts, 3u64, 4u64));
     assert_true(!|sr|::cleanup_touches_source(@acts, 1u64, 5u64));
+    assert_true(|sr|::cleanup_touches_source(@acts, 9u64, 4u64));
 }
 
 machine test_borrowed_descriptor_and_carried_multiplicity()
@@ -255,9 +307,31 @@ machine test_borrowed_descriptor_and_carried_multiplicity()
         origin_access: |sr|::RETURN_ACCESS_OWNED,
         origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
     };
+    let bad_sig_mult: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+        is_borrowed_descriptor: false,
+        signature_multiplicity: 9u64,
+        signature_accepts_affine_carrier: false,
+        has_argument_origin: false,
+        origin_type_matches_signature: false,
+        origin_multiplicity_matches_carrier: false,
+        origin_access: |sr|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED
+    };
+    let bad_origin_mult: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+        is_borrowed_descriptor: false,
+        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        signature_accepts_affine_carrier: true,
+        has_argument_origin: true,
+        origin_type_matches_signature: true,
+        origin_multiplicity_matches_carrier: true,
+        origin_access: |sr|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: 7u64
+    };
     assert_true(|sr|::resolve_carried_return_multiplicity(borrowed_carried) == |sr|::CARRIED_RETURN_UNRESTRICTED);
     assert_true(|sr|::resolve_carried_return_multiplicity(owned_affine_transfer) == |sr|::CARRIED_RETURN_AFFINE);
     assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_transfer) == |sr|::CARRIED_RETURN_MALFORMED);
+    assert_true(|sr|::resolve_carried_return_multiplicity(bad_sig_mult) == |sr|::CARRIED_RETURN_MALFORMED);
+    assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_mult) == |sr|::CARRIED_RETURN_MALFORMED);
 }
 
 machine test_cleanup_delta_homes_frontier_and_commit()
@@ -311,8 +385,14 @@ machine test_cleanup_delta_homes_frontier_and_commit()
 
     // Canonical merge yields {10, 40, 50, 60}.
     mutable merged: [u64; 8];
-    let merged_count: u64 = |cd|::frontier_merge_canonical(@base_entries[..], 3u64, @delta[..], delta_count, @mutable merged[..]);
-    assert_true(merged_count == 4u64 && merged[0u64] == 10u64 && merged[1u64] == 40u64 && merged[2u64] == 50u64 && merged[3u64] == 60u64);
+    let merged_res: |cd|::FrontierMergeResult = |cd|::frontier_merge_canonical(@base_entries[..], 3u64, @delta[..], delta_count, @mutable merged[..]);
+    assert_true(!merged_res.capacity_exceeded && merged_res.merged_count == 4u64 && merged[0u64] == 10u64 && merged[1u64] == 40u64 && merged[2u64] == 50u64
+        && merged[3u64] == 60u64);
+
+    // Canonical merge flags capacity_exceeded when output buffer cannot fit all entries.
+    mutable tiny_merged: [u64; 2];
+    let overflow_res: |cd|::FrontierMergeResult = |cd|::frontier_merge_canonical(@base_entries[..], 3u64, @delta[..], delta_count, @mutable tiny_merged[..]);
+    assert_true(overflow_res.capacity_exceeded && overflow_res.merged_count == 2u64);
 
     // Re-adding tombstoned base entry 30 removes the tombstone cleanly.
     let readd: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
