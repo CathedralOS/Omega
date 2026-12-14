@@ -131,3 +131,23 @@ public machine entry_name(
         }
     }
 }
+
+// declarations/conformances.rs. A named implementation owns a closed,
+// ordered map. Only inline machines have an entry state to normalize.
+public data ConformanceItem [copy] {
+    alias: |ids|::Identifier;
+    is_public: bool;
+    generics: |decl|::GenericParameters;
+    trait_reference: |spans|::PageHandle;
+    members: |spans|::PageHandleSpan;
+}
+
+public data ConformanceMember [copy] {
+    case Machine(declaration: Machine, entry: |ids|::Identifier);
+    case Selection(declaring_trait: |ids|::Identifier, requirement: |ids|::Identifier, target: |spans|::PageHandleSpan);
+}
+
+public data ConformancePage {
+    items: [ConformanceMember; 128];
+    used: u32;
+}

@@ -20,6 +20,7 @@ const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
 
 public data Syntax [copy] {
     case DataDeclaration;
+    case StaticBinders;
     case MachineDeclaration;
     case TraitRequirements;
     case RequirementSignature;
@@ -34,6 +35,7 @@ public data Issue [copy] {
     case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool);
     case RetiredProposition;
     case RemovedBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
+    case PropertyBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
     case ConformanceSubject(name: |spans|::SyntaxSpan);
     case RetiredEvidence(name: |spans|::SyntaxSpan);
 }
@@ -263,6 +265,13 @@ machine parse_binder(
                         !colon -> append(source, stream, rest, member, |decl|::TypeParameterKind::Type, @mutable tables.generics),
                         |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && word(source, stream, |input|::cursor_advance(stream, after), "satisfies") ->
                             refuse(rest, Issue::ConformanceSubject { name: name }),
+                        syntax in Syntax::StaticBinders -> {
+                            let bound: |spans|::SyntaxSpan = match |input|::take_identifier(stream, after, generation) {
+                                |input|::IdentifierResult::Taken { member as property,.. } -> property.source_span.span,
+                                _ -> |spans|::SyntaxSpan { .. }
+                            };
+                            refuse(rest, Issue::PropertyBound { name: name, bound: bound })
+                        },
                         // Trait colon binders use mathematical arrow domains, never a value type.
                         syntax in Syntax::TraitRequirements -> Binder::Incomplete,
                         _ -> annotated(source, stream, after, generation, member, false, false, tables)
