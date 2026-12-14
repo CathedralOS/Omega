@@ -300,6 +300,8 @@ machine parse_input_items(
                                 }
                             }
                         },
+                        |machines|::MachineResult::Expression { error, site } ->
+                            ParseResult::Refused { error: |expected|::expression_error(stream, site, error) },
                         |machines|::MachineResult::Statement { issue, site } -> ParseResult::Refused { error: |expected|::statement_error(stream, site, issue) },
                         |machines|::MachineResult::Expected { site, code } -> ParseResult::Refused { error: |expected|::token(stream, site, code) },
                         |machines|::MachineResult::InvalidOperator { site, symbol_end, policy } ->

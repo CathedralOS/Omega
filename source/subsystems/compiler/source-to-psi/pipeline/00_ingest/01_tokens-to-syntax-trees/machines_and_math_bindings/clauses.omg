@@ -121,7 +121,7 @@ machine scan(
                             let generation: u32 = declaration.path.start.generation;
                             transition |facts|::parse_machine_facts(source, stream, rest, kind, generation, page, table) {
                                 |facts|::Result::Incomplete -> Result::Incomplete,
-                                |facts|::Result::Expected { site, code } -> Result::Expected { site: site, code: code },
+                                |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
                                 |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
                                 |facts|::Result::NamedRequires ->
                                     Result::Invalid {

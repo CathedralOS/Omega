@@ -8,6 +8,7 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as spans;
 use clauses.omg;
+use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_operators_and_postfix}/operators_and_postfix.omg as operators;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {stage01_statements_and_transitions}/sequence.omg as body;
@@ -21,6 +22,7 @@ public data MachineResult [copy] {
     case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool);
     case Signature(error: |callable|::Error, site: |input|::ParserCursor);
     case Statement(issue: |body|::Issue, site: |input|::ParserCursor);
+    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
     case InvalidClause(issue: |clauses|::Issue, site: |input|::SourceSpan);
     case Incomplete;
 }
@@ -221,10 +223,7 @@ machine parse_contracts(
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page, @mutable table.expressions) {
         |clauses|::Result::Parsed { declaration, rest } -> parse_body(source, table, stream, start, rest, declaration),
         |clauses|::Result::Expected { site, code } -> MachineResult::Expected { site: site, code: code },
-        |clauses|::Result::Expression { site, error } -> MachineResult::Statement {
-                issue: |body|::Issue::Expression { error: error },
-                site: site
-            },
+        |clauses|::Result::Expression { site, error } -> MachineResult::Expression { error: error, site: site },
         |clauses|::Result::Identifier { refusal } -> MachineResult::Refused { refusal: refusal },
         |clauses|::Result::Invalid { issue, site } -> MachineResult::InvalidClause { issue: issue, site: site },
         |clauses|::Result::Incomplete -> MachineResult::Incomplete
