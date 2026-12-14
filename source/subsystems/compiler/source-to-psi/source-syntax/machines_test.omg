@@ -1,3 +1,4 @@
+use {syntax_trees_text}/types.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -836,4 +837,83 @@ public machine test_nested_machine_keeps_its_own_generic_parameters()
     check(text.roots.tables.nested_machines.items[0].generics.type_parameters.count == 1);
     check(text.roots.tables.nested_machines.items[0].generics.type_parameters.start.arena_index == 2);
     check(text.roots.tables.nested_machines.items[1].generics.type_parameters.start.arena_index == 3);
+}
+
+public machine test_machine_reach_and_invoke_spans_exclude_nested_arguments()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() reaches A<T> + |lib|::C invokes B<U> reaches D, E invokes F requires ready {} use lib.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 5 && file.roots.qualifiers.used == 1);
+    check(file.roots.clauses.items[0].kind in |declarations|::ClauseKind::Reaches);
+    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::Invokes);
+    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::Reaches);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Generic);
+    check(file.roots.tables.type_references.nodes[4] in |types|::TypeReferenceNode::Generic);
+    match file.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(!declaration.service_reach_is_installation_bound);
+            check(declaration.service_reaches.start.generation == 1 && declaration.service_reaches.start.arena_index == 3 && declaration.service_reaches.count == 4);
+            check(declaration.invokes.start.generation == 1 && declaration.invokes.start.arena_index == 7 && declaration.invokes.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.type_references.argument_count == 8);
+    check(file.roots.tables.type_references.arguments[0].arena_index == 1 && file.roots.tables.type_references.arguments[1].arena_index == 4);
+    check(file.roots.tables.type_references.arguments[2].arena_index == 2 && file.roots.tables.type_references.arguments[3].arena_index == 3);
+    check(file.roots.tables.type_references.arguments[4].arena_index == 6 && file.roots.tables.type_references.arguments[5].arena_index == 7);
+    check(file.roots.tables.type_references.arguments[6].arena_index == 5 && file.roots.tables.type_references.arguments[7].arena_index == 8);
+    check(|syntax|::parse_text("machine f() reaches none reaches A B, C + {} machine g() invokes |lib|::X<T>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() reaches |p|::Block + A<B<T>> blocks? requires ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
+}
+
+public machine test_installation_bound_service_requirements()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("boundary machine read() reaches <= X<T> + Y; boundary trait P { machine load() reaches <= T; }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.service_reach_is_installation_bound && declaration.service_reaches.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.signatures.items[0].service_reach_is_installation_bound && file.roots.signatures.items[0].service_reaches.count == 1);
+    check(|syntax|::parse_text("boundary machine f() reaches <= ;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() reaches <= X reaches Y;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() reaches A reaches <= X;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() reaches <= X reaches <= Y;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() reaches <= X {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() reaches <= X;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait P { machine f() reaches <= X; }", @mutable file) in |syntax|::ParseResult::Parse);
+}
+
+public machine test_invalid_service_rows_rewind_declaration_pages()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine f() reaches Suspend;", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 27 && error.end == 28);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() reaches thread_block;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() reaches sync_wait;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() reaches A::Block;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() reaches @T;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() reaches A, + B;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() reaches A<T> invokes B<U>; machine g() reaches |m|::X invokes ;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.used == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.type_references.argument_count == 0 && file.roots.qualifiers.used == 0);
 }

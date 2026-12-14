@@ -279,15 +279,23 @@ machine parse_contracts(
 {
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page, table) {
         |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
-            transition initial.boundary && trait_name.kind != |ids|::IDENT_KIND_MISSING && !explicit_reach {
-                true -> MachineResult::MissingReach {
+            let requirement: bool = trait_name.kind != |ids|::IDENT_KIND_MISSING;
+            transition {
+                requirement && initial.boundary && !explicit_reach ->
+                    MachineResult::MissingReach {
                         site: rest,
                         owner: trait_name.source_span.span,
                         method: method
                     },
-                false -> parse_body(source, table, stream, start, rest, declaration)
+                requirement && declaration.service_reach_is_installation_bound && (!initial.boundary || |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON) ->
+                    MachineResult::InvalidClause {
+                        issue: |clauses|::Issue::BoundOnMethod,
+                        site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                    },
+                _ -> parse_body(source, table, stream, start, rest, declaration)
             }
         },
+        |clauses|::Result::Type { error, site } -> MachineResult::Signature { error: |callable|::Error::Type { issue: error }, site: site },
         |clauses|::Result::Expected { site, code } -> MachineResult::Expected { site: site, code: code },
         |clauses|::Result::Expression { site, error } -> MachineResult::Expression { error: error, site: site },
         |clauses|::Result::Identifier { refusal } -> MachineResult::Refused { refusal: refusal },

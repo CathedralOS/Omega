@@ -16,6 +16,7 @@ public machine parse_static_name(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    allow_members: bool,
     table: @mutable |types|::TypeReferenceTable
 ) -> NameResult {
     transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
@@ -23,7 +24,7 @@ public machine parse_static_name(
         |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
             let start: u64 = table.used;
             transition start <= table.names.length {
-                true -> members(stream, rest, generation, qualifier, offset, start, table),
+                true -> members(stream, rest, generation, allow_members, qualifier, offset, start, table),
                 false -> NameResult::Full
             }
         }
@@ -35,6 +36,7 @@ machine members(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    allow_members: bool,
     qualifier: |ids|::Identifier,
     offset: u64,
     slot: u64,
@@ -50,8 +52,8 @@ machine members(
                 false -> NameResult::Full,
                 true -> {
                     table.names[slot] = member;
-                    transition |input|::at_path_member(stream, rest) {
-                        true -> members(stream, |input|::cursor_advance(stream, rest), generation, qualifier, offset, slot + 1, table),
+                    transition allow_members && |input|::at_path_member(stream, rest) {
+                        true -> members(stream, |input|::cursor_advance(stream, rest), generation, allow_members, qualifier, offset, slot + 1, table),
                         false -> {
                             let start: u64 = table.used;
                             let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
