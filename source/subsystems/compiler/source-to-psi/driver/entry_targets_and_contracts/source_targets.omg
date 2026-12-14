@@ -7,6 +7,11 @@ file custody predicates from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {wire}/digest_encoder.omg as digest;
+use {wire}/blake3.omg;
+use {wire}/record_views.omg as views;
+
 public const ENTRY_SCHEMA_HOSTED: u8 = 0u8;
 public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 1u8;
 public const ENTRY_SCHEMA_LINUX_CLI_APPLICATION: u8 = 2u8;
@@ -39,8 +44,10 @@ public data SourceEntryContractDescriptor [copy] {
     has_package_owner: bool;
     package_owner_id: u64;
     installed_root_id: u64;
-    relative_source_id: u64;
-    source_digest_id: u64;
+    // Text spans refer to the same immutable input as the source inventory.
+    manifest_identity: |views|::FieldSpan;
+    relative_source: |views|::FieldSpan;
+    source_digest: [u8; 32];
 }
 
 public data SourceTargetProfile [copy] {
@@ -58,13 +65,13 @@ public data EntryContractSourceFile [copy] {
     source_id: u64;
     package_root_id: u64;
     relative_path_matches_root: bool;
-    relative_source_id: u64;
+    relative_source: |views|::FieldSpan;
     has_package_identity: bool;
     package_identity_id: u64;
     dependency_scope: u8;
     origin_kind: u8;
     resolution_stratum: u8;
-    entry_contract_digest_id: u64;
+    source: |views|::FieldSpan;
     is_selected: bool;
 }
 
@@ -88,15 +95,41 @@ public machine entry_schema_uses_target_arrival(
 
 public machine entry_contract_owns_file(
     contract: SourceEntryContractDescriptor,
-    source_file: EntryContractSourceFile
+    source_file: EntryContractSourceFile,
+    input: @[u8]
 ) -> bool
     reaches none
 {
     let package_owner_matches: bool = source_file.has_package_identity == contract.has_package_owner && (!contract.has_package_owner || source_file.package_identity_id == contract.package_owner_id);
     let origin_matches_owner: bool = (source_file.origin_kind == ORIGIN_TOOLCHAIN_CONTRACT && !source_file.has_package_identity) || (source_file.origin_kind == ORIGIN_USER
         && source_file.has_package_identity);
-    package_owner_matches && source_file.package_root_id == contract.installed_root_id && source_file.relative_path_matches_root && source_file.relative_source_id == contract.relative_source_id
-        && source_file.resolution_stratum == STRATUM_BASE && source_file.dependency_scope == SCOPE_PRODUCT && origin_matches_owner && source_file.entry_contract_digest_id == contract.source_digest_id
+    let manifest: |views|::FieldSpan = contract.manifest_identity;
+    let path: |views|::FieldSpan = contract.relative_source;
+    let source: |views|::FieldSpan = source_file.source;
+    transition package_owner_matches && source_file.package_root_id == contract.installed_root_id && source_file.relative_path_matches_root && source_file.resolution_stratum == STRATUM_BASE
+            && source_file.dependency_scope == SCOPE_PRODUCT && origin_matches_owner && manifest.offset <= input.length && manifest.length <= input.length - manifest.offset
+            && path.offset <= input.length && path.length <= input.length - path.offset && source.offset <= input.length && source.length <= input.length - source.offset {
+        true -> {
+            let relative: @[u8] = @input[path.offset..path.offset + path.length];
+            transition |views|::view_bytes_equal(input, source_file.relative_source, relative) {
+                true -> {
+                    mutable encoder: |digest|::DomainDigestEncoder;
+                    let actual: |blake3|::Hash = |blake3|::Hash {
+                        bytes: |provenance|::entry_contract_digest(
+                            @mutable encoder,
+                            @input[manifest.offset..manifest.offset + manifest.length],
+                            relative,
+                            @input[source.offset..source.offset + source.length]
+                        )
+                    };
+                    let expected: |blake3|::Hash = |blake3|::Hash { bytes: contract.source_digest };
+                    |blake3|::hash_eq(@actual, @expected)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
 }
 
 public machine target_entry_slot_named(
