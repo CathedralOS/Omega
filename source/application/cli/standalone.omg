@@ -1722,6 +1722,35 @@ machine rec_call_direct_reach(
     }
 }
 
+// The source assembly lowerer records LDR as LOAD_MEM. An x86 MOV
+// through a typed place remains MOV_REG. Keep target requirements on the
+// declaring machine until the entry and its providers have been resolved.
+const ASM_REQUIRES_ARM: u8 = 1;
+const ASM_REQUIRES_X86: u8 = 2;
+
+machine assembly_requirement(
+    operation: u64
+) -> u8 {
+    match {
+        operation == |psi|::ASM_OP_DMB_SY || operation == |psi|::ASM_OP_LOAD_MEM -> ASM_REQUIRES_ARM,
+        operation == |psi|::ASM_OP_LFENCE || operation == |psi|::ASM_OP_SFENCE || operation == |psi|::ASM_OP_MFENCE -> ASM_REQUIRES_X86,
+        _ -> 0
+    }
+}
+
+machine incompatible_assembly(
+    target: u8,
+    requirements: u8
+) -> bool {
+    match {
+        target == TGT_LINUX_X86_64 || target == TGT_WINDOWS_X86_64 || target == TGT_MACOS_X86_64 ->
+            (requirements & ASM_REQUIRES_ARM) != 0,
+        target == TGT_LINUX_ARM64 || target == TGT_WINDOWS_ARM64 || target == TGT_MACOS_ARM64 ->
+            (requirements & ASM_REQUIRES_X86) != 0,
+        _ -> false
+    }
+}
+
 // Record exact pre-optimization direct service reaches and resolved call edges from checked `TerminalMachine`.
 // Records both `prog`-local dynamic `boundary_bit` reaches (`direct_reach`) and canonical collision-free
 // stdlib authority/service reaches (`direct_std_reach`). Resolves boundary trait calls with caller-file
@@ -1818,6 +1847,14 @@ public machine record_excl_facts_from_ir(
             op == |psi|::OP_CONST_INT -> acc_std | |sa_bld|::rec_const_sys_std_reach(psrc, ins),
             op == |psi|::OP_CALL -> acc_std | call_std,
             _ -> acc_std
+        };
+        match op == |psi|::OP_ASM_INST {
+            true -> {
+                let required: u8 = assembly_requirement(ins.arg0);
+                ef.assembly_arch[did] = ef.assembly_arch[did] | required;
+                ef.any_assembly_arch = ef.any_assembly_arch || required != 0;
+            },
+            _ -> {}
         };
         let next_ind: bool = has_ind || op == |psi|::OP_CALL_INDIRECT;
         walk_insts(psrc, prog, ir, cs, did, idx + 1, next_acc, next_std, next_ind, ef)
@@ -2130,6 +2167,7 @@ public machine verify_excluded_services_closure_with_facts_ex(
         let bad: bool = (((node_reach | bnd_reach) & excl_svc_mask) != 0) || (((node_std_reach | bnd_std_reach) & excl_std_mask) != 0);
         transition {
             bad_unb -> |arena|::CHK_BOUNDARY_UNBOUND,
+            use_ef && incompatible_assembly(prov.active_target, ef.assembly_arch[did]) -> |cst|::CHK_ASM_UNKNOWN_OP,
             bad -> |arena|::CHK_BEHAVIOR_EXCLUDED,
             _ -> {
                 match !use_ef {
@@ -2710,7 +2748,7 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     );
     let ok0: bool = discovery.ok && finish_direct_bodies(src, entry_fid, ts, prog, @check_prov, ef, @mutable mt, ir, cs)
         && |chk|::verify_program_termination(prog, cs);
-    let unb_rc: u8 = match ok0 && ef.any_unbound {
+    let unb_rc: u8 = match ok0 && (ef.any_unbound || ef.any_assembly_arch) {
         true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, entry_fid, entry_name_s, entry_name_l, 0, 9223372036854775808u64),
         _ -> 0
     };
@@ -2930,19 +2968,48 @@ machine initial_product_body(
             owner == |arena|::PKG_ROOT || owner == |arena|::PKG_OMEGA || owner == |arena|::PKG_INVALID || external_root(program, declaration, 1)
         }
     }
+}
 
-    machine external_root(
-        program: @|pops|::ProgramArena,
-        declaration: u64,
-        row: u64
-    ) -> bool
-        requires row <= 64
-        terminates by 64 - row
-    {
-        transition {
-            row > program.ext_roots.count || row >= 64 -> false,
-            (program.ext_roots.owner_decl[row] as u64) == declaration -> true,
-            _ -> external_root(program, declaration, row + 1)
+machine external_root(
+    program: @|pops|::ProgramArena,
+    declaration: u64,
+    row: u64
+) -> bool
+    requires row <= 64
+    terminates by 64 - row
+{
+    transition {
+        row > program.ext_roots.count || row >= 64 -> false,
+        (program.ext_roots.owner_decl[row] as u64) == declaration -> true,
+        _ -> external_root(program, declaration, row + 1)
+    }
+}
+
+// A concrete alternate boundary implementation still needs source checking.
+// Leave it off the initial native list. A later call or layout reference
+// can enqueue it in the normal drain, regardless of declaration order.
+machine alternate_provider(
+    program: @|pops|::ProgramArena,
+    providers: @|ptab|::ProviderTable,
+    declaration: u64
+) -> bool
+    requires declaration < |arena|::MAX_DECLS
+    terminates?
+{
+    let owner: u64 = program.decls[declaration].parent_decl;
+    transition {
+        owner == 0 || owner >= |arena|::MAX_DECLS || program.decls[owner].kind != |arena|::DECL_SATISFIES -> false,
+        providers.entry_decl == declaration || external_root(program, declaration, 1) -> false,
+        _ -> {
+            let slot: u64 = program.decls[owner].const_val;
+            transition slot > 0 && slot < |arena|::MAX_DECLS && program.decls[slot].kind == |arena|::DECL_BOUNDARY && program.decls[slot].gparam_count == 0 {
+                true -> {
+                    let selected: |ptab|::ProviderLookupRes = |arena|::selected_provider(program, providers, slot, 0);
+                    selected.found && !selected.ambiguous && selected.prov_kind == |arena|::PROV_CHECKED && selected.prov_decl > 0
+                        && selected.prov_decl < |arena|::MAX_DECLS && selected.prov_decl != owner
+                },
+                _ -> false
+            }
         }
     }
 }
@@ -4042,14 +4109,16 @@ public machine cli_build_loaded_prog_unlinked_scoped(
             true -> did,
             _ -> main_id
         };
-        match is_m {
+        let alternate: bool = is_m && did != next_main && !needed[did] && alternate_provider(prog, prov, did);
+        match is_m && !alternate {
             true -> {
                 emitted[did] = true;
             },
             _ -> {}
         };
-        let ok: bool = match is_m {
-            true -> emit_for_target(src, target, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, out),
+        let ok: bool = match {
+            alternate -> check_one_prog(src, prog, mt, check_prov, ef, did, ts, ir, cs),
+            is_m -> emit_for_target(src, target, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, out),
             _ -> true
         };
         transition ok {

@@ -236,6 +236,8 @@ public data ExclFacts {
     unbound_reach: [bool; 4096];
     unbound_pos: [u64; 4096];
     any_unbound: bool;
+    assembly_arch: [u8; 4096];
+    any_assembly_arch: bool;
 }
 
 public machine reset_excl_facts(
@@ -247,6 +249,7 @@ public machine reset_excl_facts(
     ef.dirty = 0;
     ef.any_direct_std_reach = 0;
     ef.any_unbound = false;
+    ef.any_assembly_arch = false;
     ef.prov_edge_count = 0;
     match was_dirty {
         true -> zero_dr(ef, 0),
@@ -273,6 +276,7 @@ public machine reset_excl_facts(
         ef.direct_reach[i] = 0;
         ef.direct_std_reach[i] = 0;
         ef.unbound_reach[i] = false;
+        ef.assembly_arch[i] = 0;
         ef.unbound_pos[i] = 0;
         transition {
             _ -> zero_dr(ef, i + 1)
