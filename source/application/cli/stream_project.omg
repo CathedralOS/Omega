@@ -69,9 +69,7 @@ public machine compile(
     blocks? file_topo_loop(
         pool,
         sidx,
-        @policy.prov,
-        policy.excl_std_mask,
-        @policy.excl_targets,
+        policy,
         excl_active,
         mode,
         target,
@@ -1096,9 +1094,7 @@ machine compile_batch_machines(
 machine compile_batch(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1134,14 +1130,15 @@ machine compile_batch(
         _ -> 0
     };
     mutable batch: |ptab|::ProviderTable;
-    |cli|::copy_providers(prov, @mutable batch);
+    |cli|::copy_providers(@policy.prov, @mutable batch);
     match fin_ok && prog.ok {
-        true -> |stream_providers|::bind(@pool.buf[0..src_len], pool, prog, sidx, @mutable batch),
+        true -> |stream_providers|::bind(@pool.buf[0..src_len], pool, prog, sidx, @policy.bindings, @mutable batch),
         _ -> {}
     };
     transition {
         !fin_ok || !prog.ok || !|index|::resolve_batch_termination(@pool.buf[0..src_len], ts, prog) ->
             |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
+        !batch.ok -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_CHECK, batch.err_code, 0),
         !|driver|::check_boundary_retained_custody(@pool.buf[0..src_len], prog, cs) ->
             |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
         _ -> {
@@ -1150,8 +1147,8 @@ machine compile_batch(
                 @pool.buf[0..src_len],
                 sidx,
                 @batch,
-                excl_std_mask,
-                excl_targets,
+                policy.excl_std_mask,
+                @policy.excl_targets,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1199,9 +1196,7 @@ machine capture_window_site(
 machine refill_window(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1238,9 +1233,7 @@ machine refill_window(
             blocks? compile_batch(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1288,9 +1281,7 @@ machine refill_window(
 machine index_item(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1331,9 +1322,7 @@ machine index_item(
             blocks? compile_batch(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1396,9 +1385,7 @@ machine index_item(
 machine scan_item(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1438,9 +1425,7 @@ machine scan_item(
             blocks? refill_window(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1483,9 +1468,7 @@ machine scan_item(
             blocks? index_item(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1517,9 +1500,7 @@ machine scan_item(
             blocks? index_item(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1567,9 +1548,7 @@ public machine next_item_start(
 machine walk_items(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1619,9 +1598,7 @@ machine walk_items(
             blocks? refill_window(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1652,9 +1629,7 @@ machine walk_items(
             blocks? scan_item(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1697,9 +1672,7 @@ machine walk_items(
             let ok: bool = blocks? compile_batch(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1731,9 +1704,7 @@ machine walk_items(
             blocks? walk_items(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1770,9 +1741,7 @@ machine walk_items(
 machine start_batch(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1808,9 +1777,7 @@ machine start_batch(
             blocks? walk_items(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1844,9 +1811,7 @@ machine start_batch(
 machine stream_file(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1884,9 +1849,7 @@ machine stream_file(
             blocks? start_batch(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -1917,9 +1880,7 @@ machine stream_file(
 machine do_open_file(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     fidx: u64,
     pkg_id: u16,
@@ -1950,9 +1911,7 @@ machine do_open_file(
     let ok: bool = blocks? stream_file(
         pool,
         sidx,
-        prov,
-        excl_std_mask,
-        excl_targets,
+        policy,
         excl_active,
         fidx,
         pkg_id,
@@ -1982,9 +1941,7 @@ machine open_file(
     input: |inv|::Input,
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
@@ -2018,9 +1975,7 @@ machine open_file(
             blocks? do_open_file(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 fidx,
                 pkg_id,
@@ -2049,9 +2004,7 @@ machine open_file(
 machine run_one_file(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     mode: u8,
     target: u8,
@@ -2102,9 +2055,7 @@ machine run_one_file(
                 ores,
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 fidx,
                 pkg_id,
                 fhash,
@@ -2152,9 +2103,7 @@ machine run_one_file(
 machine run_one_file_or_done(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     mode: u8,
     target: u8,
@@ -2184,9 +2133,7 @@ machine run_one_file_or_done(
             blocks? run_one_file(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 mode,
                 target,
@@ -2212,9 +2159,7 @@ machine run_one_file_or_done(
 machine file_topo_loop(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
-    prov: @|ptab|::ProviderTable,
-    excl_std_mask: u64,
-    excl_targets: @|sa_cor|::ExclTargetList,
+    policy: @|lr_hlp|::BuildPolicyState,
     excl_active: bool,
     mode: u8,
     target: u8,
@@ -2244,9 +2189,7 @@ machine file_topo_loop(
     let f_ok: bool = blocks? run_one_file_or_done(
         pool,
         sidx,
-        prov,
-        excl_std_mask,
-        excl_targets,
+        policy,
         excl_active,
         mode,
         target,
@@ -2273,9 +2216,7 @@ machine file_topo_loop(
             blocks? file_topo_loop(
                 pool,
                 sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
+                policy,
                 excl_active,
                 mode,
                 target,

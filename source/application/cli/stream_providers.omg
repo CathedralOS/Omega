@@ -1,3 +1,4 @@
+use cli/native_bindings.omg;
 // Translate a Build selection into this batch's declaration space. A
 // previous batch's local IDs must never participate in a provider lookup.
 use cli/project_loader_pool.omg as pool_types;
@@ -10,11 +11,63 @@ public machine bind(
     pool: @|pool_types|::ProjectPool,
     prog: @mutable |pops|::ProgramArena,
     index: @|pops|::StreamDeclIndex,
+    bindings: @|native_bindings|::NativeBindings,
     providers: @mutable |ptab|::ProviderTable
 )
     terminates?
 {
-    walk(src, pool, prog, index, providers, 1)
+    walk(src, pool, prog, index, providers, 1);
+    bind_imports(src, prog, index, bindings, providers, 0);
+
+    machine bind_imports(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        index: @|pops|::StreamDeclIndex,
+        bindings: @|native_bindings|::NativeBindings,
+        providers: @mutable |ptab|::ProviderTable,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < (bindings.elf_imports.spec.import_count as u64) && i < 32 && prog.ok && providers.ok {
+            true -> {
+                let row: |native_bindings|::StreamImport = bindings.stream[i];
+                let slot: u64 = row.slot as u64;
+                let op: u64 = row.operation as u64;
+                match (row.target == providers.active_target || providers.active_target == 0) && slot > 0 && slot <= index.count && slot < |arena|::MAX_STREAM_DECLS
+                        && op > 0 && op <= index.operation_count && op <= |ptab|::MAX_STREAM_OPERATIONS {
+                    true -> {
+                        let owner: |ptab|::StreamDeclSummary = index.entries[slot];
+                        let member: |ptab|::StreamOperation = index.operations[op - 1];
+                        let file: u64 = file_key(owner);
+                        let local: u64 = match owner.kind == |arena|::DECL_BOUNDARY && member.is_boundary && |arena|::stream_operation_slot(
+                                index,
+                                owner,
+                                member.name_hash
+                            ) == op {
+                            true -> find(src, prog, 0, owner.kind, file, owner.name_hash, 1),
+                            _ -> 0
+                        };
+                        match local > 0 {
+                            true -> {
+                                let req: u64 = find(src, prog, local, |arena|::DECL_MACHINE, file, member.name_hash, 1);
+                                match req > 0 && req < |arena|::MAX_DECLS {
+                                    true -> |native_bindings|::bind_requirement(prog, providers, local, req, row.target),
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                transition {
+                    _ -> bind_imports(src, prog, index, bindings, providers, i + 1)
+                }
+            },
+            _ -> {}
+        }
+    }
 
     machine walk(
         src: @[u8],

@@ -455,7 +455,7 @@ public machine os_handle_run_loaded_deferred(
         mutable ef: |sa_cor|::ExclFacts;
         mutable publication: |cli|::PsiPublication;
         let retain_layouts: bool = (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
-            && pol.elf_imports.spec.import_count == 0;
+            && pol.bindings.elf_imports.spec.import_count == 0;
         ts.ok = true;
         ts.err_pos = 0;
         ir.ok = true;
@@ -503,8 +503,17 @@ public machine os_handle_run_loaded_deferred(
             true -> install_live_code_layouts(@mutable publication.layouts.output, pm),
             _ -> {}
         };
-        match ok && (pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0) {
-            true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count, @pol.elf_imports),
+        match ok && (pol.bindings.nat_ffi_count > 0 || pol.bindings.elf_imports.spec.import_count > 0) {
+            true ->
+                |cln_ir|::rewrite_psi_mod_nat_ffi(
+                    src,
+                    pm,
+                    prog,
+                    @pol.bindings.nat_ffi_req_did,
+                    @pol.bindings.nat_ffi_sym,
+                    pol.bindings.nat_ffi_count,
+                    @pol.bindings.elf_imports
+                ),
             _ -> {}
         };
         transition {

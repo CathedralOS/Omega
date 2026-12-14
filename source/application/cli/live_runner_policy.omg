@@ -1,3 +1,4 @@
+use cli/native_bindings.omg;
 use cli/project_inventory.omg as inv;
 use cli/build_report.omg;
 use cli/build_imports.omg;
@@ -618,8 +619,8 @@ public machine load_build_policies_leaf(
     pol.unsafe_parent_rejected = false;
     pol.authored_optimizations = 0;
     pol.bad_opt_name_len = 0;
-    pol.nat_ffi_count = 0;
-    |elf64|::elf_link_spec_init(false, false, @mutable pol.elf_imports.spec);
+    pol.bindings.nat_ffi_count = 0;
+    |elf64|::elf_link_spec_init(false, false, @mutable pol.bindings.elf_imports.spec);
     pol.err_code = 0;
     pol.err_msg_kind = 0;
     pol.err_pos = 0;
@@ -634,6 +635,12 @@ public machine load_build_policies_leaf(
     };
     transition {
         !root_ok || !pol.ok -> false,
+        !pol.prov.ok -> {
+            pol.ok = false;
+            pol.err_code = pol.prov.err_code;
+            pol.err_msg_kind = 7;
+            false
+        },
         !check_write_plans(pool, prog_src, prog, pol, active_target, 0) -> {
             pol.ok = false;
             pol.err_code = 39;
@@ -655,11 +662,11 @@ public machine load_build_policies_leaf(
         terminates?
     {
         transition {
-            binding >= policy.nat_ffi_count -> true,
+            binding >= policy.bindings.nat_ffi_count -> true,
             binding < 32 -> {
-                let accepted: bool = match policy.nat_ffi_sym[binding] == |sa_cor|::NAT_BIND_WRITE_SYSCALL {
+                let accepted: bool = match policy.bindings.nat_ffi_sym[binding] == |sa_cor|::NAT_BIND_WRITE_SYSCALL {
                     true -> {
-                        let package: u64 = |bchk|::write_policy_package(src, prog, policy.nat_ffi_req_did[binding], target) as u64;
+                        let package: u64 = |bchk|::write_policy_package(src, prog, policy.bindings.nat_ffi_req_did[binding], target) as u64;
                         package > 0 && package < pool.pkg_count && package < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[package] != 0 && |sa_cor|::span_eq(
                             @pool.buf[..],
                             pool.pkg_name_start[package],
@@ -809,18 +816,7 @@ public machine load_build_policies_leaf(
                     pol.err_pos = dep_pos;
                     pol.err_msg_kind = 7;
                 },
-                cfg.nat_bind_count > 0 ->
-                    |bchk|::pol_resolve_all_nat(
-                        bsrc,
-                        cfg,
-                        prog_src,
-                        prog,
-                        @mutable pol.prov,
-                        @mutable pol.nat_ffi_req_did,
-                        @mutable pol.nat_ffi_sym,
-                        @mutable pol.nat_ffi_count,
-                        @mutable pol.elf_imports
-                    ),
+                cfg.nat_bind_count > 0 -> |native_bindings|::resolve(bsrc, cfg, prog_src, prog, @mutable pol.prov, sidx, @mutable pol.bindings),
                 _ -> {}
             }
         }
@@ -1159,7 +1155,7 @@ public machine load_build_policies_leaf(
                 _ -> 64
             };
             pol.bad_opt_name_len = 0;
-            pol.nat_ffi_count = 0;
+            pol.bindings.nat_ffi_count = 0;
             match s <= bsrc.length && n <= bsrc.length - s {
                 true -> {
                     cp(bsrc, s, n, 0, pol);
@@ -1346,18 +1342,7 @@ public machine load_build_policies_leaf(
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;
                     merge_excl_targets(@mutable pol.excl_targets, @step_targets, 0);
                     match rc == 0 && cfg.nat_bind_count > 0 {
-                        true ->
-                            |bchk|::pol_resolve_all_nat(
-                                bsrc,
-                                cfg,
-                                prog_src,
-                                prog,
-                                @mutable pol.prov,
-                                @mutable pol.nat_ffi_req_did,
-                                @mutable pol.nat_ffi_sym,
-                                @mutable pol.nat_ffi_count,
-                                @mutable pol.elf_imports
-                            ),
+                        true -> |native_bindings|::resolve(bsrc, cfg, prog_src, prog, @mutable pol.prov, sidx, @mutable pol.bindings),
                         _ -> {}
                     };
                 },
@@ -2334,12 +2319,12 @@ public machine os_handle_build_loaded_deferred(
         true -> main_id0,
         _ -> 0
     };
-    pol.elf_imports.spec.call_patch_count = 0;
-    let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.import_count > 0 {
-        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, prog, 0),
+    pol.bindings.elf_imports.spec.call_patch_count = 0;
+    let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.import_count > 0 {
+        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.bindings.elf_imports, prog, 0),
         false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
     };
-    let missing_table_issuer: bool = main_id > 0 && pol.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
+    let missing_table_issuer: bool = main_id > 0 && pol.bindings.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
     let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer && (eff_target != |cli|::TGT_LINUX_X86_64 || bind_linux_syscalls(
             pol,
             prog,
@@ -2355,13 +2340,13 @@ public machine os_handle_build_loaded_deferred(
     publication.target = eff_target;
     publication.process_exit = match {
         (ef.any_direct_std_reach & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> |build_report|::POSSIBLE,
-        ef.any_unbound || pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0 || out.has_dll_import != 0 || |cli|::target_is_wasm(eff_target) ->
+        ef.any_unbound || pol.bindings.nat_ffi_count > 0 || pol.bindings.elf_imports.spec.import_count > 0 || out.has_dll_import != 0 || |cli|::target_is_wasm(eff_target) ->
             |build_report|::UNKNOWN,
         _ -> |build_report|::EXCLUDED
     };
     transition {
-        linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
-            blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.elf_imports.spec),
+        linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.bindings.elf_imports.spec.call_patch_count > 0 ->
+            blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.bindings.elf_imports.spec),
         linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
         missing_table_issuer -> {
             |stderr_svc|::ErrorConsole::write("error: build ");
@@ -2399,8 +2384,8 @@ public machine os_handle_build_loaded_deferred(
         terminates by 32 - binding
     {
         transition {
-            binding >= policy.nat_ffi_count -> true,
-            binding < 32 && (policy.nat_ffi_sym[binding] != |sa_cor|::NAT_BIND_WRITE_SYSCALL || |emit|::bind_linux_write(output, program, policy.nat_ffi_req_did[binding], 0)) ->
+            binding >= policy.bindings.nat_ffi_count -> true,
+            binding < 32 && (policy.bindings.nat_ffi_sym[binding] != |sa_cor|::NAT_BIND_WRITE_SYSCALL || |emit|::bind_linux_write(output, program, policy.bindings.nat_ffi_req_did[binding], 0)) ->
                 bind_linux_syscalls(policy, program, output, binding + 1),
             _ -> false
         }
@@ -2438,9 +2423,9 @@ public machine os_handle_build_loaded_deferred(
         terminates?
     {
         transition {
-            index >= pol.nat_ffi_count || index >= 32 -> false,
-            pol.nat_ffi_req_did[index] == requirement -> {
-                pol.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD
+            index >= pol.bindings.nat_ffi_count || index >= 32 -> false,
+            pol.bindings.nat_ffi_req_did[index] == requirement -> {
+                pol.bindings.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD
             },
             _ -> field_dispatch(pol, requirement, index + 1)
         }
