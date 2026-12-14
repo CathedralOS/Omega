@@ -1,0 +1,187 @@
+// In-process portion of parse_source_batch/toolchain_store.rs. Callers
+// supply the full parse key and keep source spans in one captured byte arena.
+public const MAX_IN_PROCESS_UNITS: u64 = 512;
+
+public data RetainedParseSlot [copy] {
+    key: [u8; 32];
+    unit_id: u64;
+    source_start: u64;
+    source_end: u64;
+}
+
+public data RetainedParseStore {
+    count: u64;
+    entries: [RetainedParseSlot; MAX_IN_PROCESS_UNITS];
+}
+
+// The owner can release captured source storage once the live prefix is empty.
+public machine clear_in_process_parses(
+    store: @mutable RetainedParseStore
+)
+    reaches none
+    ensures store.count == 0
+{
+    store.count = 0;
+}
+
+data Ordering [copy] {
+    case Less;
+    case Equal;
+    case Greater;
+}
+
+machine compare_bytes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> Ordering
+    reaches none
+    requires left.length == right.length, index <= left.length
+    terminates by left.length - index
+{
+    transition index < left.length {
+        false -> Ordering::Equal,
+        true ->
+            match left[index] == right[index] {
+                true -> compare_bytes(left, right, index + 1),
+                false ->
+                    match left[index] < right[index] {
+                        true -> Ordering::Less,
+                        false -> Ordering::Greater
+                    }
+            }
+    }
+}
+
+// On a miss, index is the insertion point and unit_id stays zero.
+data StorePosition [copy] {
+    index: u64;
+    unit_id: u64;
+}
+
+machine find_position(
+    entries: @[RetainedParseSlot],
+    key: @[u8; 32],
+    low: u64,
+    high: u64
+) -> StorePosition
+    reaches none
+    requires low <= high, high <= entries.length
+    ensures result.index <= entries.length
+    terminates by high - low
+{
+    match low == high {
+        true -> StorePosition { index: low, .. },
+        false -> {
+            let middle: u64 = low + (high - low) / 2;
+            let order: Ordering = compare_bytes(@entries[middle].key[..], @key[..], 0);
+            match order {
+                Ordering::Equal -> StorePosition { index: middle, unit_id: entries[middle].unit_id },
+                Ordering::Less -> {
+                    let next: u64 = middle + 1;
+                    match high - next < high - low {
+                        true -> find_position(entries, key, next, high),
+                        false -> StorePosition { index: next, .. }
+                    }
+                },
+                Ordering::Greater ->
+                    match middle - low < high - low {
+                        true -> find_position(entries, key, low, middle),
+                        false -> StorePosition { index: middle, .. }
+                    }
+            }
+        }
+    }
+}
+
+// Zero denotes a miss, including a key hit with different source bytes.
+public machine lookup_retained_parse(
+    store: @RetainedParseStore,
+    key: @[u8; 32],
+    sources: @[u8],
+    source: @[u8]
+) -> u64
+    reaches none
+    requires store.count <= MAX_IN_PROCESS_UNITS
+{
+    let position: StorePosition = find_position(@store.entries[0..store.count], key, 0, store.count);
+    match position.unit_id != 0 && position.index < store.count {
+        false -> 0,
+        true -> {
+            let start: u64 = store.entries[position.index].source_start;
+            let end: u64 = store.entries[position.index].source_end;
+            match start <= end && end <= sources.length && end - start == source.length && compare_bytes(@sources[start..end], source, 0) in Ordering::Equal {
+                true -> position.unit_id,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine insert_retained_parse_sorted(
+    store: @mutable RetainedParseStore,
+    slot: RetainedParseSlot
+)
+    reaches none
+    requires slot.unit_id > 0
+    requires store.count <= MAX_IN_PROCESS_UNITS
+    ensures store.count <= MAX_IN_PROCESS_UNITS
+{
+    let count: u64 = store.count;
+    let position: StorePosition = find_position(@store.entries[0..count], @slot.key, 0, count);
+    let index: u64 = position.index;
+    match position.unit_id != 0 {
+        true -> {},
+        false ->
+            match count < MAX_IN_PROCESS_UNITS {
+                true -> {
+                    shift_right(@mutable store.entries[..], index, count);
+                    store.entries[index] = slot;
+                    store.count = count + 1;
+                },
+                false -> {
+                    // Evict the old minimum even when the new key sorts first.
+                    let target: u64 = match index == 0 {
+                        true -> 0,
+                        false -> index - 1
+                    };
+                    shift_left(@mutable store.entries[..], 0, target);
+                    store.entries[target] = slot;
+                }
+            }
+    }
+
+    machine shift_right(
+        entries: @mutable [RetainedParseSlot],
+        start: u64,
+        index: u64
+    )
+        requires start <= index, index < entries.length
+        terminates by index - start
+    {
+        transition start < index {
+            false -> {},
+            true -> {
+                entries[index] = entries[index - 1];
+                shift_right(entries, start, index - 1)
+            }
+        }
+    }
+
+    machine shift_left(
+        entries: @mutable [RetainedParseSlot],
+        index: u64,
+        end: u64
+    )
+        requires index <= end, end < entries.length
+        terminates by end - index
+    {
+        transition index < end {
+            false -> {},
+            true -> {
+                entries[index] = entries[index + 1];
+                shift_left(entries, index + 1, end)
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@ use super::parsed_files::{EncodedSyntaxPayload, RetainedParseSummary};
 use crate::driver::core_store;
 use record_storage::RecordLimits;
 use source_files::SourceOrigin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 const PARSE_MAGIC: &[u8; 8] = b"OMGPSE04";
 const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v1";
@@ -17,19 +17,16 @@ const SOURCE_DOMAIN: &[u8] = b"omega-toolchain-parse-source-v1";
 const MAXIMUM_PARSE_ENTRY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IN_PROCESS_UNITS: usize = 512;
 
-static RETAINED_PARSES: OnceLock<Mutex<Vec<([u8; 32], Arc<RetainedSourceParse>)>>> =
-    OnceLock::new();
-
-fn retained_parses() -> &'static Mutex<Vec<([u8; 32], Arc<RetainedSourceParse>)>> {
-    RETAINED_PARSES.get_or_init(|| Mutex::new(Vec::new()))
+struct RetainedParseSlot {
+    key: [u8; 32],
+    unit: Arc<RetainedSourceParse>,
 }
 
+static RETAINED_PARSES: Mutex<Vec<RetainedParseSlot>> = Mutex::new(Vec::new());
+
 pub(crate) fn clear_in_process_parses() {
-    if let Some(table) = RETAINED_PARSES.get()
-        && let Ok(mut guard) = table.lock()
-    {
-        guard.clear();
-        guard.shrink_to_fit();
+    if let Ok(mut entries) = RETAINED_PARSES.lock() {
+        *entries = Vec::new();
     }
 }
 
@@ -44,22 +41,75 @@ fn parse_key_with_identities(compiler_id: &str, toolchain_id: &str, source: &str
     )
 }
 
+fn lookup_retained_parse(
+    entries: &[RetainedParseSlot],
+    key: &[u8; 32],
+    source: &str,
+) -> Option<Arc<RetainedSourceParse>> {
+    let index = entries.binary_search_by(|entry| entry.key.cmp(key)).ok()?;
+    let unit = &entries[index].unit;
+    (unit.source().as_ref() == source).then(|| Arc::clone(unit))
+}
+
 fn insert_retained_parse_sorted(
-    entries: &mut Vec<([u8; 32], Arc<RetainedSourceParse>)>,
+    entries: &mut Vec<RetainedParseSlot>,
     key: [u8; 32],
-    unit: Arc<RetainedSourceParse>,
+    unit: &Arc<RetainedSourceParse>,
 ) {
-    match entries.binary_search_by_key(&key, |(entry_key, _)| *entry_key) {
-        Ok(_) => {}
-        Err(insert_index) => {
-            if entries.len() >= MAX_IN_PROCESS_UNITS {
-                entries.remove(0);
-                let adjusted_index = insert_index.saturating_sub(1);
-                entries.insert(adjusted_index, (key, unit));
-            } else {
-                entries.insert(insert_index, (key, unit));
-            }
+    let Err(insert_index) = entries.binary_search_by(|entry| entry.key.cmp(&key)) else {
+        return;
+    };
+    let slot = RetainedParseSlot {
+        key,
+        unit: Arc::clone(unit),
+    };
+    if entries.len() == MAX_IN_PROCESS_UNITS {
+        // Evict the old minimum. Only entries below the new key move.
+        entries[0] = slot;
+        if insert_index > 1 {
+            entries[..insert_index].rotate_left(1);
         }
+    } else {
+        if entries.is_empty() {
+            entries.reserve_exact(MAX_IN_PROCESS_UNITS);
+        }
+        entries.insert(insert_index, slot);
+    }
+}
+
+struct ParseRequest<'source> {
+    slot: usize,
+    key: [u8; 32],
+    source: &'source str,
+}
+
+fn decode_requested_parses(
+    requests: Vec<ParseRequest<'_>>,
+    raw_entries: Vec<Option<Vec<u8>>>,
+) -> Vec<(usize, RetainedParseSlot)> {
+    let decode = |(request, raw): (ParseRequest<'_>, Option<Vec<u8>>)| {
+        let unit = decode_parse_entry(&raw?, request.source)?;
+        Some((
+            request.slot,
+            RetainedParseSlot {
+                key: request.key,
+                unit: Arc::new(unit),
+            },
+        ))
+    };
+    if requests.len() > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        requests
+            .into_par_iter()
+            .zip(raw_entries.into_par_iter())
+            .filter_map(decode)
+            .collect()
+    } else {
+        requests
+            .into_iter()
+            .zip(raw_entries)
+            .filter_map(decode)
+            .collect()
     }
 }
 
@@ -77,33 +127,28 @@ pub(super) fn load_retained_parses(
     let Some(toolchain_id) = core_store::toolchain_identity() else {
         return;
     };
-    let keyed: Vec<(usize, [u8; 32], &str)> = requests
+    let mut disk_needed: Vec<_> = requests
         .iter()
         .filter(|&&(slot, origin, _)| {
             origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none()
         })
-        .map(|&(slot, _, source)| {
-            (
-                slot,
-                parse_key_with_identities(compiler_id, &toolchain_id, source),
-                source,
-            )
+        .map(|&(slot, _, source)| ParseRequest {
+            slot,
+            key: parse_key_with_identities(compiler_id, &toolchain_id, source),
+            source,
         })
         .collect();
 
-    let mut disk_needed: Vec<(usize, [u8; 32], &str)> = Vec::new();
-    if let Ok(guard) = retained_parses().lock() {
-        for &(slot, key, source) in &keyed {
-            if let Ok(entry_index) = guard.binary_search_by_key(&key, |(entry_key, _)| *entry_key)
-                && guard[entry_index].1.source().as_ref() == source
-            {
-                units[slot] = Some(Arc::clone(&guard[entry_index].1));
+    // Keep misses in request order. A poisoned lock leaves every request for disk.
+    if let Ok(entries) = RETAINED_PARSES.lock() {
+        disk_needed.retain(|request| {
+            if let Some(unit) = lookup_retained_parse(&entries, &request.key, request.source) {
+                units[request.slot] = Some(unit);
+                false
             } else {
-                disk_needed.push((slot, key, source));
+                true
             }
-        }
-    } else {
-        disk_needed.extend_from_slice(&keyed);
+        });
     }
 
     if disk_needed.is_empty() {
@@ -114,44 +159,19 @@ pub(super) fn load_retained_parses(
     };
     let key_hexes: Vec<String> = disk_needed
         .iter()
-        .map(|(_, key, _)| core_store::format_hex_digest(key))
+        .map(|request| core_store::format_hex_digest(&request.key))
         .collect();
     let raw_entries = backend.read_entries("parses", &key_hexes, MAXIMUM_PARSE_ENTRY_BYTES);
-    let decoded_entries: Vec<(usize, [u8; 32], Option<RetainedSourceParse>)> =
-        if disk_needed.len() > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            disk_needed
-                .into_par_iter()
-                .zip(raw_entries.into_par_iter())
-                .map(|((slot, key, source), raw)| {
-                    let decoded = raw.and_then(|bytes| decode_parse_entry(&bytes, source));
-                    (slot, key, decoded)
-                })
-                .collect()
-        } else {
-            disk_needed
-                .into_iter()
-                .zip(raw_entries)
-                .map(|((slot, key, source), raw)| {
-                    let decoded = raw.and_then(|bytes| decode_parse_entry(&bytes, source));
-                    (slot, key, decoded)
-                })
-                .collect()
-        };
-    let mut newly_loaded = Vec::new();
-    for (slot, key, decoded) in decoded_entries {
-        if let Some(decoded) = decoded {
-            let shared = Arc::new(decoded);
-            units[slot] = Some(Arc::clone(&shared));
-            newly_loaded.push((key, shared));
-        }
+    let loaded = decode_requested_parses(disk_needed, raw_entries);
+    if loaded.is_empty() {
+        return;
     }
-    if !newly_loaded.is_empty()
-        && let Ok(mut guard) = retained_parses().lock()
-    {
-        for (key, unit) in newly_loaded {
-            insert_retained_parse_sorted(&mut guard, key, unit);
+    let mut cache = RETAINED_PARSES.lock().ok();
+    for (slot, entry) in loaded {
+        if let Some(entries) = &mut cache {
+            insert_retained_parse_sorted(entries, entry.key, &entry.unit);
         }
+        units[slot] = Some(entry.unit);
     }
 }
 
@@ -178,9 +198,9 @@ pub(super) fn store_retained_parses(
             )
         })
         .collect();
-    if let Ok(mut guard) = retained_parses().lock() {
+    if let Ok(mut guard) = RETAINED_PARSES.lock() {
         for &(key, unit) in &keyed {
-            insert_retained_parse_sorted(&mut guard, key, Arc::clone(unit));
+            insert_retained_parse_sorted(&mut guard, key, unit);
         }
     }
     let Some(backend) = core_store::backend() else {
@@ -286,9 +306,7 @@ mod tests {
     use source_files::{DependencyScope, LoadedSource, LoadedSources};
     use source_text::SourceId;
 
-    #[test]
-    fn parse_entry_rejects_tampered_bytes_and_source_mismatch() {
-        let source = "use values.omg; machine id(x: u64) -> u64 { |values|::id(x) }";
+    fn parse_sample(source: &str) -> RetainedSourceParse {
         let sources: LoadedSources = [LoadedSource {
             source_id: SourceId(0),
             path: std::path::PathBuf::from("core/sample.omg"),
@@ -298,12 +316,85 @@ mod tests {
         }]
         .into_iter()
         .collect();
-        let unit = SourceInput(sources)
+        SourceInput(sources)
             .into_parsed_units(&mut artifacts::compile_timings::CompileTimings::default())
             .expect("parse sample")
             .into_iter()
             .next()
-            .expect("one unit");
+            .expect("one unit")
+    }
+
+    #[test]
+    fn sorted_store_checks_full_identity_and_evicts_only_the_old_minimum() {
+        fn key(number: usize) -> [u8; 32] {
+            let mut key = [0; 32];
+            key[24..].copy_from_slice(&(number as u64).to_be_bytes());
+            key
+        }
+
+        let source = "data Item {}";
+        let unit = Arc::new(parse_sample(source));
+        let other = Arc::new(parse_sample("data Else {}"));
+        let mut entries = Vec::new();
+        assert!(lookup_retained_parse(&entries, &key(2), source).is_none());
+        for number in (1..=MAX_IN_PROCESS_UNITS).rev() {
+            insert_retained_parse_sorted(&mut entries, key(number * 2), &unit);
+        }
+        let storage = entries.as_ptr();
+        let middle = key(512);
+        insert_retained_parse_sorted(&mut entries, middle, &other);
+        assert!(lookup_retained_parse(&entries, &key(2), source).is_some());
+        assert!(lookup_retained_parse(&entries, &middle, "data Else {}").is_none());
+        assert!(lookup_retained_parse(&entries, &key(513), source).is_none());
+        let hit = lookup_retained_parse(&entries, &middle, source).unwrap();
+        assert!(Arc::ptr_eq(&hit, &unit));
+
+        for (incoming, evicted) in [(513, 2), (1, 4), (3, 1), (1025, 3)] {
+            insert_retained_parse_sorted(&mut entries, key(incoming), &unit);
+            assert_eq!(entries.len(), 512);
+            assert_eq!(entries.as_ptr(), storage);
+            assert!(entries.windows(2).all(|pair| pair[0].key < pair[1].key));
+            assert!(lookup_retained_parse(&entries, &key(incoming), source).is_some());
+            assert!(lookup_retained_parse(&entries, &key(evicted), source).is_none());
+            assert!(lookup_retained_parse(&entries, &middle, source).is_some());
+        }
+    }
+
+    #[test]
+    fn decoded_hits_keep_request_order_across_misses_and_source_mismatches() {
+        let source = "data Item {}";
+        let bytes = encode_parse_entry(&parse_sample(source)).unwrap();
+        for workers in [1, 4] {
+            let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+            let hits = budget.run(|| {
+                let requests = [(7, source), (3, source), (4, "data Else {}"), (2, source)].map(
+                    |(slot, source)| ParseRequest {
+                        slot,
+                        key: [slot as u8; 32],
+                        source,
+                    },
+                );
+                let raw = vec![
+                    Some(bytes.clone()),
+                    None,
+                    Some(bytes.clone()),
+                    Some(bytes.clone()),
+                ];
+                decode_requested_parses(requests.into(), raw)
+            });
+            assert_eq!(hits.len(), 2);
+            for ((slot, entry), expected) in hits.iter().zip([7, 2]) {
+                assert_eq!(*slot, expected);
+                assert_eq!(entry.key, [expected as u8; 32]);
+                assert_eq!(entry.unit.source().as_ref(), source);
+            }
+        }
+    }
+
+    #[test]
+    fn parse_entry_rejects_tampered_bytes_and_source_mismatch() {
+        let source = "use values.omg; machine id(x: u64) -> u64 { |values|::id(x) }";
+        let unit = parse_sample(source);
         let bytes = encode_parse_entry(&unit).expect("encode");
         let loaded = decode_parse_entry(&bytes, source).expect("decode valid entry");
         let import = &loaded.summary().unwrap().imports[0];
