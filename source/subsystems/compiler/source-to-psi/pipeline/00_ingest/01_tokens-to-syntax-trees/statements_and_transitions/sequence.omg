@@ -173,7 +173,7 @@ machine sequence(
                             @table.statements
                         )) {
                         true -> close_scope(source, stream, generation, table, stack, first, cursor),
-                        false -> statement(source, stream, cursor, generation, table, @mutable stack.pending, stack.depth > 0)
+                        false -> statement(source, stream, cursor, generation, table, @mutable stack.pending, @mutable stack.parser, stack.depth > 0)
                     }
                 },
                 ExpressionStep::Need { operand } -> read_operand(source, stream, generation, table, stack, operand),
@@ -268,6 +268,7 @@ machine read_operand(
                                 generation,
                                 table,
                                 @mutable stack.pending,
+                                @mutable stack.parser,
                                 frame,
                                 |flow|::TransitionTargetNode::Terminal
                             )),
@@ -336,7 +337,17 @@ machine continue_operand(
                     transition operand.form {
                         Assignment::Target { frame } -> {
                             let node: |flow|::TransitionTargetNode = |blocks|::target_node(stream, operand.site, @table.expressions, handle);
-                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.pending, frame, node))
+                            dispatch_step(|blocks|::resume_target(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                table,
+                                @mutable stack.pending,
+                                @mutable stack.parser,
+                                frame,
+                                node
+                            ))
                         },
                         Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, handle, rest),
                         _ -> assignment(stream, operand.site, generation, table, operand.target, operand.form, handle, rest)
@@ -487,7 +498,17 @@ machine close_scope(
                     transition frame.resume {
                         Continuation::Target { frame as enclosing } -> {
                             let node: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
-                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.pending, enclosing, node))
+                            dispatch_step(|blocks|::resume_target(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                table,
+                                @mutable stack.pending,
+                                @mutable stack.parser,
+                                enclosing,
+                                node
+                            ))
                         },
                         Continuation::Match { operand, root } -> {
                             let request: |expressions|::Step = |expressions|::resume_match(
@@ -560,6 +581,7 @@ machine statement(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |blocks|::Pending,
+    parser: @mutable |refs|::Stack,
     in_block: bool
 ) -> ExpressionStep
     crashes? Trap
@@ -595,7 +617,8 @@ machine statement(
                         }
                     }
                 },
-                |dispatch|::STATEMENT_WORD_TRANSITION -> dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending)),
+                |dispatch|::STATEMENT_WORD_TRANSITION ->
+                    dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
                 |dispatch|::STATEMENT_WORD_EXPRESSION -> {
                     transition code == |locals|::KW_LET || |keywords|::lexeme_equals(word, "mutable") {
                         true -> local_or_expression(source, stream, cursor, generation, table),

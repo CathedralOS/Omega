@@ -176,3 +176,67 @@ public machine test_invalid_block_target_rewinds_nested_pages()
     check(|syntax|::parse_text("machine f() { transition { _ -> {} } transition { _ -> { f(); } } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.dispatches.used.count == 2 && file.roots.tables.statements.dispatches.used.arms == 2);
 }
+
+public machine test_bare_transition_binding_scopes_guard_and_target()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { transition x { a if a -> a, _ -> a } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let pattern: |flow|::DispatchPattern = file.roots.tables.statements.dispatches.patterns[0];
+    check(pattern.capture.arena_index == 1 && pattern.capture.generation == 1);
+    match pattern.pattern {
+        |values|::MatchPattern::Destructure { pattern as value } -> {
+            check(value.has_rest && value.subject_binding.arena_index == 2);
+            check(value.guard.arena_index == 4);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::Always);
+    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::SavedSubject);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::SavedSubject);
+    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
+    check(|syntax|::parse_text("machine f() { transition x { a -> { let a: u8 = a; a } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::SavedSubject);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+}
+
+public machine test_tuple_and_nested_transition_capture_identity()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { transition (a,b) { (x,y) if y -> x } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.patterns[0].capture.arena_index == 1);
+    check(file.roots.tables.statements.dispatches.patterns[1].capture.arena_index == 2);
+    check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::When);
+    check_capture(file.roots.tables.expressions.nodes[6], 2u32);
+    check_capture(file.roots.tables.expressions.nodes[7], 1u32);
+    check(|syntax|::parse_text("machine f() { transition x { a -> { transition a { a -> a, _ -> a } a } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check_capture(file.roots.tables.expressions.nodes[3], 1u32);
+    check_capture(file.roots.tables.expressions.nodes[6], 2u32);
+    check_capture(file.roots.tables.expressions.nodes[7], 1u32);
+    check_capture(file.roots.tables.expressions.nodes[8], 1u32);
+    check(|syntax|::parse_text("machine f() { transition (a,b) { (x,x) -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.count == 0);
+    check(file.roots.tables.statements.dispatches.used.patterns == 0);
+    check(|syntax|::parse_text("machine f() { transition x { a -> { machine f() {} } } }", @mutable file) in |syntax|::ParseResult::Parse);
+
+    machine check_capture(
+        node: |values|::ExpressionNode,
+        expected: u32
+    )
+        crashes? Trap
+    {
+        match node {
+            |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == expected),
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}

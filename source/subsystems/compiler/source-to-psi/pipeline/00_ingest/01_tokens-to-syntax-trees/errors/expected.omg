@@ -901,6 +901,11 @@ public machine error_message(
                     let count: u64 = |src|::append_u64_decimal(out, begin, expected);
                     |src|::append_bytes(out, count, " components its subjects require")
                 },
+                |blocks|::Issue::Duplicate { name } -> {
+                    let opening: u64 = |src|::append_bytes(out, 0, "tuple destructure binding `");
+                    let label: u64 = |src|::append_bytes(out, opening, |text|::spelling(source, name));
+                    |src|::append_bytes(out, label, "` is introduced by more than one subject; rename one binding with `as`")
+                },
                 |blocks|::Issue::Arity { expected, actual } -> {
                     let begin: u64 = |src|::append_bytes(out, 0, "pattern arity ");
                     let count: u64 = |src|::append_u64_decimal(out, begin, actual);
