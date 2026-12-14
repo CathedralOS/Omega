@@ -27,6 +27,7 @@ use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
 use canonical_publish.omg as canon;
+use {psi_artifact_wire}/operation_evidence.omg as oevd;
 
 public data CodecTestBufs {
     buf_a: [u8; 512];
@@ -5625,4 +5626,114 @@ public machine test_canonical_publish_conditional_structural_edges(
 
     // Restored fixture publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+public trait CanonicalPublishSealTests {
+    machine run(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_off: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::sealed_leaf");
+    bufs.input.params[0u64] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        is_mutable: false
+    };
+    bufs.input.params[1u64] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        is_mutable: false
+    };
+    bufs.input.param_count = 2u64;
+    bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 }
+    };
+    bufs.input.blocks.count = 1;
+    bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(21u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: name_off,
+        name_len: 16u64,
+        first_param: 0u64,
+        param_count: 2u64,
+        first_block: 0u64,
+        block_count: 1,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        ..
+    };
+    bufs.input.machine_count = 1u64;
+
+    // Emit 4 canonical PSIOEVD\0 seals: ExactIntegerAdd, ExactIntegerShiftLeft, ExactIntegerDivide, and RuntimeIndex.
+    let u32_ty: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
+    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 1u64, |sop_enc|::OP_EXACT_INTEGER_ADD, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 2u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 3u64, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(|canon|::canonical_push_runtime_index_seal(@mutable bufs.input, 1u64, 4u64, 1u64, u32_ty, 16u64));
+    require_ok(bufs.input.evidence_seal_count == 4u64);
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= bufs.artifact.length);
+
+    let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(env_res.status == |env|::ENV_OK && env_res.slices.has_publication && env_res.slices.has_pub_evidence);
+    let ev_start: u64 = env_res.slices.pub_evidence_start;
+    let ev_len: u64 = env_res.slices.pub_evidence_len;
+    require_ok(ev_start <= art_len && ev_len <= art_len - ev_start && ev_len > 48u64);
+
+    let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: pub_res.fingerprint
+    };
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100000u64, used: 0u64 };
+    let receipt: |oevd|::Receipt = |oevd|::read(@bufs.artifact[ev_start..ev_start + ev_len], identity, @mutable bufs.scratch.identity_slots[..], @mutable work);
+    require_ok(
+        match receipt {
+            |oevd|::Receipt::Intact { seal_count } -> seal_count == 4u64,
+            _ -> false
+        }
+    );
+
+    // Negative twin: flipping 1 byte in the trailing PSIOEVD seal digest fails closed.
+    match ev_start <= art_len && ev_len <= art_len - ev_start && ev_len > 0u64 && art_len <= bufs.artifact.length {
+        true -> {
+            let tamper_idx: u64 = ev_start + ev_len - 1u64;
+            match tamper_idx < bufs.artifact.length {
+                true -> {
+                    bufs.artifact[tamper_idx] = bufs.artifact[tamper_idx] ^ 1u8;
+                    mutable work2: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let bad_receipt: |oevd|::Receipt = |oevd|::read(
+                        @bufs.artifact[ev_start..ev_start + ev_len],
+                        identity,
+                        @mutable bufs.scratch.identity_slots[..],
+                        @mutable work2
+                    );
+                    bufs.artifact[tamper_idx] = bufs.artifact[tamper_idx] ^ 1u8;
+                    require_ok(
+                        match bad_receipt {
+                            |oevd|::Receipt::Invalid -> true,
+                            _ -> false
+                        }
+                    );
+                },
+                _ -> require_ok(false)
+            };
+        },
+        _ -> require_ok(false)
+    };
 }

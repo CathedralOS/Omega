@@ -47,12 +47,19 @@ public data CanonicalModuleWorkspace {
     module: |cmod|::CanonicalStage03Module;
     scratch: |canon|::CanonicalPublishScratch;
     tables: |catalog|::ModuleCatalogTables;
-    artifact: [u8; 16384];
+    artifact: [u8; 32768];
 }
 
 public data CanonicalModuleTestFn = machine(ws: @mutable CanonicalModuleWorkspace) crashes? Trap;
 
 public trait CanonicalModuleTests {
+    machine run(
+        ws: @mutable CanonicalModuleWorkspace
+    )
+        crashes? Trap;
+}
+
+public trait CanonicalSealTests {
     machine run(
         ws: @mutable CanonicalModuleWorkspace
     )
@@ -4322,7 +4329,7 @@ machine build_slice_e1_mono_ir(
 public machine test_stage03_slice_e1_exact_arith_branch_mono_index_roundtrip(
     ws: @mutable CanonicalModuleWorkspace
 )
-    satisfies CanonicalModuleTests::run
+    satisfies CanonicalSealTests::run
     crashes? Trap
 {
     let src: [u8; 73] = slice_e1_source();
@@ -4368,8 +4375,8 @@ public machine test_stage03_slice_e1_exact_arith_branch_mono_index_roundtrip(
         @mutable ws.artifact[..]
     );
     let art_len: u64 = pub_res.written;
-    require_true(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
-    match art_len <= 16384u64 {
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 32768u64);
+    match art_len <= 32768u64 {
         true -> {
             let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
             require_true(env_res.status == |env|::ENV_OK);
@@ -4407,7 +4414,7 @@ public machine test_stage03_slice_e1_exact_arith_branch_mono_index_roundtrip(
                                 @mutable report_buf[..]
                             );
                             let rep_len: u64 = rep.written;
-                            match rep.ok && rep_len <= 32768u64 {
+                            match summary.seal_count > 0u64 && summary.matched_seal_count == summary.seal_count && rep.ok && rep_len <= 32768u64 {
                                 true -> {
                                     let text: @[u8] = @report_buf[0u64..rep_len];
                                     contains_slice(text, "ExactIntegerAdd") && contains_slice(text, "ExactIntegerMultiply") && contains_slice(
@@ -4443,6 +4450,28 @@ public machine test_stage03_slice_e1_exact_arith_branch_mono_index_roundtrip(
                 },
                 _ -> require_true(false)
             };
+        },
+        _ -> require_true(false)
+    };
+
+    // Negative twin: tampering 1 byte in the trailing PSIOEVD seal digest fails closed.
+    match art_len > 0u64 && art_len <= 32768u64 {
+        true -> {
+            let last_idx: u64 = art_len - 1u64;
+            ws.artifact[last_idx] = ws.artifact[last_idx] ^ 1u8;
+            let tampered_refused: bool = match |mi|::read(
+                    @ws.artifact[0u64..art_len],
+                    |closed|::default_load_limits(),
+                    @mutable ws.scratch.identity_slots[..],
+                    @mutable ws.scratch.pub_bytes[..],
+                    @mutable ws.scratch.metadata,
+                    @mutable ws.tables
+                ) {
+                |mi|::ModuleInspection::Module { summary as _ } -> false,
+                _ -> true
+            };
+            ws.artifact[last_idx] = ws.artifact[last_idx] ^ 1u8;
+            require_true(tampered_refused);
         },
         _ -> require_true(false)
     };
