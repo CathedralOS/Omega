@@ -501,17 +501,13 @@ fn run_type_parser<'tokens, 'source>(
                         | PunctuationKind::Exclamation
                         | PunctuationKind::Tilde,
                     ) => true,
-                    Some(PunctuationKind::LeftParen) => input
-                        .take_punctuation(PunctuationKind::LeftParen, "(")
-                        .is_ok_and(|rest| !rest.at_punctuation(PunctuationKind::RightParen)),
+                    Some(PunctuationKind::LeftParen) => !input
+                        .after_raw_prefix(1)
+                        .at_punctuation(PunctuationKind::RightParen),
                     _ => false,
                 };
 
-                if is_boolean_literal
-                    || starts_const_punctuation
-                    || input.at_integer()
-                    || input.at_float()
-                {
+                if is_boolean_literal || starts_const_punctuation || input.at_numeric() {
                     let (expression, rest) = parse_static_argument_expression(syntax_trees, input)?
                         .ok_or_else(|| input.error_here("expected static argument expression"))?;
                     let handle = if let ExpressionNode::Name { .. } =

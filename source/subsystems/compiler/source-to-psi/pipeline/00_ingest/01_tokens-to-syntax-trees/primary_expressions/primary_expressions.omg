@@ -2,101 +2,34 @@
 // delimiter classification, and proof-fact logical-probe acceptance.
 // Mirrors `01_tokens-to-syntax-trees/src/expressions/{primary,proof_facts}.rs`.
 
-public const TOK_OTHER: u8 = 0u8;
-public const TOK_LBRACKET: u8 = 1u8;
-public const TOK_RBRACKET: u8 = 2u8;
-public const TOK_LPAREN: u8 = 3u8;
-public const TOK_RPAREN: u8 = 4u8;
-public const TOK_LBRACE: u8 = 5u8;
-public const TOK_RBRACE: u8 = 6u8;
-public const TOK_SEMICOLON: u8 = 7u8;
-public const TOK_AT: u8 = 8u8;
-public const TOK_APOSTROPHE: u8 = 9u8;
-public const TOK_ARROW: u8 = 10u8;
-public const TOK_EQ_EQ: u8 = 11u8;
-public const TOK_BANG_EQ: u8 = 12u8;
-public const TOK_PIPE_PIPE: u8 = 13u8;
-public const TOK_AND_AND: u8 = 14u8;
-public const TOK_COMMA: u8 = 15u8;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 
-machine scan_fixed_array_type_loop(
-    tokens: @[u8],
-    token_index: u64,
-    bracket_depth: u64,
-    paren_depth: u64,
-    brace_depth: u64
+public machine starts_fixed_array_type(
+    kinds: @[u8],
+    start_index: u64
 ) -> bool
-    requires token_index <= tokens.length, bracket_depth <= token_index, paren_depth <= token_index, brace_depth <= token_index
-    terminates by (tokens.length - token_index)
+    requires start_index <= kinds.length
 {
-    transition token_index < tokens.length {
+    match start_index < kinds.length && kinds[start_index] == |delimiters|::LEFT_BRACKET {
         false -> false,
         true -> {
-            let token: u8 = tokens[token_index];
-            match {
-                token == TOK_LBRACKET -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth + 1u64, paren_depth, brace_depth),
-                token == TOK_LPAREN -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth + 1u64, brace_depth),
-                token == TOK_RPAREN ->
-                    match paren_depth > 0u64 {
-                        false -> false,
-                        true -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth - 1u64, brace_depth)
-                    },
-                token == TOK_LBRACE -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth, brace_depth + 1u64),
-                token == TOK_RBRACE ->
-                    match brace_depth > 0u64 {
-                        false -> false,
-                        true -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth, brace_depth - 1u64)
-                    },
-                token == TOK_RBRACKET ->
-                    match bracket_depth <= 1u64 {
-                        true -> false,
-                        false -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth - 1u64, paren_depth, brace_depth)
-                    },
-                token == TOK_SEMICOLON && bracket_depth == 1u64 && paren_depth == 0u64 && brace_depth == 0u64 -> true,
-                _ -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth, brace_depth)
-            }
+            let body: @[u8] = @kinds[start_index + 1u64..];
+            let semicolon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
+            |delimiters|::scan_top_level(body, semicolon, |delimiters|::ScanScope::LeadingArray) < body.length
         }
     }
 }
 
-// Mirrors `starts_fixed_array_type` with O(1) `[` head guard.
-public machine starts_fixed_array_type(
-    tokens: @[u8],
-    start_index: u64
-) -> bool
-    requires start_index <= tokens.length
-{
-    match start_index < tokens.length {
-        false -> false,
-        true ->
-            match tokens[start_index] == TOK_LBRACKET {
-                false -> false,
-                true -> scan_fixed_array_type_loop(@tokens[start_index..tokens.length], 0u64, 0u64, 0u64, 0u64)
-            }
-    }
-}
-
-// Mirrors `starts_lifetime_reference_type`.
 public machine starts_lifetime_reference_type(
-    tokens: @[u8],
+    kinds: @[u8],
     start_index: u64
 ) -> bool
-    requires start_index <= tokens.length
+    requires start_index <= kinds.length
 {
-    match start_index < tokens.length {
-        false -> false,
-        true ->
-            match tokens[start_index] == TOK_AT {
-                false -> false,
-                true -> {
-                    let next_index: u64 = start_index + 1u64;
-                    match next_index < tokens.length {
-                        false -> false,
-                        true -> tokens[next_index] == TOK_APOSTROPHE
-                    }
-                }
-            }
-    }
+    |tokens|::code_at(kinds, start_index) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT && |tokens|::code_at(kinds, |tokens|::following(kinds, start_index)) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE
 }
 
 // Mirrors pre-probe gating in `try_uninvoked_application` and `try_applied_requirement_head`.
@@ -108,24 +41,61 @@ public machine should_probe_path_application(
     starts_with_path_head && (after_head_is_path_member || after_head_is_expr_arguments)
 }
 
-// Mirrors `try_generic_type_operand` delimiter acceptance with early `{` refusal.
+// The bounded remainder starts after the type. Only an identifier can
+// supply a contextual clause word. End of input is a valid delimiter.
 public machine accepts_generic_type_operand_delimiter(
-    is_applied_type: bool,
-    allow_body_delimiter: bool,
-    rest_is_empty: bool,
-    next_token: u8,
-    next_is_contract_keyword: bool,
-    is_equality_operand: bool
+    remaining: @[u8],
+    word: @[u8],
+    allow_body_delimiter: bool
 ) -> bool {
-    match !is_applied_type || (!allow_body_delimiter && next_token == TOK_LBRACE) {
-        true -> false,
-        false -> {
-            let delimiter_ok: bool = rest_is_empty || next_token == TOK_ARROW || next_token == TOK_EQ_EQ || next_token == TOK_BANG_EQ || next_token == TOK_PIPE_PIPE
-                || next_token == TOK_AND_AND || next_token == TOK_COMMA || next_token == TOK_SEMICOLON || next_token == TOK_LBRACE || next_token == TOK_RBRACE
-                || next_token == TOK_RPAREN || next_is_contract_keyword;
-            delimiter_ok && is_equality_operand
+    let index: u64 = |tokens|::next_semantic(remaining, 0u64);
+    let code: u8 = |tokens|::code_at(remaining, index);
+    match {
+        index == remaining.length -> true,
+        code == |delimiters|::LEFT_BRACE -> allow_body_delimiter,
+        code == |tokens|::KIND_IDENTIFIER -> clause_word(word),
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE_PIPE -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AND_AND -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COMMA -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE -> true,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN -> true,
+        _ -> false
+    }
+
+    machine clause_word(
+        spelling: @[u8]
+    ) -> bool {
+        match spelling.length {
+            6u64 -> |keywords|::lexeme_equals(spelling, "blocks"),
+            7u64 ->
+                |keywords|::lexeme_equals(spelling, "ensures") || |keywords|::lexeme_equals(spelling, "reaches") || |keywords|::lexeme_equals(
+                    spelling,
+                    "effects"
+                ) || |keywords|::lexeme_equals(spelling, "invokes") || |keywords|::lexeme_equals(spelling, "crashes"),
+            8u64 ->
+                |keywords|::lexeme_equals(spelling, "requires") || |keywords|::lexeme_equals(spelling, "suspends") || |keywords|::lexeme_equals(
+                    spelling,
+                    "boundary"
+                ),
+            9u64 -> |keywords|::lexeme_equals(spelling, "decreases") || |keywords|::lexeme_equals(spelling, "satisfies"),
+            10u64 -> |keywords|::lexeme_equals(spelling, "terminates"),
+            _ -> false
         }
     }
+}
+
+public machine accepts_generic_type_operand(
+    is_applied_type: bool,
+    remaining: @[u8],
+    word: @[u8],
+    allow_body_delimiter: bool,
+    is_equality_operand: bool
+) -> bool {
+    is_applied_type && accepts_generic_type_operand_delimiter(remaining, word, allow_body_delimiter) && is_equality_operand
 }
 
 // Mirrors `proof_facts::parse` logical-type probe acceptance.
@@ -138,22 +108,6 @@ public machine accepts_proof_fact_logical_probe(
 }
 
 // Single-dispatch primary head classification matching `expressions/parse.rs::primary`.
-public const PRIMARY_TOKEN_EOF: u32 = 0u32;
-public const PRIMARY_TOKEN_IDENTIFIER: u32 = 1u32;
-public const PRIMARY_TOKEN_INTEGER: u32 = 2u32;
-public const PRIMARY_TOKEN_FLOAT: u32 = 3u32;
-public const PRIMARY_TOKEN_STRING: u32 = 4u32;
-public const PRIMARY_TOKEN_KW_TRUE: u32 = 5u32;
-public const PRIMARY_TOKEN_KW_FALSE: u32 = 6u32;
-public const PRIMARY_TOKEN_KW_SELF: u32 = 7u32;
-public const PRIMARY_TOKEN_KW_MATCH: u32 = 8u32;
-public const PRIMARY_TOKEN_KW_OTHER: u32 = 9u32;
-public const PRIMARY_TOKEN_AT: u32 = 10u32;
-public const PRIMARY_TOKEN_LPAREN: u32 = 11u32;
-public const PRIMARY_TOKEN_LBRACKET: u32 = 12u32;
-public const PRIMARY_TOKEN_PIPE: u32 = 13u32;
-public const PRIMARY_TOKEN_OTHER_PUNCT: u32 = 14u32;
-
 public const PRIMARY_DISPATCH_ERR: u32 = 0u32;
 public const PRIMARY_DISPATCH_BARE_IDENT: u32 = 1u32;
 public const PRIMARY_DISPATCH_PATH_HEAD: u32 = 2u32;
@@ -169,38 +123,34 @@ public const PRIMARY_DISPATCH_BRACKET: u32 = 11u32;
 
 // Mirrors `expressions/parse.rs::primary` single-token dispatch and bare-identifier fast path.
 public machine classify_primary_head(
-    token_kind: u32,
+    kinds: @[u8],
     allows_type_expression: bool,
-    starts_lifetime_ref: bool,
-    keyword_is_name_like: bool,
-    ident_has_path_or_args: bool
+    allows_logical_subject: bool
 ) -> u32 {
-    match token_kind {
-        1u32 ->
-            match ident_has_path_or_args {
+    let code: u8 = |tokens|::code_at(kinds, 0u64);
+    match {
+        code == |tokens|::KIND_IDENTIFIER ->
+            match |tokens|::code_at(kinds, |tokens|::following(kinds, 0u64)) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON {
                 true -> PRIMARY_DISPATCH_PATH_HEAD,
                 false -> PRIMARY_DISPATCH_BARE_IDENT
             },
-        2u32 -> PRIMARY_DISPATCH_INTEGER,
-        3u32 -> PRIMARY_DISPATCH_FLOAT,
-        4u32 -> PRIMARY_DISPATCH_STRING,
-        5u32 -> PRIMARY_DISPATCH_BOOL,
-        6u32 -> PRIMARY_DISPATCH_BOOL,
-        7u32 -> PRIMARY_DISPATCH_SELF,
-        8u32 -> PRIMARY_DISPATCH_MATCH,
-        9u32 ->
-            match keyword_is_name_like {
-                true -> PRIMARY_DISPATCH_PATH_HEAD,
+        |tokens|::compact_is_numeric(code) ->
+            match code < |tokens|::FLOAT_BASE {
+                true -> PRIMARY_DISPATCH_INTEGER,
+                false -> PRIMARY_DISPATCH_FLOAT
+            },
+        code == |tokens|::KIND_STRING_LITERAL -> PRIMARY_DISPATCH_STRING,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> PRIMARY_DISPATCH_BOOL,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE ->
+            match allows_logical_subject {
+                true -> PRIMARY_DISPATCH_SELF,
                 false -> PRIMARY_DISPATCH_ERR
             },
-        10u32 ->
-            match allows_type_expression && starts_lifetime_ref {
-                true -> PRIMARY_DISPATCH_LIFETIME_REF_TYPE,
-                false -> PRIMARY_DISPATCH_ERR
-            },
-        11u32 -> PRIMARY_DISPATCH_GROUP,
-        12u32 -> PRIMARY_DISPATCH_BRACKET,
-        13u32 -> PRIMARY_DISPATCH_PATH_HEAD,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH -> PRIMARY_DISPATCH_MATCH,
+        |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> PRIMARY_DISPATCH_PATH_HEAD,
+        code == |delimiters|::LEFT_PAREN -> PRIMARY_DISPATCH_GROUP,
+        code == |delimiters|::LEFT_BRACKET -> PRIMARY_DISPATCH_BRACKET,
+        allows_type_expression && starts_lifetime_reference_type(kinds, 0u64) -> PRIMARY_DISPATCH_LIFETIME_REF_TYPE,
         _ -> PRIMARY_DISPATCH_ERR
     }
 }

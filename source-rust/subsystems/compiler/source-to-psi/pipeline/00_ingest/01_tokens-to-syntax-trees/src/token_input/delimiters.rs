@@ -45,9 +45,19 @@ pub(crate) fn leading_paren_group_has_top_level_comma(kinds: &[u8]) -> bool {
     scan_top_level(body, PunctuationKind::Comma, ScanScope::LeadingGroup).is_some()
 }
 
+/// A fixed array has a top-level semicolon before the leading bracket
+/// closes. An unmatched closer ends this probe even on incomplete input.
+pub(crate) fn starts_fixed_array_type(kinds: &[u8]) -> bool {
+    let [LEFT_BRACKET, body @ ..] = kinds else {
+        return false;
+    };
+    scan_top_level(body, PunctuationKind::Semicolon, ScanScope::LeadingArray).is_some()
+}
+
 enum ScanScope {
     Input,
     LeadingGroup,
+    LeadingArray,
 }
 
 fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) -> Option<usize> {
@@ -61,13 +71,19 @@ fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) ->
         }
         match code {
             LEFT_PAREN => paren_depth += 1,
-            RIGHT_PAREN if paren_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
+            RIGHT_PAREN if paren_depth == 0 && !matches!(scope, ScanScope::Input) => {
                 return None;
             }
             RIGHT_PAREN => paren_depth = paren_depth.saturating_sub(1),
             LEFT_BRACKET => bracket_depth += 1,
+            RIGHT_BRACKET if bracket_depth == 0 && matches!(scope, ScanScope::LeadingArray) => {
+                return None;
+            }
             RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
             LEFT_BRACE => brace_depth += 1,
+            RIGHT_BRACE if brace_depth == 0 && matches!(scope, ScanScope::LeadingArray) => {
+                return None;
+            }
             RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
             _ => {}
         }

@@ -1,14 +1,10 @@
 // Stage 01 type-reference prefix dispatch, static argument entry classification,
-// generic type completion, and generic-type operand terminator checks.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{types/references.rs,expressions/primary.rs}.
+// and generic type completion. Mirrors types/references.rs.
 
-public const TYPE_PUNCTUATION_OTHER: u32 = 0u32;
-public const TYPE_PUNCTUATION_AT: u32 = 1u32;
-public const TYPE_PUNCTUATION_LEFT_PAREN: u32 = 2u32;
-public const TYPE_PUNCTUATION_LEFT_BRACKET: u32 = 3u32;
-public const TYPE_PUNCTUATION_MINUS: u32 = 4u32;
-public const TYPE_PUNCTUATION_EXCLAMATION: u32 = 5u32;
-public const TYPE_PUNCTUATION_TILDE: u32 = 6u32;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 
 public const ENTER_TYPE_NAMED: u32 = 0u32;
 public const ENTER_TYPE_BORROW: u32 = 1u32;
@@ -26,206 +22,79 @@ public const GENERIC_COMPLETION_GENERIC: u32 = 0u32;
 public const GENERIC_COMPLETION_SLICE: u32 = 1u32;
 public const GENERIC_COMPLETION_RETIRED_JOIN: u32 = 2u32;
 
-public const OPERAND_PUNCTUATION_OTHER: u32 = 0u32;
-public const OPERAND_PUNCTUATION_ARROW: u32 = 1u32;
-public const OPERAND_PUNCTUATION_EQUAL_EQUAL: u32 = 2u32;
-public const OPERAND_PUNCTUATION_NOT_EQUAL: u32 = 3u32;
-public const OPERAND_PUNCTUATION_PIPE_PIPE: u32 = 4u32;
-public const OPERAND_PUNCTUATION_AND_AND: u32 = 5u32;
-public const OPERAND_PUNCTUATION_COMMA: u32 = 6u32;
-public const OPERAND_PUNCTUATION_SEMICOLON: u32 = 7u32;
-public const OPERAND_PUNCTUATION_LEFT_BRACE: u32 = 8u32;
-public const OPERAND_PUNCTUATION_RIGHT_BRACE: u32 = 9u32;
-public const OPERAND_PUNCTUATION_RIGHT_PAREN: u32 = 10u32;
-
-// Single-lookup classification of an `EnterType` leading token.
 public machine classify_enter_type_head(
-    punctuation_kind: u32,
-    word_bytes: @[u8]
+    code: u8,
+    word: @[u8]
 ) -> u32 {
-    match punctuation_kind {
-        1u32 -> ENTER_TYPE_BORROW,
-        2u32 -> ENTER_TYPE_UNIT,
-        3u32 -> ENTER_TYPE_BRACKET,
-        _ -> {
-            transition word_bytes.length == 3u64 {
-                true -> {
-                    let is_dyn: bool = word_bytes[0u64] == 100u8 && word_bytes[1u64] == 121u8 && word_bytes[2u64] == 110u8;
-                    match is_dyn {
-                        true -> ENTER_TYPE_RETIRED_DYN,
-                        false -> ENTER_TYPE_NAMED
-                    }
-                },
-                false -> {
-                    transition word_bytes.length == 7u64 {
-                        true -> {
-                            let is_machine: bool = word_bytes[0u64] == 109u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8
-                                && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8;
-                            match is_machine {
-                                true -> ENTER_TYPE_RETIRED_MACHINE,
-                                false -> ENTER_TYPE_NAMED
-                            }
-                        },
-                        false -> ENTER_TYPE_NAMED
-                    }
-                }
-            }
-        }
+    match {
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT -> ENTER_TYPE_BORROW,
+        code == |delimiters|::LEFT_PAREN -> ENTER_TYPE_UNIT,
+        code == |delimiters|::LEFT_BRACKET -> ENTER_TYPE_BRACKET,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> ENTER_TYPE_RETIRED_MACHINE,
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "dyn") -> ENTER_TYPE_RETIRED_DYN,
+        _ -> ENTER_TYPE_NAMED
     }
 }
 
-// Single-lookup classification of a `StaticArg` leading token.
+// A static argument starts at the cursor's first semantic token. Only
+// parentheses need a second token, to distinguish unit from an expression.
 public machine classify_static_argument_head(
-    is_numeric_literal: bool,
-    punctuation_kind: u32,
-    is_non_unit_parenthesis: bool,
-    is_path_head: bool,
-    word_bytes: @[u8]
+    kinds: @[u8]
 ) -> u32 {
-    let is_machine_word: bool = match word_bytes.length == 7u64 {
-        true -> {
-            word_bytes[0u64] == 109u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8 && word_bytes[4u64] == 105u8
-                && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8
-        },
-        false -> false
-    };
-    transition is_machine_word {
-        true -> STATIC_ARGUMENT_RETIRED_MACHINE,
-        false -> {
-            let is_boolean_literal: bool = match word_bytes.length == 4u64 {
-                true -> {
-                    word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 117u8 && word_bytes[3u64] == 101u8
-                },
-                false -> {
-                    match word_bytes.length == 5u64 {
-                        true -> {
-                            word_bytes[0u64] == 102u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 108u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 101u8
-                        },
-                        false -> false
-                    }
-                }
-            };
-            let is_const_start: bool = is_numeric_literal || is_boolean_literal || punctuation_kind == TYPE_PUNCTUATION_MINUS || punctuation_kind == TYPE_PUNCTUATION_EXCLAMATION
-                || punctuation_kind == TYPE_PUNCTUATION_TILDE || (punctuation_kind == TYPE_PUNCTUATION_LEFT_PAREN && is_non_unit_parenthesis);
-            transition is_const_start {
-                true -> STATIC_ARGUMENT_CONST_EXPRESSION,
-                false -> {
-                    transition is_path_head {
-                        true -> STATIC_ARGUMENT_PATH_PROBE,
-                        false -> STATIC_ARGUMENT_ORDINARY_TYPE
-                    }
-                }
-            }
-        }
+    let code: u8 = |tokens|::code_at(kinds, 0u64);
+    match {
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> STATIC_ARGUMENT_RETIRED_MACHINE,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> STATIC_ARGUMENT_CONST_EXPRESSION,
+        |tokens|::compact_is_numeric(code) -> STATIC_ARGUMENT_CONST_EXPRESSION,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_TILDE ->
+            STATIC_ARGUMENT_CONST_EXPRESSION,
+        code == |delimiters|::LEFT_PAREN && |tokens|::code_at(kinds, |tokens|::following(kinds, 0u64)) != |delimiters|::RIGHT_PAREN ->
+            STATIC_ARGUMENT_CONST_EXPRESSION,
+        |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> STATIC_ARGUMENT_PATH_PROBE,
+        _ -> STATIC_ARGUMENT_ORDINARY_TYPE
     }
 }
 
-// Classify completion of `BaseName<...>` into retired `Join<T>`, `Slice<T>`, or ordinary `Generic`.
 public machine classify_generic_type_completion(
-    base_name_bytes: @[u8],
+    base_name: @[u8],
     lifetime_count: u64,
     argument_count: u64
 ) -> u32 {
-    transition base_name_bytes.length == 4u64 {
-        true -> {
-            let is_join: bool = base_name_bytes[0u64] == 74u8 && base_name_bytes[1u64] == 111u8 && base_name_bytes[2u64] == 105u8 && base_name_bytes[3u64] == 110u8;
-            match is_join {
-                true -> GENERIC_COMPLETION_RETIRED_JOIN,
-                false -> GENERIC_COMPLETION_GENERIC
-            }
-        },
-        false -> {
-            transition base_name_bytes.length == 5u64 && lifetime_count == 0u64 && argument_count == 1u64 {
-                true -> {
-                    let is_slice: bool = base_name_bytes[0u64] == 83u8 && base_name_bytes[1u64] == 108u8 && base_name_bytes[2u64] == 105u8 && base_name_bytes[3u64] == 99u8
-                        && base_name_bytes[4u64] == 101u8;
-                    match is_slice {
-                        true -> GENERIC_COMPLETION_SLICE,
-                        false -> GENERIC_COMPLETION_GENERIC
-                    }
-                },
-                false -> GENERIC_COMPLETION_GENERIC
-            }
-        }
+    match {
+        |keywords|::lexeme_equals(base_name, "Join") -> GENERIC_COMPLETION_RETIRED_JOIN,
+        lifetime_count == 0u64 && argument_count == 1u64 && |keywords|::lexeme_equals(base_name, "Slice") -> GENERIC_COMPLETION_SLICE,
+        _ -> GENERIC_COMPLETION_GENERIC
     }
 }
-
-public const STATIC_PATH_FOLLOWUP_OTHER: u32 = 0u32;
-public const STATIC_PATH_FOLLOWUP_COMMA: u32 = 1u32;
-public const STATIC_PATH_FOLLOWUP_GREATER: u32 = 2u32;
-public const STATIC_PATH_FOLLOWUP_LESS: u32 = 3u32;
-public const STATIC_PATH_FOLLOWUP_IN: u32 = 4u32;
 
 public const STATIC_PATH_ROUTE_PROBE_CONST_EXPR: u32 = 0u32;
 public const STATIC_PATH_ROUTE_DIRECT_NAMED: u32 = 1u32;
 public const STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT: u32 = 2u32;
 public const STATIC_PATH_ROUTE_RETIRED_DYN: u32 = 3u32;
 
-// Single-lookup check for whether a generic-type operand terminates cleanly at the following token.
-public machine accepts_generic_type_operand_terminator(
-    is_empty: bool,
-    punctuation_kind: u32,
-    is_clause_terminator_word: bool,
-    allow_body_delimiter: bool
-) -> bool {
-    transition !allow_body_delimiter && punctuation_kind == OPERAND_PUNCTUATION_LEFT_BRACE {
-        true -> false,
-        false -> {
-            transition is_empty || is_clause_terminator_word {
-                true -> true,
-                false -> {
-                    punctuation_kind != OPERAND_PUNCTUATION_OTHER
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `types/references.rs` `Step::StaticArg` path-head lookahead:
-// - bare identifier followed by `,` or `>` emits `TypeReferenceNode::Named` directly (skipping speculative expression parse/rewind),
-// - identifier followed by `<` or `in` enters `Step::EnterType` directly without probing a const expression,
-// - any other token probes `parse_static_argument_expression`.
+// After a path head, skip expression probing when the next token
+// establishes a named type, a generic application or a domain suffix.
 public machine classify_static_argument_path_head_followup(
-    head_bytes: @[u8],
-    followup_kind: u32
+    head: @[u8],
+    code: u8,
+    word: @[u8]
 ) -> u32 {
-    match followup_kind {
-        1u32 -> { // STATIC_PATH_FOLLOWUP_COMMA
-            transition head_bytes.length == 3u64 {
-                true -> {
-                    let is_dyn: bool = head_bytes[0u64] == 100u8 && head_bytes[1u64] == 121u8 && head_bytes[2u64] == 110u8;
-                    match is_dyn {
-                        true -> STATIC_PATH_ROUTE_RETIRED_DYN,
-                        false -> STATIC_PATH_ROUTE_DIRECT_NAMED
-                    }
-                },
+    match {
+        code == |delimiters|::COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER ->
+            match |keywords|::lexeme_equals(head, "dyn") {
+                true -> STATIC_PATH_ROUTE_RETIRED_DYN,
                 false -> STATIC_PATH_ROUTE_DIRECT_NAMED
-            }
-        },
-        2u32 -> { // STATIC_PATH_FOLLOWUP_GREATER
-            transition head_bytes.length == 3u64 {
-                true -> {
-                    let is_dyn: bool = head_bytes[0u64] == 100u8 && head_bytes[1u64] == 121u8 && head_bytes[2u64] == 110u8;
-                    match is_dyn {
-                        true -> STATIC_PATH_ROUTE_RETIRED_DYN,
-                        false -> STATIC_PATH_ROUTE_DIRECT_NAMED
-                    }
-                },
-                false -> STATIC_PATH_ROUTE_DIRECT_NAMED
-            }
-        },
-        3u32 -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT, // STATIC_PATH_FOLLOWUP_LESS
-        4u32 -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT, // STATIC_PATH_FOLLOWUP_IN
+            },
+        requires_named_post_check(code) -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT,
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "in") -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT,
         _ -> STATIC_PATH_ROUTE_PROBE_CONST_EXPR
     }
 }
 
-// Mirrors `types/references.rs` `Step::EnterType`: `NamedPostCheck` and its checkpoint are needed
-// only when a `<...>` generic argument list follows the static name (e.g. `Trait<T>::member`).
 public machine requires_named_post_check(
-    followed_by_less: bool
+    code: u8
 ) -> bool {
-    followed_by_less
+    code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS
 }
 
 // Mirrors `types/references.rs` `finish_generic_arguments`: only non-empty ordinary generic

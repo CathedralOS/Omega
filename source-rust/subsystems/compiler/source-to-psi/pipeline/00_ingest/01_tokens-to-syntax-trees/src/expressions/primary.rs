@@ -5,7 +5,7 @@ use source_text::SourceSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::types::TypeReferenceHandle;
-use tokens::{PunctuationKind, TokenKind};
+use tokens::PunctuationKind;
 
 pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
@@ -185,45 +185,10 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
                 }),
             _ => false,
         };
-        if !is_applied_type
-            || (!allow_body_delimiter && rest.at_punctuation(PunctuationKind::LeftBrace))
-        {
-            return None;
-        }
-        let accepted = rest.is_empty()
-            || matches!(
-                rest.first_punctuation(),
-                Some(
-                    PunctuationKind::Arrow
-                        | PunctuationKind::EqualEqual
-                        | PunctuationKind::ExclamationEqual
-                        | PunctuationKind::PipePipe
-                        | PunctuationKind::AndAnd
-                        | PunctuationKind::Comma
-                        | PunctuationKind::Semicolon
-                        | PunctuationKind::LeftBrace
-                        | PunctuationKind::RightBrace
-                        | PunctuationKind::RightParen
-                )
-            )
-            || matches!(
-                rest.current_word_spelling(),
-                Some(
-                    "requires"
-                        | "ensures"
-                        | "terminates"
-                        | "decreases"
-                        | "reaches"
-                        | "effects"
-                        | "invokes"
-                        | "suspends"
-                        | "blocks"
-                        | "crashes"
-                        | "boundary"
-                        | "satisfies"
-                )
-            );
-        (accepted && is_equality_operand(rest)).then_some((reference, rest))
+        (is_applied_type
+            && accepts_generic_type_operand_delimiter(rest, allow_body_delimiter)
+            && is_equality_operand(rest))
+        .then_some((reference, rest))
     })();
     if accepted.is_none() {
         syntax.rewind_appended(checkpoint);
@@ -231,50 +196,51 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
     accepted
 }
 
-pub(crate) fn starts_fixed_array_type(input: Input<'_, '_>) -> bool {
-    if !input.at_punctuation(PunctuationKind::LeftBracket) {
-        return false;
-    }
-    let mut bracket_depth = 0usize;
-    let mut parenthesis_depth = 0usize;
-    let mut brace_depth = 0usize;
-    for token in input.iter_tokens() {
-        match token.kind {
-            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
-            TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
-            TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                let Some(depth) = parenthesis_depth.checked_sub(1) else {
-                    return false;
-                };
-                parenthesis_depth = depth;
-            }
-            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
-            TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                let Some(depth) = brace_depth.checked_sub(1) else {
-                    return false;
-                };
-                brace_depth = depth;
-            }
-            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                if bracket_depth <= 1 {
-                    return false;
-                }
-                bracket_depth -= 1;
-            }
-            TokenKind::Punctuation(PunctuationKind::Semicolon)
-                if bracket_depth == 1 && parenthesis_depth == 0 && brace_depth == 0 =>
-            {
-                return true;
-            }
-            _ => {}
+fn accepts_generic_type_operand_delimiter(rest: Input<'_, '_>, allow_body_delimiter: bool) -> bool {
+    match rest.first_punctuation() {
+        Some(PunctuationKind::LeftBrace) => allow_body_delimiter,
+        Some(punctuation) => matches!(
+            punctuation,
+            PunctuationKind::Arrow
+                | PunctuationKind::EqualEqual
+                | PunctuationKind::ExclamationEqual
+                | PunctuationKind::PipePipe
+                | PunctuationKind::AndAnd
+                | PunctuationKind::Comma
+                | PunctuationKind::Semicolon
+                | PunctuationKind::RightBrace
+                | PunctuationKind::RightParen
+        ),
+        None => {
+            rest.is_empty()
+                || matches!(
+                    rest.current_word_spelling(),
+                    Some(
+                        "requires"
+                            | "ensures"
+                            | "terminates"
+                            | "decreases"
+                            | "reaches"
+                            | "effects"
+                            | "invokes"
+                            | "suspends"
+                            | "blocks"
+                            | "crashes"
+                            | "boundary"
+                            | "satisfies"
+                    )
+                )
         }
     }
-    false
+}
+
+pub(crate) fn starts_fixed_array_type(input: Input<'_, '_>) -> bool {
+    crate::token_input::delimiters::starts_fixed_array_type(input.compact_kinds())
 }
 
 pub(crate) fn starts_lifetime_reference_type(input: Input<'_, '_>) -> bool {
     input.at_punctuation(PunctuationKind::At)
         && input
-            .take_punctuation(PunctuationKind::At, "@")
-            .is_ok_and(|rest| rest.at_punctuation(PunctuationKind::Apostrophe))
+            .after_raw_prefix(1)
+            .at_punctuation(PunctuationKind::Apostrophe)
 }

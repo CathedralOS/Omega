@@ -614,8 +614,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
-    pub(crate) fn at_float(&self) -> bool {
-        self.start < self.end && self.stream.compact_kind(self.start as usize).is_float()
+    pub(crate) fn at_numeric(&self) -> bool {
+        self.start < self.end && self.stream.compact_kind(self.start as usize).is_numeric()
     }
 
     /// A right shift is two `>` with no byte between them; `> >` is not one
