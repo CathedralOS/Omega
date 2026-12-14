@@ -1,4 +1,5 @@
 use batch_paging.omg as paging_mod;
+use toolchain_store.omg;
 use import_advisories.omg as imports;
 use {compiler_driver_advisories}/advisories.omg;
 
@@ -90,7 +91,7 @@ public machine test_adjacent_retained_files_split_fresh_pages()
     }
 }
 
-public machine test_batch_directory_precedence_and_sorted_store()
+public machine test_batch_directory_and_error_precedence()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap
 {
@@ -114,20 +115,97 @@ public machine test_batch_directory_precedence_and_sorted_store()
     ];
     require_true(|paging_mod|::select_page_error_stage(page_flags[0u64..2u64]) == |paging_mod|::ERROR_STAGE_LEXICAL);
     require_true(|paging_mod|::select_page_error_stage(page_flags[0u64..1u64]) == |paging_mod|::ERROR_STAGE_PARSE);
+}
 
-    // Sorted toolchain store lookup and insertion
-    mutable store: |paging_mod|::RetainedParseStore;
-    store.count = 0u64;
-    |paging_mod|::insert_retained_parse_sorted(@mutable store, |paging_mod|::RetainedParseSlot { key_digest: 300u64, source_digest: 3000u64, unit_id: 3u64 });
-    |paging_mod|::insert_retained_parse_sorted(@mutable store, |paging_mod|::RetainedParseSlot { key_digest: 100u64, source_digest: 1000u64, unit_id: 1u64 });
-    |paging_mod|::insert_retained_parse_sorted(@mutable store, |paging_mod|::RetainedParseSlot { key_digest: 200u64, source_digest: 2000u64, unit_id: 2u64 });
-    require_true(store.count == 3u64);
-    let hit: |paging_mod|::StoreLookupResult = |paging_mod|::lookup_retained_parse(@store, 200u64, 2000u64);
-    let bad_source: |paging_mod|::StoreLookupResult = |paging_mod|::lookup_retained_parse(@store, 200u64, 9999u64);
-    let miss: |paging_mod|::StoreLookupResult = |paging_mod|::lookup_retained_parse(@store, 250u64, 2500u64);
-    require_true(hit.found && hit.unit_id == 2u64);
-    require_true(!bad_source.found);
-    require_true(!miss.found);
+machine slot(
+    number: u64
+) -> |toolchain_store|::RetainedParseSlot
+    requires number > 0, number <= 1025
+    ensures result.unit_id > 0
+{
+    mutable entry: |toolchain_store|::RetainedParseSlot;
+    entry.key[30] = (number / 256) as u8;
+    entry.key[31] = (number % 256) as u8;
+    entry.unit_id = number;
+    entry.source_start = 1;
+    entry.source_end = 13;
+    entry
+}
+
+machine lookup(
+    store: @|toolchain_store|::RetainedParseStore,
+    number: u64
+) -> u64
+    requires number > 0, number <= 1025
+    requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+{
+    let entry: |toolchain_store|::RetainedParseSlot = slot(number);
+    |toolchain_store|::lookup_retained_parse(store, @entry.key, "-data Item {}-", "data Item {}")
+}
+
+public machine test_sorted_store_checks_full_identity_and_evicts_only_the_old_minimum()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable store: |toolchain_store|::RetainedParseStore;
+    require_true(store.count == 0);
+    require_true(lookup(@store, 2) == 0);
+    |toolchain_store|::insert_retained_parse_sorted(@mutable store, slot(4));
+    |toolchain_store|::insert_retained_parse_sorted(@mutable store, slot(2));
+    fill(@mutable store, 6);
+    require_true(store.count == 512);
+    mutable duplicate: |toolchain_store|::RetainedParseSlot = slot(512);
+    duplicate.unit_id = 99;
+    |toolchain_store|::insert_retained_parse_sorted(@mutable store, duplicate);
+    require_true(lookup(@store, 2) == 2);
+    require_true(lookup(@store, 512) == 512);
+    require_true(lookup(@store, 513) == 0);
+    require_true(|toolchain_store|::lookup_retained_parse(@store, @duplicate.key, "-data Item {}-", "data Else {}") == 0);
+    require_true(|toolchain_store|::lookup_retained_parse(@store, @duplicate.key, "-data Item {}-", "data Item {") == 0);
+    require_true(|toolchain_store|::lookup_retained_parse(@store, @duplicate.key, "", "data Item {}") == 0);
+    evict(@mutable store, 513, 2);
+    evict(@mutable store, 1, 4);
+    evict(@mutable store, 3, 1);
+    evict(@mutable store, 1025, 3);
+    |toolchain_store|::clear_in_process_parses(@mutable store);
+    require_true(lookup(@store, 512) == 0);
+    |toolchain_store|::insert_retained_parse_sorted(@mutable store, slot(1));
+    require_true(store.count == 1 && lookup(@store, 1) == 1);
+
+    machine fill(
+        store: @mutable |toolchain_store|::RetainedParseStore,
+        number: u64
+    )
+        requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+        requires number > 0, number <= 1026
+        ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+        terminates by 1026 - number
+    {
+        transition number <= 1024 {
+            false -> {},
+            true -> {
+                |toolchain_store|::insert_retained_parse_sorted(store, slot(number));
+                fill(store, number + 2)
+            }
+        }
+    }
+
+    machine evict(
+        store: @mutable |toolchain_store|::RetainedParseStore,
+        incoming: u64,
+        evicted: u64
+    )
+        crashes? Trap
+        requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+        requires incoming > 0, incoming <= 1025, evicted > 0, evicted <= 1025
+        ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+    {
+        |toolchain_store|::insert_retained_parse_sorted(store, slot(incoming));
+        require_true(store.count == 512);
+        require_true(lookup(store, incoming) == incoming);
+        require_true(lookup(store, evicted) == 0);
+        require_true(lookup(store, 512) == 512);
+    }
 }
 
 machine row(
