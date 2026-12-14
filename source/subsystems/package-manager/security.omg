@@ -179,6 +179,42 @@ public machine check_transport_locator(
     }
 }
 
+// Check for path-escape hazards (empty, leading `/` or `\`, NUL, `\`, drive prefix, or `..`).
+public machine path_has_escape_hazard(
+    path: @[u8]
+) -> bool {
+    transition path.length == 0 {
+        true -> true,
+        _ ->
+            match path[0] == 47 || path[0] == 92 {
+                true -> true,
+                _ -> scan(path, 0)
+            }
+    }
+    machine scan(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            true -> {
+                let byte: u8 = bytes[byte_index];
+                let is_nul: bool = byte == 0;
+                let is_backslash: bool = byte == 92;
+                let is_drive: bool = byte_index == 1 && byte == 58;
+                let is_dotdot: bool = byte == 46 && byte_index + 1 < bytes.length && bytes[byte_index + 1] == 46;
+                transition is_nul || is_backslash || is_drive || is_dotdot {
+                    true -> true,
+                    _ -> scan(bytes, byte_index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 // Validate snapshot entry path & git mode: rejects traversal (`..`), absolute paths, NUL, gitlinks, and `.gitmodules`.
 public machine check_snapshot_entry(
     path: @[u8],
@@ -187,42 +223,9 @@ public machine check_snapshot_entry(
     let dot_gm: [u8; 11] = ".gitmodules";
     transition {
         git_mode == GIT_MODE_GITLINK -> CHK_RESOLVER_SECURITY,
-        path.length == 0 -> CHK_RESOLVER_SECURITY,
         ends_with_ci(path, @dot_gm[..]) -> CHK_RESOLVER_SECURITY,
-        _ -> check_path_bytes(path)
-    }
-    machine check_path_bytes(
-        p: @[u8]
-    ) -> u8
-        requires p.length > 0
-    {
-        let first: u8 = p[0];
-        transition first == 47 || first == 92 {
-            true -> CHK_RESOLVER_SECURITY,
-            _ -> scan(p, 0)
-        }
-    }
-    machine scan(
-        p: @[u8],
-        i: u64
-    ) -> u8
-        requires i <= p.length
-        terminates by p.length - i
-    {
-        transition i < p.length {
-            true -> {
-                let c: u8 = p[i];
-                let is_nul: bool = c == 0;
-                let is_bs: bool = c == 92;
-                let is_drive: bool = i == 1 && c == 58;
-                let is_dotdot: bool = c == 46 && i + 1 < p.length && p[i + 1] == 46;
-                transition is_nul || is_bs || is_drive || is_dotdot {
-                    true -> CHK_RESOLVER_SECURITY,
-                    _ -> scan(p, i + 1)
-                }
-            },
-            _ -> 0
-        }
+        path_has_escape_hazard(path) -> CHK_RESOLVER_SECURITY,
+        _ -> 0
     }
 }
 

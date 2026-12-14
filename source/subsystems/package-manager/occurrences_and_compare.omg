@@ -2,6 +2,8 @@
 // acceptance-row merge, and source-replacement detection.
 // Mirrors `source-rust/subsystems/package-manager/{lockfile/{occurrences.rs,validation.rs},review/compare/{merge.rs,replacements.rs}}` 1:1.
 
+use {package_manager_lockfile_primitives}/occurrence_roster.omg as occ_roster;
+
 public const MAX_CLOSURE_PACKAGES: u64 = 64u64;
 
 // Dependency purposes (`DependencyPurpose`).
@@ -152,9 +154,7 @@ public machine find_package_index(
     }
 }
 
-// Mirrors `PackageOccurrenceRoster::derive`: derives per-package purpose masks
-// (`Product`, `Build`, or both) over a sorted package table and requester-sorted
-// dependency edge list using a bounded stack worklist.
+// Mirrors `PackageOccurrenceRoster::derive` via canonical `occurrence_roster::derive_occurrence_purpose_masks`.
 public machine derive_occurrence_roster(
     sorted_pkg_ids: @[u64],
     root_pkg_id: u64,
@@ -163,196 +163,97 @@ public machine derive_occurrence_roster(
 ) -> OccurrenceDeriveResult
     reaches none
 {
-    match sorted_pkg_ids.length == 0u64 || sorted_pkg_ids.length > MAX_CLOSURE_PACKAGES {
+    let package_count: u64 = sorted_pkg_ids.length;
+    let edge_count: u64 = edges_by_requester.length;
+    match package_count == 0u64 || package_count > |occ_roster|::MAX_LOCK_PACKAGES || edge_count > |occ_roster|::MAX_LOCK_REQUESTS {
         true -> OccurrenceDeriveResult {
                 status: OCC_ERR_CAPACITY,
                 package_count: 0u64,
                 occurrence_count: 0u64
             },
         false -> {
-            let root: u64 = find_package_index(sorted_pkg_ids, root_pkg_id);
-            match root >= sorted_pkg_ids.length {
-                true -> OccurrenceDeriveResult {
+            mutable request_edges: [|occ_roster|::DependencyRequestEdge; 32];
+            mutable derived_masks: [u8; 16];
+            copy_request_edges(edges_by_requester, edge_count, @mutable request_edges, 0u64);
+            let verdict: |occ_roster|::OccurrenceRosterVerdict = |occ_roster|::derive_occurrence_purpose_masks(
+                sorted_pkg_ids,
+                package_count,
+                root_pkg_id,
+                @request_edges[..],
+                edge_count,
+                @mutable derived_masks
+            );
+            match verdict {
+                |occ_roster|::OccurrenceRosterVerdict::Ok -> copy_and_count_masks(@derived_masks, ws, package_count, 0u64, 0u64),
+                |occ_roster|::OccurrenceRosterVerdict::UnknownPackage ->
+                    OccurrenceDeriveResult {
                         status: OCC_ERR_UNKNOWN_PACKAGE,
                         package_count: 0u64,
                         occurrence_count: 0u64
                     },
-                false -> {
-                    let _z: u64 = clear_masks(ws, 0u64, sorted_pkg_ids.length);
-                    ws.purpose_masks[root] = PURPOSE_MASK_PRODUCT;
-                    ws.pending[0] = root as u8;
-                    let w_err: u8 = propagate(sorted_pkg_ids, edges_by_requester, ws, 1u64, 512u64);
-                    match w_err != OCC_OK {
-                        true -> OccurrenceDeriveResult { status: w_err, package_count: 0u64, occurrence_count: 0u64 },
-                        false -> count_occurrences(ws, sorted_pkg_ids.length, 0u64, 0u64)
+                |occ_roster|::OccurrenceRosterVerdict::UnreachablePackage ->
+                    OccurrenceDeriveResult {
+                        status: OCC_ERR_UNREACHABLE_PACKAGE,
+                        package_count: 0u64,
+                        occurrence_count: 0u64
                     }
-                }
             }
         }
     }
 
-    machine clear_masks(
-        ws: @mutable OccurrenceWorkspace,
-        idx: u64,
-        n: u64
-    ) -> u64
-        requires n <= MAX_CLOSURE_PACKAGES && idx <= n
-        terminates by n - idx
+    machine copy_request_edges(
+        edges: @[DependencyEdge],
+        edge_count: u64,
+        out_edges: @mutable [|occ_roster|::DependencyRequestEdge; 32],
+        edge_index: u64
+    )
+        requires edge_count <= edges.length && edge_count <= 32u64 && edge_index <= edge_count
+        terminates by edge_count - edge_index
     {
-        transition idx < n {
-            false -> idx,
+        transition edge_index < edge_count {
+            false -> {},
             true -> {
-                ws.purpose_masks[idx] = 0u8;
-                clear_masks(ws, idx + 1u64, n)
+                let edge: DependencyEdge = edges[edge_index];
+                out_edges[edge_index] = |occ_roster|::DependencyRequestEdge {
+                    requester_key_id: edge.requester_id,
+                    purpose: edge.purpose,
+                    selected_key_id: edge.selected_id
+                };
+                copy_request_edges(edges, edge_count, out_edges, edge_index + 1u64)
             }
         }
     }
 
-    machine first_edge_for_requester(
-        edges: @[DependencyEdge],
-        req_id: u64,
-        idx: u64
-    ) -> u64
-        requires idx <= edges.length
-        terminates by edges.length - idx
-    {
-        transition idx < edges.length {
-            false -> edges.length,
-            true ->
-                match edges[idx].requester_id < req_id {
-                    true -> first_edge_for_requester(edges, req_id, idx + 1u64),
-                    false -> idx
-                }
-        }
-    }
-
-    machine process_edges(
-        sorted_pkg_ids: @[u64],
-        edges: @[DependencyEdge],
+    machine copy_and_count_masks(
+        derived_masks: @[u8; 16],
         ws: @mutable OccurrenceWorkspace,
-        req_id: u64,
-        req_mask: u8,
-        ei: u64,
-        sp: u64
-    ) -> u64
-        requires sorted_pkg_ids.length <= MAX_CLOSURE_PACKAGES && ei <= edges.length && sp <= 128u64
-        terminates by edges.length - ei
+        package_count: u64,
+        package_index: u64,
+        total_occurrences: u64
+    ) -> OccurrenceDeriveResult
+        requires package_count <= 16u64 && package_index <= package_count && total_occurrences <= 32u64
+        terminates by package_count - package_index
     {
-        transition ei < edges.length {
-            false -> sp,
-            true -> {
-                let e: DependencyEdge = edges[ei];
-                match e.requester_id != req_id {
-                    true -> sp,
-                    false -> {
-                        let contrib: u8 = match e.purpose == PURPOSE_PRODUCT {
-                            true -> req_mask,
-                            false -> PURPOSE_MASK_BUILD
-                        };
-                        let sel: u64 = find_package_index(sorted_pkg_ids, e.selected_id);
-                        match sel >= sorted_pkg_ids.length {
-                            true -> 999u64,
-                            false -> {
-                                let cur: u8 = ws.purpose_masks[sel];
-                                match (cur & contrib) != contrib {
-                                    false -> process_edges(sorted_pkg_ids, edges, ws, req_id, req_mask, ei + 1u64, sp),
-                                    true -> {
-                                        ws.purpose_masks[sel] = cur | contrib;
-                                        match sp < 128u64 {
-                                            false -> 998u64,
-                                            true -> {
-                                                ws.pending[sp] = sel as u8;
-                                                process_edges(sorted_pkg_ids, edges, ws, req_id, req_mask, ei + 1u64, sp + 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine propagate(
-        sorted_pkg_ids: @[u64],
-        edges: @[DependencyEdge],
-        ws: @mutable OccurrenceWorkspace,
-        sp: u64,
-        budget: u64
-    ) -> u8
-        requires sorted_pkg_ids.length <= MAX_CLOSURE_PACKAGES && sp <= 128u64
-        terminates by budget
-    {
-        transition sp > 0u64 && budget > 0u64 {
-            false ->
-                match sp == 0u64 {
-                    true -> OCC_OK,
-                    false -> OCC_ERR_CAPACITY
+        transition package_index < package_count {
+            false -> OccurrenceDeriveResult {
+                    status: OCC_OK,
+                    package_count: package_count,
+                    occurrence_count: total_occurrences
                 },
             true -> {
-                let top: u64 = sp - 1u64;
-                let req_idx: u64 = ws.pending[top] as u64;
-                match req_idx >= sorted_pkg_ids.length {
-                    true -> OCC_ERR_UNKNOWN_PACKAGE,
-                    false -> {
-                        let req_id: u64 = sorted_pkg_ids[req_idx];
-                        let req_mask: u8 = ws.purpose_masks[req_idx];
-                        let start: u64 = first_edge_for_requester(edges, req_id, 0u64);
-                        match start > edges.length {
-                            true -> OCC_ERR_CAPACITY,
-                            false -> {
-                                let next_sp: u64 = process_edges(sorted_pkg_ids, edges, ws, req_id, req_mask, start, top);
-                                match next_sp == 999u64 {
-                                    true -> OCC_ERR_UNKNOWN_PACKAGE,
-                                    false ->
-                                        match next_sp > 128u64 {
-                                            true -> OCC_ERR_CAPACITY,
-                                            false -> propagate(sorted_pkg_ids, edges, ws, next_sp, budget - 1u64)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine count_occurrences(
-        ws: @mutable OccurrenceWorkspace,
-        n: u64,
-        idx: u64,
-        total: u64
-    ) -> OccurrenceDeriveResult
-        requires n <= MAX_CLOSURE_PACKAGES && idx <= n && total <= 128u64
-        terminates by n - idx
-    {
-        transition idx < n {
-            false -> OccurrenceDeriveResult { status: OCC_OK, package_count: n, occurrence_count: total },
-            true -> {
-                let m: u8 = ws.purpose_masks[idx];
-                match m == 0u8 {
-                    true -> OccurrenceDeriveResult {
-                            status: OCC_ERR_UNREACHABLE_PACKAGE,
+                let mask: u8 = derived_masks[package_index];
+                ws.purpose_masks[package_index] = mask;
+                let increment: u64 = match mask == (PURPOSE_MASK_PRODUCT | PURPOSE_MASK_BUILD) {
+                    true -> 2u64,
+                    false -> 1u64
+                };
+                match total_occurrences <= 32u64 - increment {
+                    false -> OccurrenceDeriveResult {
+                            status: OCC_ERR_CAPACITY,
                             package_count: 0u64,
                             occurrence_count: 0u64
                         },
-                    false -> {
-                        let inc: u64 = match m == (PURPOSE_MASK_PRODUCT | PURPOSE_MASK_BUILD) {
-                            true -> 2u64,
-                            false -> 1u64
-                        };
-                        match total <= 128u64 - inc {
-                            false -> OccurrenceDeriveResult {
-                                    status: OCC_ERR_CAPACITY,
-                                    package_count: 0u64,
-                                    occurrence_count: 0u64
-                                },
-                            true -> count_occurrences(ws, n, idx + 1u64, total + inc)
-                        }
-                    }
+                    true -> copy_and_count_masks(derived_masks, ws, package_count, package_index + 1u64, total_occurrences + increment)
                 }
             }
         }

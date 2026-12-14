@@ -164,45 +164,12 @@ public machine local_snap_capture(
                 transition tree.entry_kind[i] != SNAP_ENTRY_FILE || tree.is_root_ctrl[i] != 0 {
                     true -> false,
                     _ -> {
-                        mutable rec: [u8; 32] = [
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0
-                        ];
-                        put_u64_le(@mutable rec, 0, tree.path_hash[i]);
-                        put_u64_le(@mutable rec, 8, tree.size[i]);
-                        put_u64_le(@mutable rec, 16, tree.perms[i] as u64);
-                        put_u64_le(@mutable rec, 24, tree.content_hash[i]);
-                        |pkey|::blake3_update_bytes(ctx, @rec[..]);
+                        mutable record_bytes: [u8; 32];
+                        put_u64_le(@mutable record_bytes, 0, tree.path_hash[i]);
+                        put_u64_le(@mutable record_bytes, 8, tree.size[i]);
+                        put_u64_le(@mutable record_bytes, 16, tree.perms[i] as u64);
+                        put_u64_le(@mutable record_bytes, 24, tree.content_hash[i]);
+                        |pkey|::blake3_update_bytes(ctx, @record_bytes[..]);
                         walk(tree, i + 1, n, ctx)
                     }
                 }

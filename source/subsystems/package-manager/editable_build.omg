@@ -19,6 +19,8 @@ M28 format-preserving `build.omg` dependency editor
 Fails closed with `CHK_BUILD_EDIT_UNSUPPORTED` (230).
 */
 
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
+
 public const CHK_BUILD_EDIT_UNSUPPORTED: u8 = 230;
 
 public const DEP_FORM_UNALIASED: u8 = 1;
@@ -220,8 +222,7 @@ public machine reset_editable_view(
                 v.src_len[i] = 0;
                 clr(v, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -372,33 +373,18 @@ machine eb_append_slice(
     s_len: u64
 ) -> bool {
     let p: u64 = $pos;
-    transition s_start <= src.length && s_len <= src.length - s_start && p <= 2048 && s_len <= 2048 - p {
+    transition s_start <= src.length && s_len <= src.length - s_start && p <= 2048 {
         true -> {
-            walk(dst, p, src, s_start, 0, s_len);
-            $pos = p + s_len;
-            true
+            let written: |decl_render|::WriteResult = |decl_render|::append_bytes(@mutable dst[..], p, @src[s_start..(s_start + s_len)]);
+            match written.ok {
+                true -> {
+                    $pos = written.len;
+                    true
+                },
+                _ -> false
+            }
         },
         _ -> false
-    }
-    machine walk(
-        dst: @mutable [u8; 2048],
-        p: u64,
-        src: @[u8],
-        s_start: u64,
-        i: u64,
-        s_len: u64
-    )
-        requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i <= s_len
-        terminates by s_len - i
-    {
-        transition i < s_len {
-            true -> {
-                dst[p + i] = src[s_start + i];
-                walk(dst, p, src, s_start, i + 1, s_len)
-            },
-            _ -> {
-            }
-        }
     }
 }
 

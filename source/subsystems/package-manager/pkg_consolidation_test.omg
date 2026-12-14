@@ -1,14 +1,27 @@
 // Consolidation regression tests verifying Stage 1 package-manager modules
-// delegated onto canonical zero-dependency sub-packages:
+// delegated onto canonical sub-packages:
 //   - `txn_journal.omg` -> `package_manager_transaction_review_and_state`,
-//     `package_manager_lockfile_primitives`, `pm_publication_transaction`
+//     `package_manager_lockfile_primitives`, `pm_publication_transaction`,
+//     `pm_dependency_declarations_edit`
 //   - `lockfile.omg`, `local_snapshot.omg` -> `package_manager_local_capture_policy_and_identity`
-//   - `fetch_git.omg` -> `package_manager_lockfile_primitives`
+//   - `fetch_git.omg` -> `package_manager_lockfile_primitives`, `pm_dependency_declarations_edit`
+//   - `package_key.omg`, `editable_build.omg`, `review.omg` -> `pm_dependency_declarations_edit`
+//   - `security.omg` -> shared `path_has_escape_hazard` with `fetch_git.omg`
+//   - `source_acquisition.omg` -> `source_acquisition_selection`
+//   - `occurrences_and_compare.omg`, `closure_graph.omg` -> `package_manager_lockfile_primitives`
 
 use txn_journal.omg;
 use lockfile.omg;
 use local_snapshot.omg;
 use fetch_git.omg;
+use package_key.omg;
+use graph.omg;
+use security.omg;
+use editable_build.omg;
+use review.omg;
+use source_acquisition.omg;
+use occurrences_and_compare.omg;
+use closure_graph.omg;
 
 public trait PkgConsolidationTests {
     machine run()
@@ -254,4 +267,252 @@ public machine test_control_file_exclusion_and_commit_hex_twins()
     require_true(!|fetch_git|::validate_commit_hex("-123456789abcdef0123456789abcdef01234567"));
     require_true(!|fetch_git|::validate_commit_hex("g123456789abcdef0123456789abcdef01234567"));
     require_true(!|fetch_git|::validate_commit_hex("0123456789abcdef0123456789abcdef0123456"));
+}
+
+public machine test_package_key_and_graph_cycle_consolidation_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // Positive twins: exact `compiler_request.md` BLAKE3 vectors via `pm_dependency_declarations_edit`.
+    let key_github: |package_key|::PackageKeyIdentity = |package_key|::compute_key_github("program", "example", "pkg");
+    require_true(key_github.ok && |package_key|::digest_matches_hex(key_github.digest, "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2"));
+
+    let key_git: |package_key|::PackageKeyIdentity = |package_key|::compute_key_git(
+        "program",
+        |package_key|::GIT_TRANS_SSH_URL,
+        true,
+        "git",
+        "git.example",
+        true,
+        2222,
+        "org/pkg"
+    );
+    require_true(key_git.ok && |package_key|::digest_matches_hex(key_git.digest, "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa"));
+
+    let key_gitlab: |package_key|::PackageKeyIdentity = |package_key|::compute_key_gitlab("program", "group/mydep");
+    let ctx_digest: [u8; 32] = [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32
+    ];
+    let key_workspace: |package_key|::PackageKeyIdentity = |package_key|::compute_key_digest_path(
+        "program",
+        |package_key|::LIN_WORKSPACE,
+        @ctx_digest[..],
+        "crates"
+    );
+    let key_external: |package_key|::PackageKeyIdentity = |package_key|::compute_key_digest_path(
+        "program",
+        |package_key|::LIN_EXTERNAL_LOCAL,
+        @ctx_digest[..],
+        "crates"
+    );
+    let key_bundled: |package_key|::PackageKeyIdentity = |package_key|::compute_key_digest_path(
+        "program",
+        |package_key|::LIN_BUNDLED,
+        @ctx_digest[..],
+        "crates"
+    );
+    require_true(key_gitlab.ok && key_workspace.ok && key_external.ok && key_bundled.ok);
+    require_true(!|package_key|::digest_eq(key_workspace.digest, key_external.digest));
+    require_true(!|package_key|::digest_eq(key_external.digest, key_bundled.digest));
+
+    // Negative twins: empty fields, bad transport, bad family, and wrong digest length fail closed.
+    let bad_github: |package_key|::PackageKeyIdentity = |package_key|::compute_key_github("", "example", "pkg");
+    let bad_git_transport: |package_key|::PackageKeyIdentity = |package_key|::compute_key_git("program", 9, false, "", "git.example", false, 0, "org/pkg");
+    let bad_family: |package_key|::PackageKeyIdentity = |package_key|::compute_key_digest_path("program", 99, @ctx_digest[..], "crates");
+    let bad_digest_len: |package_key|::PackageKeyIdentity = |package_key|::compute_key_digest_path("program", |package_key|::LIN_BUNDLED, "short", "crates");
+    require_true(!bad_github.ok && bad_github.err_code == |package_key|::CHK_PKG_KEY_INVALID);
+    require_true(!bad_git_transport.ok && bad_git_transport.err_code == |package_key|::CHK_PKG_KEY_INVALID);
+    require_true(!bad_family.ok && bad_family.err_code == |package_key|::CHK_PKG_KEY_INVALID);
+    require_true(!bad_digest_len.ok && bad_digest_len.err_code == |package_key|::CHK_PKG_KEY_INVALID);
+
+    // Graph cycle consolidation via `pm_dependency_graph_reconcile::closure_has_cycle`.
+    mutable dep_graph: |graph|::DepGraph;
+    |graph|::reset_dep_graph(@mutable dep_graph);
+    let node0: u8 = |graph|::add_or_dedup_node(@mutable dep_graph, 10, 100, 1, 500);
+    let node1: u8 = |graph|::add_or_dedup_node(@mutable dep_graph, 20, 200, 1, 501);
+    let node2: u8 = |graph|::add_or_dedup_node(@mutable dep_graph, 30, 300, 1, 502);
+    let node3: u8 = |graph|::add_or_dedup_node(@mutable dep_graph, 40, 400, 1, 503);
+    require_true(node0 == 0 && node1 == 1 && node2 == 2 && node3 == 3);
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 0, 1, |graph|::SCOPE_PRODUCT, 1, 7, 501));
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 0, 2, |graph|::SCOPE_PRODUCT, 2, 7, 502));
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 1, 3, |graph|::SCOPE_PRODUCT, 3, 7, 503));
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 2, 3, |graph|::SCOPE_PRODUCT, 4, 7, 503));
+    require_true(|graph|::validate_dep_graph(@mutable dep_graph, 7) == 0);
+
+    // Negative twin 1: self-loop fails closed with CHK_GRAPH_CYCLE.
+    |graph|::reset_dep_graph(@mutable dep_graph);
+    _ = |graph|::add_or_dedup_node(@mutable dep_graph, 10, 100, 0, 0);
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 0, 0, |graph|::SCOPE_PRODUCT, 1, 7, 0));
+    require_true(|graph|::validate_dep_graph(@mutable dep_graph, 7) == |graph|::CHK_GRAPH_CYCLE);
+
+    // Negative twin 2: disconnected cycle (`0` isolated, `1 -> 2 -> 1`) fails closed with CHK_GRAPH_CYCLE.
+    |graph|::reset_dep_graph(@mutable dep_graph);
+    _ = |graph|::add_or_dedup_node(@mutable dep_graph, 10, 100, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable dep_graph, 20, 200, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable dep_graph, 30, 300, 0, 0);
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 1, 2, |graph|::SCOPE_PRODUCT, 1, 7, 0));
+    require_true(|graph|::add_dep_edge(@mutable dep_graph, 2, 1, |graph|::SCOPE_PRODUCT, 2, 7, 0));
+    require_true(|graph|::validate_dep_graph(@mutable dep_graph, 7) == |graph|::CHK_GRAPH_CYCLE);
+}
+
+public machine test_security_git_exec_and_buffer_consolidation_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // Git executable validation via canonical `verify_explicit_git_selection`.
+    require_true(|security|::check_git_executable("/usr/bin/git", false, false) == 0);
+    require_true(|security|::check_git_executable("C:\\Program Files\\Git\\cmd\\git.exe", true, false) == 0);
+    require_true(|security|::check_git_executable("C:/Git/GIT.EXE", true, false) == 0);
+    require_true(|security|::check_git_executable("git", false, false) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_git_executable("/usr/bin/git", false, true) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_git_executable("C:\\tools\\git.bat", true, false) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_git_executable("C:\\tools\\git.cmd", true, false) == |security|::CHK_RESOLVER_SECURITY);
+
+    // Shared path-escape hazard check across `security.omg` and `fetch_git.omg`.
+    require_true(!|security|::path_has_escape_hazard("src/main.omg"));
+    require_true(!|fetch_git|::path_has_escape_hazard("src/main.omg"));
+    require_true(|security|::path_has_escape_hazard("../escape.omg"));
+    require_true(|fetch_git|::path_has_escape_hazard("../escape.omg"));
+    require_true(|security|::path_has_escape_hazard("/abs/path"));
+    require_true(|fetch_git|::path_has_escape_hazard("C:drive"));
+    require_true(|security|::check_snapshot_entry(".gitmodules", 33188) == |security|::CHK_RESOLVER_SECURITY);
+
+    // Hardened git args builder via canonical `append_bytes`.
+    mutable hardened_args: |fetch_git|::HardenedGitArgs;
+    require_true(|fetch_git|::build_hardened_git_args(@mutable hardened_args));
+    require_true(hardened_args.count == |fetch_git|::GIT_HARDENED_ARG_COUNT);
+    require_true(|fetch_git|::hardened_arg_equals(@hardened_args, 0, "-c"));
+    require_true(|fetch_git|::hardened_arg_equals(@hardened_args, 1, "core.hooksPath=/dev/null"));
+    require_true(|fetch_git|::hardened_arg_equals(@hardened_args, 19, "credential.interactive=never"));
+    require_true(!|fetch_git|::hardened_arg_equals(@hardened_args, 19, "credential.interactive=always"));
+
+    // Format-preserving `editable_build.omg` + `review.omg` + `local_snapshot.omg` twins.
+    let base_build: [u8; 46] = "machine build(builder: @mutable BuildPlan) {\n}";
+    mutable edited_buf: [u8; 2048];
+    mutable edited_len: u64 = 0;
+    require_true(|editable_build|::editable_build_install(
+        @base_build[..],
+        46,
+        "alpha",
+        "Source::Path { location: \"a\" }",
+        @mutable edited_buf,
+        @mutable edited_len
+    ) == 0);
+    require_true(edited_len > 46 && edited_len <= 2048);
+    mutable dup_buf: [u8; 2048];
+    mutable dup_len: u64 = 99;
+    require_true(|editable_build|::editable_build_install(
+        @edited_buf[..],
+        edited_len,
+        "alpha",
+        "Source::Path { location: \"b\" }",
+        @mutable dup_buf,
+        @mutable dup_len
+    ) == |editable_build|::CHK_BUILD_EDIT_UNSUPPORTED);
+    require_true(dup_len == 0);
+
+    mutable review_txn: |review|::ReviewTxn;
+    |review|::begin_review_txn(@mutable review_txn, 0);
+    |review|::project_audit_findings(@mutable review_txn, |review|::CRIT_NETWORK, 1);
+    mutable detail_buf: [u8; 1024];
+    mutable detail_len: u64 = 0;
+    require_true(|review|::format_review_audit_details(@review_txn, @mutable detail_buf, @mutable detail_len) == 0);
+    require_true(detail_len > 20 && bytes_equal_prefix(@detail_buf[..], "review_state: pending\n", 22));
+
+    mutable snap_tree: |local_snapshot|::SnapTree;
+    |local_snapshot|::reset_snap_tree(@mutable snap_tree);
+    snap_tree.count = 1;
+    snap_tree.entry_kind[0] = |local_snapshot|::SNAP_ENTRY_FILE;
+    snap_tree.path_hash[0] = 11;
+    snap_tree.size[0] = 42;
+    snap_tree.perms[0] = 420;
+    snap_tree.content_hash[0] = 99;
+    mutable digest_a: |package_key|::Digest32;
+    mutable digest_b: |package_key|::Digest32;
+    require_true(|local_snapshot|::local_snap_capture(@snap_tree, @mutable digest_a) == 0);
+    require_true(|local_snapshot|::local_snap_capture(@snap_tree, @mutable digest_b) == 0);
+    require_true(|package_key|::digest_eq(digest_a, digest_b));
+    snap_tree.entry_kind[0] = |local_snapshot|::SNAP_ENTRY_SYMLINK;
+    require_true(|local_snapshot|::local_snap_capture(@snap_tree, @mutable digest_b) == |local_snapshot|::CHK_SNAPSHOT_DRIFT);
+}
+
+public machine test_canonical_paths_and_roster_consolidation_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // Canonical paths via `source_acquisition_selection`.
+    require_true(|source_acquisition|::canonical_filesystem_metadata_path_is_canonical("src/main.omg", false));
+    require_true(|source_acquisition|::canonical_filesystem_metadata_path_is_canonical("", true));
+    require_true(!|source_acquisition|::canonical_filesystem_metadata_path_is_canonical("", false));
+    require_true(!|source_acquisition|::canonical_filesystem_metadata_path_is_canonical("a/../b", false));
+    require_true(|source_acquisition|::source_snapshot_path_is_canonical("src/lib.omg", false));
+    require_true(!|source_acquisition|::source_snapshot_path_is_canonical("C:/evil.omg", false));
+    require_true(!|source_acquisition|::source_snapshot_path_is_canonical("a\\b.omg", false));
+
+    // Shared `find_package_index` across `closure_graph.omg` and `occurrences_and_compare.omg`.
+    let sorted_ids: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|closure_graph|::find_package_index(@sorted_ids[..], 20u64) == 1u64);
+    require_true(|closure_graph|::find_package_index(@sorted_ids[..], 99u64) == 3u64);
+
+    // Occurrence roster derivation via `package_manager_lockfile_primitives::occurrence_roster`.
+    let edges: [|occurrences_and_compare|::DependencyEdge; 2] = [
+        |occurrences_and_compare|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |occurrences_and_compare|::PURPOSE_PRODUCT,
+            alias_hash: 1u64,
+            selected_id: 20u64
+        },
+        |occurrences_and_compare|::DependencyEdge {
+            requester_id: 20u64,
+            purpose: |occurrences_and_compare|::PURPOSE_BUILD,
+            alias_hash: 2u64,
+            selected_id: 30u64
+        }
+    ];
+    mutable occ_ws: |occurrences_and_compare|::OccurrenceWorkspace;
+    let ok_roster: |occurrences_and_compare|::OccurrenceDeriveResult = |occurrences_and_compare|::derive_occurrence_roster(
+        @sorted_ids[..],
+        10u64,
+        @edges[..],
+        @mutable occ_ws
+    );
+    require_true(ok_roster.status == |occurrences_and_compare|::OCC_OK && ok_roster.package_count == 3u64 && ok_roster.occurrence_count == 3u64);
+    let bad_root: |occurrences_and_compare|::OccurrenceDeriveResult = |occurrences_and_compare|::derive_occurrence_roster(
+        @sorted_ids[..],
+        99u64,
+        @edges[..],
+        @mutable occ_ws
+    );
+    require_true(bad_root.status == |occurrences_and_compare|::OCC_ERR_UNKNOWN_PACKAGE);
 }

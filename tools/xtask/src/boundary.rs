@@ -1646,7 +1646,9 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "package_manager_local_capture_policy_and_identity",
             "package_manager_lockfile_primitives",
             "package_manager_transaction_review_and_state",
+            "pm_dependency_declarations_edit",
             "pm_publication_transaction",
+            "source_acquisition_selection",
         ],
         "omega_package_manager must not depend on compiler pipelines or interpreter",
     ),
@@ -1877,6 +1879,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
     (
+        "source/subsystems/package-manager/dependency-declarations-edit",
+        "pm_dependency_declarations_edit",
+    ),
+    (
         "source/subsystems/package-manager/local-capture-policy-and-identity",
         "package_manager_local_capture_policy_and_identity",
     ),
@@ -1887,6 +1893,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/package-manager/publication-transaction",
         "pm_publication_transaction",
+    ),
+    (
+        "source/subsystems/package-manager/source-acquisition",
+        "source_acquisition_selection",
     ),
     (
         "source/subsystems/package-manager/transaction-review-and-state",

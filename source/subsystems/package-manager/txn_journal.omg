@@ -23,6 +23,7 @@ use fetch_git.omg as fgit;
 use review.omg as rev;
 use security.omg as sec;
 use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lockfile_hex;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
 use {pm_publication_transaction}/publication_transaction.omg as pub_txn;
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
 
@@ -436,29 +437,9 @@ machine pm_copy_to_512(
     src: @[u8],
     n: u64
 ) -> bool {
-    transition n <= 512 && n <= src.length {
-        true -> {
-            walk(dst, src, 0, n);
-            true
-        },
+    transition n <= src.length {
+        true -> |decl_render|::append_bytes(@mutable dst[..], 0, @src[0..n]).ok,
         _ -> false
-    }
-    machine walk(
-        dst: @mutable [u8; 512],
-        src: @[u8],
-        i: u64,
-        n: u64
-    )
-        requires n <= 512, n <= src.length, i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                dst[i] = src[i];
-                walk(dst, src, i + 1, n)
-            },
-            _ -> {}
-        }
     }
 }
 
@@ -467,29 +448,9 @@ machine pm_copy_to_2048(
     src: @[u8],
     n: u64
 ) -> bool {
-    transition n <= 2048 && n <= src.length {
-        true -> {
-            walk(dst, src, 0, n);
-            true
-        },
+    transition n <= src.length {
+        true -> |decl_render|::append_bytes(@mutable dst[..], 0, @src[0..n]).ok,
         _ -> false
-    }
-    machine walk(
-        dst: @mutable [u8; 2048],
-        src: @[u8],
-        i: u64,
-        n: u64
-    )
-        requires n <= 2048, n <= src.length, i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                dst[i] = src[i];
-                walk(dst, src, i + 1, n)
-            },
-            _ -> {}
-        }
     }
 }
 
@@ -499,30 +460,18 @@ machine pm_append_2048(
     src: @[u8]
 ) {
     let base: u64 = $pos;
-    transition base <= 2048 && src.length <= 2048 - base {
-        true -> walk(dst, base, src, 0, pos),
+    match base <= 2048 {
+        true -> {
+            let written: |decl_render|::WriteResult = |decl_render|::append_bytes(@mutable dst[..], base, src);
+            match written.ok {
+                true -> {
+                    $pos = written.len;
+                },
+                _ -> {}
+            };
+        },
         _ -> {}
-    }
-    machine walk(
-        dst: @mutable [u8; 2048],
-        base: u64,
-        src: @[u8],
-        i: u64,
-        pos: @mutable u64
-    )
-        requires base <= 2048, src.length <= 2048 - base, i <= src.length
-        terminates by src.length - i
-    {
-        transition i < src.length {
-            true -> {
-                dst[base + i] = src[i];
-                walk(dst, base, src, i + 1, pos)
-            },
-            _ -> {
-                $pos = base + src.length;
-            }
-        }
-    }
+    };
 }
 
 machine pm_validate_git_source(
