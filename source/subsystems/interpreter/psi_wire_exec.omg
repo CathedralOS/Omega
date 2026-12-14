@@ -11,6 +11,7 @@ use psi_wire_progress.omg as progress;
 use scalar-operations/boolean_and_float_ops.omg as comparisons;
 use scalar-operations/float_result_policy.omg as floats;
 use {compiler_psi}/semantics/integer_operations.omg as integers;
+use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomic_ops;
 use {interpreter_byte_sequences}/equality.omg as byte_equality;
 use {interpreter_byte_sequences}/predicate.omg as byte_predicates;
 
@@ -600,12 +601,14 @@ machine eval_simple_inner(
                     _ -> |pw_cod|::atomic_width(rty) as u64
                 }
         };
-        transition |pw_cod|::atomic_order_ok(event, ord) && (width == 1 || width == 2 || width == 4 || width == 8) && addr <= |pw_cod|::PSI_MAX_MEM
-                && width <= |pw_cod|::PSI_MAX_MEM - addr {
-            true -> do_atom(m, st, f, dst, operand, addr, replacement, rty, event, aux, width),
+        let ordering_legal: bool = |pw_cod|::atomic_order_ok(event, ord);
+        let cas_event: bool = event == 5 || event == 6;
+        let cas_args_ok: bool = !cas_event || (operand > 0 && operand < |pw_cod|::PSI_MAX_CALL_ARGS - 1);
+        transition ordering_legal && cas_args_ok && (width == 1 || width == 2 || width == 4 || width == 8) && addr <= |pw_cod|::PSI_MAX_MEM && width <= |pw_cod|::PSI_MAX_MEM - addr {
+            true -> execute_checked_atomic(m, st, f, dst, operand, addr, replacement, rty, event, aux, width),
             _ -> false
         }
-        machine do_atom(
+        machine execute_checked_atomic(
             m: @|pw_cod|::PsiModule,
             st: @mutable |pw_cod|::PsiExecState,
             f: u64,
@@ -620,106 +623,78 @@ machine eval_simple_inner(
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr
         {
-            let prior: u64 = |pw_cod|::mem_read_le(st, addr, width);
-            transition {
-                event == 1 -> do_set(st, f, dst, prior),
-                event == 2 -> {
-                    |pw_cod|::mem_write_le(st, addr, width, replacement);
-                    true
-                },
-                event == 4 -> {
-                    |pw_cod|::mem_write_le(st, addr, width, replacement);
-                    do_set(st, f, dst, prior)
-                },
-                event == 3 -> do_rmw_a(st, f, dst, addr, replacement, prior, rty, aux, width),
-                event == 5 || event == 6 -> do_cas_a(m, st, f, dst, operand, addr, prior, rty, event, width),
-                _ -> false
-            }
-        }
-        machine do_rmw_a(
-            st: @mutable |pw_cod|::PsiExecState,
-            f: u64,
-            dst: u64,
-            addr: u64,
-            rhs: u64,
-            prior: u64,
-            rty: u16,
-            rmw_op: u64,
-            width: u64
-        ) -> bool
-            requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr
-        {
-            let pw: u64 in |numeric_policy|::Wrapping = prior as + |numeric_policy|::Wrapping;
-            let rw: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
-            let nxt_raw: u64 = match rmw_op {
-                0 -> (pw + rw) as - |numeric_policy|::Wrapping,
-                1 -> (pw - rw) as - |numeric_policy|::Wrapping,
-                2 -> prior & rhs,
-                3 -> prior | rhs,
-                _ -> prior ^ rhs
-            };
-            |pw_cod|::mem_write_le(st, addr, width, |pw_cod|::mask_carrier(rty, nxt_raw));
-            do_set(st, f, dst, |pw_cod|::mask_carrier(rty, prior))
-        }
-        machine do_cas_a(
-            m: @|pw_cod|::PsiModule,
-            st: @mutable |pw_cod|::PsiExecState,
-            f: u64,
-            dst: u64,
-            first_ca: u64,
-            addr: u64,
-            prior: u64,
-            rty: u16,
-            event: u64,
-            width: u64
-        ) -> bool
-            requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr
-        {
-            transition first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
-                true -> step_cas(m, st, f, dst, first_ca, addr, prior, rty, event, width),
-                _ -> false
-            }
-        }
-        machine step_cas(
-            m: @|pw_cod|::PsiModule,
-            st: @mutable |pw_cod|::PsiExecState,
-            f: u64,
-            dst: u64,
-            first_ca: u64,
-            addr: u64,
-            prior: u64,
-            rty: u16,
-            event: u64,
-            width: u64
-        ) -> bool
-            requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr, first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1
-        {
-            let exp: u64 = |pw_cod|::get_val(st, f, m.call_args[first_ca]);
-            let des: u64 = |pw_cod|::get_val(st, f, m.call_args[first_ca + 1]);
-            let wmask: u64 = match width {
+            let width_mask: u64 = match width {
                 1 -> 255u64,
                 2 -> 65535u64,
                 4 -> 4294967295u64,
                 _ -> 18446744073709551615u64
             };
-            let eq: bool = (prior & wmask) == (exp & wmask);
-            match eq {
-                true -> |pw_cod|::mem_write_le(st, addr, width, des),
-                _ -> {}
+            let is_cas: bool = (event == 5 || event == 6) && operand > 0 && operand < |pw_cod|::PSI_MAX_CALL_ARGS - 1;
+            let expected_value: u64 = match is_cas {
+                true -> |pw_cod|::get_val(st, f, m.call_args[operand]) & width_mask,
+                _ -> 0u64
             };
-            do_set(
-                st,
-                f,
-                dst,
-                match event == 6 {
-                    true ->
-                        match eq {
-                            true -> 1u64,
-                            _ -> 0u64
+            let operand_value: u64 = match is_cas {
+                true -> |pw_cod|::get_val(st, f, m.call_args[operand + 1]),
+                _ -> replacement
+            };
+            let operation_code: u64 = match event {
+                1 -> |atomic_ops|::ATOMIC_LOAD,
+                2 -> |atomic_ops|::ATOMIC_STORE,
+                4 -> |atomic_ops|::ATOMIC_SWAP,
+                3 ->
+                    match aux {
+                        0 -> |atomic_ops|::ATOMIC_RMW_ADD,
+                        1 -> |atomic_ops|::ATOMIC_RMW_SUB,
+                        2 -> |atomic_ops|::ATOMIC_RMW_AND,
+                        3 -> |atomic_ops|::ATOMIC_RMW_OR,
+                        _ -> |atomic_ops|::ATOMIC_RMW_XOR
+                    },
+                5 -> |atomic_ops|::ATOMIC_CMPXCHG,
+                6 -> |atomic_ops|::ATOMIC_CMPXCHG,
+                _ -> 0u64
+            };
+            let prior_value: u64 = |pw_cod|::mem_read_le(st, addr, width) & width_mask;
+            let outcome: |atomic_ops|::AtomicOutcome = |atomic_ops|::execute_atomic_u64(
+                |atomic_ops|::ACCESS_MUTABLE,
+                true,
+                operation_code,
+                prior_value,
+                expected_value,
+                operand_value,
+                |atomic_ops|::PAYLOAD_NONE,
+                |atomic_ops|::PAYLOAD_NONE
+            );
+            transition outcome.status == |atomic_ops|::ATOMIC_OK {
+                true -> {
+                    match outcome.wrote_cell {
+                        true -> {
+                            let stored_value: u64 = match event == 3 {
+                                true -> |pw_cod|::mask_carrier(rty, outcome.cell_value),
+                                _ -> outcome.cell_value
+                            };
+                            |pw_cod|::mem_write_le(st, addr, width, stored_value);
                         },
-                    _ -> |pw_cod|::mask_carrier(rty, prior)
-                }
-            )
+                        _ -> {}
+                    };
+                    transition {
+                        event == 2 -> true,
+                        event == 6 ->
+                            do_set(
+                                st,
+                                f,
+                                dst,
+                                match outcome.replaced {
+                                    true -> 1u64,
+                                    _ -> 0u64
+                                }
+                            ),
+                        event == 3 || event == 5 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, outcome.result_value)),
+                        _ -> do_set(st, f, dst, outcome.result_value)
+                    }
+                },
+                _ -> false
+            }
         }
     }
     machine do_select_machine(
@@ -1891,20 +1866,8 @@ machine eval_simple_inner(
                     true -> bswap_val(raw, w),
                     _ -> raw
                 };
-                let is_sig: bool = |psi|::is_signed_type(rty);
-                let sxt: u64 = match is_sig && w < 8 {
-                    true -> {
-                        let bits: u64 = w * 8;
-                        let sbit: u64 = |pw_cod|::shl_w(1u64, bits - 1);
-                        let lmask: u64 = |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, bits), 1);
-                        match (ordered & sbit) != 0 {
-                            true -> (ordered & lmask) | (~lmask),
-                            _ -> (ordered & lmask)
-                        }
-                    },
-                    _ -> ordered
-                };
-                do_set(st, f, dst, |pw_cod|::mask_carrier(rty, sxt))
+                let extended: u64 = |integers|::extend(ordered, w * 8, |psi|::is_signed_type(rty));
+                do_set(st, f, dst, |pw_cod|::mask_carrier(rty, extended))
             },
             _ -> false
         }

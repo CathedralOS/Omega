@@ -9,6 +9,8 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {interpreter_numeric_imports}/numeric_imports.omg;
 use {wire}/codec_bytes.omg as wire_bytes;
 use {wire}/cursor.omg as wire_cursor;
 use {interpreter_storage_access}/authorization.omg as storage_auth;
@@ -2134,258 +2136,6 @@ public machine sub_w(
     (aw - bw) as - |numeric_policy|::Wrapping
 }
 
-public machine mul_u64_full(
-    a: u64,
-    b: u64
-) -> U128 {
-    let a0: u64 = a & 4294967295u64;
-    let a1: u64 = a >> 32;
-    let b0: u64 = b & 4294967295u64;
-    let b1: u64 = b >> 32;
-    let p00: u64 = a0 * b0;
-    let p01: u64 = a0 * b1;
-    let p10: u64 = a1 * b0;
-    let p11: u64 = a1 * b1;
-    let mid1: u64 = (p00 >> 32) + (p01 & 4294967295u64) + (p10 & 4294967295u64);
-    let lo: u64 = (p00 & 4294967295u64) | shl_w(mid1 & 4294967295u64, 32);
-    let hi: u64 = add_w(add_w(p11, p01 >> 32), add_w(p10 >> 32, mid1 >> 32));
-    U128 { hi: hi, lo: lo }
-}
-
-public machine pack_f64_rne(
-    sign: u64,
-    e_in: i64,
-    hi_in: u64,
-    lo_in: u64,
-    sticky_in: bool
-) -> u64 {
-    // Normalize so bit 63 of hi == 1 (or return 0 if hi == 0 && lo == 0).
-    let s63: u64 = shl_w(sign & 1, 63);
-    transition hi_in == 0 && lo_in == 0 {
-        true -> s63,
-        _ -> norm(s63, e_in, hi_in, lo_in, sticky_in, 0)
-    }
-    machine norm(
-        s63: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool,
-        steps: u64
-    ) -> u64
-        requires steps <= 128
-        terminates by 128 - steps
-    {
-        transition (hi & 9223372036854775808u64) == 0 && steps < 128 && e > - 100000 {
-            true -> norm(s63, e - 1, shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), st, steps + 1),
-            _ -> finish(s63, e, hi, lo, st)
-        }
-    }
-    machine finish(
-        s63: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64 {
-        transition {
-            e > 1023 -> (s63 | F64_PINF),
-            e >= -1022 -> do_norm(s63, e, hi, lo, st),
-            e >= -1075 -> do_sub(s63, e, hi, lo, st),
-            _ -> s63
-        }
-    }
-    machine do_norm(
-        s63: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64
-        requires e >= -1022, e <= 1023
-    {
-        let m0: u64 = hi >> 11;
-        let g: u64 = (hi >> 10) & 1;
-        let rs: bool = ((hi & 1023) != 0) || (lo != 0) || st;
-        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
-            true -> 1,
-            _ -> 0
-        };
-        let m1: u64 = add_w(m0, inc);
-        let ovf: bool = m1 >= 9007199254740992u64;
-        let mf: u64 = match ovf {
-            true -> m1 >> 1,
-            _ -> m1
-        };
-        let ef: i64 = match ovf {
-            true -> e + 1,
-            _ -> e
-        };
-        transition ef > 1023 {
-            true -> (s63 | F64_PINF),
-            _ -> (s63 | shl_w((ef + 1023) as u64, 52) | (mf & 4503599627370495u64))
-        }
-    }
-    machine do_sub(
-        s63: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64
-        requires e >= -1075, e < -1022
-    {
-        let sh: u64 = (-1011 - e) as u64;
-        transition sh < 64 {
-            true -> sub_s(s63, sh, hi, lo, st),
-            _ -> {
-                let rb: u64 = match hi > 9223372036854775808u64 || (hi == 9223372036854775808u64 && (lo != 0 || st)) {
-                    true -> 1u64,
-                    _ -> 0u64
-                };
-                s63 | rb
-            }
-        }
-    }
-    machine sub_s(
-        s63: u64,
-        sh: u64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64
-        requires sh >= 12, sh < 64
-    {
-        let m0: u64 = hi >> sh;
-        let gsh: u64 = sh - 1;
-        let g: u64 = (hi >> gsh) & 1;
-        let lmask: u64 = sub_w(shl_w(1u64, gsh), 1);
-        let rs: bool = ((hi & lmask) != 0) || (lo != 0) || st;
-        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
-            true -> 1,
-            _ -> 0
-        };
-        s63 | add_w(m0, inc)
-    }
-}
-
-public machine pack_f32_rne(
-    sign: u64,
-    e_in: i64,
-    hi_in: u64,
-    lo_in: u64,
-    sticky_in: bool
-) -> u64 {
-    // Normalize so bit 63 of hi == 1 (or return signed 0 if hi == 0 && lo == 0).
-    let s31: u64 = shl_w(sign & 1, 31);
-    transition hi_in == 0 && lo_in == 0 {
-        true -> s31,
-        _ -> norm(s31, e_in, hi_in, lo_in, sticky_in, 0)
-    }
-    machine norm(
-        s31: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool,
-        steps: u64
-    ) -> u64
-        requires steps <= 128
-        terminates by 128 - steps
-    {
-        transition (hi & 9223372036854775808u64) == 0 && steps < 128 && e > - 100000 {
-            true -> norm(s31, e - 1, shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), st, steps + 1),
-            _ -> finish(s31, e, hi, lo, st)
-        }
-    }
-    machine finish(
-        s31: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64 {
-        transition {
-            e > 127 -> (s31 | F32_PINF),
-            e >= -126 -> do_norm(s31, e, hi, lo, st),
-            e >= -150 -> do_sub(s31, e, hi, lo, st),
-            _ -> s31
-        }
-    }
-    machine do_norm(
-        s31: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64
-        requires e >= -126, e <= 127
-    {
-        let m0: u64 = hi >> 40;
-        let g: u64 = (hi >> 39) & 1;
-        let rs: bool = ((hi & 549755813887u64) != 0) || (lo != 0) || st;
-        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
-            true -> 1,
-            _ -> 0
-        };
-        let m1: u64 = add_w(m0, inc);
-        let ovf: bool = m1 >= 16777216u64;
-        let mf: u64 = match ovf {
-            true -> m1 >> 1,
-            _ -> m1
-        };
-        let ef: i64 = match ovf {
-            true -> e + 1,
-            _ -> e
-        };
-        transition ef > 127 {
-            true -> (s31 | F32_PINF),
-            _ -> (s31 | shl_w((ef + 127) as u64, 23) | (mf & 8388607u64))
-        }
-    }
-    machine do_sub(
-        s31: u64,
-        e: i64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64
-        requires e >= -150, e < -126
-    {
-        let sh: u64 = (-86 - e) as u64;
-        transition sh < 64 {
-            true -> sub_s(s31, sh, hi, lo, st),
-            _ -> {
-                let rb: u64 = match hi > 9223372036854775808u64 || (hi == 9223372036854775808u64 && (lo != 0 || st)) {
-                    true -> 1u64,
-                    _ -> 0u64
-                };
-                s31 | rb
-            }
-        }
-    }
-    machine sub_s(
-        s31: u64,
-        sh: u64,
-        hi: u64,
-        lo: u64,
-        st: bool
-    ) -> u64
-        requires sh >= 41, sh < 64
-    {
-        let m0: u64 = hi >> sh;
-        let gsh: u64 = sh - 1;
-        let g: u64 = (hi >> gsh) & 1;
-        let lmask: u64 = sub_w(shl_w(1u64, gsh), 1);
-        let rs: bool = ((hi & lmask) != 0) || (lo != 0) || st;
-        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
-            true -> 1,
-            _ -> 0
-        };
-        s31 | add_w(m0, inc)
-    }
-}
-
 public machine ieee_f32_to_f64(
     a_in: u64
 ) -> u64 {
@@ -2406,18 +2156,6 @@ public machine ieee_f64_to_f32(
     }
 }
 
-public machine decode_f64_exp(
-    er: u64
-) -> i64
-    requires er <= 2047
-    ensures result >= -1022, result <= 1024
-{
-    transition er == 0 {
-        true -> -1022,
-        _ -> (er as i64) - 1023
-    }
-}
-
 public machine ieee_f64_cmp(
     left: u64,
     right: u64,
@@ -2434,143 +2172,68 @@ public data F2IRes [copy] {
     val: u64;
 }
 
+machine float_to_int_carrier(
+    dst_ty: u16
+) -> u8 {
+    let signed_target: bool = |psi|::is_signed_type(dst_ty);
+    let bit_width: u64 = |psi|::int_bit_width(dst_ty);
+    match signed_target {
+        true ->
+            match bit_width {
+                8 -> |numeric_imports|::INT_CARRIER_I8,
+                16 -> |numeric_imports|::INT_CARRIER_I16,
+                32 -> |numeric_imports|::INT_CARRIER_I32,
+                64 -> |numeric_imports|::INT_CARRIER_I64,
+                _ -> 255u8
+            },
+        _ ->
+            match bit_width {
+                8 -> |numeric_imports|::INT_CARRIER_U8,
+                16 -> |numeric_imports|::INT_CARRIER_U16,
+                32 -> |numeric_imports|::INT_CARRIER_U32,
+                64 -> |numeric_imports|::INT_CARRIER_U64,
+                _ -> 255u8
+            }
+    }
+}
+
 public machine ieee_f64_to_int(
     a: u64,
     dst_ty: u16,
     pol: u64
 ) -> F2IRes {
-    let is_sig: bool = |psi|::is_signed_type(dst_ty);
-    let w: u64 = |psi|::int_bit_width(dst_ty);
-    let sign: u64 = (a >> 63) & 1;
-    let exp_r: u64 = (a >> 52) & 2047;
-    let frac: u64 = a & 4503599627370495u64;
-    let max_u: u64 = match w == 64 {
-        true -> 18446744073709551615u64,
-        _ ->
-            match w > 0 && w < 64 {
-                true -> (1u64 << w) - 1,
-                _ -> 0
-            }
+    let carrier: u8 = float_to_int_carrier(dst_ty);
+    let domain: u8 = match pol == |psi|::ARITH_SAT {
+        true -> |numeric_imports|::TO_INT_SATURATING,
+        _ -> |numeric_imports|::TO_INT_EXACT
     };
-    let max_s: u64 = match w == 64 {
-        true -> 9223372036854775807u64,
-        _ ->
-            match w > 1 && w < 64 {
-                true -> (1u64 << (w - 1)) - 1,
-                _ -> 0
-            }
-    };
-    let min_s_mag: u64 = match w == 64 {
-        true -> 9223372036854775808u64,
-        _ ->
-            match w > 1 && w < 64 {
-                true -> (1u64 << (w - 1)),
-                _ -> 0
-            }
-    };
-    let min_s_bits: u64 = match is_sig {
-        true -> min_s_mag,
-        _ -> 0u64
-    };
-    transition {
-        f64_is_nan(a) ->
-            match pol == |psi|::ARITH_SAT {
-                true -> F2IRes { ok: true, val: 0 },
-                _ -> F2IRes { ok: false, val: 0 }
-            },
-        exp_r == 2047 ->
-            match pol == |psi|::ARITH_SAT {
-                true ->
-                    F2IRes {
-                        ok: true,
-                        val: match sign == 1 {
-                            true -> min_s_bits,
-                            _ ->
-                                match is_sig {
-                                    true -> max_s,
-                                    _ -> max_u
-                                }
-                        }
-                    },
-                _ -> F2IRes { ok: false, val: 0 }
-            },
-        exp_r < 1023 -> F2IRes { ok: true, val: 0 },
-        _ -> fin_hi(sign, exp_r - 1023, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
-    }
-    machine fin_hi(
-        sign: u64,
-        e: u64,
-        frac: u64,
-        is_sig: bool,
-        pol: u64,
-        max_u: u64,
-        max_s: u64,
-        min_s_mag: u64,
-        min_s_bits: u64
-    ) -> F2IRes {
-        transition e >= 64 {
-            true ->
-                match pol == |psi|::ARITH_SAT {
-                    true ->
-                        F2IRes {
-                            ok: true,
-                            val: match sign == 1 {
-                                true -> min_s_bits,
-                                _ ->
-                                    match is_sig {
-                                        true -> max_s,
-                                        _ -> max_u
-                                    }
-                            }
+    transition carrier <= |numeric_imports|::INT_CARRIER_U64 {
+        true -> {
+            let truncated: |numeric_imports|::NumericImportResult = |numeric_imports|::truncate_float_to_integer(
+                |numeric_imports|::scalar_f64(a),
+                |numeric_intrinsics|::FLOAT_FORMAT_F64,
+                carrier,
+                domain
+            );
+            transition truncated.status == |numeric_imports|::EFFECT_OK_SCALAR {
+                true -> {
+                    let encoded_bits: u64 = match truncated.scalar.kind == |numeric_imports|::SCALAR_SIGNED_INT {
+                        true -> {
+                            let signed_value: i64 = truncated.scalar.int_signed;
+                            let raw_bits: u64 = match signed_value >= 0i64 {
+                                true -> signed_value as u64,
+                                _ -> ((signed_value + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
+                            };
+                            mask_carrier(dst_ty, raw_bits)
                         },
-                    _ -> F2IRes { ok: false, val: 0 }
+                        _ -> truncated.scalar.int_unsigned
+                    };
+                    F2IRes { ok: true, val: encoded_bits }
                 },
-            _ -> fin(sign, e, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
-        }
-    }
-    machine fin(
-        sign: u64,
-        e: u64,
-        frac: u64,
-        is_sig: bool,
-        pol: u64,
-        max_u: u64,
-        max_s: u64,
-        min_s_mag: u64,
-        min_s_bits: u64
-    ) -> F2IRes
-        requires e < 64
-    {
-        let sig: u64 = 4503599627370496u64 | frac;
-        let mag: u64 = match e >= 52 {
-            true -> shl_w(sig, e - 52),
-            _ -> sig >>(52 - e)
-        };
-        let neg_twos: u64 in |numeric_policy|::Wrapping = (0u64 as + |numeric_policy|::Wrapping) - (mag as + |numeric_policy|::Wrapping);
-        transition {
-            sign == 1 && !is_sig ->
-                match pol == |psi|::ARITH_SAT {
-                    true -> F2IRes { ok: true, val: 0 },
-                    _ -> F2IRes { ok: false, val: 0 }
-                },
-            sign == 1 && mag > min_s_mag ->
-                match pol == |psi|::ARITH_SAT {
-                    true -> F2IRes { ok: true, val: min_s_bits },
-                    _ -> F2IRes { ok: false, val: 0 }
-                },
-            sign == 1 -> F2IRes { ok: true, val: neg_twos as - |numeric_policy|::Wrapping },
-            is_sig && mag > max_s ->
-                match pol == |psi|::ARITH_SAT {
-                    true -> F2IRes { ok: true, val: max_s },
-                    _ -> F2IRes { ok: false, val: 0 }
-                },
-            !is_sig && mag > max_u ->
-                match pol == |psi|::ARITH_SAT {
-                    true -> F2IRes { ok: true, val: max_u },
-                    _ -> F2IRes { ok: false, val: 0 }
-                },
-            _ -> F2IRes { ok: true, val: mag }
-        }
+                _ -> F2IRes { ok: false, val: 0 }
+            }
+        },
+        _ -> F2IRes { ok: false, val: 0 }
     }
 }
 
