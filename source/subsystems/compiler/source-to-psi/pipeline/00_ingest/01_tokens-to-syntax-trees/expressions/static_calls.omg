@@ -3,6 +3,8 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_token_input}/literals.omg;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -18,7 +20,19 @@ public data StaticCallArguments [copy] {
     arguments: |rel|::PageHandleSpan;
 }
 
+// Retain the flat list while types/references parses a direct type
+// operand. A nested static list must never be counted amongst its siblings.
+public data TypeOperand [copy] {
+    cursor: |input|::ParserCursor;
+    after_arguments: |input|::ParserCursor;
+    base: u32;
+    lifetime_base: u32;
+    count: u32;
+    lifetimes: u32;
+}
+
 public data Result [copy] {
+    case TypeArgument(operand: TypeOperand);
     case Call(items: StaticCallArguments, opening: |input|::ParserCursor);
     case Uninvoked(application: |values|::StaticSymbolApplication, end: u64, after: |input|::ParserCursor);
     case Invalid;
@@ -336,6 +350,7 @@ machine argument_list(
 ) -> Result
     terminates by remaining
 {
+    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
     let allows_lifetime: bool = table.static_count == base;
     let taken: Taken = take_argument(source, stream, cursor, generation, table, allows_lifetime);
     let rest: |input|::ParserCursor = match taken {
@@ -343,11 +358,37 @@ machine argument_list(
         Taken::Lifetime { rest } -> rest,
         _ -> cursor
     };
+    let head: u8 = |input|::cursor_code(stream, cursor);
+    let borrow: bool = head == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT;
+    let domain: bool = match taken {
+        Taken::Value { item,.. } ->
+            (item in |values|::StaticMachineArgument::Name) && rest.pos < rest.end && |keywords|::lexeme_equals(
+                |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
+                "in"
+            ),
+        _ -> false
+    };
+    let needs_type: bool = invoked && (borrow || domain);
     let stored: bool = match taken {
         Taken::Value { item,.. } -> |values|::insert_static_argument(table, generation, item).arena_index != 0,
         _ -> true
     };
     transition {
+        needs_type -> {
+            // A name followed by 'in' belongs to the type page. Discard
+            // the provisional expression path and any recorded qualifier.
+            |values|::rewind(table, before);
+            Result::TypeArgument {
+                operand: TypeOperand {
+                    cursor: cursor,
+                    after_arguments: after_arguments,
+                    base: base,
+                    lifetime_base: lifetime_base,
+                    count: table.static_count,
+                    lifetimes: table.lifetime_count
+                }
+            }
+        },
         taken in Taken::Invalid -> Result::Invalid,
         taken in Taken::Incomplete || !stored -> Result::Incomplete,
         taken in Taken::Lifetime && (|input|::cursor_code(stream, rest) == LESS || at_expression_arguments(stream, rest)) -> Result::Invalid,
@@ -373,6 +414,50 @@ machine argument_list(
                 _ -> Result::Invalid
             }
         }
+    }
+}
+
+public machine finish_type_argument(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    operand: TypeOperand,
+    type_reference: |rel|::PageHandle,
+    rest: |input|::ParserCursor
+) -> Result {
+    let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+    let next: |input|::ParserCursor = match comma {
+        true -> |input|::cursor_advance(stream, rest),
+        false -> rest
+    };
+    let generation: u32 = type_reference.generation;
+    let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::TypeReference { type_reference: type_reference };
+    transition {
+        table.static_count != operand.count || table.lifetime_count != operand.lifetimes -> Result::Incomplete,
+        |values|::insert_static_argument(table, generation, argument).arena_index == 0 -> Result::Incomplete,
+        |input|::cursor_code(stream, next) == GREATER ->
+            finish_list(
+                stream,
+                next,
+                operand.after_arguments,
+                true,
+                span(operand.base, table.static_count, generation),
+                span(operand.lifetime_base, table.lifetime_count, generation)
+            ),
+        comma ->
+            argument_list(
+                source,
+                stream,
+                next,
+                operand.after_arguments,
+                generation,
+                table,
+                operand.base,
+                operand.lifetime_base,
+                true,
+                |tokens|::COMPACT_MAX_TOKENS
+            ),
+        _ -> Result::Invalid
     }
 }
 

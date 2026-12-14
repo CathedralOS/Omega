@@ -82,6 +82,7 @@ data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
+    case StaticType(base: u64, call: |expressions|::StaticTypeCall);
     case ZeroValue(base: u64, level: u64);
     case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
@@ -661,6 +662,12 @@ machine unwind(
                     }
             }
         },
+        TypeFrame::StaticType { base, call } -> {
+            expressions.base = base;
+            Step::Expression {
+                next: |expressions|::resume_static_type(source, stream, @mutable tables.expressions, expressions, call, current, cursor)
+            }
+        },
         TypeFrame::ZeroValue { base, level } -> {
             expressions.base = base;
             Step::Expression {
@@ -1221,6 +1228,19 @@ machine advance_type(
                     }
                 },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
+                |expressions|::Step::StaticType { call } -> {
+                    let base: u64 = stack.expressions.base;
+                    transition call.depth < stack.expressions.frames.length {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.expressions.base = call.depth + 1;
+                            Step::Enter {
+                                frame: TypeFrame::StaticType { base: base, call: call },
+                                rest: call.operand.cursor
+                            }
+                        }
+                    }
+                },
                 |expressions|::Step::ZeroValue { cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level < stack.expressions.frames.length {
@@ -1401,7 +1421,21 @@ machine run(
             transition (result in TypeResult::Refused) && depth > 0 && depth <= stack.frames.length && remaining > 0 {
                 false -> step,
                 true -> {
-                    let next: Step = match stack.frames[depth - 1] {
+                    let pending: TypeFrame = stack.frames[depth - 1];
+                    let next: Step = match pending {
+                        TypeFrame::StaticType { base, call } -> {
+                            // The explicit list is a probe. Report a rejected operand
+                            // at the original separator, as for an invalid name list.
+                            let separator: |input|::ParserCursor = call.separator;
+                            stack.depth = depth - 1;
+                            stack.expressions.base = base;
+                            Step::Stop {
+                                result: TypeResult::Refused {
+                                    error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
+                                    site: separator
+                                }
+                            }
+                        },
                         TypeFrame::Constant { .. } -> finish_expression(source, stream, generation, tables, stack, expression_result(result)),
                         _ -> {
                             stack.depth = depth - 1;

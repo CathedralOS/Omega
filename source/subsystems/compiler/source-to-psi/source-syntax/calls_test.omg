@@ -771,3 +771,45 @@ public machine test_call_modifiers_require_a_call_and_rewind()
     check(|syntax|::parse_text("machine f() { blocks? suspends wait() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { suspends suspends? wait() }", @mutable file) in |syntax|::ParseResult::Parse);
 }
+
+public machine test_call_retains_domain_and_reference_type_operands()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine m() { run::<T in D, @mutable U, V, 3>() }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 4 && file.roots.tables.expressions.path_count == 2);
+    check(file.roots.tables.type_references.count == 4 && file.roots.tables.type_references.constraint_count == 1);
+    match file.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 2 && type_reference.generation == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Constrained);
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 4),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::Reference);
+    check(file.roots.tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::Name);
+    check(file.roots.tables.expressions.static_arguments[3] in |values|::StaticMachineArgument::ConstLiteral);
+}
+
+public machine test_call_type_operand_rewinds_before_qualified_retry()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine m() { f::<T in D, @mutable>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.constraint_count == 0);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
+    let source: @[u8] = "use a.omg; machine m() { f::<|a|::T in |a|::D, |a|::T>() }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 2 && file.roots.imports[0].qualifiers.count == 3);
+    check(file.roots.tables.expressions.static_arguments[0] in |values|::StaticMachineArgument::TypeReference);
+    check(file.roots.tables.expressions.static_arguments[1] in |values|::StaticMachineArgument::Name);
+}
