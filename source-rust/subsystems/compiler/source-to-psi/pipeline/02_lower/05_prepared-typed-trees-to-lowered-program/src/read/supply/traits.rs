@@ -246,21 +246,29 @@ impl<'program> Program<'program> {
             return false;
         }
         let types = &typed.type_reference_table;
+        // A binder can also depend on an earlier input, as in
+        // `const N: u64, const Bytes: [u8; N]`. Its storage belongs to
+        // the same check form as an ordinary formal sized by N.
         let mut pending = typed
             .state_parameters
             .span_or_empty(signature.parameters)
             .iter()
             .map(|formal| formal.type_reference)
             .chain(std::iter::once(signature.return_type))
+            .chain(
+                parameters
+                    .iter()
+                    .filter_map(|parameter| match parameter.kind {
+                        TypeParameterKind::Const { type_reference }
+                        | TypeParameterKind::Value { type_reference } => Some(type_reference),
+                        _ => None,
+                    }),
+            )
             .collect::<Vec<_>>();
-        // Type references form a tree; the bound only guards a malformed table.
-        let mut budget = types.type_reference_count();
+        // Several formals and binders can share one type reference.
+        let mut visited = VisitedHandleSet::default();
         while let Some(reference) = pending.pop() {
-            if budget == 0 {
-                return false;
-            }
-            budget -= 1;
-            if !types.contains_type_reference(reference) {
+            if !types.contains_type_reference(reference) || !visited.insert(reference) {
                 continue;
             }
             match types.type_reference(reference) {

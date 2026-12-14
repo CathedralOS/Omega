@@ -1176,6 +1176,30 @@ fn selected_requirement_reach_keeps_its_receiver_arguments() {
 }
 
 #[test]
+fn requirement_array_binders_use_their_own_const_inputs() {
+    let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
+    let source = "public boundary trait Registry {
+        machine install<const N: u64, const M: u32, const Left: [u8; N], const Right: [u8; M]>(
+            tag: u64, bytes: @[u8; N]
+        ) reaches none;
+        machine reset<const Count: u64, const Rows: [[u8; Count]; 2]>() reaches none;
+    }
+    public machine published() {}";
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    let signed = source.replace("const M: u32", "const M: i32");
+    let (files, root) = captured(package, &signed);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("unsigned carrier")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn const_service_terms_are_values_in_the_callers_scope() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public boundary trait Sensor<const Id: u64> {
