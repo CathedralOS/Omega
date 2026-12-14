@@ -4351,6 +4351,25 @@ machine lower_system_result_match(
     }
 }
 
+machine lower_refuse_case_calls(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Event [copy] { case At(x: u64); } machine observe(e: Event) {} machine produce() -> Event { Event::At(42) } machine assign() { let e: Event = Event::At(42); } machine nested() { observe(Event::At(42)); } machine valid() { observe(Event::At { x: 42 }); }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(|index|::resolve_layouts(source, prog));
+    require_true(!lower_plain(source, prog, mono, 3, ts, ir) && !ir.ok);
+    require_true(!lower_plain(source, prog, mono, 4, ts, ir) && !ir.ok);
+    require_true(!lower_plain(source, prog, mono, 5, ts, ir) && !ir.ok);
+    require_true(lower_plain(source, prog, mono, 6, ts, ir) && ir.ok);
+}
+
 machine lower_streamed_case_arguments(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
