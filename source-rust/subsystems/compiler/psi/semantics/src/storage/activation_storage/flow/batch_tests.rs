@@ -114,3 +114,276 @@ fn module_activation_batch_preserves_global_error_priority_and_machine_order() {
     external.blocks.clear();
     assert_eq!(validate_machine(&module, &external).map(|_| ()), absent);
 }
+
+#[test]
+fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape() {
+    use super::{CycleClaimLifetime, ModuleActivationFlow};
+    use language_core::BindingRelevance;
+    use semantic_vocabulary::{ClaimId, StructuralFieldId};
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralArgument, StructuralCaseDeclaration,
+        StructuralCaseSuccessorEdge, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralOperationResult, StructuralPathSegment, StructuralResultClaimBinding,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let backing_type = StructuralTypeId::new(1).unwrap();
+    let claim_type = StructuralTypeId::new(2).unwrap();
+    let attempt_type = StructuralTypeId::new(3).unwrap();
+    let established_case = StructuralCaseId::new(1).unwrap();
+    let rejected_case = StructuralCaseId::new(2).unwrap();
+    let claim_field_id = StructuralFieldId::new(1).unwrap();
+    let claim_field_identity = TerminalIdentityIndex(10);
+    let claim_id = ClaimId::new(1).unwrap();
+
+    let mut module = TerminalModule::declarations();
+    module.types.structural_types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: backing_type,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                capacity: 64,
+            }),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: claim_type,
+            identity: TerminalIdentityIndex(2),
+            owns_linear_claim: true,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: attempt_type,
+            identity: TerminalIdentityIndex(3),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Sum {
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex::ABSENT,
+                        id: established_case,
+                        identity: TerminalIdentityIndex(4),
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: TerminalIdentityIndex::ABSENT,
+                            inline_carrier: None,
+                            id: claim_field_id,
+                            identity: claim_field_identity,
+                            relevance: BindingRelevance::Relevant,
+                            field_type: StructuralFieldType::Structural(claim_type),
+                            storage: None,
+                        }],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex::ABSENT,
+                        id: rejected_case,
+                        identity: TerminalIdentityIndex(5),
+                        fields: Vec::new(),
+                    },
+                ],
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+
+    let attempt_place = PlaceId::new(1).unwrap();
+    let claim_path = vec![
+        StructuralPathSegment::Case(established_case),
+        StructuralPathSegment::Field(claim_field_identity),
+    ];
+    let establish_site = OperationId::new(10).unwrap();
+    let establish_operation = Operation::unsuspended(
+        establish_site,
+        OperationResult::Structural(Box::new(StructuralOperationResult {
+            place: attempt_place,
+            structural_type: attempt_type,
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: vec![StructuralResultClaimBinding {
+                path: claim_path.clone(),
+                claim: claim_id,
+            }],
+        })),
+        OperationKind::EstablishActivationClaim {
+            bound: 64,
+            committed: ValueId::new(1).unwrap(),
+            backing_type,
+            established_case,
+            rejected_case,
+        },
+    );
+    let release_operation = Operation::unsuspended(
+        OperationId::new(11).unwrap(),
+        OperationResult::Unit,
+        OperationKind::ReleaseActivationClaim {
+            source: StructuralArgument {
+                place: attempt_place,
+                path: claim_path,
+                access: StructuralAccess::Owned,
+            },
+            claim: claim_id,
+        },
+    );
+
+    let block_with_ops = |id: BlockId, operations: Vec<Operation>, terminator: Terminator| {
+        let mut block = Block::plain(id, Vec::new(), terminator);
+        block.operations = operations;
+        block
+    };
+    let jump = |edge: u64, target: BlockId| Terminator::Jump {
+        edge: EdgeId::new(edge).unwrap(),
+        target,
+        arguments: Vec::new(),
+        erased_arguments: Vec::new(),
+        erased_proof_arguments: Vec::new(),
+        structural_arguments: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let case_edge =
+        |edge: u64, case: StructuralCaseId, target: BlockId| StructuralCaseSuccessorEdge {
+            edge: EdgeId::new(edge).unwrap(),
+            target,
+            case,
+            payload_fields: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        };
+
+    let entry_block = BlockId::new(1).unwrap();
+    let header_block = BlockId::new(2).unwrap();
+    let middle_block = BlockId::new(3).unwrap();
+    let release_block = BlockId::new(4).unwrap();
+    let exit_block = BlockId::new(5).unwrap();
+
+    // Machine 1: multi-block in-cycle release (header -> middle -> release -> header).
+    let mut in_cycle_machine = machine(1);
+    in_cycle_machine.entry = entry_block;
+    in_cycle_machine.blocks = vec![
+        block_with_ops(entry_block, Vec::new(), jump(1, header_block)),
+        block_with_ops(
+            header_block,
+            vec![establish_operation.clone()],
+            Terminator::StructuralCase {
+                source: attempt_place,
+                path: Vec::new(),
+                cases: vec![
+                    case_edge(2, established_case, middle_block),
+                    case_edge(3, rejected_case, exit_block),
+                ],
+            },
+        ),
+        block_with_ops(middle_block, Vec::new(), jump(4, release_block)),
+        block_with_ops(
+            release_block,
+            vec![release_operation.clone()],
+            jump(5, header_block),
+        ),
+        block_with_ops(
+            exit_block,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(6).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        ),
+    ];
+
+    // Machine 2: claim escapes cycle to exit_block where it is released.
+    let mut escaping_machine = machine(2);
+    escaping_machine.entry = entry_block;
+    escaping_machine.blocks = vec![
+        block_with_ops(entry_block, Vec::new(), jump(1, header_block)),
+        block_with_ops(
+            header_block,
+            vec![establish_operation],
+            Terminator::StructuralCase {
+                source: attempt_place,
+                path: Vec::new(),
+                cases: vec![
+                    case_edge(2, established_case, exit_block),
+                    case_edge(3, rejected_case, header_block),
+                ],
+            },
+        ),
+        block_with_ops(
+            exit_block,
+            vec![release_operation],
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(4).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        ),
+    ];
+
+    module.machines = vec![in_cycle_machine, escaping_machine];
+    let prepared = ModuleActivationFlow::new(&module).expect("valid activation module");
+
+    let in_cycle_flow = prepared
+        .analyze_machine(&module.machines[0])
+        .expect("in-cycle machine validates");
+    assert_eq!(in_cycle_flow.peak_demand(), 64);
+    let cycle_one = [header_block, middle_block, release_block];
+    assert_eq!(
+        in_cycle_flow.cycle_claim_lifetime(
+            &module.machines[0],
+            establish_site,
+            header_block,
+            &cycle_one,
+        ),
+        CycleClaimLifetime::Iteration
+    );
+    // Unreachable operation ID fails closed to Activation.
+    assert_eq!(
+        in_cycle_flow.cycle_claim_lifetime(
+            &module.machines[0],
+            OperationId::new(999).unwrap(),
+            header_block,
+            &cycle_one,
+        ),
+        CycleClaimLifetime::Activation
+    );
+
+    let escaping_flow = prepared
+        .analyze_machine(&module.machines[1])
+        .expect("escaping machine validates");
+    assert_eq!(escaping_flow.peak_demand(), 64);
+    let cycle_two = [header_block];
+    assert_eq!(
+        escaping_flow.cycle_claim_lifetime(
+            &module.machines[1],
+            establish_site,
+            header_block,
+            &cycle_two,
+        ),
+        CycleClaimLifetime::Activation
+    );
+}

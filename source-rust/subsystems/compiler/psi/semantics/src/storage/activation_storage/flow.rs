@@ -513,6 +513,106 @@ fn call_arguments(kind: &O) -> Option<&[StructuralArgument]> {
     }
 }
 
+/// Cycle-scoped lifetime classification derived from the authoritative
+/// activation-storage dataflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CycleClaimLifetime {
+    /// Every reachable path that establishes this claim releases it before
+    /// leaving the cyclic component, returning to its establishing block, or
+    /// re-entering any cycle entry header.
+    Iteration,
+    /// At least one reachable path keeps the claim live past the cyclic
+    /// component or across an iteration boundary, or the site is unreachable.
+    Activation,
+}
+
+/// Read-only summary of one machine's validated activation-storage dataflow.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MachineActivationFlow {
+    peak_demand: u64,
+    established_sites: Vec<OperationId>,
+    live_at_block_entries: Vec<(OperationId, semantic_vocabulary::BlockId)>,
+}
+
+impl MachineActivationFlow {
+    pub fn peak_demand(&self) -> u64 {
+        self.peak_demand
+    }
+
+    pub fn cycle_claim_lifetime(
+        &self,
+        machine: &TerminalMachine,
+        site: OperationId,
+        origin_block: semantic_vocabulary::BlockId,
+        cycle: &[semantic_vocabulary::BlockId],
+    ) -> CycleClaimLifetime {
+        if self.established_sites.binary_search(&site).is_err() {
+            return CycleClaimLifetime::Activation;
+        }
+        let sorted_cycle = cycle.windows(2).all(|pair| pair[0] <= pair[1]);
+        let in_cycle = |block: semantic_vocabulary::BlockId| -> bool {
+            if sorted_cycle {
+                cycle.binary_search(&block).is_ok()
+            } else {
+                cycle.contains(&block)
+            }
+        };
+        let start = self
+            .live_at_block_entries
+            .partition_point(|(entry_site, _)| *entry_site < site);
+        let cycle_entries = std::cell::LazyCell::new(|| {
+            let mut entries = Vec::new();
+            if in_cycle(machine.entry) {
+                entries.push(machine.entry);
+            }
+            for block in &machine.blocks {
+                if in_cycle(block.id) {
+                    continue;
+                }
+                for target in block.terminator.successor_targets() {
+                    if in_cycle(target) {
+                        entries.push(target);
+                    }
+                }
+            }
+            sort_dedup_if_needed(&mut entries);
+            entries
+        });
+        for &(_, block) in self.live_at_block_entries[start..]
+            .iter()
+            .take_while(|(entry_site, _)| *entry_site == site)
+        {
+            if !in_cycle(block)
+                || block == origin_block
+                || cycle_entries.binary_search(&block).is_ok()
+            {
+                return CycleClaimLifetime::Activation;
+            }
+        }
+        CycleClaimLifetime::Iteration
+    }
+}
+
+/// Prepared module-level activation-storage analyzer reusable across machines.
+pub struct ModuleActivationFlow<'module> {
+    prepared: ModuleActivation<'module>,
+}
+
+impl<'module> ModuleActivationFlow<'module> {
+    pub fn new(module: &'module TerminalModule) -> Result<Self, &'static str> {
+        Ok(Self {
+            prepared: ModuleActivation::new(module)?,
+        })
+    }
+
+    pub fn analyze_machine(
+        &self,
+        machine: &TerminalMachine,
+    ) -> Result<MachineActivationFlow, &'static str> {
+        self.prepared.analyze_machine(machine)
+    }
+}
+
 pub fn validate_machine(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -657,6 +757,21 @@ impl<'module> ModuleActivation<'module> {
     }
 
     fn validate_machine(&self, machine: &TerminalMachine) -> Result<u64, &'static str> {
+        self.run_machine(machine, false).map(|(peak, _)| peak)
+    }
+
+    fn analyze_machine(
+        &self,
+        machine: &TerminalMachine,
+    ) -> Result<MachineActivationFlow, &'static str> {
+        self.run_machine(machine, true).map(|(_, summary)| summary)
+    }
+
+    fn run_machine(
+        &self,
+        machine: &TerminalMachine,
+        record_lifetimes: bool,
+    ) -> Result<(u64, MachineActivationFlow), &'static str> {
         let mut crossings: Vec<_> = machine
             .blocks
             .iter()
@@ -665,7 +780,7 @@ impl<'module> ModuleActivation<'module> {
             .map(|operation| operation.id)
             .collect();
         sort_dedup_if_needed(&mut crossings);
-        validate_flow(
+        run_flow(
             &self.module.types.structural_types,
             &machine.structural_parameters,
             &machine.block_entry_claims,
@@ -680,10 +795,11 @@ impl<'module> ModuleActivation<'module> {
                     || sorted_index_by_u64_id(&self.suspending, callee.get(), |id| id.get())
                         .is_some()
             },
+            record_lifetimes,
         )
     }
 }
-pub(crate) fn validate_flow(
+fn run_flow(
     types: &[terminal_psi::StructuralTypeDeclaration],
     structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
     block_entry_claims: &[terminal_psi::EntryClaim],
@@ -692,7 +808,8 @@ pub(crate) fn validate_flow(
     claim_types: &[StructuralTypeId],
     may_suspend: &dyn Fn(OperationId) -> bool,
     machine_may_suspend: &dyn Fn(MachineId) -> bool,
-) -> Result<u64, &'static str> {
+    record_lifetimes: bool,
+) -> Result<(u64, MachineActivationFlow), &'static str> {
     let mut visiting = Vec::new();
     if !claim_types.is_empty()
         && structural_parameters.iter().any(|parameter| {
@@ -746,6 +863,7 @@ pub(crate) fn validate_flow(
     let total_operations: usize = blocks.iter().map(|block| block.operations.len()).sum();
     let mut work = vec![(entry, State::default())];
     let mut seen: Vec<(semantic_vocabulary::BlockId, State)> = Vec::new();
+    let mut established_sites: Vec<OperationId> = Vec::new();
     let mut maximum = 0;
     let mut observations: Vec<_> = blocks
         .iter()
@@ -834,6 +952,9 @@ pub(crate) fn validate_flow(
                     let [binding] = result.claims.as_slice() else {
                         return Err("activation result has no unique claim");
                     };
+                    if record_lifetimes {
+                        established_sites.push(operation.id);
+                    }
                     state.live.push(Live {
                         site: operation.id,
                         bound: *bound,
@@ -1501,7 +1622,27 @@ pub(crate) fn validate_flow(
             work.push((target, next));
         }
     }
-    Ok(maximum)
+    let summary = if record_lifetimes {
+        sort_dedup_if_needed(&mut established_sites);
+        let mut live_at_block_entries = Vec::new();
+        for (block_id, state) in &seen {
+            for live in &state.live {
+                live_at_block_entries.push((live.site, *block_id));
+            }
+        }
+        sort_dedup_if_needed(&mut live_at_block_entries);
+        MachineActivationFlow {
+            peak_demand: maximum,
+            established_sites,
+            live_at_block_entries,
+        }
+    } else {
+        MachineActivationFlow {
+            peak_demand: maximum,
+            ..MachineActivationFlow::default()
+        }
+    };
+    Ok((maximum, summary))
 }
 
 #[cfg(test)]

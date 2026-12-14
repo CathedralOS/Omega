@@ -1,9 +1,15 @@
 //! A site cannot recur without completing a cycle. The checked rank never
 //! increases and falls strictly on every complete cycle (Psi control_flow.md).
 use semantic_vocabulary::{BlockId, IntegerSign, ValueId};
+use std::cell::OnceCell;
 use terminal_psi::{TerminalMachine, TerminalRankedScc};
+use terminal_semantics::MachineScalarIndex;
 
-pub(super) fn upper_bound(machine: &TerminalMachine, cycle: &[BlockId]) -> Option<u64> {
+pub(super) fn upper_bound<'machine>(
+    machine: &'machine TerminalMachine,
+    scalar_index: &OnceCell<MachineScalarIndex<'machine>>,
+    cycle: &[BlockId],
+) -> Option<u64> {
     if cycle.binary_search(&machine.entry).is_ok() {
         return None;
     }
@@ -38,8 +44,8 @@ pub(super) fn upper_bound(machine: &TerminalMachine, cycle: &[BlockId]) -> Optio
                 .position(|parameter| parameter.id == rank.value)?;
             for arguments in block.terminator.scalar_arguments_to(target) {
                 let actual = *arguments.get(position)?;
-                let initial =
-                    super::literal(machine, actual).or_else(|| formal_limit(machine, actual))?;
+                let initial = super::unsigned_literal(machine, scalar_index, actual)
+                    .or_else(|| formal_limit(machine, actual))?;
                 maximum = maximum.max(Some(initial));
             }
         }

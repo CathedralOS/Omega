@@ -8,7 +8,12 @@ use super::{
 };
 use application_identity::type_identity::display_type;
 use semantic_vocabulary::{BlockId, IntegerValue, MachineId, OperationId, ValueId};
+use std::cell::OnceCell;
 use terminal_psi::{Operation, OperationKind, Psi, TargetMachineCallable, TerminalMachine};
+use terminal_semantics::activation_storage::{
+    CycleClaimLifetime, MachineActivationFlow, ModuleActivationFlow,
+};
+use terminal_semantics::{MachineScalarIndex, scalar_operation_literal};
 
 /// A helper's activation cannot survive a normal return. Keep distinct request sites
 /// apart even when their bounds agree, without expanding the call graph recursively.
@@ -23,6 +28,7 @@ struct Claim {
 pub(crate) struct AllocationIndex<'module> {
     module: &'module Psi,
     claims: Vec<Claim>,
+    activation_flow: OnceCell<Option<ModuleActivationFlow<'module>>>,
 }
 
 impl<'module> AllocationIndex<'module> {
@@ -33,6 +39,7 @@ impl<'module> AllocationIndex<'module> {
     pub(crate) fn new(module: &'module Psi) -> Self {
         let mut claims = Vec::new();
         for machine in &module.machines {
+            let scalar_index = OnceCell::new();
             for operation in machine.operations() {
                 if let OperationKind::EstablishActivationClaim {
                     bound, committed, ..
@@ -42,7 +49,7 @@ impl<'module> AllocationIndex<'module> {
                         machine: machine.id,
                         operation: operation.id,
                         bound,
-                        requested: literal(machine, committed),
+                        requested: unsigned_literal(machine, &scalar_index, committed),
                         parameter: machine
                             .parameters
                             .iter()
@@ -52,7 +59,19 @@ impl<'module> AllocationIndex<'module> {
             }
         }
         claims.sort_unstable_by_key(|claim| (claim.machine, claim.operation));
-        Self { module, claims }
+        Self {
+            module,
+            claims,
+            activation_flow: OnceCell::new(),
+        }
+    }
+
+    fn machine_activation_flow(&self, machine: &TerminalMachine) -> Option<MachineActivationFlow> {
+        let prepared = self
+            .activation_flow
+            .get_or_init(|| ModuleActivationFlow::new(self.module).ok())
+            .as_ref()?;
+        prepared.analyze_machine(machine).ok()
     }
 
     pub(crate) fn findings(
@@ -64,9 +83,17 @@ impl<'module> AllocationIndex<'module> {
         output: &mut Vec<Finding>,
     ) {
         let checked = origins.checked_rankings();
+        let scalar_index = OnceCell::new();
         let max_visits = std::cell::LazyCell::new(|| {
             if checked {
-                visits::upper_bound(machine, cycle)
+                visits::upper_bound(machine, &scalar_index, cycle)
+            } else {
+                None
+            }
+        });
+        let activation_flow = std::cell::LazyCell::new(|| {
+            if checked {
+                self.machine_activation_flow(machine)
             } else {
                 None
             }
@@ -103,23 +130,30 @@ impl<'module> AllocationIndex<'module> {
                     });
                 };
                 if let OperationKind::EstablishActivationClaim {
-                    bound,
-                    committed,
-                    established_case,
-                    ..
+                    bound, committed, ..
                 } = operation.kind
                 {
+                    let claim_lifetime = if checked {
+                        match activation_flow.as_ref().map(|flow| {
+                            flow.cycle_claim_lifetime(machine, operation.id, block.id, cycle)
+                        }) {
+                            Some(CycleClaimLifetime::Iteration) => Lifetime::Iteration,
+                            Some(CycleClaimLifetime::Activation) | None => Lifetime::Activation,
+                        }
+                    } else {
+                        Lifetime::Unknown
+                    };
                     emit(
                         AllocationKind::Activation,
-                        literal(machine, committed),
+                        unsigned_literal(machine, &scalar_index, committed),
                         Some(bound),
                         None,
-                        lifetime::activation(machine, cycle, block, operation, established_case),
+                        claim_lifetime,
                     );
                     continue;
                 }
                 if let Some((kind, path, requested)) =
-                    library_request(self.module, machine, operation)
+                    library_request(self.module, machine, &scalar_index, operation)
                 {
                     emit(
                         kind,
@@ -145,7 +179,7 @@ impl<'module> AllocationIndex<'module> {
                     };
                     let requested = claim.requested.or_else(|| {
                         let argument = call.arguments.get(claim.parameter?)?;
-                        literal(machine, *argument)
+                        unsigned_literal(machine, &scalar_index, *argument)
                     });
                     let via = format!(
                         "{} (operation {})",
@@ -174,27 +208,28 @@ fn eligible(requested: Option<u64>, bound: Option<u64>, minimum: u64) -> bool {
     }
 }
 
-fn literal(machine: &TerminalMachine, value: ValueId) -> Option<u64> {
-    let producer = machine.operations().find(|operation| {
-        operation
-            .result
-            .scalar_ref()
-            .is_some_and(|result| result.id == value)
-    })?;
-    match producer.kind {
-        OperationKind::IntegerConstant {
-            value: IntegerValue::Unsigned(bytes),
-        } => bytes.try_into().ok(),
-        _ => None,
-    }
+pub(super) fn unsigned_literal<'machine>(
+    machine: &'machine TerminalMachine,
+    scalar_index: &OnceCell<MachineScalarIndex<'machine>>,
+    value: ValueId,
+) -> Option<u64> {
+    let index = scalar_index.get_or_init(|| MachineScalarIndex::new(machine));
+    index
+        .definitions(value)
+        .find_map(|operation| scalar_operation_literal(operation, value))
+        .and_then(|(_, literal)| match literal {
+            IntegerValue::Unsigned(bytes) => bytes.try_into().ok(),
+            IntegerValue::Signed(_) => None,
+        })
 }
 
 /// These calls have no dedicated Psi opcode. Require the checked file, declaration,
 /// scalar and structural operand counts and a structural result. Another package
 /// could still provide an identically shaped operation, so this remains heuristic.
-fn library_request(
+fn library_request<'machine>(
     module: &Psi,
-    machine: &TerminalMachine,
+    machine: &'machine TerminalMachine,
+    scalar_index: &OnceCell<MachineScalarIndex<'machine>>,
     operation: &Operation,
 ) -> Option<(AllocationKind, String, Option<u64>)> {
     operation.result.structural()?;
@@ -221,7 +256,8 @@ fn library_request(
         });
     let path = display_type(module.identities.text(identity.identity())?);
     let (kind, width) = library_kind(&path, call.arguments.len(), call.structural_arguments.len())?;
-    let requested = literal(machine, first).and_then(|count| count.checked_mul(width));
+    let requested =
+        unsigned_literal(machine, scalar_index, first).and_then(|count| count.checked_mul(width));
     Some((kind, path, requested))
 }
 

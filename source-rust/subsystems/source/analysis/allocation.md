@@ -15,7 +15,7 @@ The rule reads unsigned literal operands and direct literal arguments forwarded 
 
 | Tag | Evidence |
 | --- | --- |
-| Iteration | The attempt ends its block and the success arm releases before a further edge, claim, split or merge. Reverse release order identifies the claim. |
+| Iteration | The authoritative `terminal_semantics::activation_storage` dataflow establishes that every reachable path releases the claim before leaving the cyclic component, returning to its establishing block, or re-entering a cycle entry header. |
 | Activation | The claim stays within its activation. Its release may occur outside this cycle. |
 | Call | A directly called helper owns the claim until at most its return. |
 | Carried | A possible exit edge passes the whole owned result out of the cycle. The rule follows straight-line initialization of fresh locals. A fallible request may still carry a failure outcome. |

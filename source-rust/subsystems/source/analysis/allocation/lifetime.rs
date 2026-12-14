@@ -1,50 +1,9 @@
 use super::super::Lifetime;
-use semantic_vocabulary::{BlockId, StructuralCaseId};
+use semantic_vocabulary::BlockId;
 use terminal_psi::{
     Block, Operation, OperationKind, StructuralAccess, StructuralArgument,
     StructuralStoreDisposition, TerminalMachine, Terminator,
 };
-
-/// The checked activation stack releases the most recent claim first. If the
-/// attempt ends its block and the success arm immediately pops a claim, there
-/// is no intervening establishment, split or merge that could change the top.
-pub(super) fn activation(
-    machine: &TerminalMachine,
-    cycle: &[BlockId],
-    block: &Block,
-    operation: &Operation,
-    established_case: StructuralCaseId,
-) -> Lifetime {
-    if let Terminator::StructuralCase {
-        source,
-        path,
-        cases,
-    } = &block.terminator
-        && path.is_empty()
-        && operation
-            .result
-            .structural()
-            .is_some_and(|result| *source == result.place)
-        && block
-            .operations
-            .last()
-            .is_some_and(|last| last.id == operation.id)
-        && let Some(success) = cases.iter().find(|edge| edge.case == established_case)
-        && cycle.binary_search(&success.target).is_ok()
-        && let Some(arm) = machine.block(&success.target)
-    {
-        for action in &arm.operations {
-            match action.kind {
-                OperationKind::ReleaseActivationClaim { .. } => return Lifetime::Iteration,
-                OperationKind::EstablishActivationClaim { .. }
-                | OperationKind::SplitActivationClaim { .. }
-                | OperationKind::MergeActivationClaim { .. } => break,
-                _ => {}
-            }
-        }
-    }
-    Lifetime::Activation
-}
 
 /// Follow whole owned results through straight-line initialization of locals.
 /// A fallible call may transfer a failure variant, so this is a possible escape.
