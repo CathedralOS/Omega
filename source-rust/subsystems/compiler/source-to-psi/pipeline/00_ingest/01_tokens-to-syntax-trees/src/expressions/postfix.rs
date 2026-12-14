@@ -19,32 +19,41 @@ use syntax_trees::identifier::Identifier;
 pub(crate) fn finish_argument_lanes<'tokens, 'source>(
     mut input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, (Box<[Identifier]>, source_text::SourceSpan)> {
-    let mut evidence_arguments = Vec::new();
-    if input.at_punctuation(PunctuationKind::Semicolon) {
+    let evidence_arguments: Box<[Identifier]> = if input.at_punctuation(PunctuationKind::Semicolon)
+    {
         input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
         if input.at_punctuation(PunctuationKind::RightParen) {
             return Err(input
                 .error_here("the `;` call-lane separator must be followed by an evidence term"));
         }
-        loop {
-            let (argument, rest) = input.take_identifier()?;
-            evidence_arguments.push(argument);
-            input = rest;
-            if input.at_punctuation(PunctuationKind::Comma) {
-                input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+        let (first, rest) = input.take_identifier()?;
+        let after_comma = rest.take_comma()?;
+        input = after_comma.unwrap_or(rest);
+        // A trailing comma still leaves one term. Allocate its final slice directly.
+        if after_comma.is_none() || input.at_punctuation(PunctuationKind::RightParen) {
+            Box::new([first])
+        } else {
+            let mut terms = Vec::with_capacity(2);
+            terms.push(first);
+            loop {
+                let (term, rest) = input.take_identifier()?;
+                terms.push(term);
+                input = rest;
+                let Some(next) = input.take_comma()? else {
+                    break;
+                };
+                input = next;
                 if input.at_punctuation(PunctuationKind::RightParen) {
                     break;
                 }
-                continue;
             }
-            break;
+            terms.into_boxed_slice()
         }
-    }
-
-    let closing = input;
-    input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
-    let closing = closing.current_source_span();
-    Ok(((evidence_arguments.into_boxed_slice(), closing), input))
+    } else {
+        Box::default()
+    };
+    let rest = input.take_punctuation(PunctuationKind::RightParen, ")")?;
+    Ok(((evidence_arguments, input.current_source_span()), rest))
 }
 
 pub(crate) fn parse_member_suffix<'tokens, 'source>(
