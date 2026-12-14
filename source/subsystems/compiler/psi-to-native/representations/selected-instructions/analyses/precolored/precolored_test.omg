@@ -42,8 +42,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -381,7 +380,7 @@ public machine test_flat_csr_affinity_adjacency(
         |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 },
         |fpsh|::AffinityEdge { lower: 0u64, upper: 0u64 }
     ];
-    let total_incident: u64 = |fpsh|::build_affinity_adjacency_csr(
+    let csr_res: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
         4u64,
         @edges[..],
         3u64,
@@ -389,7 +388,7 @@ public machine test_flat_csr_affinity_adjacency(
         @mutable write_cursors[..],
         @mutable flat_incident[..]
     );
-    require_true(total_incident == 6u64);
+    require_true(csr_res.ok && csr_res.total_incident == 6u64);
     require_true(domain_offsets[0u64] == 0u64 && domain_offsets[1u64] == 2u64 && domain_offsets[2u64] == 2u64);
     require_true(domain_offsets[3u64] == 4u64 && domain_offsets[4u64] == 6u64);
     // Domain 0 incident: (0, 2), (0, 3)
@@ -401,4 +400,27 @@ public machine test_flat_csr_affinity_adjacency(
     // Domain 3 incident: (0, 3), (2, 3)
     require_true(flat_incident[4u64].lower == 0u64 && flat_incident[4u64].upper == 3u64);
     require_true(flat_incident[5u64].lower == 2u64 && flat_incident[5u64].upper == 3u64);
+
+    // Negative twin 1: undersized flat_incident fails closed instead of dropping affinity edges.
+    let csr_ov: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
+        4u64,
+        @edges[..],
+        3u64,
+        @mutable domain_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_incident[0..5]
+    );
+    require_true(!csr_ov.ok);
+
+    // Negative twin 2: OOB domain endpoint fails closed instead of silently dropping the edge.
+    let bad_edges: [|fpsh|::AffinityEdge; 1] = [|fpsh|::AffinityEdge { lower: 0u64, upper: 4u64 }];
+    let csr_oob: |fpsh|::AffinityCsrResult = |fpsh|::build_affinity_adjacency_csr(
+        4u64,
+        @bad_edges[..],
+        1u64,
+        @mutable domain_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_incident[..]
+    );
+    require_true(!csr_oob.ok);
 }
