@@ -282,7 +282,7 @@ public machine chk_message(
             1 -> "read of uninitialized place",
             2 -> "write to immutable place",
             3 -> "constant out of target integer range",
-            4 -> "integer addition may overflow",
+            4 -> "integer arithmetic may overflow",
             5 -> "integer subtraction may underflow",
             6 -> "malformed lowered IR",
             7 -> "cannot prove requires contract",
@@ -727,6 +727,7 @@ machine diag_push_repeat(
 public data CheckEvidence [copy] {
     carrier: u16;
     loan_access: u8;
+    division_operation: u8;
     exact_result: |intervals|::SmOpt;
     required_terms: u64;
     term_limit: u64;
@@ -774,6 +775,12 @@ machine instruction_evidence(
                             op.op == |psi|::OP_MOVE -> |psi|::ACC_OP_TAKE,
                             _ -> |psi|::ACC_OP_DIRECT
                         },
+                        ..
+                    },
+                cs.err_kind == |cst|::CHK_ADD_OVERFLOW && (op.op == |psi|::OP_DIV_TRAP || op.op == |psi|::OP_MOD_TRAP) && op.imm == |psi|::ARITH_EXACT ->
+                    CheckEvidence {
+                        carrier: |psi|::strip_domains(prog, op.type_id),
+                        division_operation: op.op,
                         ..
                     },
                 arithmetic && op.imm == |psi|::ARITH_EXACT -> {
@@ -1255,6 +1262,16 @@ machine append_check_message(
                 && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(out, "`") && (code != |cst|::CHK_DATA_INVARIANT_UNPROVED
                 || diag_push_slice(out, " state `entry` inside an open default-domain invariant window: a prior write left the clause unproved"))
                 && diag_push_slice(out, " (type `") && diag_push_subslice(out, src, message.target_start, message.target_length) && diag_push_slice(out, "`)"),
+        code == |cst|::CHK_ADD_OVERFLOW && |psi|::is_signed_type(message.evidence.carrier) && (message.evidence.division_operation == |psi|::OP_DIV_TRAP || message.evidence.division_operation == |psi|::OP_MOD_TRAP) -> {
+            let operation: @[u8] = match message.evidence.division_operation {
+                |psi|::OP_DIV_TRAP -> "signed division",
+                _ -> "signed remainder"
+            };
+            diag_push_slice(out, "cannot rule out `i") && diag_push_u64(out, |psi|::int_bit_width(message.evidence.carrier)) && diag_push_slice(
+                out,
+                "::MIN` and `-1` as operands of "
+            ) && diag_push_slice(out, operation) && (!caller || append_owner(src, message, target, out))
+        },
         |psi|::int_bit_width(message.evidence.carrier) > 0 && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) ->
             diag_push_slice(out, "exact arithmetic") && (!caller || append_owner(src, message, target, out)) && append_overflow_carrier(
                 message.evidence.carrier,

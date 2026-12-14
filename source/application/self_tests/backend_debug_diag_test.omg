@@ -385,7 +385,7 @@ machine test_g6_diagnostics_renderer(
     mutable buf: |diag|::DiagBuffer;
     let ok_fmt: bool = |diag|::format_diagnostic("app.omg", @src_lf[..], 27, 3, 4, @mutable buf);
     let want_hdr: [u8; 22] = "app.omg:2:5: error[E4]";
-    let want_msg: [u8; 29] = "integer addition may overflow";
+    let want_msg: [u8; 31] = "integer arithmetic may overflow";
     let want_car: [u8; 3] = "^^^";
     let has_hdr: bool = slice_contains(@buf.bytes[..], buf.len, @want_hdr[..]);
     let has_msg: bool = slice_contains(@buf.bytes[..], buf.len, @want_msg[..]);
@@ -760,6 +760,35 @@ machine m22_exact_arithmetic_diagnostics(
         && slice_contains(@buf.bytes[..], buf.len, "the operands are not provably in range") && !slice_contains(@buf.bytes[..], buf.len, "bounds ["));
     let safe: bool = |cli|::cli_check_source_diag("safe.omg", "machine main(a: u8) -> u8 { a - 0u8 }", ts, prog, ir, cs, @mutable buf);
     |fix|::require_true(safe && buf.len == 0);
+}
+
+machine signed_division_overflow_diagnostics(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: |diag|::DiagBuffer;
+    let divide: @[u8] = "machine divide(x: i64) -> i64 { x / -1i64 }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("div.omg", divide, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW
+        && slice_contains(@buf.bytes[..], buf.len, "`i64::MIN` and `-1` as operands of signed division in machine `divide`"));
+    let saved: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    let remainder: @[u8] = "machine rest(x: i32) -> i32 { x % -1i32 }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("rem.omg", remainder, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW
+        && slice_contains(@buf.bytes[..], buf.len, "`i32::MIN` and `-1` as operands of signed remainder in machine `rest`"));
+    // A deferred failure still has the original operation after arena reuse.
+    |fix|::require_true(|diag|::format_check_message("", saved, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "`i64::MIN` and `-1` as operands of signed division"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "`divide`"));
+    |fix|::require_true(!|cli|::cli_check_source_diag("zero.omg", "machine bad(x: i64) -> i64 { x / 0i64 }", ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_DIV_ZERO
+        && slice_contains(@buf.bytes[..], buf.len, "division or remainder by zero"));
+    |fix|::require_true(|cli|::cli_check_source_diag("safe.omg", "machine half(x: i64) -> i64 { x / 2i64 }", ts, prog, ir, cs, @mutable buf) && buf.len == 0);
 }
 
 machine m22_g7_package_wave_scheduler()
