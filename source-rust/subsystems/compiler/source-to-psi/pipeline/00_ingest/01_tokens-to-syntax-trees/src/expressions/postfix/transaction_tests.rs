@@ -134,6 +134,46 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
 }
 
 #[test]
+fn selected_members_keep_each_application_on_its_own_path() {
+    let source = "machine f() { consume(A::Owner::<'a, T>::Group::<'b, U>::field::value, Buffer::<u32>::used) }";
+    let parsed = crate::tests::parse_source(source);
+    let expressions = &parsed.expressions;
+    let mut selections = expressions.iter_expressions().filter_map(|(handle, node)| {
+        let ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = node
+        else {
+            return None;
+        };
+        let span = expressions.source_span(handle).span;
+        Some((&source[span.start..span.end], application))
+    });
+    let (text, owner) = selections.next().unwrap();
+    assert_eq!(text, "A::Owner::<'a, T>::Group::<'b, U>::field::value");
+    assert_eq!(owner.lifetime_arguments[0].as_str(&parsed), "a");
+    assert_eq!(owner.arguments[0].path[0].as_str(&parsed), "T");
+    let group = expressions.static_member(owner.member).unwrap();
+    assert_eq!(group.path[0].as_str(&parsed), "Group");
+    let application = group.application.as_ref().unwrap();
+    assert_eq!(application.lifetime_arguments[0].as_str(&parsed), "b");
+    assert_eq!(application.arguments[0].path[0].as_str(&parsed), "U");
+    let leaf = expressions.static_member(application.member).unwrap();
+    assert_eq!(leaf.path.len(), 2);
+    assert_eq!(leaf.path[0].as_str(&parsed), "field");
+    assert_eq!(leaf.path[1].as_str(&parsed), "value");
+    assert!(leaf.application.is_none());
+
+    let (text, buffer) = selections.next().unwrap();
+    assert_eq!(text, "Buffer::<u32>::used");
+    let used = expressions.static_member(buffer.member).unwrap();
+    assert_eq!(used.path[0].as_str(&parsed), "used");
+    assert!(used.application.is_none());
+    assert!(selections.next().is_none());
+    crate::tests::parse_error("machine f() { Owner::<T>::Group::<U>:: }");
+}
+
+#[test]
 fn applied_array_length_keeps_its_expression() {
     use syntax_trees::item::Item;
     use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};

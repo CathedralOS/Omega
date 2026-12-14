@@ -64,6 +64,9 @@ public data TableRangeExpression [copy] {
 // An uninvoked description shares the argument pages used by calls. A
 // default application has no arguments, including lifetime arguments.
 public data StaticSymbolApplication [copy] {
+    // A selected member occupies one static argument slot outside the
+    // application's argument span. The default handle ends the selection.
+    member: |rel|::PageHandle;
     lifetime_arguments: |rel|::PageHandleSpan;
     arguments: |rel|::PageHandleSpan;
 }
@@ -464,7 +467,23 @@ public data TableCallExpression [copy] {
 // expressions/values.rs::StaticMachineArgument. Name paths share the
 // expression identifier page. A projected evidence term has one member.
 public data StaticMachineArgument [copy] {
-    case Name(path: |rel|::PageHandleSpan);
+    case Name(path: |rel|::PageHandleSpan, application: StaticSymbolApplication);
     case EvidenceProjection(term: |identifiers|::Identifier, member: |identifiers|::Identifier);
     case ConstLiteral(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
+}
+
+public machine insert_static_argument(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    item: StaticMachineArgument
+) -> |rel|::PageHandle {
+    let slot: u32 = table.static_count;
+    transition slot < 4294967295u32 && (slot as u64) < table.static_arguments.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.static_arguments[slot as u64] = item;
+            table.static_count = slot + 1u32;
+            |rel|::PageHandle { arena_index: slot + 1u32, generation: generation }
+        }
+    }
 }
