@@ -13,6 +13,7 @@ use service_schemas.omg as ss;
 public const CMP_LESS: i8 = -1i8;
 public const CMP_EQUAL: i8 = 0i8;
 public const CMP_GREATER: i8 = 1i8;
+public const CMP_INVALID: i8 = 2i8;
 
 // ForeignLocatorCandidate tags (mirrors `digest_encoder.rs::provider_binding`).
 public const LOCATOR_PE_BY_NAME: u8 = 0u8;
@@ -93,6 +94,41 @@ public machine empty_short_text(
 ) -> ShortText {
     mutable bytes: [u8; 64];
     ShortText { bytes: bytes, len: 0u64 }
+}
+
+public machine try_make_short_text(
+    src: @[u8],
+    out: @mutable ShortText
+) -> bool {
+    transition src.length <= MAX_SHORT_TEXT {
+        false -> false,
+        true -> {
+            mutable bytes: [u8; 64];
+            copy_prefix(@mutable bytes[..], src, src.length, 0u64);
+            $out = ShortText { bytes: bytes, len: src.length };
+            true
+        }
+    }
+
+    machine copy_prefix(
+        dst: @mutable [u8],
+        src: @[u8],
+        n: u64,
+        i: u64
+    )
+        requires n <= dst.length && n <= src.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_prefix(dst, src, n, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
 }
 
 public machine make_short_text(
@@ -185,15 +221,10 @@ public machine cmp_short_text(
     a: @ShortText,
     b: @ShortText
 ) -> i8 {
-    let al: u64 = match a.len <= MAX_SHORT_TEXT {
-        true -> a.len,
-        _ -> MAX_SHORT_TEXT
-    };
-    let bl: u64 = match b.len <= MAX_SHORT_TEXT {
-        true -> b.len,
-        _ -> MAX_SHORT_TEXT
-    };
-    cmp_bytes(@a.bytes[0u64..al], @b.bytes[0u64..bl])
+    match a.len <= MAX_SHORT_TEXT && b.len <= MAX_SHORT_TEXT {
+        false -> CMP_INVALID,
+        true -> cmp_bytes(@a.bytes[0u64..a.len], @b.bytes[0u64..b.len])
+    }
 }
 
 public machine cmp_optional_digest32(
@@ -274,17 +305,11 @@ public machine cmp_plan_row_canonical(
             let c1: i8 = cmp_short_text(@a.requirement_identity, @b.requirement_identity);
             match c1 != CMP_EQUAL {
                 true -> c1,
-                _ -> {
-                    let al: u64 = match a.lifetime_partition_len <= MAX_LIFETIME_PARTS {
-                        true -> a.lifetime_partition_len,
-                        _ -> MAX_LIFETIME_PARTS
-                    };
-                    let bl: u64 = match b.lifetime_partition_len <= MAX_LIFETIME_PARTS {
-                        true -> b.lifetime_partition_len,
-                        _ -> MAX_LIFETIME_PARTS
-                    };
-                    cmp_lifetime_parts(@a.lifetime_partition[..], al, @b.lifetime_partition[..], bl)
-                }
+                _ ->
+                    match a.lifetime_partition_len <= MAX_LIFETIME_PARTS && b.lifetime_partition_len <= MAX_LIFETIME_PARTS {
+                        false -> CMP_INVALID,
+                        true -> cmp_lifetime_parts(@a.lifetime_partition[..], a.lifetime_partition_len, @b.lifetime_partition[..], b.lifetime_partition_len)
+                    }
             }
         }
     }
@@ -400,10 +425,14 @@ public machine encode_provider_binding_full(
                     encode_short_text(enc, @b.text_b);
                     encode_short_text(enc, @b.text_c);
                 },
-                _ -> {
+                4u8 -> {
                     |dde|::dde_byte(enc, 4u8);
                     encode_short_text(enc, @b.text_b);
                     encode_short_text(enc, @b.text_c);
+                },
+                _ -> {
+                    |dde|::dde_byte(enc, 255u8);
+                    |dde|::dde_byte(enc, b.locator_kind);
                 }
             };
             |dde|::dde_bytes(enc, @b.receipt_digest[..]);
@@ -422,10 +451,14 @@ public machine encode_provider_binding_full(
             |dde|::dde_byte(enc, 3u8);
             encode_short_text(enc, @b.text_a);
         },
-        _ -> {
+        7u8 -> {
             |dde|::dde_byte(enc, 7u8);
             encode_short_text(enc, @b.text_a);
             encode_optional_package_identity(enc, @b.package_identity);
+        },
+        _ -> {
+            |dde|::dde_byte(enc, 255u8);
+            |dde|::dde_byte(enc, b.kind);
         }
     };
 }
