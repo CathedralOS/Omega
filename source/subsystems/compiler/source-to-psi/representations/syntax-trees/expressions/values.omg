@@ -54,6 +54,7 @@ public data ExpressionNode [copy] {
     // separately includes the quotes and any escape sequences.
     case String(byte_start: u32, byte_end: u32);
     case Name(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan);
+    case Call(value: TableCallExpression);
     case StructLiteral(value: TableStructLiteral);
     case Member(value: TableMemberExpression);
     case Boolean(value: bool);
@@ -83,6 +84,8 @@ public data ExpressionTable {
     path_text: |identifiers|::IdentifierTextArena;
     fields: [TableStructLiteralField; 128];
     field_count: u32;
+    evidence: [|identifiers|::Identifier; 128];
+    evidence_count: u32;
 }
 
 public machine record_qualifier(
@@ -108,6 +111,7 @@ public data ExpressionCheckpoint [copy] {
     handle_count: u32;
     path_count: u32;
     field_count: u32;
+    evidence_count: u32;
     owned_len: u64;
 }
 
@@ -120,6 +124,7 @@ public machine checkpoint(
         handle_count: table.handle_count,
         path_count: table.path_count,
         field_count: table.field_count,
+        evidence_count: table.evidence_count,
         owned_len: table.path_text.owned_len
     }
 }
@@ -133,6 +138,7 @@ public machine rewind(
     table.handle_count = saved.handle_count;
     table.path_count = saved.path_count;
     table.field_count = saved.field_count;
+    table.evidence_count = saved.evidence_count;
     table.path_text.owned_len = saved.owned_len;
 }
 
@@ -375,4 +381,18 @@ public data TableMemberExpression [copy] {
     file_qualifier: |identifiers|::Identifier;
     qualifier: |identifiers|::Identifier;
     member: |identifiers|::Identifier;
+}
+
+// expressions/values.rs. The callee preserves the original expression.
+// Value arguments point to expression handles, evidence to identifiers.
+public data TableCallExpression [copy] {
+    callee: |rel|::PageHandle;
+    receiver: |rel|::PageHandle;
+    target: |identifiers|::Identifier;
+    target_is_static: bool;
+    lifetime_arguments: |rel|::PageHandleSpan;
+    machine_arguments: |rel|::PageHandleSpan;
+    arguments: |rel|::PageHandleSpan;
+    evidence_arguments: |rel|::PageHandleSpan;
+    operational_acknowledgement: |semantics|::CallOperationalAcknowledgement;
 }

@@ -47,6 +47,7 @@ public data TableTransition [copy] {
 public data StatementNode [copy] {
     case Transition(value: TableTransition);
     case Assignment(value: TableAssignment);
+    case Call(value: TableCall);
     case Expression(expression: |rel|::PageHandle);
 }
 
@@ -60,4 +61,9 @@ public data StatementTable {
 public data TableAssignment [copy] {
     target: |rel|::PageHandle;
     value: |rel|::PageHandle;
+}
+
+public data TableCall [copy] {
+    expression: |rel|::PageHandle;
+    discards_result: bool;
 }
