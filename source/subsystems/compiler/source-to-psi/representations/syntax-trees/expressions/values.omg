@@ -141,12 +141,13 @@ const EXPRESSION_CAPACITY: u64 = 2048u64;
 // Matches and transition dispatches share the file's subject captures.
 public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
 public const STRUCT_FIELD_CAPACITY: u64 = 512u64;
+public const MATCH_ARM_CAPACITY: u64 = 256u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
-    patterns: [MatchPattern; 128];
+    patterns: [MatchPattern; MATCH_ARM_CAPACITY];
     match_fields: [TableMatchField; 128];
-    arms: [TableMatchArm; 128];
+    arms: [TableMatchArm; MATCH_ARM_CAPACITY];
     qualifiers: [ExpressionQualifier; |imports|::FILE_QUALIFIER_CAPACITY];
     qualifier_count: u64;
     nodes: [ExpressionNode; EXPRESSION_CAPACITY];

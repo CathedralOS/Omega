@@ -33,7 +33,7 @@ public data Pending {
     // The statement, expression and match field pages each hold 128 rows.
     bindings: [|bindings|::BoundFieldDescriptor; 384];
     bound: u64;
-    arms: [|values|::TableMatchArm; 128];
+    arms: [|values|::TableMatchArm; |values|::MATCH_ARM_CAPACITY];
     used: u64;
 }
 

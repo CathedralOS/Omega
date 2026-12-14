@@ -1,3 +1,6 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_statements_and_transitions}/sequence.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use source-syntax/source_syntax.omg as syntax;
@@ -459,4 +462,38 @@ public machine test_nested_match_in_field_keeps_each_list_contiguous()
         },
         _ -> check(false)
     }
+}
+
+public machine test_match_arms_and_patterns_rewind_independently_at_capacity()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { match x { _ -> x } }", @mutable file) in |syntax|::ParseResult::Complete);
+    let before: u64 = file.roots.tables.expressions.count;
+    let capacity: u32 = |values|::MATCH_ARM_CAPACITY as u32;
+    check(capacity >= 256 && file.roots.tables.expressions.arm_count == 1 && file.roots.tables.expressions.pattern_count == 0);
+    let source: @[u8] = "match x { 1 -> a, 2 -> b }; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+
+    // Patterns append as each arm is read. Arms publish together at the
+    // closing brace. Neither failure should consume a subject or a slot.
+    file.roots.tables.expressions.pattern_count = capacity - 1u32;
+    file.roots.tables.expressions.arm_count = capacity - 2u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.pattern_count == capacity - 1u32 && file.roots.tables.expressions.arm_count == capacity - 2u32);
+    file.roots.tables.expressions.pattern_count = capacity - 2u32;
+    file.roots.tables.expressions.arm_count = capacity - 1u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.pattern_count == capacity - 2u32 && file.roots.tables.expressions.arm_count == capacity - 1u32);
+    check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.count == before);
+
+    file.roots.tables.expressions.arm_count = capacity - 2u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.expressions.pattern_count == capacity && file.roots.tables.expressions.arm_count == capacity);
+    check(file.roots.tables.expressions.subject_count == 2 && file.roots.tables.expressions.arms[0].patterns.count == 0);
+    check(file.roots.tables.expressions.arms[|values|::MATCH_ARM_CAPACITY - 2].patterns.start.arena_index == capacity - 1u32);
+    check(file.roots.tables.expressions.arms[|values|::MATCH_ARM_CAPACITY - 1].patterns.start.arena_index == capacity);
 }
