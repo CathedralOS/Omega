@@ -3425,9 +3425,7 @@ machine lower_dependent_const_arrays(
     require_true(!lower_plain(mismatch, prog, mono, wrong, ts, ir) && prog.static_aggregate_count == 0);
 
     let signed: @[u8] = "machine take<const N: i32, const A: [u64; N + 1]>() {} machine probe() { take::<1, ([4, 5])>(); }";
-    require_true(|index|::scan_file(signed, ts, prog));
-    let invalid: u64 = find_last_machine_did(prog);
-    require_true(!lower_plain(signed, prog, mono, invalid, ts, ir) && prog.static_aggregate_count == 0);
+    require_true(!|index|::scan_file(signed, ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED && prog.static_aggregate_count == 0);
 }
 
 machine lower_dependent_array_applications(
