@@ -268,6 +268,33 @@ impl Operand {
                             .map_err(unserved)?
                     }
                 };
+                let applied_array = resolved_type != *type_reference
+                    && matches!(
+                        program.type_reference_node(resolved_type),
+                        TypeReferenceNode::FixedArray { .. }
+                    );
+                // Check the shape even when the elements still name inputs of
+                // the caller. Otherwise a short array falls through to scalar binding.
+                let applied_literal = if applied_array
+                    && program.contains_type_reference(argument.type_reference)
+                    && let TypeReferenceNode::ConstExpression(expression) =
+                        *program.type_reference_node(argument.type_reference)
+                    && program.expression_table.expression_is_valid(expression)
+                    && let ExpressionNode::ArrayLiteral(elements) =
+                        program.expression_table.expression(expression)
+                    && let Some(expected) = program.closed_fixed_array_length(resolved_type)
+                {
+                    let supplied = program.expression_table.expression_handles(*elements).len();
+                    if supplied != expected {
+                        return Err(Stop::Rejected(format!(
+                            "static argument for `{}` supplies {supplied} elements, but the declared length is {expected}",
+                            program.symbols.name(parameter),
+                        )));
+                    }
+                    Some(expression)
+                } else {
+                    None
+                };
                 if program.is_closed_aggregate_operand(resolved_type, argument) {
                     let value = program
                         .canonical_aggregate_argument(resolved_type, argument)
@@ -292,6 +319,11 @@ impl Operand {
                                 name,
                             })
                     } else if let Ok(expression) = aggregate.insert_expression(program) {
+                        if applied_array {
+                            program
+                                .expression_table
+                                .set_constructed_value_type_reference(expression, resolved_type);
+                        }
                         program
                             .type_reference_table
                             .insert(TypeReferenceNode::ConstExpression(expression))
@@ -371,10 +403,24 @@ impl Operand {
                                 .map_err(unserved)?;
                             (Identity::Declaration(symbol), reference)
                         }
-                        Scalar::OpenExpression(reference) => (
-                            Identity::Type(program.normalized_type_identity(reference)),
-                            reference,
-                        ),
+                        Scalar::OpenExpression(reference) => {
+                            let identity =
+                                Identity::Type(program.normalized_type_identity(reference));
+                            // Each application owns its carrier, even when
+                            // several calls share an authored expression.
+                            if let Some(expression) = applied_literal {
+                                let copy = program.expression_table.insert_copy(expression);
+                                program
+                                    .expression_table
+                                    .set_constructed_value_type_reference(copy, resolved_type);
+                                let actual = program
+                                    .type_reference_table
+                                    .insert(TypeReferenceNode::ConstExpression(copy));
+                                (identity, actual)
+                            } else {
+                                (identity, reference)
+                            }
+                        }
                     };
                     (identity, StaticMachineBindingValue::Const(reference))
                 }
@@ -1338,6 +1384,44 @@ enum Scalar {
     /// Open constant expression mentioning an enclosing static parameter (such
     /// as `Base + 4`), kept as a typed expression until specialization.
     OpenExpression(TypeReferenceHandle),
+}
+
+/// Recover the array type formed when this operand was bound. Both the
+/// generic body and the published specialization must check the type against
+/// the same earlier arguments before using it in place of the open declaration.
+pub fn applied_array_carrier(
+    program: &TypedTrees,
+    declared: TypeReferenceHandle,
+    reference: TypeReferenceHandle,
+    earlier: impl Iterator<Item = (SymbolHandle, TypeReferenceHandle)>,
+) -> Result<TypeReferenceHandle, &'static str> {
+    if !program.contains_type_reference(declared) || !program.contains_type_reference(reference) {
+        return Err("a static argument lost its carrier or operand");
+    }
+    if !matches!(
+        program.type_reference_node(declared),
+        TypeReferenceNode::FixedArray { .. }
+    ) {
+        return Ok(declared);
+    }
+    let actual = match *program.type_reference_node(reference) {
+        TypeReferenceNode::ConstExpression(expression) => program
+            .expression_table
+            .constructed_value_type_reference(expression),
+        TypeReferenceNode::Named { symbol, .. } => program
+            .const_declaration_by_symbol(symbol)
+            .map_or(TypeReferenceHandle::invalid(), |value| value.declared_type),
+        _ => return Ok(declared),
+    };
+    if !actual.is_valid() || actual == declared {
+        return Ok(declared);
+    }
+    if !program.contains_type_reference(actual)
+        || !program.same_formed_member_type(declared, actual, &earlier.collect::<Vec<_>>())
+    {
+        return Err("a static array operand has another applied carrier");
+    }
+    Ok(actual)
 }
 
 /// Reads a static value argument for `parameter_type`: a fixed-width integer

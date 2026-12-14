@@ -899,21 +899,17 @@ pub(super) fn const_argument(
     } else {
         owner
     };
+    let type_bindings = || {
+        bindings.iter().filter_map(|binding| match binding.value {
+            StaticMachineBindingValue::Type(reference)
+            | StaticMachineBindingValue::Const(reference) => reference
+                .is_valid()
+                .then_some((binding.parameter, reference)),
+            _ => None,
+        })
+    };
     if let Some(raw_required) = typed.static_record_schema(type_reference, owner) {
-        let type_bindings = bindings
-            .iter()
-            .filter_map(|binding| match binding.value {
-                crate::source_state::static_applications::StaticMachineBindingValue::Type(
-                    reference,
-                )
-                | crate::source_state::static_applications::StaticMachineBindingValue::Const(
-                    reference,
-                ) => reference
-                    .is_valid()
-                    .then_some((binding.parameter, reference)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let type_bindings = type_bindings().collect::<Vec<_>>();
         let operand = typed.static_operand_from_type_reference(reference)?;
         let applied_conformance = operand.application.as_ref().is_some_and(|application| {
             !application.member.is_valid()
@@ -1031,7 +1027,13 @@ pub(super) fn const_argument(
             return Ok(value);
         }
         let operand = typed.static_operand_from_type_reference(reference)?;
-        return typed.canonical_aggregate_argument(resolved_type, &operand);
+        let carrier = typed_trees::static_operand_binding::applied_array_carrier(
+            typed,
+            resolved_type,
+            reference,
+            type_bindings().take_while(|(symbol, _)| *symbol != binder),
+        )?;
+        return typed.canonical_aggregate_argument(carrier, &operand);
     }
     let carrier = typed
         .type_identity_text(typed.package_qualified_type_identity(resolved_type))
