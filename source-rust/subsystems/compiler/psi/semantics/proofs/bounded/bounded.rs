@@ -38,14 +38,14 @@ pub(crate) mod term_matchers;
 
 pub use admission::{
     AcceptedFact, AcceptedFactRoute, AdmissionEvidence, AdmissionKind, AuthorizedAdmission,
-    ProofEvidenceEnvelope, EvidenceError, EvidenceRoute, Obligation, ObligationClass,
+    EvidenceError, EvidenceRoute, Obligation, ObligationClass, ProofEvidenceEnvelope,
     ProofSystemMarker, verify_obligation, verify_obligation_with_machine_parameters,
 };
 pub use bounded_denotation::{
     BoundedDenotation, BoundedDenotationError, BoundedImplicationType, BoundedTheorem,
     BoundedTheoremError, DataFieldShape, DataSubject, DataSubjectShape, SourceContentTheory,
     SourceIntegerPositions, SourceIntegerTheory, SourceIntegerVocabulary,
-    denote_bounded_proof_evidence, denote_bounded_implication_type, verify_bounded_proof_evidence,
+    denote_bounded_implication_type, denote_bounded_proof_evidence, verify_bounded_proof_evidence,
     verify_bounded_theorem,
 };
 pub use classicality::ProofRuleFoundation;
@@ -97,13 +97,13 @@ pub use mathematical_kernel::{
     QUOTIENT_LIFT_BETA, QUOTIENT_PROJECT, QUOTIENT_PROP_IS_SET, QUOTIENT_SET, QUOTIENT_SOUND,
     QUOTIENT_TRANSPORT, QUOTIENT_TRANSPORT_CONST, QUOTIENT_UNIQUE, QuotientFamily, Signature,
     SignatureCheckError, Sort, Term, TermArena, TermHandle, argument_error_pair_pattern,
-    assumption_closure, proof_evidence_assumption_closure, check_signature,
-    check_signature_with_attribution, check_type, convertible, convertible_retaining,
-    declare_inductive_family, declare_mutual_inductive_family, extend_signature,
-    identity_substitution, infer_sort, infer_type, instantiate, instantiate_levels,
-    judgment_assumption_closure, quotient_scheme, shift, substitute, universe_parameter_arity,
-    verify_mathematical_proof_evidence, verify_mathematical_proof_evidence_batch, weak_head_normalize,
-    weak_head_normalize_retaining,
+    assumption_closure, check_signature, check_signature_with_attribution, check_type, convertible,
+    convertible_retaining, declare_inductive_family, declare_mutual_inductive_family,
+    extend_signature, identity_substitution, infer_sort, infer_type, instantiate,
+    instantiate_levels, judgment_assumption_closure, proof_evidence_assumption_closure,
+    quotient_scheme, shift, substitute, universe_parameter_arity,
+    verify_mathematical_proof_evidence, verify_mathematical_proof_evidence_batch,
+    weak_head_normalize, weak_head_normalize_retaining,
 };
 pub use predicate_denotation::{
     CheckedPredicateDenotations, CheckedValueEquations, OwnedCheckedValueEquations,
@@ -113,8 +113,8 @@ pub use predicate_denotation::{
 };
 pub use proof::subtract_antitone::{UnsignedDifference, unsigned_difference};
 pub use proof::{
-    AcceptedPremise, AcceptedProofRule, ProofEvidenceAcceptance, MathematicalCoreDecision,
-    MathematicalJudgmentReceipt, ProofError, ProofNode, ProofRule, accept_proof_evidence,
+    AcceptedPremise, AcceptedProofRule, MathematicalCoreDecision, MathematicalJudgmentReceipt,
+    ProofError, ProofEvidenceAcceptance, ProofNode, ProofRule, accept_proof_evidence,
     accept_proof_evidence_over_data, accept_proof_evidence_with_machine_parameters,
     case_exhaustion_cases, check_proof_evidence, lift_exact_integer_order,
     lift_fixed_integer_relation, lower_integer_math_literal, lower_integer_math_relation,

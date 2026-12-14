@@ -5,11 +5,11 @@ mod request;
 
 pub use request::{PackageSourceInspectionError, PackageSourceRequest, SourceAdapter};
 
-use report::PackageSourceInspection;
 use build_consent::source_acquisition::git::resolution::resolve_git_source_in_lane;
 use build_consent::source_acquisition::{
     LocalSourceLimits, SourceResolveError, SourceResolver, resolve_local_source,
 };
+use report::PackageSourceInspection;
 
 fn inspect_package_source_with_resolver(
     request: PackageSourceRequest,

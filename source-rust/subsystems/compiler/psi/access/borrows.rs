@@ -103,8 +103,7 @@ pub struct RetainedBorrowContentProjection {
     pub projection: StructuralContentProjection,
 }
 
-pub type RetainedBorrowPlace =
-    semantic_vocabulary::ContentStructuralPlace<RetainedBorrowPlaceRoot>;
+pub type RetainedBorrowPlace = semantic_vocabulary::ContentStructuralPlace<RetainedBorrowPlaceRoot>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RetainedBorrowPlaceRoot {

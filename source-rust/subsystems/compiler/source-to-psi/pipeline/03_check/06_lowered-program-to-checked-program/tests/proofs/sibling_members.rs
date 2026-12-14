@@ -15,7 +15,8 @@ mod program;
 
 use program::Program;
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 /// A model whose uniqueness law follows from what `represents` compares.
 const MODEL: &str = r#"

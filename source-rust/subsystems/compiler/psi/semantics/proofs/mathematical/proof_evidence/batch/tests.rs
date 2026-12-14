@@ -52,8 +52,11 @@ fn batch_shares_exact_signature_across_distinct_arenas_and_checks_each_judgment(
     verify_mathematical_proof_evidence(&mut first, &proof_evidence, &mut single).unwrap();
     let single_steps = DEFAULT_CONVERSION_STEPS - single.remaining();
     let mut batch = Budget::new(DEFAULT_CONVERSION_STEPS);
-    verify_mathematical_proof_evidence_batch(&[(&first, &proof_evidence), (&second, &other)], &mut batch)
-        .unwrap();
+    verify_mathematical_proof_evidence_batch(
+        &[(&first, &proof_evidence), (&second, &other)],
+        &mut batch,
+    )
+    .unwrap();
     let batch_steps = DEFAULT_CONVERSION_STEPS - batch.remaining();
     assert!(
         batch_steps > single_steps,
@@ -117,7 +120,9 @@ fn batch_import_preserves_indices_levels_and_raw_dependency_closure() {
         declaration: 1,
         levels: Vec::new(),
     });
-    proof_evidence.signature.push(Declaration::assumption(0, two));
+    proof_evidence
+        .signature
+        .push(Declaration::assumption(0, two));
     proof_evidence.context = vec![two];
     proof_evidence.term = arena.insert(Term::Variable(0));
     proof_evidence.expected = two;
@@ -244,7 +249,11 @@ fn single_and_batch_share_repeated_closed_applications() {
     );
     assert!(batch.remaining() < DEFAULT_CONVERSION_STEPS);
     assert!(matches!(
-        verify_mathematical_proof_evidence(&mut arena.clone(), &proof_evidence, &mut Budget::new(0),),
+        verify_mathematical_proof_evidence(
+            &mut arena.clone(),
+            &proof_evidence,
+            &mut Budget::new(0),
+        ),
         Err(CoreError::StepCeiling)
     ));
 

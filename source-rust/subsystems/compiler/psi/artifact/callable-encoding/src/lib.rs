@@ -2,11 +2,11 @@
 #![forbid(unsafe_code)]
 
 pub mod catalogs;
-pub mod proof_evidence;
 pub mod contracts;
 pub mod evidence;
 pub mod machine_declarations;
 pub mod proof_declarations;
+pub mod proof_evidence;
 pub mod reach;
 pub mod results;
 pub mod signatures;

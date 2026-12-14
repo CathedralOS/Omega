@@ -13,7 +13,8 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const CONVERSION: &str =
+    include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
 
 const BOTH_WAYS: &str = r#"
 use {omega}/language/core/types/conversion.omg;

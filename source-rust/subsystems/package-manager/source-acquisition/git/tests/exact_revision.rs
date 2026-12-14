@@ -340,12 +340,17 @@ pub(in crate::source_acquisition::git::tests::exact_revision) fn ordinary(
     )
 }
 
-pub(in crate::source_acquisition::git::tests::exact_revision) fn reconnect(fixture: &mut Fixture, original: PathBuf) {
+pub(in crate::source_acquisition::git::tests::exact_revision) fn reconnect(
+    fixture: &mut Fixture,
+    original: PathBuf,
+) {
     std::fs::rename(&fixture.repository, &original).unwrap();
     fixture.repository = original;
 }
 
-pub(in crate::source_acquisition::git::tests::exact_revision) fn assert_transport_failure(error: SourceResolveError) {
+pub(in crate::source_acquisition::git::tests::exact_revision) fn assert_transport_failure(
+    error: SourceResolveError,
+) {
     assert!(matches!(error, SourceResolveError::Git { .. }), "{error:?}");
     assert!(!error.to_string().contains("source.identity"), "{error}");
 }
@@ -413,7 +418,8 @@ pub(in crate::source_acquisition::git::tests::exact_revision) fn incomplete_exac
 
 #[cfg(unix)]
 #[test]
-pub(in crate::source_acquisition::git::tests::exact_revision) fn incomplete_entry_symlink_does_not_remove_its_target() {
+pub(in crate::source_acquisition::git::tests::exact_revision) fn incomplete_entry_symlink_does_not_remove_its_target()
+ {
     let fixture = Fixture::new("retry-entry-symlink");
     let external = fixture.repository.join("not-cache");
     std::fs::create_dir(&external).unwrap();

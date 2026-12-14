@@ -12,12 +12,12 @@ use crate::{
     RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
     validate_relocation_free_object_from_text,
 };
+use published_object::issuer::OBJECT_PUBLISHER;
 use published_object::placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use published_object::{
     BodyPublication, ObjectPublication, PublishedFunctionObject,
     RelocationFreeObjectContainerError, StagedOptimizedRelocationFreeObjectContainer,
 };
-use published_object::issuer::OBJECT_PUBLISHER;
 use std::sync::Arc;
 
 pub(crate) fn publish_function_object(

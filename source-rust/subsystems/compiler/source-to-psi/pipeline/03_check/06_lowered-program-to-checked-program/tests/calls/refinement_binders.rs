@@ -12,7 +12,8 @@ mod program;
 use program::{Program, Verdict};
 use terminal_check_tables::RefusalReason;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const CONVERSION: &str =
+    include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
 
 /// `WriteSame` implements only `TryFrom`, and its `reaches none` fits the
 /// refinement's `machine * reaches none`. `use_it` calls it through the
@@ -179,7 +180,8 @@ Selected<T> satisfies Base<T> {
     );
 }
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 /// A trait law that calls through its refinement-bounded evidence binder,
 /// and an implementation that discharges it at a selected base record.

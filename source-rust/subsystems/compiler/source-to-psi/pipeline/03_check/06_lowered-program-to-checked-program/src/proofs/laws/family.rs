@@ -260,7 +260,14 @@ pub(super) fn prove_family(
         MathematicalProofEvidence::with_signature(local, Vec::new(), induction.theorem, statement);
     let receipt =
         MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
-    judged(arena, law, &proof_evidence, receipt, &check, Some(law.machine))
+    judged(
+        arena,
+        law,
+        &proof_evidence,
+        receipt,
+        &check,
+        Some(law.machine),
+    )
 }
 
 /// A proof of `goal` from `hypotheses` by rewriting with them, as a function
@@ -337,15 +344,14 @@ pub(super) fn judged(
     check: &Budget,
     theorem: Option<symbols::SymbolHandle>,
 ) -> Result<LawJudgment, Failure> {
-    let bytes =
-        terminal_codec::encode_mathematical_proof_evidence(arena, proof_evidence).map_err(|_| {
-            Failure {
-                case: None,
-                cause: UnprovedCause::KernelRefused,
-                detail: "could not encode the judged mathematical term".to_owned(),
-                call: None,
-            }
-        })?;
+    let bytes = terminal_codec::encode_mathematical_proof_evidence(arena, proof_evidence).map_err(
+        |_| Failure {
+            case: None,
+            cause: UnprovedCause::KernelRefused,
+            detail: "could not encode the judged mathematical term".to_owned(),
+            call: None,
+        },
+    )?;
     Ok(LawJudgment {
         machine: law.machine_name.clone(),
         clause: law.clause,
@@ -416,7 +422,8 @@ pub(super) fn prove_integers(
             codomain: proved,
         });
     }
-    let proof_evidence = MathematicalProofEvidence::with_signature(local, Vec::new(), proof, proved);
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(local, Vec::new(), proof, proved);
     let selected: Vec<u32> = (first..first + total as u32).collect();
     let abstracted = mathematical_kernel::abstract_proof_evidence_assumptions(
         arena,

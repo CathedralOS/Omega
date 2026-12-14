@@ -301,7 +301,9 @@ pub(crate) fn first_regular_descendant(root: &Path) -> PathBuf {
 
 #[cfg(unix)]
 pub(crate) fn shell_command(script: &str) -> bounded_process::BoundedProcessPrepared {
-    use crate::source_acquisition::git::execution::{ResolverExecutionBackend, ResolverExecutionPhase};
+    use crate::source_acquisition::git::execution::{
+        ResolverExecutionBackend, ResolverExecutionPhase,
+    };
 
     let temporary_root = std::env::temp_dir()
         .canonicalize()

@@ -1,7 +1,7 @@
 use mathematical_kernel::{
-    Budget, ProofEvidenceAbstractionError, Context, Declaration, Level, MathematicalProofEvidence,
-    MathematicalJudgmentType, Sort, Term, TermArena, TermHandle, abstract_proof_evidence_assumptions,
-    abstract_judgment_type, proof_evidence_assumption_closure, check_type,
+    Budget, Context, Declaration, Level, MathematicalJudgmentType, MathematicalProofEvidence,
+    ProofEvidenceAbstractionError, Sort, Term, TermArena, TermHandle, abstract_judgment_type,
+    abstract_proof_evidence_assumptions, check_type, proof_evidence_assumption_closure,
 };
 
 fn constant(arena: &mut TermArena, declaration: u32) -> TermHandle {
@@ -120,7 +120,8 @@ fn independent_theory_keeps_its_assumption_identity() {
         relation,
     );
     let output =
-        abstract_proof_evidence_assumptions(&mut arena, &input, &[1], &mut Budget::default()).unwrap();
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[1], &mut Budget::default())
+            .unwrap();
     assert_eq!(output.retained_declarations, [Some(0), None]);
     assert_eq!(
         proof_evidence_assumption_closure(&arena, &output.proof_evidence)
@@ -151,7 +152,8 @@ fn a_dependent_definition_follows_its_subject_without_a_new_grant() {
         relation,
     );
     let output =
-        abstract_proof_evidence_assumptions(&mut arena, &input, &[0], &mut Budget::default()).unwrap();
+        abstract_proof_evidence_assumptions(&mut arena, &input, &[0], &mut Budget::default())
+            .unwrap();
     assert!(output.proof_evidence.signature.is_empty());
     assert!(proof_evidence_assumption_closure(&arena, &output.proof_evidence).is_empty());
 }

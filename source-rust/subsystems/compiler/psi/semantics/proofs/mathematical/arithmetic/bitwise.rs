@@ -405,7 +405,6 @@ pub(super) fn emit_bitwise_ops(
     })
 }
 
-
 mod binary_add_laws;
 mod laws;
 

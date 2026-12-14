@@ -12,7 +12,9 @@ pub(crate) struct SourceIdentityHasher {
 
 impl SourceIdentityHasher {
     pub(crate) fn new(entry_count: usize) -> Self {
-        let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"omega-source-tree-v4\0");
+        let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(
+            b"omega-source-tree-v4\0",
+        );
         hasher.u64(entry_count as u64);
         Self {
             hasher,

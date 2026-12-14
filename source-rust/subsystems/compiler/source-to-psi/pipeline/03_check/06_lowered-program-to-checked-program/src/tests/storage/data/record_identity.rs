@@ -71,13 +71,19 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
         };
         let mut decoded =
             terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
-        assert!(decoded.proof_evidence.signature.iter().any(|entry| matches!(
-            entry.kind,
-            proof_admission::DeclarationKind::Inductive {
-                num_constructors: 2,
-                ..
-            }
-        )));
+        assert!(
+            decoded
+                .proof_evidence
+                .signature
+                .iter()
+                .any(|entry| matches!(
+                    entry.kind,
+                    proof_admission::DeclarationKind::Inductive {
+                        num_constructors: 2,
+                        ..
+                    }
+                ))
+        );
         proof_admission::verify_mathematical_proof_evidence(
             &mut decoded.arena,
             &decoded.proof_evidence,

@@ -11,8 +11,10 @@ mod source;
 
 use source::{Program, Verdict};
 
-const EQUALITY: &str = include_str!("../../../../../../../../../source/library/core/proof/equality.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
+const EQUALITY: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/equality.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 fn checked(main: &str) -> Result<Verdict, source::EarlierRefusal> {
     Program::try_of(&[
@@ -1098,8 +1100,10 @@ fn the_selected_field_law_proves_the_enclosing_structural_law() {
     for kind in ["EqualImpliesIdentity", "IdentityImpliesEqual"] {
         let inner =
             field_law("value: i32;", "left.value == right.value", kind).replace("Coin", "Inner");
-        let outer = synthesized("inner: Inner;", kind, "")
-            .replace("use {omega}/language/core/proof/foundation.omg as proof;", "");
+        let outer = synthesized("inner: Inner;", kind, "").replace(
+            "use {omega}/language/core/proof/foundation.omg as proof;",
+            "",
+        );
         accepted(&format!("{inner}\n{outer}"));
     }
     let inner = field_law(
@@ -1108,8 +1112,10 @@ fn the_selected_field_law_proves_the_enclosing_structural_law() {
         "IdentityImpliesEqual",
     )
     .replace("Coin", "Inner");
-    let outer = synthesized("inner: Inner;", "EqualImpliesIdentity", "")
-        .replace("use {omega}/language/core/proof/foundation.omg as proof;", "");
+    let outer = synthesized("inner: Inner;", "EqualImpliesIdentity", "").replace(
+        "use {omega}/language/core/proof/foundation.omg as proof;",
+        "",
+    );
     assert!(!unproved(&format!("{inner}\n{outer}")).is_empty());
 }
 
@@ -1152,7 +1158,9 @@ fn a_record_comparison_proves_both_identity_laws_for_a_payload_free_sum() {
 }
 
 fn template(body: &str) -> String {
-    format!("use {{omega}}/language/core/proof/foundation.omg as proof;\nmachine entry() {{}}\n{body}")
+    format!(
+        "use {{omega}}/language/core/proof/foundation.omg as proof;\nmachine entry() {{}}\n{body}"
+    )
 }
 
 #[test]

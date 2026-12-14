@@ -25,11 +25,11 @@ pub use bindings::PackageSourceBindings;
 pub(crate) use order::dependency_first_package_order;
 
 use crate::review::CompileResolvedPackageReviewsError;
+use build_consent::filesystem_authority::FilesystemSponsor;
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::{
     BuildEvaluationSponsorLimits, EvaluationMeasurementIdentity, TerminalStorageScheduleIdentity,
 };
-use build_consent::filesystem_authority::FilesystemSponsor;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

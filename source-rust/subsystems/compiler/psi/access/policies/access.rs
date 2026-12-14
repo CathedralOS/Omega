@@ -2,11 +2,11 @@
 //! These descriptive values cannot admit a placement or authorize live access.
 #![forbid(unsafe_code)]
 
-#[path = "../extents/src/lib.rs"]
-pub mod extent_contracts;
 mod access_operations;
 mod boundary_reach;
 mod diagnostic;
+#[path = "../extents/src/lib.rs"]
+pub mod extent_contracts;
 mod fields;
 mod normalized_identity;
 mod observation;

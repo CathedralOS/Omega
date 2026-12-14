@@ -1,5 +1,5 @@
 use super::{
-    ProofEvidenceAcceptance, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
+    ProofError, ProofEvidenceAcceptance, ProofNode, ProofRule, Proposition, PropositionContext,
     accept_proof_evidence,
 };
 use crate::proof::assumption_proof;

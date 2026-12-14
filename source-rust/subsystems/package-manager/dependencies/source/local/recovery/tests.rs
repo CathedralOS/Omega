@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::declarations::dependencies::read::DependencySourceRequest;
-use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits, PrimaryGitChoices};
+use build_consent::source_acquisition::{
+    ExternalSourceContext, LocalSourceLimits, PrimaryGitChoices,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -110,7 +110,8 @@ fn the_kernel_judges_peano_addition_associative_by_induction() {
         receipt.declarations, receipt.arena_slots, law.conversion_steps
     );
 
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,
@@ -425,7 +426,8 @@ fn right_distributivity_regroups_under_the_associativity_law_of_its_conformance(
         receipt.declarations, receipt.arena_slots, law.conversion_steps
     );
 
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,
@@ -436,7 +438,8 @@ fn right_distributivity_regroups_under_the_associativity_law_of_its_conformance(
     let declarations = &checked.proof_evidence.signature;
     // The one assumption is associativity of the operation the law's
     // statement adds with. The body never names it; the proof term does.
-    let closure = proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
+    let closure =
+        proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
     let [assumed] = closure[..] else {
         panic!("one assumption: {closure:?}")
     };
@@ -729,7 +732,8 @@ fn left_distributivity_reorders_under_the_commutativity_law_of_its_conformance()
     let declarations = &checked.proof_evidence.signature;
     // Its two assumptions are commutativity and associativity of one
     // operation. The body names neither; the proof term does.
-    let closure = proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
+    let closure =
+        proof_admission::proof_evidence_assumption_closure(arena, &checked.proof_evidence);
     let mut laws: Vec<_> = closure
         .iter()
         .map(|&assumed| {

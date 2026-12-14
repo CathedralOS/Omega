@@ -130,7 +130,9 @@ impl PackageSourceCustody {
         self.preparing_source.as_ref()
     }
 
-    pub fn captured_source(&self) -> Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>> {
+    pub fn captured_source(
+        &self,
+    ) -> Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>> {
         self.captured_source.as_ref()
     }
 

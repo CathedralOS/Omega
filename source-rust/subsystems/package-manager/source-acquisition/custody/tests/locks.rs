@@ -1,13 +1,13 @@
 // Unit tests for cache lock path-identity verification, cold-key creation race
 // contention, lock wait deadlines, and namespace/invalidation error precedence.
 
+#[cfg(unix)]
+use super::{GitExecutor, cache_invalid, reconcile_git_cache_operation_result};
 use super::{
-    StorageCustodyKind, StorageEntryLock, SourceResolveError, create_private_dir,
+    SourceResolveError, StorageCustodyKind, StorageEntryLock, create_private_dir,
     create_private_dir_all, open_absolute_directory_nofollow, temp_root,
     verify_cache_lock_path_identity, verify_cache_lock_path_identity_for_test,
 };
-#[cfg(unix)]
-use super::{GitExecutor, cache_invalid, reconcile_git_cache_operation_result};
 #[cfg(unix)]
 use std::path::Path;
 #[cfg(unix)]

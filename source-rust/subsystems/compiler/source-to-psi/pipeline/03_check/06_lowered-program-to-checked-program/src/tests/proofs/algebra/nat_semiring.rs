@@ -132,7 +132,8 @@ fn a_program_over_the_library_nat_gets_its_whole_semiring_conformance() {
     // a commutativity or associativity law of the library's conformance.
     let own = law("relies_on_the_semiring");
     assert!(matches!(own.decision, MathematicalCoreDecision::Judged(_)));
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&own.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&own.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,

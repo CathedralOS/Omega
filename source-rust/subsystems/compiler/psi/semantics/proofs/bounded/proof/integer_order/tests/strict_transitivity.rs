@@ -1,5 +1,7 @@
 use crate::proof::{assumption_proof, semantic_axiom_proof};
-use crate::{ProofNode, ProofRule, check_proof_evidence, lift_fixed_integer_relation, value_context};
+use crate::{
+    ProofNode, ProofRule, check_proof_evidence, lift_fixed_integer_relation, value_context,
+};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
 };

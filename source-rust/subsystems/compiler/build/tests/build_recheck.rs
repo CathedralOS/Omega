@@ -124,8 +124,7 @@ machine build(builder: @mutable BuildPlan) {
         recheck::has_product_scope_files(&product),
         "Product assembly includes Product sources"
     );
-    let (owed, token) =
-        recheck::owed_recheck(&product).expect("provisional owner owes recheck");
+    let (owed, token) = recheck::owed_recheck(&product).expect("provisional owner owes recheck");
     assert!(
         !owed.has_product_scope_files(),
         "BuildRecheck must exclude all Product-scope sources"
@@ -205,8 +204,7 @@ machine build(builder: @mutable BuildPlan) {
     );
     assert_eq!(recheck::constants_read_len(&product), 2);
 
-    let (owed, _) =
-        recheck::owed_recheck(&product).expect("user Build constants owe recheck");
+    let (owed, _) = recheck::owed_recheck(&product).expect("user Build constants owe recheck");
     assert!(
         !owed.has_product_scope_files(),
         "BuildRecheck must exclude Product-scope sources"

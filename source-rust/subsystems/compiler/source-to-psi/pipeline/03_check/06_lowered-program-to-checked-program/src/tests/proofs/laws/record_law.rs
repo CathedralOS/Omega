@@ -102,7 +102,8 @@ fn laws_about_a_record_of_mathematical_values_are_judged() {
         .iter()
         .find(|law| law.machine == "swap_twice")
         .unwrap();
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,

@@ -1,7 +1,9 @@
 // Windows direct-child custody verification tests
 // (`verify_retained_cache_child_custody_root`).
 
-use crate::source_acquisition::custody::tree::{StorageCustodyKind, verify_retained_cache_child_custody_root};
+use crate::source_acquisition::custody::tree::{
+    StorageCustodyKind, verify_retained_cache_child_custody_root,
+};
 use crate::source_acquisition::test_support::temp_root;
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 

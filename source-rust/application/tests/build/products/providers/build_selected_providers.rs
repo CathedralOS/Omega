@@ -472,8 +472,8 @@ fn a_selected_provider_writes_through_a_placed_view() {
 
 #[test]
 fn a_checked_provider_calls_each_callback_with_its_original_arguments() {
-    let sample = support::repository_root()
-        .join("samples/spec/language/dynamic_trait_dispatch/target_body");
+    let sample =
+        support::repository_root().join("samples/spec/language/dynamic_trait_dispatch/target_body");
     let program = std::fs::read_to_string(sample.join("main.omg")).unwrap();
     let build = std::fs::read_to_string(sample.join("build.omg")).unwrap();
     for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
@@ -723,8 +723,8 @@ fn a_resident_index_alias_preserves_its_imported_value_type() {
     // Exercise the original sample's layout, domain and resource profile in a
     // selected provider, ahead of the independent vacancy and loan judgments
     // in the sample's allocating entry.
-    let sample = support::repository_root()
-        .join("samples/spec/resources/resident_backing/local/main.omg");
+    let sample =
+        support::repository_root().join("samples/spec/resources/resident_backing/local/main.omg");
     let sample = std::fs::read_to_string(sample).unwrap();
     let (definitions, _) = sample
         .split_once("\nboundary trait NativeAllocation {")

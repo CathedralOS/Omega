@@ -9,8 +9,8 @@ use super::{
 use crate::declarations::PackageKey;
 use crate::lock::PackageAcceptanceRow;
 use crate::resolution::graph::CanonicalSourceClosureSubjectLimits;
-use review_evidence::record::{PackagePolicyRowLimits, PackagePolicyRowUsage};
 use build_consent::source_acquisition::SourceLineage;
+use review_evidence::record::{PackagePolicyRowLimits, PackagePolicyRowUsage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PackagePolicyChangeLimits {

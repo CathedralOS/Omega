@@ -14,9 +14,13 @@ use super::acquisition::{
 use super::selection::{ExactGitRevision, GitRevisionSelection};
 use super::workspace_member::{declarations, materialize_member};
 use crate::source_acquisition::git::executable::selection::resolver_package_controlled_roots;
-use crate::source_acquisition::git::objects::{AuthenticatedGitTreeInspection, inspect_git_tree_graph};
+use crate::source_acquisition::git::objects::{
+    AuthenticatedGitTreeInspection, inspect_git_tree_graph,
+};
 use crate::source_acquisition::git::request::GitSourceRequest;
-use crate::source_acquisition::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits};
+use crate::source_acquisition::git::workspace::{
+    GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits,
+};
 use crate::source_acquisition::{
     GitCommitId, GitTreeId, LocalSourceLimits, ResolvedGitSource, SourceRelativePath,
     SourceResolveError, SourceResolver,

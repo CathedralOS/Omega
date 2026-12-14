@@ -3,8 +3,8 @@
 // dependency acquisitions, and independent component descriptions.
 
 use super::display_identity;
-use crate::{AcceptedSemanticBindingRole, BuildDeclarationKind};
 use crate::build_declarations::DependencyPurpose;
+use crate::{AcceptedSemanticBindingRole, BuildDeclarationKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use std::fmt;
 use std::path::PathBuf;

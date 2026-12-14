@@ -136,7 +136,8 @@ fn a_law_about_every_machine_of_a_signature_is_judged() {
     assert_eq!((receipt.context_depth, receipt.assumption_closure), (0, 0));
     // The statement the kernel judged is for every function from the data
     // to itself: its first binder is that function type.
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,

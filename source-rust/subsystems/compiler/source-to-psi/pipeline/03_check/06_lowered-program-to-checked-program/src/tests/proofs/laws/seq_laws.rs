@@ -269,7 +269,8 @@ fn verify_forged(
         .iter()
         .find(|law| law.machine == "reverse_reverse")
         .expect("the law is judged");
-    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut decoded =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     // The block's recursor: the one whose family has a uniform parameter.
     let signature = &mut decoded.proof_evidence.signature;
     let recursor = signature
@@ -388,7 +389,8 @@ ensures |proof|::Identity::<List<T>>(xs, xs) {}
     let accepted = judged(SOURCE);
     let sig = signature(&accepted);
     let law = sig.laws.iter().find(|law| law.machine == "same").unwrap();
-    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let mut checked =
+        terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
         &checked.proof_evidence,
@@ -441,8 +443,10 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
             &mut Default::default(),
         )
         .unwrap();
-        let closure =
-            proof_admission::proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
+        let closure = proof_admission::proof_evidence_assumption_closure(
+            &decoded.arena,
+            &decoded.proof_evidence,
+        );
         let mut citations = Vec::new();
         let mut element_types = Vec::new();
         for index in closure {
@@ -487,8 +491,11 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
                     "induction requires no axiom about the elements"
                 );
                 helper_keys.push(
-                    terminal_codec::theorem_implication_key(&decoded.arena, &decoded.proof_evidence)
-                        .unwrap(),
+                    terminal_codec::theorem_implication_key(
+                        &decoded.arena,
+                        &decoded.proof_evidence,
+                    )
+                    .unwrap(),
                 );
             }
             "reverse_reverse" => {

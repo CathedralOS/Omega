@@ -20,8 +20,8 @@ use crate::build_output::portable_paths::{canonical_relative_path, reserve_path_
 use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES, diagnostics, finish_commitment,
 };
-use diagnostics::Diagnostic;
 use crate::filesystem_authority::FilesystemSponsor;
+use diagnostics::Diagnostic;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;

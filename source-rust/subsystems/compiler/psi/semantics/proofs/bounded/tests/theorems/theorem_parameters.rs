@@ -85,8 +85,9 @@ fn fixed_subjects_carrier_bounds_and_even_unused_premises_are_bound() {
         theorem.denotation.arena.get(body),
         Term::Squash { .. }
     ));
-    let context = Context::empty()
-        .with_signature(Signature::from_declarations(proof_evidence.signature.clone()));
+    let context = Context::empty().with_signature(Signature::from_declarations(
+        proof_evidence.signature.clone(),
+    ));
     assert!(
         infer_sort(
             &mut theorem.denotation.arena,
@@ -232,8 +233,9 @@ fn a_hypothesis_binds_between_the_subjects_and_the_premises() {
         theorem.denotation.arena.get(proved[3]),
         Term::Pi { .. }
     ));
-    let context = Context::empty()
-        .with_signature(Signature::from_declarations(proof_evidence.signature.clone()));
+    let context = Context::empty().with_signature(Signature::from_declarations(
+        proof_evidence.signature.clone(),
+    ));
     infer_sort(
         &mut theorem.denotation.arena,
         &context,

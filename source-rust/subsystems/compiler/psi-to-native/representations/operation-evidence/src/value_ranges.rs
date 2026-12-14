@@ -128,8 +128,10 @@ impl ValueRange {
 
     /// Exact (Stage-03 overflow-checked) integer addition within `carrier`.
     pub const fn add_exact(self, other: Self, carrier: Self) -> Option<Self> {
-        let (Some(lo), Some(hi)) = (self.min.checked_add(other.min), self.max.checked_add(other.max))
-        else {
+        let (Some(lo), Some(hi)) = (
+            self.min.checked_add(other.min),
+            self.max.checked_add(other.max),
+        ) else {
             return Some(carrier);
         };
         match Self::new(lo, hi) {
@@ -141,9 +143,10 @@ impl ValueRange {
     /// Wrapping integer addition within `carrier`: returns the tight sum when
     /// no wrap is possible, otherwise widens soundly to `carrier`.
     pub const fn add_wrapping(self, other: Self, carrier: Self) -> Self {
-        if let (Some(lo), Some(hi)) =
-            (self.min.checked_add(other.min), self.max.checked_add(other.max))
-            && lo >= carrier.min
+        if let (Some(lo), Some(hi)) = (
+            self.min.checked_add(other.min),
+            self.max.checked_add(other.max),
+        ) && lo >= carrier.min
             && hi <= carrier.max
         {
             Self { min: lo, max: hi }
@@ -154,8 +157,10 @@ impl ValueRange {
 
     /// Exact (Stage-03 overflow-checked) integer subtraction within `carrier`.
     pub const fn sub_exact(self, other: Self, carrier: Self) -> Option<Self> {
-        let (Some(lo), Some(hi)) = (self.min.checked_sub(other.max), self.max.checked_sub(other.min))
-        else {
+        let (Some(lo), Some(hi)) = (
+            self.min.checked_sub(other.max),
+            self.max.checked_sub(other.min),
+        ) else {
             return Some(carrier);
         };
         match Self::new(lo, hi) {
@@ -166,9 +171,10 @@ impl ValueRange {
 
     /// Wrapping integer subtraction within `carrier`.
     pub const fn sub_wrapping(self, other: Self, carrier: Self) -> Self {
-        if let (Some(lo), Some(hi)) =
-            (self.min.checked_sub(other.max), self.max.checked_sub(other.min))
-            && lo >= carrier.min
+        if let (Some(lo), Some(hi)) = (
+            self.min.checked_sub(other.max),
+            self.max.checked_sub(other.min),
+        ) && lo >= carrier.min
             && hi <= carrier.max
         {
             Self { min: lo, max: hi }
@@ -328,17 +334,8 @@ impl ValueRange {
 
     /// Left-shift transfer function for a non-negative value and shift count
     /// within `0..carrier_bits`, widening to `carrier` if any bit could overflow.
-    pub const fn shift_left_checked(
-        self,
-        shift: Self,
-        carrier: Self,
-        carrier_bits: u8,
-    ) -> Self {
-        if self.min >= 0
-            && shift.min >= 0
-            && shift.max < carrier_bits as i128
-            && carrier.max >= 0
-        {
+    pub const fn shift_left_checked(self, shift: Self, carrier: Self, carrier_bits: u8) -> Self {
+        if self.min >= 0 && shift.min >= 0 && shift.max < carrier_bits as i128 && carrier.max >= 0 {
             let k_min = shift.min as u32;
             let k_max = shift.max as u32;
             if self.max <= (carrier.max >> k_max) {
@@ -427,7 +424,11 @@ impl ValueRange {
     }
 
     /// Refines `(self, other)` along the `branch_taken` edge of `self == other`.
-    pub const fn refine_equal(self, other: Self, branch_taken: bool) -> (Option<Self>, Option<Self>) {
+    pub const fn refine_equal(
+        self,
+        other: Self,
+        branch_taken: bool,
+    ) -> (Option<Self>, Option<Self>) {
         if branch_taken {
             let common = self.intersect(other);
             (common, common)
@@ -454,11 +455,17 @@ impl ValueRange {
     ) -> (Option<Self>, Option<Self>) {
         if branch_taken {
             let left = match other.max.checked_sub(1) {
-                Some(hi) => self.intersect(Self { min: i128::MIN, max: hi }),
+                Some(hi) => self.intersect(Self {
+                    min: i128::MIN,
+                    max: hi,
+                }),
                 None => None,
             };
             let right = match self.min.checked_add(1) {
-                Some(lo) => other.intersect(Self { min: lo, max: i128::MAX }),
+                Some(lo) => other.intersect(Self {
+                    min: lo,
+                    max: i128::MAX,
+                }),
                 None => None,
             };
             (left, right)
@@ -495,11 +502,17 @@ impl ValueRange {
         } else {
             // !(self <= other) <=> self > other
             let left = match other.min.checked_add(1) {
-                Some(lo) => self.intersect(Self { min: lo, max: i128::MAX }),
+                Some(lo) => self.intersect(Self {
+                    min: lo,
+                    max: i128::MAX,
+                }),
                 None => None,
             };
             let right = match self.max.checked_sub(1) {
-                Some(hi) => other.intersect(Self { min: i128::MIN, max: hi }),
+                Some(hi) => other.intersect(Self {
+                    min: i128::MIN,
+                    max: hi,
+                }),
                 None => None,
             };
             (left, right)
@@ -1614,10 +1627,7 @@ mod tests {
 
         // Shift right on [0, 255] >> 3 -> [0, 31], and negative arithmetic shift [-16, -8] >> [1, 2] -> [-8, -2].
         let shift3 = ValueRange::new(3, 3).unwrap();
-        assert_eq!(
-            masked.shift_right(shift3, 64, true),
-            ValueRange::new(0, 31)
-        );
+        assert_eq!(masked.shift_right(shift3, 64, true), ValueRange::new(0, 31));
         let neg_range = ValueRange::new(-16, -8).unwrap();
         assert_eq!(
             neg_range.shift_right(ValueRange::new(1, 2).unwrap(), 64, true),
@@ -1629,7 +1639,9 @@ mod tests {
         let one = ValueRange::new(1, 1).unwrap();
         assert_eq!(near_max.add_wrapping(one, i64_carrier), i64_carrier);
         assert_eq!(
-            ValueRange::new(0, 63).unwrap().add_wrapping(one, i64_carrier),
+            ValueRange::new(0, 63)
+                .unwrap()
+                .add_wrapping(one, i64_carrier),
             ValueRange::new(1, 64).unwrap()
         );
         // Exact add intersects with carrier (Stage 03 proved no overflow).
@@ -1640,9 +1652,11 @@ mod tests {
 
         // Checked left shift widens when overflow is possible.
         assert_eq!(
-            ValueRange::new(0, 255)
-                .unwrap()
-                .shift_left_checked(ValueRange::new(2, 2).unwrap(), u64_carrier, 64),
+            ValueRange::new(0, 255).unwrap().shift_left_checked(
+                ValueRange::new(2, 2).unwrap(),
+                u64_carrier,
+                64
+            ),
             ValueRange::new(0, 1020).unwrap()
         );
         assert_eq!(

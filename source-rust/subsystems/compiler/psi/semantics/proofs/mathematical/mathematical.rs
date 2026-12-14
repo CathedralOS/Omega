@@ -4,12 +4,6 @@
 
 #[path = "arithmetic/arithmetic.rs"]
 pub mod arithmetic;
-#[path = "proof_evidence/proof_evidence.rs"]
-mod proof_evidence;
-#[path = "proof_evidence/abstraction.rs"]
-mod proof_evidence_abstraction;
-#[path = "proof_evidence/strict.rs"]
-mod proof_evidence_strict;
 mod conversion;
 #[path = "inductive/indexed_data.rs"]
 mod indexed_data;
@@ -17,6 +11,12 @@ mod indexed_data;
 mod inductive;
 #[path = "inductive/plain_data.rs"]
 mod plain_data;
+#[path = "proof_evidence/proof_evidence.rs"]
+mod proof_evidence;
+#[path = "proof_evidence/abstraction.rs"]
+mod proof_evidence_abstraction;
+#[path = "proof_evidence/strict.rs"]
+mod proof_evidence_strict;
 #[path = "quotient/quotient.rs"]
 mod quotient;
 pub mod scheme_dsl;
@@ -33,20 +33,6 @@ mod typing;
 #[path = "unit_tests/unit_tests.rs"]
 mod unit_tests;
 
-pub use proof_evidence::{
-    MathematicalProofEvidence, MathematicalProofEvidenceBatchError, proof_evidence_assumption_closure,
-    proof_evidence_assumption_closure_count, proof_evidence_type_signature_prefix,
-    verify_mathematical_proof_evidence, verify_mathematical_proof_evidence_batch,
-};
-pub use proof_evidence_abstraction::{
-    AbstractedProofEvidence, AbstractedType, ProofEvidenceAbstractionError, MathematicalJudgmentType,
-    abstract_proof_evidence_assumptions, abstract_definition_parameters, abstract_judgment_type,
-    quantify_declaration_parameters,
-};
-pub use proof_evidence_strict::{
-    StrictAndAbstractError, StrictProofEvidenceError, strict_and_abstract_proof_evidence,
-    strict_proof_evidence_context,
-};
 pub use conversion::Budget;
 pub use conversion::{
     DEFAULT_CONVERSION_STEPS, convertible, convertible_retaining, weak_head_normalize,
@@ -58,6 +44,21 @@ pub use indexed_data::{
 };
 pub use inductive::{declare_inductive_family, declare_mutual_inductive_family};
 pub use plain_data::{GenericPlainData, GenericPlainField, PlainData, PlainField};
+pub use proof_evidence::{
+    MathematicalProofEvidence, MathematicalProofEvidenceBatchError,
+    proof_evidence_assumption_closure, proof_evidence_assumption_closure_count,
+    proof_evidence_type_signature_prefix, verify_mathematical_proof_evidence,
+    verify_mathematical_proof_evidence_batch,
+};
+pub use proof_evidence_abstraction::{
+    AbstractedProofEvidence, AbstractedType, MathematicalJudgmentType,
+    ProofEvidenceAbstractionError, abstract_definition_parameters, abstract_judgment_type,
+    abstract_proof_evidence_assumptions, quantify_declaration_parameters,
+};
+pub use proof_evidence_strict::{
+    StrictAndAbstractError, StrictProofEvidenceError, strict_and_abstract_proof_evidence,
+    strict_proof_evidence_context,
+};
 pub use quotient::{
     EquivalenceProofs, QUOTIENT, QUOTIENT_BETA, QUOTIENT_BOX_PROP, QUOTIENT_COVERAGE,
     QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_CANCEL, QUOTIENT_ID_SYM, QUOTIENT_ID_TRANS,

@@ -80,8 +80,12 @@ fn produce(build: &str) -> source_compiler::publication::ProducedTerminalProgram
             .unwrap();
         match &mut syntax {
             None => {
-                syntax =
-                    Some(crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap())
+                syntax = Some(
+                    crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(
+                        id, &tokens,
+                    )
+                    .unwrap(),
+                )
             }
             Some(syntax) => {
                 crate::build_execution::frontend_fixture::parse(syntax, id, &tokens).unwrap();

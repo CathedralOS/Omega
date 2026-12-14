@@ -2,7 +2,7 @@
 // and replaced staging directory names.
 
 use super::{
-    StorageCustodyKind, PendingCacheEntry, SourceResolveError, open_absolute_directory_nofollow,
+    PendingCacheEntry, SourceResolveError, StorageCustodyKind, open_absolute_directory_nofollow,
     publish_cache_directory, temp_root,
 };
 use std::ffi::OsStr;

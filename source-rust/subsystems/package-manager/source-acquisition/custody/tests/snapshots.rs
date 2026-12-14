@@ -4,7 +4,7 @@
 #[cfg(unix)]
 use super::open_absolute_directory_nofollow;
 use super::{
-    StorageCustodyKind, GIT_CACHE_SNAPSHOTS, PendingMaterializedSnapshot, SourceResolveError,
+    GIT_CACHE_SNAPSHOTS, PendingMaterializedSnapshot, SourceResolveError, StorageCustodyKind,
     make_tree_owner_writable, open_verified_git_repository, primed_git_cache, remove_fixture,
     temp_root, write_snapshot_file_from_open_root,
 };
@@ -120,9 +120,12 @@ fn materialized_snapshot_publication_rejects_a_replaced_stage_name() {
     let root = temp_root("replaced-materialized-stage");
     let snapshots = root.join("snapshots");
     create_private_dir_all(&snapshots).expect("create snapshot parent");
-    let mut pending =
-        PendingMaterializedSnapshot::create(StorageCustodyKind::Git, &snapshots, ".tree-test.stage")
-            .expect("create retained materialization stage");
+    let mut pending = PendingMaterializedSnapshot::create(
+        StorageCustodyKind::Git,
+        &snapshots,
+        ".tree-test.stage",
+    )
+    .expect("create retained materialization stage");
     let displaced = snapshots.join("displaced-stage");
     std::fs::rename(&pending.root, &displaced).expect("displace retained stage name");
     create_private_dir(&pending.root).expect("create replacement stage directory");

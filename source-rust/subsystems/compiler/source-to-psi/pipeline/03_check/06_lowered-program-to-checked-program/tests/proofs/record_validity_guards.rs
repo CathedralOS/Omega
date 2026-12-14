@@ -16,7 +16,8 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const CONVERSION: &str =
+    include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
 
 const HELPER: &str = r#"
 data Frame [copy] { tag: u8; first: u8; }
