@@ -65,7 +65,7 @@ public machine test_machine_sequence_and_unparsed_input()
     check(text.roots.count == 2 && text.roots.used == 2);
     check(|syntax|::parse_text("machine self() {}", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.count == 0 && text.roots.used == 0);
-    check(|syntax|::parse_text("machine f() {} machine g(x: u8) {}", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() {} machine g(x: u8) { x }", @mutable text) in |syntax|::ParseResult::Incomplete);
     check(text.roots.count == 0 && text.roots.used == 0);
     check(|syntax|::parse_text("machine f() { bad; }", @mutable text) in |syntax|::ParseResult::Incomplete);
     check(|syntax|::parse_text("machine f() {", @mutable text) in |syntax|::ParseResult::Incomplete);
