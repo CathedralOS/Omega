@@ -36,30 +36,28 @@ public data KeywordMatch [copy] {
     kind: u8;
 }
 
-machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+// Compare a borrowed token spelling with a keyword or contextual word.
+public machine lexeme_equals(
+    lexeme: @[u8],
+    word: @[u8]
 ) -> bool {
-    match a.length == b.length {
-        true -> scan(a, b, 0u64),
-        _ -> false
+    match lexeme.length == word.length {
+        true -> scan(lexeme, word, 0u64),
+        false -> false
     }
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        lexeme: @[u8],
+        word: @[u8],
+        index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates by a.length - i
+        requires index <= lexeme.length && lexeme.length == word.length
+        terminates by lexeme.length - index
     {
-        transition i < a.length {
-            true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition {
+            index == lexeme.length -> true,
+            lexeme[index] != word[index] -> false,
+            _ -> scan(lexeme, word, index + 1u64)
         }
     }
 }
@@ -81,19 +79,19 @@ public machine keyword_from_lexeme(
 ) -> KeywordMatch {
     match lexeme.length {
         2u64 ->
-            match bytes_eq(lexeme, "as") {
+            match lexeme_equals(lexeme, "as") {
                 true -> kw_hit(KW_AS),
                 _ ->
-                    match bytes_eq(lexeme, "if") {
+                    match lexeme_equals(lexeme, "if") {
                         true -> kw_hit(KW_IF),
                         _ -> kw_miss()
                     }
             },
         3u64 ->
-            match bytes_eq(lexeme, "let") {
+            match lexeme_equals(lexeme, "let") {
                 true -> kw_hit(KW_LET),
                 _ ->
-                    match bytes_eq(lexeme, "use") {
+                    match lexeme_equals(lexeme, "use") {
                         true -> kw_hit(KW_USE),
                         _ -> kw_miss()
                     }
@@ -103,25 +101,25 @@ public machine keyword_from_lexeme(
         6u64 -> match_len6(lexeme),
         7u64 -> match_len7(lexeme),
         8u64 ->
-            match bytes_eq(lexeme, "contains") {
+            match lexeme_equals(lexeme, "contains") {
                 true -> kw_hit(KW_CONTAINS),
                 _ ->
-                    match bytes_eq(lexeme, "platform") {
+                    match lexeme_equals(lexeme, "platform") {
                         true -> kw_hit(KW_PLATFORM),
                         _ -> kw_miss()
                     }
             },
         10u64 ->
-            match bytes_eq(lexeme, "capability") {
+            match lexeme_equals(lexeme, "capability") {
                 true -> kw_hit(KW_CAPABILITY),
                 _ ->
-                    match bytes_eq(lexeme, "transition") {
+                    match lexeme_equals(lexeme, "transition") {
                         true -> kw_hit(KW_TRANSITION),
                         _ -> kw_miss()
                     }
             },
         18u64 ->
-            match bytes_eq(lexeme, "calling_convention") {
+            match lexeme_equals(lexeme, "calling_convention") {
                 true -> kw_hit(KW_CALLING_CONVENTION),
                 _ -> kw_miss()
             },
@@ -131,28 +129,28 @@ public machine keyword_from_lexeme(
     machine match_len4(
         lexeme: @[u8]
     ) -> KeywordMatch {
-        match bytes_eq(lexeme, "data") {
+        match lexeme_equals(lexeme, "data") {
             true -> kw_hit(KW_DATA),
             _ ->
-                match bytes_eq(lexeme, "else") {
+                match lexeme_equals(lexeme, "else") {
                     true -> kw_hit(KW_ELSE),
                     _ ->
-                        match bytes_eq(lexeme, "host") {
+                        match lexeme_equals(lexeme, "host") {
                             true -> kw_hit(KW_HOST),
                             _ ->
-                                match bytes_eq(lexeme, "loop") {
+                                match lexeme_equals(lexeme, "loop") {
                                     true -> kw_hit(KW_LOOP),
                                     _ ->
-                                        match bytes_eq(lexeme, "owns") {
+                                        match lexeme_equals(lexeme, "owns") {
                                             true -> kw_hit(KW_OWNS),
                                             _ ->
-                                                match bytes_eq(lexeme, "self") {
+                                                match lexeme_equals(lexeme, "self") {
                                                     true -> kw_hit(KW_SELF_VALUE),
                                                     _ ->
-                                                        match bytes_eq(lexeme, "true") {
+                                                        match lexeme_equals(lexeme, "true") {
                                                             true -> kw_hit(KW_TRUE),
                                                             _ ->
-                                                                match bytes_eq(lexeme, "when") {
+                                                                match lexeme_equals(lexeme, "when") {
                                                                     true -> kw_hit(KW_WHEN),
                                                                     _ -> kw_miss()
                                                                 }
@@ -168,16 +166,16 @@ public machine keyword_from_lexeme(
     machine match_len5(
         lexeme: @[u8]
     ) -> KeywordMatch {
-        match bytes_eq(lexeme, "false") {
+        match lexeme_equals(lexeme, "false") {
             true -> kw_hit(KW_FALSE),
             _ ->
-                match bytes_eq(lexeme, "match") {
+                match lexeme_equals(lexeme, "match") {
                     true -> kw_hit(KW_MATCH),
                     _ ->
-                        match bytes_eq(lexeme, "state") {
+                        match lexeme_equals(lexeme, "state") {
                             true -> kw_hit(KW_STATE),
                             _ ->
-                                match bytes_eq(lexeme, "while") {
+                                match lexeme_equals(lexeme, "while") {
                                     true -> kw_hit(KW_WHILE),
                                     _ -> kw_miss()
                                 }
@@ -189,16 +187,16 @@ public machine keyword_from_lexeme(
     machine match_len6(
         lexeme: @[u8]
     ) -> KeywordMatch {
-        match bytes_eq(lexeme, "public") {
+        match lexeme_equals(lexeme, "public") {
             true -> kw_hit(KW_PUBLIC),
             _ ->
-                match bytes_eq(lexeme, "return") {
+                match lexeme_equals(lexeme, "return") {
                     true -> kw_hit(KW_RETURN),
                     _ ->
-                        match bytes_eq(lexeme, "struct") {
+                        match lexeme_equals(lexeme, "struct") {
                             true -> kw_hit(KW_STRUCT),
                             _ ->
-                                match bytes_eq(lexeme, "target") {
+                                match lexeme_equals(lexeme, "target") {
                                     true -> kw_hit(KW_TARGET),
                                     _ -> kw_miss()
                                 }
@@ -210,13 +208,13 @@ public machine keyword_from_lexeme(
     machine match_len7(
         lexeme: @[u8]
     ) -> KeywordMatch {
-        match bytes_eq(lexeme, "foreign") {
+        match lexeme_equals(lexeme, "foreign") {
             true -> kw_hit(KW_FOREIGN),
             _ ->
-                match bytes_eq(lexeme, "library") {
+                match lexeme_equals(lexeme, "library") {
                     true -> kw_hit(KW_LIBRARY),
                     _ ->
-                        match bytes_eq(lexeme, "machine") {
+                        match lexeme_equals(lexeme, "machine") {
                             true -> kw_hit(KW_MACHINE),
                             _ -> kw_miss()
                         }
