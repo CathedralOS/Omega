@@ -9,6 +9,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations/im
 use representations/binding_relevance.omg as relevance;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/integer_constants.omg as integers;
+use {psi_tokens}/compact.omg;
 use {stage01_declarations}/item_dispatch.omg;
 
 public machine scan_one_paren_field(
@@ -5286,7 +5287,7 @@ machine classify_ident_word_at(
     let start: u64 = ts.tokens[idx].start;
     let len: u64 = ts.tokens[idx].len;
     match |icor|::tok_kind(ts, idx) == |lex|::TOK_IDENT && start <= src.length && len <= src.length - start {
-        true -> |item_dispatch|::classify_top_level_item_word(@src[start..start + len]),
+        true -> |item_dispatch|::classify_top_level_item_word(|compact|::KIND_IDENTIFIER, @src[start..start + len]),
         _ -> |item_dispatch|::ITEM_WORD_OTHER
     }
 }
