@@ -44,7 +44,7 @@ public data ModuleReportTestBufs {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     enc: |de|::DomainDigestEncoder;
-    report: [u8; 4096];
+    report: [u8; 8192];
 }
 
 public data ModuleReportTestFn = machine(bufs: @mutable ModuleReportTestBufs) crashes? Trap;
@@ -134,6 +134,16 @@ machine put_bool(
     crashes? Trap
 {
     require_ok(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u16(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u16
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u16(writer, target, value) == |codec|::CODEC_OK);
 }
 
 machine put_u32(
@@ -437,6 +447,7 @@ data ReportFixture [copy] {
     case Sealed;
     case Boundary;
     case ContentAndCalls;
+    case MachineBodies;
 }
 
 machine put_report_declarations(
@@ -495,6 +506,10 @@ machine put_report_declarations(
     put_zero_u32_list(writer, target, 4u64);
     match fixture {
         ReportFixture::Boundary -> {
+            put_u32(writer, target, 1u32);
+            put_boundary_machine_with_details(writer, target);
+        },
+        ReportFixture::MachineBodies -> {
             put_u32(writer, target, 1u32);
             put_boundary_machine_with_details(writer, target);
         },
@@ -593,21 +608,31 @@ machine build_report_semantic(
 
     // Stage 12: machines (machine 1 + machine 2)
     put_u32(@mutable writer, target, 2u32);
-    let sealed: bool = match fixture {
-        ReportFixture::Sealed -> true,
-        _ -> false
-    };
-    let direct_callee: u64 = match fixture {
-        ReportFixture::ContentAndCalls -> 2u64,
-        _ -> 0u64
-    };
-    put_machine_body_mode(@mutable writer, target, 1u64, sealed, direct_callee);
     match fixture {
-        ReportFixture::Boundary -> put_rich_machine_contract(@mutable writer, target, 100u64, true),
-        _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true)
+        ReportFixture::MachineBodies -> {
+            put_machine_bodies_m1(@mutable writer, target);
+            put_minimal_machine_contract(@mutable writer, target, 100u64, true);
+            put_machine_bodies_m2(@mutable writer, target);
+            put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+        },
+        _ -> {
+            let sealed: bool = match fixture {
+                ReportFixture::Sealed -> true,
+                _ -> false
+            };
+            let direct_callee: u64 = match fixture {
+                ReportFixture::ContentAndCalls -> 2u64,
+                _ -> 0u64
+            };
+            put_machine_body_mode(@mutable writer, target, 1u64, sealed, direct_callee);
+            match fixture {
+                ReportFixture::Boundary -> put_rich_machine_contract(@mutable writer, target, 100u64, true),
+                _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true)
+            };
+            put_machine_body(@mutable writer, target, 2u64, false);
+            put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+        }
     };
-    put_machine_body(@mutable writer, target, 2u64, false);
-    put_minimal_machine_contract(@mutable writer, target, 200u64, false);
 
     // Stage 13: layouts + Stage 14: tail_applications
     put_zero_u32_list(@mutable writer, target, 2u64);
@@ -793,7 +818,8 @@ machine expect_segment(
 machine verify_populated_report_with_header(
     actual: @[u8],
     fingerprint: @[u8; 32],
-    artifact: bool
+    artifact: bool,
+    sealed: bool
 )
     crashes? Trap
 {
@@ -815,8 +841,33 @@ machine verify_populated_report_with_header(
     expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    match sealed {
+        true ->
+            expect_segment(
+                actual,
+                @mutable pos,
+                "operation machine=machine:1 block=block:1 id=operation:2 kind=ExactIntegerShiftRight { value: ValueId(1), count: ValueId(3), obligation: ObligationId(101) }\n"
+            ),
+        false ->
+            expect_segment(
+                actual,
+                @mutable pos,
+                "operation machine=machine:1 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
+            )
+    };
+    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:2 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
+    );
+    expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
@@ -833,7 +884,7 @@ machine verify_populated_report(
 )
     crashes? Trap
 {
-    verify_populated_report_with_header(actual, fingerprint, false);
+    verify_populated_report_with_header(actual, fingerprint, false, false);
 }
 
 public machine test_module_report_refuses_machine_only_contracts(
@@ -1082,7 +1133,7 @@ public machine test_module_report_proof_sealed(
             );
             let again_len: u64 = again.written;
             match again.ok && again_len == admitted_len && again_len <= 4096u64 {
-                true -> verify_populated_report_with_header(@bufs.report[0u64..again_len], @fp, true),
+                true -> verify_populated_report_with_header(@bufs.report[0u64..again_len], @fp, true, true),
                 false -> {
                     crash Trap;
                 }
@@ -1109,7 +1160,7 @@ public machine test_module_report_proof_sealed(
                             crash Trap;
                         },
                         true -> {
-                            verify_populated_report(@bufs.report[0u64..written], @fp);
+                            verify_populated_report_with_header(@bufs.report[0u64..written], @fp, false, true);
 
                             let short_len: u64 = written - 1u64;
                             let trunc: |report|::ReportWriteResult = |report|::format_module_summary(
@@ -1305,8 +1356,24 @@ machine verify_boundary_and_contract_report(
         "parameter machine=machine:1 index=0 place=place:1 type=ServiceA multiplicity=Unrestricted qualifications=[domain:1] projected_qualifications=[StructuralPathQualification { path: [Field(TerminalIdentityIndex(2))], domain: StructuralDomainId(2) }]\n"
     );
     expect_segment(actual, @mutable pos, "claim machine=machine:1 id=claim:7 input=place:1\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
+    );
+    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:2 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
+    );
+    expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
@@ -1487,8 +1554,24 @@ machine verify_content_projection_and_sync_report(
     expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:2 kind=Call { callee: MachineId(2), arguments: [], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }\n"
+    );
+    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:2 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
+    );
+    expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0:2,2:3 map=000000000000\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
@@ -1573,6 +1656,481 @@ public machine test_module_report_content_projection_and_sync_layout(
                     );
                     require_ok(!bad_dom.ok && bad_dom.written == 0u64);
                     bufs.tables.structural_domains[0u64].end = saved_dom_end;
+                }
+            };
+        },
+        _ -> require_ok(false)
+    };
+}
+
+// ---- MachineBodies fixture & test: control_cycle + blocks/ops/terminators --
+
+machine put_machine_bodies_m1(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    // Fields 1..3: id=1, assembly_target=Any, attachment=None
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, 0u8);
+    put_bool(writer, target, false);
+
+    // Field 4: ranked_scc = Natural (tag 3) with 1 component, 1 rank entry, 1 edge (1: 1->2)
+    put_u8(writer, target, 3u8);
+    put_u32(writer, target, 1u32); // comp_count
+    put_u32(writer, target, 1u32); // rank_count
+    put_id(writer, target, 1u64); // block=1
+    put_u32(writer, target, 1u32); // rank_tuple len=1
+    put_u8(writer, target, 2u8); // Fixed Unsigned
+    put_u16(writer, target, 64u16); // Bits(64)
+    put_id(writer, target, 1u64); // ValueId(1)
+    put_u32(writer, target, 1u32); // edge_count
+    put_id(writer, target, 1u64); // edge=1
+    put_id(writer, target, 1u64); // source=1
+    put_id(writer, target, 2u64); // target=2
+    put_u32(writer, target, 1u32); // rank_tuple len=1
+    put_u8(writer, target, 2u8); // Fixed Unsigned
+    put_u16(writer, target, 64u16); // Bits(64)
+    put_id(writer, target, 1u64); // ValueId(1)
+    put_u8(writer, target, 1u8); // StrictlyLess
+
+    // Fields 5..10: empty lists; Field 11: entry = block:1
+    put_zero_u32_list(writer, target, 6u64);
+    put_id(writer, target, 1u64);
+
+    // Field 12: blocks (2 blocks)
+    put_u32(writer, target, 2u32);
+
+    // Block 1 (entry): no parameters, 8 operations, StructuralCase terminator
+    put_id(writer, target, 1u64);
+    put_zero_u32_list(writer, target, 4u64);
+    put_u32(writer, target, 8u32);
+
+    // Op 1: EstablishZeroedStructural (tag 94 at body_start + 161)
+    put_id(writer, target, 1u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8); // Unit
+    put_u8(writer, target, 94u8);
+    put_bool(writer, target, false);
+
+    // Op 2: EstablishStructuralLocal (tag 103)
+    put_id(writer, target, 2u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8); // Unit
+    put_u8(writer, target, 103u8);
+    put_bool(writer, target, false);
+
+    // Op 3: EstablishByteSequenceLiteral (tag 40: dest=2, bytes="Hi", quals=[1])
+    put_id(writer, target, 3u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8); // Unit
+    put_u8(writer, target, 40u8);
+    put_id(writer, target, 2u64);
+    put_u32(writer, target, 2u32);
+    put_bytes(writer, target, "Hi");
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_bool(writer, target, false);
+
+    // Op 4: StructuralOperationResult + EstablishRecord (tag 68)
+    put_id(writer, target, 4u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 2u8); // Structural result
+    put_id(writer, target, 3u64); // place=3
+    put_id(writer, target, 1u64); // type=1
+    put_u8(writer, target, |tags|::MULTIPLICITY_AFFINE);
+    put_u32(writer, target, 0u32); // qualifications=[]
+    put_u32(writer, target, 1u32); // projected_qualifications=[([Field(2)], domain:1)]
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, |places|::SEG_FIELD);
+    put_u32(writer, target, 2u32);
+    put_id(writer, target, 1u64);
+    put_zero_u32_list(writer, target, 3u64); // additional_input_qualifications, qualification_establishments, claims
+    put_u8(writer, target, 68u8); // EstablishRecord
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 5u64); // field=5
+    put_u8(writer, target, 2u8); // Structural
+    put_id(writer, target, 2u64); // place=2
+    put_u8(writer, target, |tags|::ACCESS_OWNED);
+    put_u32(writer, target, 0u32); // path=[]
+    put_bool(writer, target, false);
+
+    // Op 5: StoreStructuralField (tag 118: ReplaceDiscardable, streaming=false, dest=3, path=[Field(2)], field=None, value=(2, [], Owned))
+    put_id(writer, target, 5u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8); // Unit
+    put_u8(writer, target, 118u8);
+    put_id(writer, target, 3u64);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, |places|::SEG_FIELD);
+    put_u32(writer, target, 2u32);
+    put_u64(writer, target, 0u64); // field=None
+    put_id(writer, target, 2u64);
+    put_u8(writer, target, |tags|::ACCESS_OWNED);
+    put_u32(writer, target, 0u32);
+    put_bool(writer, target, false);
+
+    // Op 6: MoveStructuralValue (tag 124: source=(3, [], Owned))
+    put_id(writer, target, 6u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8); // Unit
+    put_u8(writer, target, 124u8);
+    put_id(writer, target, 3u64);
+    put_u8(writer, target, |tags|::ACCESS_OWNED);
+    put_u32(writer, target, 0u32);
+    put_bool(writer, target, false);
+
+    // Op 7: PrimitiveScalarRead (tag 89: source=1, path=[Field(2)])
+    put_id(writer, target, 7u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 1u8); // Scalar result
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+    put_u64(writer, target, 0u64);
+    put_u8(writer, target, 89u8);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, |places|::SEG_FIELD);
+    put_u32(writer, target, 2u32);
+    put_bool(writer, target, false);
+
+    // Op 8: CallUnit (tag 34: callee=2, args=[1], struct_args=[(3, Owned, [])], transfers=[(9, 0, [])])
+    put_id(writer, target, 8u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8); // Unit
+    put_u8(writer, target, 34u8);
+    put_id(writer, target, 2u64); // callee=machine:2
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64); // runtime_scalars=[ValueId(1)]
+    put_zero_u32_list(writer, target, 2u64); // erased_args, erased_proofs
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 3u64);
+    put_u8(writer, target, |tags|::ACCESS_OWNED);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 9u64);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 0u32);
+    put_zero_u32_list(writer, target, 2u64); // requirement_obligations, crash_continuations
+    put_bool(writer, target, false);
+
+    // Block 1 terminator: StructuralCase (tag 16)
+    put_u8(writer, target, 16u8);
+    put_id(writer, target, 3u64);
+    put_u32(writer, target, 0u32); // path=[]
+    put_u32(writer, target, 1u32); // 1 case
+    put_id(writer, target, 1u64); // edge=1
+    put_id(writer, target, 2u64); // target=2
+    put_id(writer, target, 4u64); // case=4
+    put_zero_u32_list(writer, target, 3u64); // payload_fields, structural_arguments, cleanup_actions
+    put_bool(writer, target, false); // assembly_exit = None
+
+    // Block 2 (non-entry): 1 structural parameter, BoundaryCall + PortWrite, ReturnUnit
+    put_id(writer, target, 2u64);
+    put_zero_u32_list(writer, target, 3u64); // runtime_scalars, erased_scalars, erased_proofs
+    put_u32(writer, target, 1u32); // 1 block_parameter
+    put_id(writer, target, 4u64); // place=4
+    put_u32(writer, target, 0u32); // position=0
+    put_id(writer, target, 1u64); // type=1
+    put_u8(writer, target, |tags|::MULTIPLICITY_UNRESTRICTED);
+    put_u8(writer, target, |tags|::ACCESS_OWNED);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64); // qualifications=[1]
+    put_zero_u32_list(writer, target, 2u64); // projected, additional
+    put_u32(writer, target, 2u32); // 2 ops
+
+    // Op 9: BoundaryCall (tag 35: boundary=10, struct_args=[(4, SharedBorrow, [])], receipts=[(7, 0, [])])
+    put_id(writer, target, 9u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8);
+    put_u8(writer, target, 35u8);
+    put_id(writer, target, 10u64); // boundary=10 ("ServiceA")
+    put_u32(writer, target, 0u32); // scalar args=[]
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 4u64);
+    put_u8(writer, target, |tags|::ACCESS_SHARED_BORROW);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 7u64);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 0u32); // requirement_obligations=[]
+    put_bool(writer, target, false);
+
+    // Op 10: PortWrite (tag 36: service=3, port=0x03f8, value=0x41)
+    put_id(writer, target, 10u64);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u8(writer, target, 0u8);
+    put_u8(writer, target, 36u8);
+    put_id(writer, target, 3u64);
+    put_u16(writer, target, 1016u16);
+    put_u8(writer, target, 65u8);
+    put_bool(writer, target, false);
+
+    // Block 2 terminator: ReturnUnit (tag 13: edge=2, cleanup=[RetireHome(PlaceId(4))])
+    put_u8(writer, target, 13u8);
+    put_id(writer, target, 2u64);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 4u8); // RetireHome
+    put_id(writer, target, 4u64);
+    put_bool(writer, target, false); // assembly_exit = None
+}
+
+machine put_machine_bodies_m2(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    // Fields 1..3: id=2, assembly_target=Any, attachment=Some(type:1 "ServiceA")
+    put_id(writer, target, 2u64);
+    put_u8(writer, target, 0u8);
+    put_bool(writer, target, true);
+    put_id(writer, target, 1u64);
+    // Field 4: ranked_scc = None
+    put_u8(writer, target, 0u8);
+    // Fields 5..10: empty lists; Field 11: entry = block:1
+    put_zero_u32_list(writer, target, 6u64);
+    put_id(writer, target, 1u64);
+    // Field 12: 1 block, 0 ops, ReturnStructural terminator
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_zero_u32_list(writer, target, 5u64);
+    put_u8(writer, target, 18u8); // ReturnStructural
+    put_id(writer, target, 1u64); // edge=1
+    put_id(writer, target, 1u64); // source=1
+    put_zero_u32_list(writer, target, 2u64); // returned_claims, cleanup_actions
+    put_bool(writer, target, false); // assembly_exit = None
+}
+
+machine verify_machine_bodies_report(
+    actual: @[u8],
+    fingerprint: @[u8; 32]
+)
+    crashes? Trap
+{
+    mutable pos: u64 = 0u64;
+    expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
+    );
+    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "boundary id=boundary:10 identity=ServiceA attachment=none services=[service:3:ServiceA] requirements=[argument:0:domain:1:path:[Field(TerminalIdentityIndex(2))]]\n"
+    );
+    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "control_cycle machine=machine:1 component=15387056629775174655 ranking=natural\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=EstablishZeroedStructural\n");
+    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:2 kind=EstablishStructuralLocal\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:3 kind=EstablishByteSequenceLiteral { destination: PlaceId(2), bytes: [72, 105], qualifications: [StructuralDomainId(1)] }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "structural_result machine=machine:1 operation=operation:4 result=StructuralOperationResult { place: PlaceId(3), structural_type: StructuralTypeId(1), multiplicity: Affine, qualifications: [], projected_qualifications: [StructuralPathQualification { path: [Field(TerminalIdentityIndex(2))], domain: StructuralDomainId(1) }], additional_input_qualifications: [], qualification_establishments: [], claims: [] }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:4 kind=EstablishRecord { fields: [RecordFieldInitializer { field: StructuralFieldId(5), value: Structural(StructuralArgument { place: PlaceId(2), path: [], access: Owned }) }] }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:5 kind=StoreStructuralField { streaming: false, disposition: ReplaceDiscardable, destination: PlaceId(3), path: [Field(TerminalIdentityIndex(2))], field: None, value: StructuralArgument { place: PlaceId(2), path: [], access: Owned } }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:6 kind=MoveStructuralValue { source: StructuralArgument { place: PlaceId(3), path: [], access: Owned } }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:7 kind=PrimitiveScalarRead { source: PlaceId(1), path: [Field(TerminalIdentityIndex(2))] }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "call_lanes machine=machine:1 block=block:1 operation=operation:8 runtime_scalars=[ValueId(1)] erased_scalars=[] erased_proofs=[]\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:1 id=operation:8 kind=CallUnit callee=machine:2 callee_attachment=ServiceA arguments=[place:3] transfers=[claim:9->argument:0]\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "terminator machine=machine:1 block=block:1 kind=StructuralCase { source: PlaceId(3), path: [], cases: [StructuralCaseSuccessorEdge { edge: EdgeId(1), target: BlockId(2), case: StructuralCaseId(4), payload_fields: [], structural_arguments: [], cleanup_actions: [] }] }\n"
+    );
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "block_parameter machine=machine:1 block=block:2 index=0 declaration=StructuralParameterDeclaration { place: PlaceId(4), position: 0, structural_type: StructuralTypeId(1), multiplicity: Unrestricted, access: Owned, qualifications: [StructuralDomainId(1)], projected_qualifications: [], additional_input_qualifications: [] }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:2 id=operation:9 kind=BoundaryCall boundary=boundary:10 boundary_identity=ServiceA arguments=[place:4] completion_receipts=[claim:7->argument:0]\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:2 id=operation:10 kind=PortWrite service=service:3 service_identity=ServiceA port=0x03f8 value=0x41\n"
+    );
+    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:2 kind=ReturnUnit edge=edge:2 cleanup_actions=[RetireHome(PlaceId(4))]\n");
+    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=ServiceA result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "terminator machine=machine:2 block=block:1 kind=ReturnStructural { edge: EdgeId(1), source: PlaceId(1), returned_claims: [], cleanup_actions: [] }\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "psisync-v6.1 report rows=13 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:12 slots=10:0 map=000000000000000000268d0000\n"
+    );
+    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    mutable hex: [u8; 64];
+    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(enc.ok && enc.out_len == 64u64);
+    expect_segment(actual, @mutable pos, @hex[..]);
+    expect_segment(actual, @mutable pos, "\n");
+    require_ok(pos == actual.length);
+}
+
+public machine test_module_report_machine_bodies_and_control_cycle(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::MachineBodies);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+
+    match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let s_start: u64 = summary.sections.semantic_start;
+            let s_len: u64 = summary.sections.semantic_len;
+            match s_start <= art_len && s_len <= art_len - s_start {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let s_end: u64 = s_start + s_len;
+                    let fp: [u8; 32] = summary.identity.program_fingerprint;
+
+                    // Positive twin: exact byte-for-byte verification of `control_cycle`,
+                    // `block_signature`, `block_parameter`, `structural_result`, `call_lanes`+`CallUnit`,
+                    // `BoundaryCall`, `PortWrite`, structural ops, `ReturnUnit`, `ReturnStructural`,
+                    // and `StructuralCase`.
+                    let full: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    let written: u64 = full.written;
+                    match full.ok && written > 64u64 && written <= 8192u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            verify_machine_bodies_report(@bufs.report[0u64..written], @fp);
+
+                            // Positive boundary: exact-sized output buffer succeeds.
+                            let exact: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..written]
+                            );
+                            require_ok(exact.ok && exact.written == written);
+
+                            // Negative twin: undersized output buffer (`written - 1`) fails closed.
+                            let short_out: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..written - 1u64]
+                            );
+                            require_ok(!short_out.ok && short_out.written == 0u64);
+                        }
+                    };
+
+                    // Negative twins: malformed (255) and unsupported (99) op tag fail closed.
+                    let m1_start: u64 = bufs.tables.machines[0u64].body.start;
+                    let m1_end: u64 = bufs.tables.machines[0u64].body.blocks_end;
+                    match m1_start <= m1_end && m1_end <= s_len && 162u64 <= m1_end - m1_start && s_start + m1_start + 161u64 < 8192u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let tag_idx: u64 = s_start + m1_start + 161u64;
+                            require_ok(bufs.artifact[tag_idx] == 94u8);
+
+                            bufs.artifact[tag_idx] = 255u8;
+                            let bad_tag: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!bad_tag.ok && bad_tag.written == 0u64);
+
+                            bufs.artifact[tag_idx] = 99u8;
+                            let unsup_tag: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!unsup_tag.ok && unsup_tag.written == 0u64);
+
+                            bufs.artifact[tag_idx] = 94u8;
+                        }
+                    };
                 }
             };
         },
