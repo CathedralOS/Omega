@@ -81,64 +81,69 @@ public machine test_transition_subject_capture_span(
 }
 
 public machine test_relocation_and_identifier_paths(
-    bufs: @mutable SyntaxTreesTestBufs
+    buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
     crashes? Trap
 {
-    // PageRelocation handle, span, and source-id relocation
-    let reloc: |rel|::PageRelocation = |rel|::PageRelocation {
+    let relocation: |rel|::PageRelocation = |rel|::PageRelocation {
         from_generation: 7u32,
         generation: 42u32,
         from_source: 1u64,
         source: 9u64
     };
-    let h_match: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 7u32 }, reloc);
-    let h_other: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 8u32 }, reloc);
-    require_true(h_match.arena_index == 5u32 && h_match.generation == 42u32);
-    require_true(h_other.arena_index == 5u32 && h_other.generation == 8u32);
+    let local_handle: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 7u32 }, relocation);
+    let other_page: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 8u32 }, relocation);
+    require_true(local_handle.arena_index == 5u32 && local_handle.generation == 42u32);
+    require_true(other_page.arena_index == 5u32 && other_page.generation == 8u32);
 
-    let sp: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
+    let missing: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { .. }, relocation);
+    require_true(missing.arena_index == 0 && missing.generation == 0);
+
+    let local_span: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
         |rel|::PageHandleSpan {
             start: |rel|::PageHandle { arena_index: 2u32, generation: 7u32 },
             count: 3u32
         },
-        reloc
+        relocation
     );
-    require_true(sp.start.generation == 42u32 && sp.count == 3u32);
-    let sp_empty: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
+    require_true(local_span.start.arena_index == 2 && local_span.start.generation == 42u32 && local_span.count == 3u32);
+    let empty_span: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
         |rel|::PageHandleSpan {
             start: |rel|::PageHandle { arena_index: 2u32, generation: 7u32 },
             count: 0u32
         },
-        reloc
+        relocation
     );
-    require_true(sp_empty.count == 0u32 && sp_empty.start.generation == 0u32);
+    require_true(empty_span.count == 0u32 && empty_span.start.arena_index == 0 && empty_span.start.generation == 0u32);
 
     // Exact paths retain the source generation and consume no owned bytes.
-    |id|::ident_text_arena_init(@mutable bufs.arena);
-    require_true(|id|::ident_arena_set_source(@mutable bufs.arena, "foo::bar::z"));
-    let foo: |id|::Identifier = source_member(0u64, 3u64);
-    let bar: |id|::Identifier = source_member(5u64, 8u64);
-    let leaf: |id|::Identifier = source_member(10u64, 11u64);
-    let single: [|id|::Identifier; 1] = [foo];
-    let name: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @single[..]);
+    |id|::ident_text_arena_init(@mutable buffers.arena);
+    require_true(|id|::ident_arena_set_source(@mutable buffers.arena, "catalog::Batch::encode"));
+    let catalog: |id|::Identifier = source_member(0u64, 7u64);
+    let batch: |id|::Identifier = source_member(9u64, 14u64);
+    let encode: |id|::Identifier = source_member(16u64, 22u64);
+    let single: [|id|::Identifier; 1] = [catalog];
+    let name: |id|::Identifier = |id|::ident_from_path(@mutable buffers.arena, @single[..]);
     require_true(name.kind == |id|::IDENT_KIND_SOURCE_BACKED);
-    require_true(bufs.arena.owned_len == 0u64);
+    require_true(buffers.arena.owned_len == 0u64);
     require_true(|id|::ident_is_source_backed(name));
 
-    let members: [|id|::Identifier; 3] = [foo, bar, leaf];
-    let path: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @members[..]);
-    require_true(path.kind == |id|::IDENT_KIND_SOURCE_BACKED && path.source_gen == foo.source_gen);
-    require_true(path.source_span.span.start == 0u64 && path.source_span.span.end == 11u64);
-    require_true(bufs.arena.owned_len == 0u64);
-    require_true(text_matches(@bufs.arena.source_bytes[0u64..11u64], "foo::bar::z", 0u64));
+    let members: [|id|::Identifier; 3] = [catalog, batch, encode];
+    let path: |id|::Identifier = |id|::ident_from_path(@mutable buffers.arena, @members[..]);
+    require_true(path.kind == |id|::IDENT_KIND_SOURCE_BACKED && path.source_gen == catalog.source_gen);
+    require_true(path.source_span.span.start == 0u64 && path.source_span.span.end == 22u64);
+    require_true(buffers.arena.owned_len == 0u64);
+    require_true(text_matches(@buffers.arena.source_bytes[0u64..22u64], "catalog::Batch::encode", 0u64));
 
-    // trailing_span and relocation
-    let tail: |rel|::SyntaxSourceSpan = |id|::ident_trailing_span(path, 1u64);
-    require_true(tail.span.start == 10u64 && tail.span.end == 11u64);
-    let moved: |id|::Identifier = |id|::ident_relocate(path, reloc);
-    require_true(moved.source_span.source_id == 9u64 && moved.source_gen == foo.source_gen);
+    let tail: |rel|::SyntaxSourceSpan = |id|::ident_trailing_span(path, 6u64);
+    require_true(tail.span.start == 16u64 && tail.span.end == 22u64);
+    // Make the page generation coincide with the retained text generation.
+    mutable page: |rel|::PageRelocation = relocation;
+    page.from_generation = path.source_gen;
+    let moved: |id|::Identifier = |id|::ident_relocate(path, page);
+    require_true(moved.kind == |id|::IDENT_KIND_SOURCE_BACKED && moved.source_gen == catalog.source_gen);
+    require_true(moved.source_span.source_id == 9u64 && moved.source_span.span.start == 0 && moved.source_span.span.end == 22);
 }
 
 public machine test_only_exact_paths_reuse_source(

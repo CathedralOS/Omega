@@ -132,36 +132,37 @@ public machine ident_new_owned(
 }
 
 public machine ident_is_source_backed(
-    id: Identifier
+    identifier: Identifier
 ) -> bool {
-    id.source_span.span.start != id.source_span.span.end
+    identifier.source_span.span.start != identifier.source_span.span.end
 }
 
 public machine ident_trailing_span(
-    id: Identifier,
+    identifier: Identifier,
     length: u64
 ) -> |rel|::SyntaxSourceSpan {
-    let sp: |rel|::SyntaxSourceSpan = id.source_span;
-    match sp.span.end >= length {
-        true -> |rel|::SyntaxSourceSpan {
-                source_id: sp.source_id,
-                span: |rel|::SyntaxSpan { start: sp.span.end - length, end: sp.span.end }
+    let source_span: |rel|::SyntaxSourceSpan = identifier.source_span;
+    match source_span.span.end >= length {
+        true ->
+            |rel|::SyntaxSourceSpan {
+                source_id: source_span.source_id,
+                span: |rel|::SyntaxSpan {
+                    start: source_span.span.end - length,
+                    end: source_span.span.end
+                }
             },
-        _ -> sp
+        _ -> source_span
     }
 }
 
 public machine ident_relocate(
-    id: Identifier,
-    reloc: |rel|::PageRelocation
+    identifier: Identifier,
+    relocation: |rel|::PageRelocation
 ) -> Identifier {
-    Identifier {
-        kind: id.kind,
-        source_gen: id.source_gen,
-        owned_start: id.owned_start,
-        owned_len: id.owned_len,
-        source_span: |rel|::relocate_source_span(id.source_span, reloc)
-    }
+    // Only the syntax coordinates move. Retained text has its own generation.
+    mutable relocated: Identifier = identifier;
+    relocated.source_span = |rel|::relocate_source_span(identifier.source_span, relocation);
+    relocated
 }
 
 // Keep owned_len at the last committed byte until every member fits. Owned
