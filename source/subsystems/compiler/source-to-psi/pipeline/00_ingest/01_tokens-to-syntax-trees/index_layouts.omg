@@ -2527,9 +2527,140 @@ public machine resolve_one_gparam(
 {
     let gp: |ptab|::GenericParam = prog.gparams[i];
     transition {
+        gp.kind == |arena|::GPARAM_CONST && gp.const_ty_id == |psi|::TY_ARRAY ->
+            check_array_lengths(src, prog, i, gp.trait_args_start, gp.trait_args_len, stream_mode),
         gp.kind == |arena|::GPARAM_TRAIT_IMPL && gp.trait_decl_id == 0 -> bind_gp(src, prog, i, gp.trait_args_start, gp.trait_args_len, stream_mode),
         gp.kind == |arena|::GPARAM_CALLABLE && gp.trait_decl_id == 0 -> bind_call_gp(src, prog, i, gp.trait_args_start, gp.trait_args_len, stream_mode),
         _ -> true
+    }
+    // The type span survives indexing. Check direct names in each dimension
+    // here, once the enclosing declaration and its file imports are known.
+    // Calls and arithmetic are expressions, not single-name lookups.
+    machine check_array_lengths(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        i: u64,
+        s: u64,
+        l: u64,
+        stream_mode: bool
+    ) -> bool {
+        let owner: u64 = find_gparam_owner(prog, i, 1);
+        mutable ts: |lex|::TokenStream;
+        transition owner > 0 && owner < |arena|::MAX_DECLS && s <= src.length && l <= src.length - s && |lex|::lex_slice(@src[s..s + l], @mutable ts) {
+            true -> dimensions(src, prog, owner, s, @ts, 1, stream_mode),
+            _ -> |pops|::fail_program_span(prog, |arena|::CHK_TYPE_EQ_FAILED, s, l)
+        }
+    }
+    machine dimensions(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        owner: u64,
+        base: u64,
+        ts: @|lex|::TokenStream,
+        k: u64,
+        stream_mode: bool
+    ) -> bool
+        requires owner < |arena|::MAX_DECLS, base <= src.length, k <= |lex|::TOK_CAP
+        terminates by |lex|::TOK_CAP - k
+    {
+        transition k <= ts.count && k < |lex|::TOK_CAP {
+            true -> {
+                let semi: bool = |icor|::tok_kind(ts, k) == |lex|::TOK_SEMI;
+                let qualified: bool = semi && |icor|::tok_kind(ts, k + 1) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, k + 2) == |lex|::TOK_IDENT
+                    && |icor|::tok_kind(ts, k + 3) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, k + 4) == |lex|::TOK_COLON2;
+                let name: u64 = match qualified {
+                    true -> k + 5,
+                    _ -> k + 1
+                };
+                let direct: bool = semi && name < |lex|::TOK_CAP && |icor|::tok_kind(ts, name) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, name + 1) == |lex|::TOK_RBRACKET;
+                let start: u64 = |icor|::tok_start(ts, k + 1);
+                let end: u64 = |icor|::tok_end(ts, name);
+                transition direct && end > start && end <= src.length - base && !valid_length(
+                        src,
+                        prog,
+                        owner,
+                        base + start,
+                        end - start,
+                        qualified,
+                        stream_mode
+                    ) {
+                    true -> |pops|::fail_program_span(prog, |arena|::CHK_TYPE_EQ_FAILED, base + start, end - start),
+                    _ -> dimensions(src, prog, owner, base, ts, k + 1, stream_mode)
+                }
+            },
+            _ -> true
+        }
+    }
+    machine valid_length(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        owner: u64,
+        ns: u64,
+        nl: u64,
+        qualified: bool,
+        stream_mode: bool
+    ) -> bool
+        requires owner < |arena|::MAX_DECLS
+    {
+        let d: |ptab|::Decl = prog.decls[owner];
+        let local: u64 = match qualified {
+            true -> 0,
+            _ -> find_binder(src, prog, d.first_gparam, d.gparam_count, ns, nl)
+        };
+        let slot: u64 = match !qualified && local == 0 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
+            true -> {
+                let parent: |ptab|::Decl = prog.decls[d.parent_decl];
+                find_binder(src, prog, parent.first_gparam, parent.gparam_count, ns, nl)
+            },
+            _ -> local
+        };
+        transition {
+            slot > 0 && slot < |arena|::MAX_GPARAMS -> {
+                let param: |ptab|::GenericParam = prog.gparams[slot];
+                let width: u64 = |psi|::int_bit_width(param.const_ty_id);
+                param.kind == |arena|::GPARAM_CONST && param.const_ty_id != |psi|::TY_BOOL && !|psi|::is_signed_type(param.const_ty_id) && width > 0
+                    && width <= 64
+            },
+            // All local declarations are registered. A forward import can
+            // still be absent until the complete project is available.
+            stream_mode && qualified -> true,
+            qualified && d.file_id == 0 -> false,
+            _ -> {
+                let did: u64 = |icor|::lookup_decl_qual_or_scoped(src, prog, d.file_id, |arena|::DECL_CONST, ns, nl);
+                transition did > 0 && did < |arena|::MAX_DECLS {
+                    true -> {
+                        let c: |ptab|::Decl = prog.decls[did];
+                        let ty: u16 = match c.ret_type_len == 0 && c.byte_size < 65536 {
+                            true -> c.byte_size as u16,
+                            _ -> |ptab|::resolve_stream_scalar_ty(src, c.ret_type_start, c.ret_type_len)
+                        };
+                        ty != |psi|::TY_BOOL && |psi|::int_bit_width(ty) > 0 && (c.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+    machine find_binder(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        remaining: u64,
+        ns: u64,
+        nl: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining > 0 && slot > 0 && slot < |arena|::MAX_GPARAMS {
+            true -> {
+                let param: |ptab|::GenericParam = prog.gparams[slot];
+                transition param.kind != |arena|::GPARAM_LIFETIME && |icor|::spans_eq(src, param.name_start, param.name_len, ns, nl) {
+                    true -> slot,
+                    _ -> find_binder(src, prog, slot + 1, remaining - 1, ns, nl)
+                }
+            },
+            _ -> 0
+        }
     }
     machine find_gparam_owner(
         prog: @|pops|::ProgramArena,
@@ -2671,33 +2802,6 @@ public machine resolve_one_gparam(
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, err_pos)
         }
     }
-    machine find_gp_owner_fid(
-        prog: @|pops|::ProgramArena,
-        gp_idx: u64
-    ) -> u64 {
-        walk_o(prog, gp_idx, 1)
-        machine walk_o(
-            prog: @|pops|::ProgramArena,
-            gp_idx: u64,
-            did: u64
-        ) -> u64
-            requires did <= |arena|::MAX_DECLS
-            terminates by |arena|::MAX_DECLS - did
-        {
-            transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-                true -> {
-                    let d: |ptab|::Decl = prog.decls[did];
-                    let hit: bool = d.gparam_count > 0 && gp_idx >= d.first_gparam && d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS
-                        && gp_idx < d.first_gparam + d.gparam_count;
-                    transition hit {
-                        true -> d.file_id,
-                        _ -> walk_o(prog, gp_idx, did + 1)
-                    }
-                },
-                _ -> 0
-            }
-        }
-    }
     machine bind_qual_gp(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -2733,7 +2837,11 @@ public machine resolve_one_gparam(
             true -> end - rest_s,
             _ -> 0
         };
-        let fid: u64 = find_gp_owner_fid(prog, i);
+        let owner: u64 = find_gparam_owner(prog, i, 1);
+        let fid: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> prog.decls[owner].file_id,
+            _ -> 0
+        };
         transition {
             has_cc && al_l > 0 && rest_l > 0 && fid > 0 -> resolve_q(src, prog, i, fid, al_s, al_l, rest_s, rest_l, stream_mode, s),
             stream_mode -> true,
