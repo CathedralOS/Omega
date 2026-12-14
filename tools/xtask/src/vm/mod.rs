@@ -3,7 +3,8 @@
 //!
 //! Heavy builds, test suites, complexity comparisons, status-page sweeps,
 //! benchmarks, and compiler/Wasm qualification go to the LAN VMs
-//! (`omega-linux`, `omega-win`, `omega-mac`, and optional guest VMs) under
+//! (`omega-linux`, `omega-win`, `omega-mac`, `omega-mac-intel`, and optional
+//! guest VMs such as `omega-linux-arm64` and `omega-win-arm`) under
 //! `~/omega-agent/bin/vm-heavy`, which allows one heavy job per machine.
 //!
 //! Core job commands:
@@ -56,7 +57,7 @@ usage: cargo xtask vm start <host> <label> <script>
        cargo xtask vm bench-refresh --host <host> --data-file <path> [options]
        cargo xtask vm qualify [options]
 
-<host> is an ssh destination such as omega-linux, omega-win, or omega-mac.
+<host> is an ssh destination such as omega-linux, omega-win, omega-mac, or omega-mac-intel.
 <label> names the job and its folder, ~/omega-agent/jobs/<label>/ on the VM,
 which holds job.sh, its output in log, and any produced files under artifacts/.
 `start` runs the job under ~/omega-agent/bin/vm-heavy, which refuses (exit 75)

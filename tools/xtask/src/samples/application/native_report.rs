@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn read_native_publication_in_both_build_report_formats() {
-        let lines = "published native output to a b/program\nprocess-exit-possible\ntrap-presentation: signal 4\nlinux-x64-exit-site 0x123..0x125\n";
+        let lines = "published native output to a b/program\nprocess-exit-possible\ntrap-presentation: signal 4\nlinux-exit-site 0x123..0x125\n";
         let json = r#"{"status":"ok","native":{"executable":"a b/program","trap":"signal 4","process_exit":"possible"}}"#;
         for report in [read(lines).unwrap(), read(json).unwrap()] {
             assert_eq!(report.executable, "a b/program");

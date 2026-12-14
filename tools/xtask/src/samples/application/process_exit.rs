@@ -12,8 +12,8 @@ pub(in crate::samples) enum ExitEvidence {
     SignedZero,
 }
 
-const SITE: &str = "linux-x64-exit-site ";
-const RETURN: &str = "linux-x64-exit-return ";
+const SITE_PREFIXES: &[&str] = &["linux-exit-site ", "linux-x64-exit-site "];
+const RETURN_PREFIXES: &[&str] = &["linux-exit-return ", "linux-x64-exit-return "];
 
 /// Where the published image can end the process: its inline exit system
 /// calls, and the return addresses of foreign exit calls (a dynamically
@@ -52,7 +52,10 @@ pub(super) fn run(
         loads: Vec::new(),
     };
     for line in report.records.lines() {
-        if let Some(line) = line.strip_prefix(SITE) {
+        if let Some(line) = SITE_PREFIXES
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+        {
             let (start, end) = line.split_once("..").ok_or("invalid process exit site")?;
             let start = address(start).ok_or("invalid process exit start address")?;
             let end = address(end).ok_or("invalid process exit end address")?;
@@ -60,7 +63,10 @@ pub(super) fn run(
                 return Err("empty process exit site".into());
             }
             sites.inline.push(start..end);
-        } else if let Some(line) = line.strip_prefix(RETURN) {
+        } else if let Some(line) = RETURN_PREFIXES
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+        {
             let at = address(line).ok_or("invalid process exit return address")?;
             sites.foreign_returns.push(at);
         }
@@ -70,8 +76,14 @@ pub(super) fn run(
         sites.loads = load_segments(&bytes)
             .ok_or("published executable has no readable ELF64 program headers")?;
     }
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        || (sites.inline.is_empty() && sites.foreign_returns.is_empty())
+    let is_supported_linux = cfg!(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ));
+    let trace_foreign_returns =
+        is_supported_linux && !sites.foreign_returns.is_empty() && can_trace_stack(evidence);
+    if !is_supported_linux
+        || (sites.inline.is_empty() && !trace_foreign_returns)
         || !can_trace(evidence)
     {
         let mut command = Command::new(artifact);
@@ -90,7 +102,7 @@ pub(super) fn run(
     if let Some(fixture) = fixture {
         fixture.configure_loader(&mut strace)?;
     }
-    if !sites.foreign_returns.is_empty() {
+    if trace_foreign_returns {
         // The exit system call happens inside libc; its stack shows which
         // program call reached it.
         strace.arg("-k");
@@ -207,6 +219,30 @@ fn can_trace(evidence: &Path) -> bool {
     })
 }
 
+fn can_trace_stack(evidence: &Path) -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        execution::run_with_timeout(
+            Command::new("strace")
+                .args([
+                    "-qq",
+                    "-k",
+                    "-e",
+                    "trace=none",
+                    "-o",
+                    "/dev/null",
+                    "--",
+                    "/bin/true",
+                ])
+                .stdin(Stdio::null()),
+            evidence,
+            "probe-strace-stack",
+            std::time::Duration::from_secs(10),
+        )
+        .is_ok_and(|status| status.success())
+    })
+}
+
 /// Only attribute a single execution of the published image. A later exec
 /// can reuse the same addresses. A different thread or child can exit with a
 /// different status. Their traces remain available for manual inspection.
@@ -267,7 +303,8 @@ fn observed_exit(
     };
     let ip =
         u64::from_str_radix(call.1, 16).map_err(|_| "invalid native exit instruction address")?;
-    // strace reports the instruction pointer after the x86-64 syscall.
+    // strace reports the instruction pointer after the syscall (x86-64 `syscall`
+    // or aarch64 `svc #0`).
     let inline = ip
         .checked_sub(1)
         .is_some_and(|byte| sites.inline.iter().any(|site| site.contains(&byte)));
@@ -393,6 +430,24 @@ mod tests {
             observed_exit(&attributed, &sites, elsewhere, Some(70))
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn aarch64_svc_exit_site_supplies_the_full_signed_status() {
+        let sites = ExitSites {
+            inline: vec![0x40010c..0x400118, 0x400200..0x40020c],
+            foreign_returns: Vec::new(),
+            loads: Vec::new(),
+        };
+        let trace = concat!(
+            "42 [0000eb5fbc44dccc] execve(0xfffff105a368, 0xfffff105b990, 0xfffff105b9a0) = 0\n",
+            "42 [0000000000400118] exit_group(326)       = ?\n",
+            "42 [????????????????] +++ exited with 70 +++\n",
+        );
+        assert_eq!(
+            observed_exit(trace, &sites, Path::new(PROGRAM), Some(70)).unwrap(),
+            Some(326)
         );
     }
 

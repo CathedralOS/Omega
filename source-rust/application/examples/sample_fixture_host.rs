@@ -209,15 +209,16 @@ fn is_system_memset(target: &str, locator: &ForeignLocatorCandidate) -> bool {
             object == b"libc.so.6" && symbol == b"memset" && version == expected_version
         }
         (
-            "macos_arm64",
+            "macos_arm64" | "macos_x86_64",
             ForeignLocatorCandidate::MachODylibSymbol {
                 install_name,
                 symbol,
             },
         ) => install_name == b"/usr/lib/libSystem.B.dylib" && symbol == b"_memset",
-        ("windows_x86_64", ForeignLocatorCandidate::PeByName { library, export }) => {
-            library == b"api-ms-win-crt-string-l1-1-0.dll" && export == b"memset"
-        }
+        (
+            "windows_x86_64" | "windows_arm64",
+            ForeignLocatorCandidate::PeByName { library, export },
+        ) => library == b"api-ms-win-crt-string-l1-1-0.dll" && export == b"memset",
         _ => false,
     }
 }

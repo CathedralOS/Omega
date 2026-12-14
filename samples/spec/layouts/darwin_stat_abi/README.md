@@ -11,7 +11,7 @@ consumers import [the same ABI definitions](../../../../../source/library/system
 No sample duplicates the Omega struct and no test-only public accessor is added.
 
 
-On an ARM64 Mac, sample-gate builds the shared library, runs its C self-test
+On a Mac (ARM64 or x86-64), sample-gate builds the shared library, runs its C self-test
 against the installed SDK, and supplies the verified library to native and Psi
 execution. The fixture preparation receipt records the SDK version and library
 digest.
