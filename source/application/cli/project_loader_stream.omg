@@ -1048,33 +1048,28 @@ machine read_package_dependencies(
     pool: @mutable |pl_pool|::ProjectPool,
     ds: u64,
     dl: u64,
-    depth: u64,
+    start: u64,
     ts: @mutable |lex|::TokenStream,
     info: @mutable |pl_pool|::BuildParseInfo,
     deps: @mutable |pl_pool|::BuildDepList
 ) -> bool
-    requires depth < 8, ds <= |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
+    requires ds <= |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     mutable path: [u8; 512];
     let len: u64 = join_paths(@pool.buf[ds..ds + dl], "build.omg", @mutable path[..]);
-    mutable start: u64 = 0;
-    mutable size: u64 = 0;
     info.has_pkg_name = false;
     info.pkg_name_s = 0;
     info.pkg_name_l = 0;
     deps.count = 0;
-    let found: bool = len > 0 && len <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_build_scratch(
-        pool,
-        @path[0..len],
-        depth,
-        @mutable start,
-        @mutable size
-    );
+    let size: u64 = match len > 0 && len <= |pl_pool|::PATH_BUF_CAP && start <= |pl_pool|::POOL_CAP && |pl_pool|::BUILD_BUFFER_SIZE <= |pl_pool|::POOL_CAP - start {
+        true -> blocks? |pl_pool|::read_complete_build_source(@path[0..len], @mutable pool.buf[start..start + |pl_pool|::BUILD_BUFFER_SIZE]),
+        _ -> 0
+    };
     transition {
-        !found -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
+        size == 0 -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP),
         len <= |pl_pool|::PATH_BUF_CAP && start <= |pl_pool|::POOL_CAP && size <= |pl_pool|::POOL_CAP - start -> {
             let scanned: bool = |lex|::lex_slice(@pool.buf[start..start + size], ts);
             mutable uses: |pl_pool|::BuildUseMap;
@@ -1102,16 +1097,14 @@ public machine register_build_deps(
     root_dir_s: u64,
     root_dir_l: u64,
     deps: @|pl_pool|::BuildDepList,
-    depth: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> bool
-    requires depth < 6
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    blocks? walk(pool, parent_pid, root_dir_s, root_dir_l, deps, depth, 0, ts, prog)
+    blocks? walk(pool, parent_pid, root_dir_s, root_dir_l, deps, 0, ts, prog)
 
     machine walk(
         pool: @mutable |pl_pool|::ProjectPool,
@@ -1119,18 +1112,16 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition i < deps.count && i < |pl_pool|::MAX_BUILD_DEPENDENCIES {
-            true -> blocks? step(pool, parent_pid, rds, rdl, deps, depth, i, ts, prog),
+            true -> blocks? step(pool, parent_pid, rds, rdl, deps, i, ts, prog),
             _ -> true
         }
     }
@@ -1141,21 +1132,20 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         let e: |pl_pool|::BuildDepEntry = deps.entries[i];
         transition {
-            e.kind == |cli|::DEP_SRC_BUNDLED -> blocks? add_bundled(pool, parent_pid, rds, rdl, deps, depth, i, e.loc_start, e.loc_len, ts, prog),
-            e.kind == |cli|::DEP_SRC_PATH -> blocks? add_path_dep(pool, parent_pid, rds, rdl, deps, depth, i, e.loc_start, e.loc_len, ts, prog),
-            _ -> blocks? walk(pool, parent_pid, rds, rdl, deps, depth, i + 1, ts, prog)
+            e.kind == |cli|::DEP_SRC_BUNDLED -> blocks? add_bundled(pool, parent_pid, rds, rdl, deps, i, e.loc_start, e.loc_len, ts, prog),
+            e.kind == |cli|::DEP_SRC_PATH -> blocks? add_path_dep(pool, parent_pid, rds, rdl, deps, i, e.loc_start, e.loc_len, ts, prog),
+            _ -> blocks? walk(pool, parent_pid, rds, rdl, deps, i + 1, ts, prog)
         }
     }
 
@@ -1165,14 +1155,13 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ns: u64,
         nl: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1180,7 +1169,7 @@ public machine register_build_deps(
         let pfx_ok: bool = pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
             && ns <= |pl_pool|::POOL_CAP && nl <= |pl_pool|::POOL_CAP - ns;
         transition pfx_ok {
-            true -> blocks? mk_bundled(pool, parent_pid, rds, rdl, deps, depth, i, ns, nl, ts, prog),
+            true -> blocks? mk_bundled(pool, parent_pid, rds, rdl, deps, i, ns, nl, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP)
         }
     }
@@ -1191,14 +1180,13 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ns: u64,
         nl: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1219,7 +1207,7 @@ public machine register_build_deps(
         };
         let package_name: u64 = pool_copy_span_to_meta(pool, ns, nl);
         transition p2 <= |pl_pool|::PATH_BUF_CAP && ds < |pl_pool|::POOL_CAP && package_name < |pl_pool|::POOL_CAP {
-            true -> blocks? commit_pkg(pool, parent_pid, rds, rdl, deps, depth, i, package_name, nl, ds, p2, 1, ts, prog),
+            true -> blocks? commit_pkg(pool, parent_pid, rds, rdl, deps, i, package_name, nl, ds, p2, 1, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
         }
     }
@@ -1230,20 +1218,19 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ls: u64,
         ll: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         transition rds <= |pl_pool|::POOL_CAP && rdl <= |pl_pool|::POOL_CAP - rds && ls <= |pl_pool|::POOL_CAP && ll <= |pl_pool|::POOL_CAP - ls {
-            true -> blocks? resolve_path_dep(pool, parent_pid, rds, rdl, deps, depth, i, ls, ll, ts, prog),
+            true -> blocks? resolve_path_dep(pool, parent_pid, rds, rdl, deps, i, ls, ll, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
         }
     }
@@ -1254,14 +1241,13 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ls: u64,
         ll: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, rds <= |pl_pool|::POOL_CAP, rdl <= |pl_pool|::POOL_CAP - rds, ls <= |pl_pool|::POOL_CAP, ll <= |pl_pool|::POOL_CAP - ls
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, rds <= |pl_pool|::POOL_CAP, rdl <= |pl_pool|::POOL_CAP - rds, ls <= |pl_pool|::POOL_CAP, ll <= |pl_pool|::POOL_CAP - ls
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1273,7 +1259,7 @@ public machine register_build_deps(
             _ -> |pl_pool|::POOL_CAP
         };
         transition dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP && ds < |pl_pool|::POOL_CAP && dlen <= |pl_pool|::POOL_CAP - ds {
-            true -> blocks? check_existing_dep(pool, parent_pid, rds, rdl, deps, depth, i, ds, dlen, ts, prog),
+            true -> blocks? check_existing_dep(pool, parent_pid, rds, rdl, deps, i, ds, dlen, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
         }
     }
@@ -1284,22 +1270,21 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ds: u64,
         dl: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         let existing: u16 = |pl_pool|::find_pkg_by_dir(pool, ds, dl);
         transition existing != |arena|::PKG_INVALID && (existing as u64) < |pl_pool|::MAX_PKG_ROOTS {
-            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, depth, i, existing, ts, prog),
-            _ -> blocks? read_dep_name(pool, parent_pid, rds, rdl, deps, depth, i, ds, dl, ts, prog)
+            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, i, existing, ts, prog),
+            _ -> blocks? read_dep_name(pool, parent_pid, rds, rdl, deps, i, ds, dl, ts, prog)
         }
     }
 
@@ -1310,13 +1295,12 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         existing: u16,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, (existing as u64) < |pl_pool|::MAX_PKG_ROOTS
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, (existing as u64) < |pl_pool|::MAX_PKG_ROOTS
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1334,7 +1318,7 @@ public machine register_build_deps(
         };
         let reg_ok: bool = ns < |pl_pool|::POOL_CAP && nl > 0 && |arena|::register_pkg_dep(prog, parent_pid, existing, ns, nl, 0);
         transition reg_ok {
-            true -> blocks? walk(pool, parent_pid, rds, rdl, deps, depth, i + 1, ts, prog),
+            true -> blocks? walk(pool, parent_pid, rds, rdl, deps, i + 1, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
@@ -1345,21 +1329,20 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ds: u64,
         dl: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ds < |pl_pool|::POOL_CAP, dl <= |pl_pool|::POOL_CAP - ds
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         mutable pinfo: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |pl_pool|::BuildDepList;
-        let dep_parse_ok: bool = blocks? read_package_dependencies(pool, ds, dl, depth + 1, ts, @mutable pinfo, @mutable sub_deps);
+        let dep_parse_ok: bool = blocks? read_package_dependencies(pool, ds, dl, |pl_pool|::CHILD_BUILD_START, ts, @mutable pinfo, @mutable sub_deps);
         let fallback_base: u64 = |pl_pool|::path_dir_len(@pool.buf[ds..ds + dl]);
         let raw_ns: u64 = match pinfo.has_pkg_name {
             true -> pinfo.pkg_name_s,
@@ -1383,7 +1366,7 @@ public machine register_build_deps(
         };
         transition {
             !dep_parse_ok -> false,
-            ns < |pl_pool|::POOL_CAP && nl > 0 -> blocks? commit_path_pkg(pool, parent_pid, rds, rdl, deps, depth, i, ns, nl, ds, dl, ts, prog),
+            ns < |pl_pool|::POOL_CAP && nl > 0 -> blocks? commit_path_pkg(pool, parent_pid, rds, rdl, deps, i, ns, nl, ds, dl, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
         }
     }
@@ -1394,7 +1377,6 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ns: u64,
         nl: u64,
@@ -1403,7 +1385,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1413,7 +1395,7 @@ public machine register_build_deps(
             _ -> |arena|::PKG_INVALID
         };
         transition pid != |arena|::PKG_INVALID && (pid as u64) < |pl_pool|::MAX_PKG_ROOTS {
-            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, depth, i, pid, ts, prog),
+            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, i, pid, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
@@ -1424,7 +1406,6 @@ public machine register_build_deps(
         rds: u64,
         rdl: u64,
         deps: @|pl_pool|::BuildDepList,
-        depth: u64,
         i: u64,
         ns: u64,
         nl: u64,
@@ -1434,7 +1415,7 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires depth < 6, i < |pl_pool|::MAX_BUILD_DEPENDENCIES
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1449,7 +1430,7 @@ public machine register_build_deps(
                 }
         };
         transition pid != |arena|::PKG_INVALID && (pid as u64) < |pl_pool|::MAX_PKG_ROOTS {
-            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, depth, i, pid, ts, prog),
+            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, i, pid, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
@@ -1523,9 +1504,9 @@ public machine register_transitive_pkg_deps(
     {
         mutable info: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |pl_pool|::BuildDepList;
-        let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, 1, ts, @mutable info, @mutable sub_deps);
+        let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, |pl_pool|::PACKAGE_BUILD_START, ts, @mutable info, @mutable sub_deps);
         let ok: bool = sub_ok && match sub_deps.count > 0 {
-            true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, 2, ts, prog),
+            true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, ts, prog),
             _ -> true
         };
         transition {

@@ -1925,7 +1925,7 @@ public machine load_project_from_disk(
             let saved_len: u64 = pool.len;
             let saved_total: u64 = pool.total_source_bytes;
             let saved_streaming: bool = pool.streaming_mode;
-            pool.len = |pl_pool|::META_CAP + 8 * 8192;
+            pool.len = |pl_pool|::META_CAP;
             pool.streaming_mode = false;
             let ok_r: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_file_streaming(
                 pool,
@@ -1996,7 +1996,7 @@ public machine load_project_from_disk(
                 true -> pool.pkg_count,
                 _ -> 1
             };
-            let reg1: bool = dep_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog);
+            let reg1: bool = dep_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, ts, prog);
             let reg2: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
             mutable next_f: [u8; 256];
             let is0: u64 = info.interp_s;
@@ -2111,12 +2111,11 @@ public machine load_project_from_disk(
         let visit_ok: bool = clen > 0 && clen <= |pl_pool|::PATH_BUF_CAP && |pl_stm|::build_chain_record_visit(pool, @bpath_copy[0..clen], chain_depth);
         mutable bsrc_s: u64 = 0;
         mutable bsrc_l: u64 = 0;
-        // Keep the selected Build's spelling available while dependency discovery
-        // uses its eight 8 KiB slots. The Product starts its own source accounting.
+        // The Product starts its own source accounting after discovery.
         let saved_len: u64 = pool.len;
         let saved_total: u64 = pool.total_source_bytes;
         let saved_streaming: bool = pool.streaming_mode;
-        pool.len = |pl_pool|::META_CAP + 8 * 8192;
+        pool.len = |pl_pool|::META_CAP;
         pool.streaming_mode = false;
         mutable total: u64 = 0;
         let ok_r: bool = visit_ok && blocks? |pl_pool|::pool_read_file_streaming(
@@ -2227,7 +2226,7 @@ public machine load_project_from_disk(
             true -> pool.pkg_count,
             _ -> 1
         };
-        let reg1: bool = dep_ok && incoming_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog);
+        let reg1: bool = dep_ok && incoming_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, ts, prog);
         let reg_ok: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
         let uses_ok: bool = !reg_ok || chain_depth > 0 || resolve_build_uses(pool, @mutable uses, prog);
         transition {

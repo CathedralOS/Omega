@@ -27,6 +27,12 @@ public const META_CAP: u64 = 32768;
 // one byte for the EOF probe after the last complete direct input.
 public const DIRECT_SOURCE_CAP: u64 = 262144;
 public const DIRECT_LIMIT: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
+// Discovery keeps the root Build and its optional sibling copy intact.
+// A package and its immediate child can be live together. The iterative
+// package walk reuses both ranges before Product streaming starts.
+public const BUILD_BUFFER_SIZE: u64 = DIRECT_SOURCE_CAP + 1;
+public const PACKAGE_BUILD_START: u64 = DIRECT_LIMIT + BUILD_BUFFER_SIZE;
+public const CHILD_BUILD_START: u64 = PACKAGE_BUILD_START + BUILD_BUFFER_SIZE;
 // Once discovery is complete, streaming reuses the direct source region.
 // The active file appends after the indexed files. A checking pass reuses
 // the tail for its own imports, leaving every indexed binding intact.
@@ -498,55 +504,6 @@ public machine begin_file_batch(
         transition {
             slot >= pool.saved_import_count -> true,
             slot < MAX_PROJECT_IMPORTS && |index_core|::install_import(src, pool.saved_imports[slot], prog) -> restore_imports(pool, src, prog, slot + 1),
-            _ -> false
-        }
-    }
-}
-
-// Read a `build.omg` into a per-depth 8 KiB scratch slot in `pool.buf[META_CAP + depth * 8192 ..]`.
-public machine pool_read_build_scratch(
-    pool: @mutable ProjectPool,
-    path: @[u8],
-    depth: u64,
-    out_start: @mutable u64,
-    out_len: @mutable u64
-) -> bool
-    requires depth < 8
-    blocks?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    terminates?
-{
-    $out_start = 0;
-    $out_len = 0;
-    let slot_s: u64 = META_CAP + depth * 8192;
-    let slot_e: u64 = slot_s + 8192;
-    transition |bytes|::no_nul(path) && path.length > 0 && slot_e <= POOL_CAP {
-        true -> blocks? do_rd(pool, path, slot_s, slot_e, out_start, out_len),
-        _ -> false
-    }
-    machine do_rd(
-        pool: @mutable ProjectPool,
-        path: @[u8],
-        slot_s: u64,
-        slot_e: u64,
-        out_start: @mutable u64,
-        out_len: @mutable u64
-    ) -> bool
-        requires |bytes|::no_nul(path), slot_s < slot_e, slot_e <= POOL_CAP
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[slot_s..slot_e], 8192);
-        transition io_res {
-            |fs|::IoResult::Ok { count } -> {
-                $out_start = slot_s;
-                $out_len = match count <= 8192 {
-                    true -> count,
-                    _ -> 8192
-                };
-                true
-            },
             _ -> false
         }
     }
