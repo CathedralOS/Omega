@@ -142,15 +142,24 @@ public machine test_nested_lookup_tables_share_the_pending_list()
     mutable file: |syntax|::ParsedText;
     // The second table needs 256 pending handles while the enclosing
     // array still holds the first table. Publish the outer pair last.
-    mutable source: [u8; 1045];
+    mutable source: [u8; 1066];
     let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { [[x");
     let left: u64 = write_entries(@mutable source[..], first, 255);
     let second: u64 = |src|::append_bytes(@mutable source[..], left, "],[x");
     let right: u64 = write_entries(@mutable source[..], second, 255);
-    check(|src|::append_bytes(@mutable source[..], right, "]] }") == source.length);
+    let end: u64 = |src|::append_bytes(@mutable source[..], right, "]] }");
+    // The next declaration must retain its path after the 512 table entries.
+    check(|src|::append_bytes(@mutable source[..], end, " machine g() { T::x }") == source.length);
     check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.count == 515 && file.roots.tables.expressions.handle_count == 514);
-    check(file.roots.tables.expressions.path_count == 512);
+    check(file.roots.tables.expressions.count == 516 && file.roots.tables.expressions.handle_count == 514);
+    check(file.roots.tables.expressions.path_count == 514);
+    match file.roots.tables.expressions.nodes[515] {
+        |values|::ExpressionNode::Name { members,.. } -> {
+            check(members.start.arena_index == 513 && members.start.generation == 1 && members.count == 2);
+            check(file.roots.tables.expressions.path_members[513].source_span.span.end == source.length - 2);
+        },
+        _ -> check(false)
+    };
     check(file.roots.tables.expressions.expression_handles[255].arena_index == 256);
     check(file.roots.tables.expressions.expression_handles[256].arena_index == 258);
     check(file.roots.tables.expressions.expression_handles[511].arena_index == 513);
@@ -159,7 +168,7 @@ public machine test_nested_lookup_tables_share_the_pending_list()
     match file.roots.tables.expressions.nodes[513] {
         |values|::ExpressionNode::ArrayLiteral { elements } -> {
             check(elements.count == 256 && elements.start.arena_index == 257);
-            check(file.roots.tables.expressions.spans[513].span.end == source.length - 3);
+            check(end >= 3 && file.roots.tables.expressions.spans[513].span.end == end - 3);
         },
         _ -> check(false)
     };
