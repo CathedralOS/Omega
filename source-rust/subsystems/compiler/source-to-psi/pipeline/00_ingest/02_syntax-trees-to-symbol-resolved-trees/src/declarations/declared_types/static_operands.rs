@@ -12,7 +12,6 @@ use diagnostics::Diagnostic;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument,
 };
-use syntax_trees::identifier::JoinedSyntaxPath;
 use syntax_trees::statement::{StatementHandle, StatementNode};
 
 impl Expansion<'_, '_> {
@@ -707,10 +706,7 @@ fn borrowed_path_name<'a>(
         }
         span.span.end = member_span.span.end;
     }
-    Ok(std::borrow::Cow::Owned(Identifier::new(
-        path.joined_path_in(syntax),
-        span,
-    )))
+    Ok(std::borrow::Cow::Owned(Identifier::from_path(syntax, path)))
 }
 
 /*
