@@ -5181,3 +5181,636 @@ public machine test_stage03_slice_e2_many_borrows_and_copy_reuse_roundtrip(
     bind_slice_d2_evidence(ws);
     require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
 }
+
+machine slice_e3_source(
+) -> [u8; 43] {
+    // Byte offsets:
+    //   0..8   "main.omg"    9..14  "Ring4"     15..18 "buf"      19..22 "len"
+    //  23..30  "set_len"    31..38  "fwd_set"   39..43 "main"
+    let s: [u8; 43] = "main.omg Ring4 buf len set_len fwd_set main";
+    s
+}
+
+machine setup_slice_e3_program(
+    ws: @mutable CanonicalModuleWorkspace
+) {
+    |arena|::reset_program(@mutable ws.prog);
+    |arena|::reset_providers(@mutable ws.prov, 1u8);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+
+    ws.prog.file_count = 1u64;
+    ws.prog.files[1] = |ptab|::SourceFile {
+        path_start: 0u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 43u64
+    };
+    ws.prog.mods.dirty = 1u8;
+    ws.prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    ws.prog.mods.package_key_count = 1u64;
+    let owner: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    ws.prog.mods.package_keys[0] = owner;
+
+    // Interned compound types:
+    //   32: [u32; 4] (16 bytes, stride 4)
+    //   33: @mutable Ring4
+    //   34: @Ring4
+    ws.prog.types[32] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_ARRAY,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_U32,
+        decl_id: 0u64,
+        array_len: 4u64,
+        bit_width: 0u64,
+        byte_size: 16u64,
+        align: 4u64
+    };
+    ws.prog.types[33] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_BORROW,
+        flags: |arena|::TYF_MUT,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_AFFINE,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_DATA_BASE + 1u16,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 8u64,
+        align: 8u64
+    };
+    ws.prog.types[34] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_BORROW,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: |psi|::TY_DATA_BASE + 1u16,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 8u64,
+        align: 8u64
+    };
+    ws.prog.type_count = 34u64;
+
+    // Members of Ring4:
+    //   1: buf: [u32; 4] (byte_offset 0)
+    //   2: len: u64      (byte_offset 16)
+    ws.prog.members[1] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 32u16,
+        name_start: 15u64,
+        name_len: 3u64,
+        byte_offset: 0u64,
+        ..
+    };
+    ws.prog.members[2] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 19u64,
+        name_len: 3u64,
+        byte_offset: 16u64,
+        ..
+    };
+    ws.prog.member_count = 2u64;
+
+    // Decl 1: Ring4 [copy] record.
+    ws.prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 9u64,
+        name_len: 5u64,
+        first_member: 1u64,
+        member_count: 2u64,
+        byte_size: 24u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 2: set_len(r: @mutable Ring4, v: u64) -> ()
+    ws.prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 23u64,
+        name_len: 7u64,
+        ..
+    };
+    // Decl 3: fwd_set(r: @mutable Ring4, v: u64) -> ()
+    ws.prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 31u64,
+        name_len: 7u64,
+        ..
+    };
+    // Decl 4: main(x: u32) -> u64
+    ws.prog.decls[4] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 39u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.decl_count = 4u64;
+}
+
+machine find_struct_op_tag_from(
+    ops: @[|canon|::PublishedStructOp],
+    count: u64,
+    idx: u64,
+    tag: u8
+) -> u64
+    requires count <= ops.length, count <= |canon|::CANONICAL_MAX_STRUCT_OPS, idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> count,
+        _ ->
+            match ops[idx].op_tag == tag {
+                true -> idx,
+                _ -> find_struct_op_tag_from(ops, count, idx + 1u64, tag)
+            }
+    }
+}
+
+machine set_slice_e3_val_elem(
+    ws: @mutable CanonicalModuleWorkspace,
+    v: u64,
+    elem_ty: u16
+) {
+    match v < |psi|::MAX_VALS {
+        true -> {
+            ws.ir.val_elem_types[v] = elem_ty;
+        },
+        _ -> {}
+    };
+}
+
+machine set_slice_e3_inst_flag(
+    ws: @mutable CanonicalModuleWorkspace,
+    idx: u64,
+    flag: u8
+) {
+    match idx < |psi|::MAX_INSTS {
+        true -> {
+            ws.ir.inst_flags[idx] = flag;
+        },
+        _ -> {}
+    };
+}
+
+public machine test_stage03_slice_e3_reborrow_array_init_and_call_release(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 43] = slice_e3_source();
+    setup_slice_e3_program(ws);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 2u64) == 1u64);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 3u64) == 2u64);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 4u64) == 3u64);
+
+    // 1. set_len(r: @mutable Ring4, v: u64) -> (): writes r.len = v.
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 2u64;
+    ws.ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_place(
+        @mutable ws.ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            type_id: 33u16,
+            elem_type: |psi|::TY_DATA_BASE + 1u16,
+            mutable_flag: 1u8,
+            ..
+        },
+        0u64
+    );
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_U64, mutable_flag: 0u8,.. }, 0u64);
+    let sl_v1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: sl_v1, arg0: 2u64,.. }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_DEREF_FIELD_WRITE,
+            type_id: |psi|::TY_U64,
+            dst: 1u64,
+            arg0: sl_v1,
+            arg1: 1u64,
+            imm: 16u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 0u64,.. }, 0u64);
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 3u64, term_inst: 3u64 }, 0u64);
+    ws.ir.ok = true;
+    bind_slice_d2_evidence(ws);
+    require_true(|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    // 2. fwd_set(r: @mutable Ring4, v: u64) -> (): forwards r via OP_REBORROW (FIELD_WHOLE) to set_len.
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 3u64;
+    ws.ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_place(
+        @mutable ws.ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            type_id: 33u16,
+            elem_type: |psi|::TY_DATA_BASE + 1u16,
+            mutable_flag: 1u8,
+            ..
+        },
+        0u64
+    );
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_U64, mutable_flag: 0u8,.. }, 0u64);
+    let fw_v1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: 33u16, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    set_slice_e3_val_elem(ws, fw_v1, |psi|::TY_DATA_BASE + 1u16);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_REBORROW,
+            type_id: 33u16,
+            dst: fw_v1,
+            arg0: 1u64,
+            arg1: |psi|::FIELD_WHOLE,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    let fw_v2: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: fw_v2, arg0: 2u64,.. }, 0u64);
+    ws.ir.call_args[1] = fw_v1;
+    ws.ir.call_args[2] = fw_v2;
+    ws.ir.call_arg_count = 2u64;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 2u64,
+            arg1: 1u64,
+            imm: 2u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 0u64,.. }, 0u64);
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 4u64, term_inst: 4u64 }, 0u64);
+    ws.ir.ok = true;
+    bind_slice_d2_evidence(ws);
+    require_true(|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    // 3. main(x: u32) -> u64:
+    //    initializes local Ring4.buf[0..3] via OP_FIELD_WRITE + INST_ARR_FIELD_INIT,
+    //    writes Ring4.len, then performs two sequential @mutable borrows into calls
+    //    (fwd_set and set_len), then reads Ring4.len.
+    let sop_before_main: u64 = ws.module.input.struct_op_count;
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 4u64;
+    ws.ir.ret_type = |psi|::TY_U64;
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_U32, mutable_flag: 0u8,.. }, 0u64);
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_LOCAL, type_id: |psi|::TY_DATA_BASE + 1u16, mutable_flag: 1u8,.. }, 0u64);
+    let m_x: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: m_x, arg0: 1u64,.. }, 0u64);
+    // Elements 0..3 of r.buf ([u32; 4] at byte_offset 0, stride 4).
+    let i_arr0: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U32,
+            dst: 2u64,
+            arg0: m_x,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    set_slice_e3_inst_flag(ws, i_arr0, |psi|::INST_ARR_FIELD_INIT);
+    let i_arr1: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U32,
+            dst: 2u64,
+            arg0: m_x,
+            arg1: 0u64,
+            imm: 4u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    set_slice_e3_inst_flag(ws, i_arr1, |psi|::INST_ARR_FIELD_INIT);
+    let i_arr2: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U32,
+            dst: 2u64,
+            arg0: m_x,
+            arg1: 0u64,
+            imm: 8u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    set_slice_e3_inst_flag(ws, i_arr2, |psi|::INST_ARR_FIELD_INIT);
+    let i_arr3: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U32,
+            dst: 2u64,
+            arg0: m_x,
+            arg1: 0u64,
+            imm: 12u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    set_slice_e3_inst_flag(ws, i_arr3, |psi|::INST_ARR_FIELD_INIT);
+    let m_c0: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 6u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: m_c0, imm: 1u64,.. }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U64,
+            dst: 2u64,
+            arg0: m_c0,
+            arg1: 1u64,
+            imm: 16u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    // First sequential @mutable borrow -> fwd_set(b1, 10).
+    let m_b1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: 33u16, def_inst: 8u64, src_tok: 0u64 }, 0u64);
+    set_slice_e3_val_elem(ws, m_b1, |psi|::TY_DATA_BASE + 1u16);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: 33u16, dst: m_b1, arg0: 2u64,.. }, 0u64);
+    let m_c1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 9u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: m_c1, imm: 10u64,.. }, 0u64);
+    ws.ir.call_args[1] = m_b1;
+    ws.ir.call_args[2] = m_c1;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 3u64,
+            arg1: 1u64,
+            imm: 2u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    // Second sequential @mutable borrow -> set_len(b2, 20).
+    let m_b2: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: 33u16, def_inst: 11u64, src_tok: 0u64 }, 0u64);
+    set_slice_e3_val_elem(ws, m_b2, |psi|::TY_DATA_BASE + 1u16);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: 33u16, dst: m_b2, arg0: 2u64,.. }, 0u64);
+    let m_c2: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 12u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: m_c2, imm: 20u64,.. }, 0u64);
+    ws.ir.call_args[3] = m_b2;
+    ws.ir.call_args[4] = m_c2;
+    ws.ir.call_arg_count = 4u64;
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 2u64,
+            arg1: 3u64,
+            imm: 2u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    let m_res: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 14u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_READ,
+            type_id: |psi|::TY_U64,
+            dst: m_res,
+            arg0: 2u64,
+            arg1: 1u64,
+            imm: 16u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0u64, arg0: m_res,.. }, 0u64);
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 15u64, term_inst: 15u64 }, 0u64);
+    ws.ir.ok = true;
+    bind_slice_d2_evidence(ws);
+    require_true(|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    let sop_cnt: u64 = ws.module.input.struct_op_count;
+    require_true(sop_before_main <= sop_cnt && sop_cnt <= |canon|::CANONICAL_MAX_STRUCT_OPS);
+    match sop_before_main <= sop_cnt && sop_cnt <= |canon|::CANONICAL_MAX_STRUCT_OPS {
+        true -> {
+            // Verify eager release: first ReleaseReference occurs strictly before second EstablishReference.
+            let est1: u64 = find_struct_op_tag_from(@ws.module.input.struct_ops[..], sop_cnt, sop_before_main, |storage_ops|::OP_ESTABLISH_REFERENCE);
+            let rel1: u64 = find_struct_op_tag_from(@ws.module.input.struct_ops[..], sop_cnt, sop_before_main, |sop_enc|::OP_RELEASE_REFERENCE);
+            require_true(est1 < sop_cnt && rel1 < sop_cnt && est1 < rel1);
+            match est1 < sop_cnt && rel1 < sop_cnt {
+                true -> {
+                    let est2: u64 = find_struct_op_tag_from(@ws.module.input.struct_ops[..], sop_cnt, est1 + 1u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
+                    let rel2: u64 = find_struct_op_tag_from(@ws.module.input.struct_ops[..], sop_cnt, rel1 + 1u64, |sop_enc|::OP_RELEASE_REFERENCE);
+                    require_true(est2 < sop_cnt && rel2 < sop_cnt && rel1 < est2 && est2 < rel2);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+
+    let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        @ws.prog,
+        4u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let art_len: u64 = pub_res.written;
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 65536u64);
+    match art_len <= 65536u64 {
+        true -> {
+            let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
+            require_true(env_res.status == |env|::ENV_OK);
+            let sem_start: u64 = env_res.slices.semantic_start;
+            let sem_len: u64 = env_res.slices.semantic_len;
+            require_true(sem_start <= art_len && sem_len <= art_len - sem_start);
+            match sem_start <= art_len && sem_len <= art_len - sem_start {
+                true -> {
+                    let semantic: @[u8] = @ws.artifact[sem_start..sem_start + sem_len];
+                    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        semantic,
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(decoded.status == 0u8 && decoded.failed_section == |catalog|::SECTION_NONE && decoded.next == sem_len);
+                    require_true(decoded.counts.machine_count == 3u64);
+
+                    mutable report_buf: [u8; 32768];
+                    let inspected_ok: bool = match |mi|::read(
+                            @ws.artifact[0u64..art_len],
+                            |closed|::default_load_limits(),
+                            @mutable ws.scratch.identity_slots[..],
+                            @mutable ws.scratch.pub_bytes[..],
+                            @mutable ws.scratch.metadata,
+                            @mutable ws.tables
+                        ) {
+                        |mi|::ModuleInspection::Module { summary } -> {
+                            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
+                                semantic,
+                                @ws.scratch.identity_slots[..],
+                                @summary,
+                                @ws.tables,
+                                @mutable report_buf[..]
+                            );
+                            let rep_len: u64 = rep.written;
+                            match rep.ok && rep_len <= 32768u64 {
+                                true -> {
+                                    let text: @[u8] = @report_buf[0u64..rep_len];
+                                    contains_slice(text, "FixedIndex(0)") && contains_slice(text, "FixedIndex(3)") && contains_slice(
+                                        text,
+                                        "EstablishReference { source: "
+                                    ) && contains_slice(text, "ReleaseReference { source: PlaceId(") && contains_slice(text, " kind=CallUnit callee=machine:")
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    };
+                    require_true(inspected_ok);
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+
+    // Negative twin 1: OP_REBORROW upgrading shared @Ring4 to @mutable Ring4 MUST fail closed.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 2u64) == 1u64);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 3u64) == 2u64);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 3u64;
+    ws.ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_place(
+        @mutable ws.ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            type_id: 34u16,
+            elem_type: |psi|::TY_DATA_BASE + 1u16,
+            mutable_flag: 0u8,
+            ..
+        },
+        0u64
+    );
+    let nt1_v1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: 33u16, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    set_slice_e3_val_elem(ws, nt1_v1, |psi|::TY_DATA_BASE + 1u16);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_REBORROW,
+            type_id: 33u16,
+            dst: nt1_v1,
+            arg0: 1u64,
+            arg1: |psi|::FIELD_WHOLE,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 0u64,.. }, 0u64);
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 2u64, term_inst: 2u64 }, 0u64);
+    ws.ir.ok = true;
+    bind_slice_d2_evidence(ws);
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    // Negative twin 2: OP_FIELD_WRITE with INST_ARR_FIELD_INIT and misaligned byte offset (2u64) MUST fail closed.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 4u64) == 1u64);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 4u64;
+    ws.ir.ret_type = |psi|::TY_U64;
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_U32, mutable_flag: 0u8,.. }, 0u64);
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_LOCAL, type_id: |psi|::TY_DATA_BASE + 1u16, mutable_flag: 1u8,.. }, 0u64);
+    let nt2_x: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: nt2_x, arg0: 1u64,.. }, 0u64);
+    let nt2_i: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U32,
+            dst: 2u64,
+            arg0: nt2_x,
+            arg1: 0u64,
+            imm: 2u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    set_slice_e3_inst_flag(ws, nt2_i, |psi|::INST_ARR_FIELD_INIT);
+    let nt2_c: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: nt2_c, imm: 0u64,.. }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0u64, arg0: nt2_c,.. }, 0u64);
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 4u64, term_inst: 4u64 }, 0u64);
+    ws.ir.ok = true;
+    bind_slice_d2_evidence(ws);
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    // Negative twin 3: OP_FIELD_WRITE with INST_ARR_FIELD_INIT and out-of-bounds byte offset (16u64) MUST fail closed.
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 4u64) == 1u64);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+    ws.ir.decl_id = 4u64;
+    ws.ir.ret_type = |psi|::TY_U64;
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_U32, mutable_flag: 0u8,.. }, 0u64);
+    _ = |psi|::push_place(@mutable ws.ir, |psi|::Place { kind: |psi|::PLACE_LOCAL, type_id: |psi|::TY_DATA_BASE + 1u16, mutable_flag: 1u8,.. }, 0u64);
+    let nt3_x: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: nt3_x, arg0: 1u64,.. }, 0u64);
+    let nt3_i: u64 = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_U32,
+            dst: 2u64,
+            arg0: nt3_x,
+            arg1: 0u64,
+            imm: 16u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    set_slice_e3_inst_flag(ws, nt3_i, |psi|::INST_ARR_FIELD_INIT);
+    let nt3_c: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: nt3_c, imm: 0u64,.. }, 0u64);
+    _ = |psi|::push_inst(@mutable ws.ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0u64, arg0: nt3_c,.. }, 0u64);
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 4u64, term_inst: 4u64 }, 0u64);
+    ws.ir.ok = true;
+    bind_slice_d2_evidence(ws);
+    require_true(!|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+}

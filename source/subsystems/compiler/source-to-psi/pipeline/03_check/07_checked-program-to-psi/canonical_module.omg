@@ -38,6 +38,7 @@ const PLACE_WIRE_RESULT: u8 = 2u8;
 const PLACE_WIRE_OPERATION_RESULT: u8 = 6u8;
 const PLACE_WIRE_BLOCK_PARAMETER: u8 = 8u8;
 const SEG_WIRE_FIELD: u8 = 1u8;
+const SEG_WIRE_FIXED_INDEX: u8 = 2u8;
 const SEG_WIRE_REFERENT: u8 = 3u8;
 const SEG_WIRE_RUNTIME_INDEX: u8 = 6u8;
 const SEG_WIRE_CASE: u8 = 7u8;
@@ -168,6 +169,16 @@ data ResolvedFieldInfo [copy] {
     struct_type: u64;
 }
 
+data ResolvedArrayFieldElem [copy] {
+    ok: bool;
+    field_idx: u64;
+    field_id: u64;
+    elem_stid: u64;
+    elem_is_scalar: bool;
+    elem_idx: u64;
+    array_length: u64;
+}
+
 data StructDerefTarget [copy] {
     ok: bool;
     target_stid: u64;
@@ -225,6 +236,7 @@ data StructFrame {
     place_established: [bool; 128];
     place_moved: [bool; 128];
     place_block_local: [bool; 128];
+    place_uninit_local: [bool; 128];
     place_is_param_imm_scalar: [bool; 128];
     place_first_write_blk: [u16; 128];
     param_scalar_val: [u64; 128];
@@ -3067,8 +3079,8 @@ machine is_structural_opcode(
     op: u8
 ) -> bool {
     op == |psi|::OP_FIELD_READ || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_DEREF_FIELD_WRITE || op == |psi|::OP_INDEX_READ
-        || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_BORROW || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_DEREF_READ || op == |psi|::OP_DEREF_WRITE
-        || op == |psi|::OP_MOVE || op == |psi|::OP_MAKE_CASE || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD
+        || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_BORROW || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_DEREF_READ
+        || op == |psi|::OP_DEREF_WRITE || op == |psi|::OP_MOVE || op == |psi|::OP_MAKE_CASE || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD
 }
 
 machine machine_has_structural(
@@ -3782,12 +3794,40 @@ machine push_block_ref(
     pid: u64
 ) -> bool {
     let c: u64 = blk_refs.count;
-    transition pid != 0u64 && c < 64u64 {
+    transition pid != 0u64 && c <= 64u64 {
         false -> false,
         _ -> {
-            blk_refs.ids[c] = pid;
-            blk_refs.count = c + 1u64;
-            true
+            let free_slot: u64 = find_zero_slot(@blk_refs.ids, c, 0u64);
+            transition {
+                free_slot < c -> {
+                    blk_refs.ids[free_slot] = pid;
+                    true
+                },
+                c < 64u64 -> {
+                    blk_refs.ids[c] = pid;
+                    blk_refs.count = c + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine find_zero_slot(
+        ids: @[u64; 64],
+        count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= count, count <= 64u64
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> count,
+            _ ->
+                match ids[idx] == 0u64 {
+                    true -> idx,
+                    _ -> find_zero_slot(ids, count, idx + 1u64)
+                }
         }
     }
 }
@@ -3890,7 +3930,12 @@ machine emit_struct_op_result(
             && sidx < |canon|::CANONICAL_MAX_STRUCT_OPS && oidx < |canon|::CANONICAL_MAX_OPS {
         false -> 0u64,
         _ -> {
-            let mult: u8 = module.input.structural_types[stid - 1u64].multiplicity;
+            // A fresh reference permission carrier always owns an Affine loan
+            // lifecycle even when its shared Reference type permits later copies.
+            let mult: u8 = match sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE {
+                true -> 2u8,
+                _ -> module.input.structural_types[stid - 1u64].multiplicity
+            };
             transition mult >= 1u8 && mult <= 3u8 && push_struct_place(module, new_pid, PLACE_WIRE_OPERATION_RESULT, 0u32, blk_id, op_id) {
                 false -> 0u64,
                 _ -> {
@@ -3942,7 +3987,15 @@ machine ensure_local_established(
         true -> false,
         _ ->
             match sframe.place_established[pid] {
-                true -> sframe.place_pub_id[pid] != 0u64,
+                true -> {
+                    match zeroed {
+                        true -> {
+                            sframe.place_uninit_local[pid] = false;
+                        },
+                        _ -> {}
+                    };
+                    sframe.place_pub_id[pid] != 0u64
+                },
                 _ -> {
                     transition ir.places[pid].kind != |psi|::PLACE_LOCAL || sframe.place_is_ref[pid] {
                         true -> false,
@@ -3959,6 +4012,7 @@ machine ensure_local_established(
                                     sframe.place_pub_id[pid] = new_pid;
                                     sframe.place_established[pid] = true;
                                     sframe.place_block_local[pid] = true;
+                                    sframe.place_uninit_local[pid] = !zeroed;
                                     sframe.place_moved[pid] = false;
                                     true
                                 },
@@ -4324,6 +4378,284 @@ machine lower_struct_field_read(
     }
 }
 
+machine resolve_array_field_elem_target(
+    module: @CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    at: u64,
+    rec_stid: u64,
+    arg1: u64,
+    imm: u64,
+    strict_flag: bool
+) -> ResolvedArrayFieldElem
+    requires at < |psi|::MAX_INSTS
+{
+    let fail: ResolvedArrayFieldElem = ResolvedArrayFieldElem {
+        ok: false,
+        field_idx: 0u64,
+        field_id: 0u64,
+        elem_stid: 0u64,
+        elem_is_scalar: false,
+        elem_idx: 0u64,
+        array_length: 0u64
+    };
+    let st_cnt: u64 = module.input.structural_type_count;
+    transition rec_stid >= 1u64 && rec_stid <= st_cnt && st_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        false -> fail,
+        _ -> {
+            let ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[rec_stid - 1u64];
+            let ff: u64 = ts.first_field;
+            let fc: u64 = ts.field_count;
+            let total_f: u64 = module.input.structural_field_count;
+            transition ts.shape_tag == |stype|::TAG_RECORD_PACKED && fc > 0u64 && total_f <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS && ff <= total_f
+                    && fc <= total_f - ff {
+                false -> fail,
+                _ -> {
+                    let did: u64 = find_decl_for_struct_type(module, prog, rec_stid, 1u64);
+                    transition did > 0u64 && did < |arena|::MAX_DECLS {
+                        false -> fail,
+                        _ -> {
+                            let first_m: u64 = prog.decls[did].first_member;
+                            let mc: u64 = prog.decls[did].member_count;
+                            transition mc == fc && first_m > 0u64 && first_m < |arena|::MAX_MEMBERS && mc <= |arena|::MAX_MEMBERS - first_m && first_m <= prog.member_count
+                                    && mc - 1u64 <= prog.member_count - first_m {
+                                false -> fail,
+                                _ -> {
+                                    let byte_off: u64 = imm & 4294967295u64;
+                                    let fidx: u64 = match {
+                                        ir.inst_field_valid[at] != 0u8 -> ir.inst_field_idx[at] as u64,
+                                        arg1 < mc ->
+                                            match member_is_array_at(prog, first_m, arg1) {
+                                                true -> arg1,
+                                                _ ->
+                                                    match strict_flag {
+                                                        true -> mc,
+                                                        _ -> find_array_member_for_offset(prog, first_m, mc, byte_off, 0u64, mc)
+                                                    }
+                                            },
+                                        _ -> find_array_member_for_offset(prog, first_m, mc, byte_off, 0u64, mc)
+                                    };
+                                    transition fidx < mc && fidx < |arena|::MAX_MEMBERS - first_m {
+                                        false -> fail,
+                                        _ -> {
+                                            let m: |ptab|::Member = prog.members[first_m + fidx];
+                                            let tid: u64 = m.type_id as u64;
+                                            transition tid > 0u64 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
+                                                false -> fail,
+                                                _ -> {
+                                                    let te: |ptab|::TypeEntry = prog.types[tid];
+                                                    let alen: u64 = te.array_len;
+                                                    let bsz: u64 = te.byte_size;
+                                                    let moff: u64 = m.byte_offset;
+                                                    transition te.kind == |arena|::TYK_ARRAY && alen > 0u64 && bsz > 0u64 && byte_off >= moff {
+                                                        false -> fail,
+                                                        _ -> {
+                                                            let rem_sz: u64 = bsz % alen;
+                                                            let stride: u64 = bsz / alen;
+                                                            let rel_off: u64 = byte_off - moff;
+                                                            transition rem_sz == 0u64 && stride > 0u64 {
+                                                                false -> fail,
+                                                                _ -> {
+                                                                    let misaligned: bool = (rel_off % stride) != 0u64;
+                                                                    let elem_idx: u64 = rel_off / stride;
+                                                                    transition !misaligned && elem_idx < alen && ff <= total_f && fidx < total_f - ff {
+                                                                        false -> fail,
+                                                                        _ -> {
+                                                                            let f: |canon|::PublishedStructuralField = module.input.structural_fields[ff + fidx];
+                                                                            let arr_stid: u64 = match f.field_type {
+                                                                                |sfield|::FieldType::Structural { type_id } -> type_id,
+                                                                                _ -> 0u64
+                                                                            };
+                                                                            transition f.id != 0u64 && arr_stid >= 1u64 && arr_stid <= st_cnt {
+                                                                                false -> fail,
+                                                                                _ -> {
+                                                                                    let arr_ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[arr_stid - 1u64];
+                                                                                    let elem_stid: u64 = arr_ts.target_type;
+                                                                                    transition arr_ts.shape_tag == |stype|::TAG_FIXED_ARRAY && arr_ts.array_length == alen
+                                                                                            && elem_idx < arr_ts.array_length && elem_stid >= 1u64
+                                                                                            && elem_stid <= st_cnt {
+                                                                                        false -> fail,
+                                                                                        _ -> {
+                                                                                            let elem_is_sc: bool = module.input.structural_types[elem_stid - 1u64].shape_tag == |stype|::TAG_PRIMITIVE_SCALAR;
+                                                                                            ResolvedArrayFieldElem {
+                                                                                                ok: true,
+                                                                                                field_idx: fidx,
+                                                                                                field_id: f.id,
+                                                                                                elem_stid: elem_stid,
+                                                                                                elem_is_scalar: elem_is_sc,
+                                                                                                elem_idx: elem_idx,
+                                                                                                array_length: arr_ts.array_length
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine member_is_array_at(
+        prog: @|pops|::ProgramArena,
+        first_m: u64,
+        offset: u64
+    ) -> bool {
+        transition first_m < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first_m {
+            false -> false,
+            _ -> {
+                let tid: u64 = prog.members[first_m + offset].type_id as u64;
+                tid > 0u64 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY
+            }
+        }
+    }
+
+    machine find_array_member_for_offset(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        want_off: u64,
+        idx: u64,
+        found: u64
+    ) -> u64
+        requires idx <= count, first < |arena|::MAX_MEMBERS, count <= |arena|::MAX_MEMBERS - first
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> found,
+            _ -> {
+                let m: |ptab|::Member = prog.members[first + idx];
+                let tid: u64 = m.type_id as u64;
+                let hits: bool = tid > 0u64 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY
+                    && prog.types[tid].array_len > 0u64 && prog.types[tid].byte_size > 0u64 && want_off >= m.byte_offset && want_off - m.byte_offset < prog.types[tid].byte_size;
+                transition hits {
+                    true ->
+                        match found == count {
+                            true -> find_array_member_for_offset(prog, first, count, want_off, idx + 1u64, idx),
+                            _ -> count
+                        },
+                    _ -> find_array_member_for_offset(prog, first, count, want_off, idx + 1u64, found)
+                }
+            }
+        }
+    }
+}
+
+machine emit_array_field_elem_store(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    frame: @mutable ScalarFrame,
+    sframe: @mutable StructFrame,
+    ins: |psi|::Inst,
+    afe: ResolvedArrayFieldElem,
+    add_ref_seg: bool,
+    vacant: bool
+) -> bool
+    requires ins.dst > 0u64, ins.dst < |psi|::MAX_PLACES, ins.arg0 > 0u64, ins.arg0 < |psi|::MAX_VALS
+{
+    let dst_pub: u64 = sframe.place_pub_id[ins.dst];
+    let st_cnt: u64 = module.input.structural_type_count;
+    transition !afe.ok || dst_pub == 0u64 || afe.field_idx > 4294967295u64 || afe.elem_stid < 1u64 || afe.elem_stid > st_cnt || st_cnt > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        true -> false,
+        _ ->
+            match afe.elem_is_scalar {
+                true -> {
+                    let v_pub: u64 = frame.values[ins.arg0];
+                    let v_sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, ir.vals[ins.arg0].type_id, 8u64);
+                    let v_ok: bool = v_pub != 0u64 && v_sc.ok && |canon|::structural_type_is_primitive_scalar(
+                        @module.input.structural_types[afe.elem_stid - 1u64],
+                        v_sc.spec
+                    );
+                    let ins_ty_ok: bool = match ins.type_id == 0u16 {
+                        true -> true,
+                        _ -> {
+                            let ins_sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, ins.type_id, 8u64);
+                            ins_sc.ok && |canon|::structural_type_is_primitive_scalar(@module.input.structural_types[afe.elem_stid - 1u64], ins_sc.spec)
+                        }
+                    };
+                    let seg_start: u64 = module.input.path_seg_count;
+                    transition !v_ok || !ins_ty_ok || seg_start > 4294967295u64 {
+                        true -> false,
+                        _ -> {
+                            let ref_ok: bool = !add_ref_seg || push_path_seg(module, SEG_WIRE_REFERENT, 0u32, 0u64, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                            let fld_ok: bool = ref_ok && push_path_seg(module, SEG_WIRE_FIELD, afe.field_idx as u32, afe.field_id, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                            let idx_ok: bool = fld_ok && push_path_seg(module, SEG_WIRE_FIXED_INDEX, 0u32, afe.elem_idx, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                            let seg_end: u64 = module.input.path_seg_count;
+                            transition idx_ok && seg_end > seg_start && seg_end - seg_start <= 4294967295u64 {
+                                false -> false,
+                                _ -> {
+                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                        op_tag: |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+                                        id_a: dst_pub,
+                                        id_b: v_pub,
+                                        first_a: seg_start as u32,
+                                        count_a: (seg_end - seg_start) as u32,
+                                        ..
+                                    };
+                                    emit_struct_op_unit(module, frame, sop, 0u64, 0u64)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let src_val_pid: u64 = sframe.val_struct_place[ins.arg0];
+                    let src_val_stid: u64 = sframe.val_struct_type[ins.arg0];
+                    let src_val_acc: u8 = sframe.val_struct_access[ins.arg0];
+                    let seg_start: u64 = module.input.path_seg_count;
+                    transition src_val_pid == 0u64 || src_val_stid != afe.elem_stid || src_val_acc != |sfield|::TAG_ACCESS_OWNED || seg_start > 4294967295u64 {
+                        true -> false,
+                        _ -> {
+                            let ref_ok: bool = !add_ref_seg || push_path_seg(module, SEG_WIRE_REFERENT, 0u32, 0u64, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                            let fld_ok: bool = ref_ok && push_path_seg(module, SEG_WIRE_FIELD, afe.field_idx as u32, afe.field_id, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                            let idx_ok: bool = fld_ok && push_path_seg(module, SEG_WIRE_FIXED_INDEX, 0u32, afe.elem_idx, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                            let seg_end: u64 = module.input.path_seg_count;
+                            let sa_idx: u64 = match idx_ok {
+                                true -> push_struct_arg(module, src_val_pid, |sfield|::TAG_ACCESS_OWNED, 0u32, 0u32),
+                                _ -> |canon|::CANONICAL_MAX_STRUCT_ARGS
+                            };
+                            transition idx_ok && seg_end > seg_start && seg_end - seg_start <= 4294967295u64 && sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                                false -> false,
+                                _ -> {
+                                    mark_val_origin_moved(module, sframe, ins.arg0);
+                                    let st_tag: u8 = match vacant {
+                                        true -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+                                        _ -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
+                                    };
+                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                        op_tag: st_tag,
+                                        id_a: dst_pub,
+                                        id_b: 0u64,
+                                        first_a: seg_start as u32,
+                                        count_a: (seg_end - seg_start) as u32,
+                                        first_b: sa_idx as u32,
+                                        count_b: 1u32,
+                                        ..
+                                    };
+                                    emit_struct_op_unit(module, frame, sop, 0u64, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine lower_struct_field_write(
     module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
@@ -4337,24 +4669,56 @@ machine lower_struct_field_write(
 ) -> bool
     requires at < |psi|::MAX_INSTS
 {
+    let is_arr_flag: bool = (ir.inst_flags[at] & |psi|::INST_ARR_FIELD_INIT) != 0u8;
     transition ins.dst == 0u64 || ins.dst >= |psi|::MAX_PLACES || ins.arg0 == 0u64 || ins.arg0 >= |psi|::MAX_VALS {
         true -> false,
         _ ->
             match !is_deref && !sframe.place_established[ins.dst] {
                 true -> {
                     let rec_stid: u64 = sframe.place_stid[ins.dst];
-                    let pre_rf: ResolvedFieldInfo = resolve_record_field(module, prog, ir, at, rec_stid, ins.arg1, ins.imm);
-                    transition !pre_rf.ok || ir.places[ins.dst].kind != |psi|::PLACE_LOCAL || sframe.place_is_ref[ins.dst] {
+                    transition ir.places[ins.dst].kind != |psi|::PLACE_LOCAL || sframe.place_is_ref[ins.dst] || rec_stid == 0u64 {
                         true -> false,
-                        _ -> {
-                            let coal: u8 = try_coalesce_record_init(module, prog, ir, frame, sframe, at, end, ins.dst, rec_stid);
-                            transition {
-                                coal == 1u8 -> true,
-                                coal == 2u8 -> false,
-                                !ensure_local_established(module, frame, sframe, ir, ins.dst, false) -> false,
-                                _ -> emit_single_store(module, prog, ir, frame, sframe, at, ins, rec_stid, false, true)
+                        _ ->
+                            match is_arr_flag {
+                                true -> {
+                                    let afe: ResolvedArrayFieldElem = resolve_array_field_elem_target(module, prog, ir, at, rec_stid, ins.arg1, ins.imm, true);
+                                    transition afe.ok && ensure_local_established(module, frame, sframe, ir, ins.dst, false) {
+                                        true -> emit_array_field_elem_store(module, prog, ir, frame, sframe, ins, afe, false, true),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let pre_rf: ResolvedFieldInfo = resolve_record_field(module, prog, ir, at, rec_stid, ins.arg1, ins.imm);
+                                    let want_arr_elem: bool = !pre_rf.ok || rf_is_elem_write_on_array(module, sframe, pre_rf, ins.arg0);
+                                    transition want_arr_elem {
+                                        true -> {
+                                            let afe: ResolvedArrayFieldElem = resolve_array_field_elem_target(
+                                                module,
+                                                prog,
+                                                ir,
+                                                at,
+                                                rec_stid,
+                                                ins.arg1,
+                                                ins.imm,
+                                                false
+                                            );
+                                            transition afe.ok && ensure_local_established(module, frame, sframe, ir, ins.dst, false) {
+                                                true -> emit_array_field_elem_store(module, prog, ir, frame, sframe, ins, afe, false, true),
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> {
+                                            let coal: u8 = try_coalesce_record_init(module, prog, ir, frame, sframe, at, end, ins.dst, rec_stid);
+                                            transition {
+                                                coal == 1u8 -> true,
+                                                coal == 2u8 -> false,
+                                                !ensure_local_established(module, frame, sframe, ir, ins.dst, false) -> false,
+                                                _ -> emit_single_store(module, prog, ir, frame, sframe, at, ins, rec_stid, false, true)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
                 },
                 _ -> {
@@ -4370,11 +4734,100 @@ machine lower_struct_field_write(
                         }
                     };
                     transition dt.ok {
-                        true -> emit_single_store(module, prog, ir, frame, sframe, at, ins, dt.target_stid, dt.add_ref_seg, false),
-                        _ -> false
+                        false -> false,
+                        _ -> {
+                            let vacant: bool = !is_deref && sframe.place_uninit_local[ins.dst];
+                            match is_arr_flag {
+                                true -> {
+                                    let afe: ResolvedArrayFieldElem = resolve_array_field_elem_target(
+                                        module,
+                                        prog,
+                                        ir,
+                                        at,
+                                        dt.target_stid,
+                                        ins.arg1,
+                                        ins.imm,
+                                        true
+                                    );
+                                    transition afe.ok {
+                                        true -> emit_array_field_elem_store(module, prog, ir, frame, sframe, ins, afe, dt.add_ref_seg, vacant),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let rf: ResolvedFieldInfo = resolve_record_field(module, prog, ir, at, dt.target_stid, ins.arg1, ins.imm);
+                                    let arr_slot0_hit: bool = vacant && ins.arg1 == 0u64 && ir.inst_field_valid[at] == 0u8 && first_field_is_array_containing(
+                                        module,
+                                        prog,
+                                        dt.target_stid,
+                                        ins.imm & 4294967295u64
+                                    );
+                                    let want_arr_elem: bool = !rf.ok || arr_slot0_hit || rf_is_elem_write_on_array(module, sframe, rf, ins.arg0);
+                                    transition want_arr_elem {
+                                        true -> {
+                                            let afe: ResolvedArrayFieldElem = resolve_array_field_elem_target(
+                                                module,
+                                                prog,
+                                                ir,
+                                                at,
+                                                dt.target_stid,
+                                                ins.arg1,
+                                                ins.imm,
+                                                false
+                                            );
+                                            transition afe.ok {
+                                                true -> emit_array_field_elem_store(module, prog, ir, frame, sframe, ins, afe, dt.add_ref_seg, vacant),
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> emit_single_store(module, prog, ir, frame, sframe, at, ins, dt.target_stid, dt.add_ref_seg, vacant)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+    }
+
+    machine rf_is_elem_write_on_array(
+        module: @CanonicalStage03Module,
+        sframe: @StructFrame,
+        rf: ResolvedFieldInfo,
+        rhs_val: u64
+    ) -> bool
+        requires rhs_val < |psi|::MAX_VALS
+    {
+        let st_cnt: u64 = module.input.structural_type_count;
+        let is_arr: bool = rf.ok && !rf.is_scalar && rf.struct_type >= 1u64 && rf.struct_type <= st_cnt && st_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+            && module.input.structural_types[rf.struct_type - 1u64].shape_tag == |stype|::TAG_FIXED_ARRAY;
+        let is_whole_rhs: bool = sframe.val_struct_place[rhs_val] != 0u64 && sframe.val_struct_type[rhs_val] == rf.struct_type;
+        is_arr && !is_whole_rhs
+    }
+
+    machine first_field_is_array_containing(
+        module: @CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        rec_stid: u64,
+        byte_off: u64
+    ) -> bool {
+        let did: u64 = find_decl_for_struct_type(module, prog, rec_stid, 1u64);
+        transition did == 0u64 || did >= |arena|::MAX_DECLS {
+            true -> false,
+            _ -> {
+                let first_m: u64 = prog.decls[did].first_member;
+                let mc: u64 = prog.decls[did].member_count;
+                transition mc == 0u64 || first_m == 0u64 || first_m > prog.member_count || first_m >= |arena|::MAX_MEMBERS {
+                    true -> false,
+                    _ -> {
+                        let m: |ptab|::Member = prog.members[first_m];
+                        let tid: u64 = m.type_id as u64;
+                        tid > 0u64 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY && prog.types[tid].array_len > 0u64
+                            && prog.types[tid].byte_size > 0u64 && byte_off >= m.byte_offset && byte_off - m.byte_offset < prog.types[tid].byte_size
+                    }
+                }
+            }
+        }
     }
 
     machine emit_single_store(
@@ -5007,6 +5460,100 @@ machine lower_struct_borrow(
     }
 }
 
+machine lower_struct_reborrow(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    frame: @mutable ScalarFrame,
+    sframe: @mutable StructFrame,
+    blk_refs: @mutable BlockRefs,
+    at: u64,
+    ins: |psi|::Inst
+) -> bool
+    requires at < |psi|::MAX_INSTS
+{
+    let pid: u64 = ins.arg0;
+    transition ins.dst == 0u64 || ins.dst >= |psi|::MAX_VALS || pid == 0u64 || pid >= |psi|::MAX_PLACES {
+        true -> false,
+        _ ->
+            match ins.arg1 != |psi|::FIELD_WHOLE {
+                true -> lower_struct_borrow(module, prog, ir, frame, sframe, blk_refs, at, ins, true),
+                _ ->
+                    match sframe.place_moved[pid] || !sframe.place_established[pid] || sframe.place_pub_id[pid] == 0u64 {
+                        true -> false,
+                        _ -> {
+                            let res_ty: u16 = resolve_inst_type(ir, ins);
+                            let bref: BoundaryStructParamRef = classify_borrow_type_and_elem(prog, res_ty, ir.val_elem_types[ins.dst]);
+                            let acc: u8 = bref.access;
+                            let acc_ok: bool = acc == |sfield|::TAG_ACCESS_SHARED_BORROW || acc == |sfield|::TAG_ACCESS_MUTABLE_BORROW || acc == |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW;
+                            let mut_ok: bool = acc == |sfield|::TAG_ACCESS_SHARED_BORROW || sframe.place_access[pid] != |sfield|::TAG_ACCESS_SHARED_BORROW;
+                            let ref_mult: u8 = match acc == |sfield|::TAG_ACCESS_SHARED_BORROW {
+                                true -> 1u8,
+                                _ -> 2u8
+                            };
+                            transition !acc_ok || !mut_ok {
+                                true -> false,
+                                _ ->
+                                    match sframe.place_is_ref[pid] {
+                                        false -> {
+                                            sframe.val_struct_place[ins.dst] = sframe.place_pub_id[pid];
+                                            sframe.val_struct_type[ins.dst] = sframe.place_stid[pid];
+                                            sframe.val_struct_access[ins.dst] = acc;
+                                            sframe.val_src_place[ins.dst] = 0u8;
+                                            true
+                                        },
+                                        true -> {
+                                            let dt: StructDerefTarget = unwrap_ref_or_borrow_target(
+                                                module,
+                                                sframe,
+                                                pid,
+                                                acc != |sfield|::TAG_ACCESS_SHARED_BORROW
+                                            );
+                                            let ref_stid: u64 = match dt.ok {
+                                                true -> intern_reference_type(module, dt.target_stid, acc, ref_mult),
+                                                _ -> 0u64
+                                            };
+                                            let seg_idx: u64 = match dt.ok && ref_stid != 0u64 {
+                                                true -> push_path_seg(module, SEG_WIRE_REFERENT, 0u32, 0u64, 0u64),
+                                                _ -> |canon|::CANONICAL_MAX_PATH_SEGS
+                                            };
+                                            transition dt.ok && ref_stid != 0u64 && seg_idx < |canon|::CANONICAL_MAX_PATH_SEGS && seg_idx <= 4294967295u64 {
+                                                false -> false,
+                                                _ -> {
+                                                    let sa_idx: u64 = push_struct_arg(module, sframe.place_pub_id[pid], acc, seg_idx as u32, 1u32);
+                                                    transition sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                                                        false -> false,
+                                                        _ -> {
+                                                            let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                                op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
+                                                                first_a: sa_idx as u32,
+                                                                count_a: 1u32,
+                                                                ..
+                                                            };
+                                                            let new_pid: u64 = emit_struct_op_result(module, frame, sframe, ref_stid, sop, 0u64, 0u64);
+                                                            transition new_pid != 0u64 && push_block_ref(blk_refs, new_pid) {
+                                                                true -> {
+                                                                    sframe.val_struct_place[ins.dst] = new_pid;
+                                                                    sframe.val_struct_type[ins.dst] = ref_stid;
+                                                                    sframe.val_struct_access[ins.dst] = acc;
+                                                                    sframe.val_src_place[ins.dst] = 0u8;
+                                                                    true
+                                                                },
+                                                                _ -> false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 machine lower_struct_deref_prim(
     module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
@@ -5584,7 +6131,9 @@ machine lower_struct_call(
     ir: @|psi|::TerminalMachine,
     frame: @mutable ScalarFrame,
     sframe: @mutable StructFrame,
+    blk_refs: @mutable BlockRefs,
     at: u64,
+    end: u64,
     ins: |psi|::Inst
 ) -> bool
     requires at < |psi|::MAX_INSTS
@@ -5606,7 +6155,7 @@ machine lower_struct_call(
                         _ -> {
                             let ret_ty: u16 = resolve_inst_type(ir, ins);
                             let ret: ResolvedStructType = resolve_return_struct_type(module, prog, ret_ty, ir.call_ret_expected_elem[at]);
-                            transition {
+                            let emitted: bool = match {
                                 !ret.ok -> false,
                                 ret.is_unit -> {
                                     let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
@@ -5647,7 +6196,7 @@ machine lower_struct_call(
                                         ..
                                     };
                                     let new_pid: u64 = emit_struct_op_result(module, frame, sframe, ret.type_id, sop, counts.sc_start, counts.sc_count);
-                                    transition new_pid != 0u64 {
+                                    match new_pid != 0u64 {
                                         true -> {
                                             sframe.val_struct_place[ins.dst] = new_pid;
                                             sframe.val_struct_type[ins.dst] = ret.type_id;
@@ -5658,11 +6207,150 @@ machine lower_struct_call(
                                         _ -> false
                                     }
                                 }
+                            };
+                            transition emitted {
+                                false -> false,
+                                _ -> release_call_temp_refs(module, ir, frame, sframe, blk_refs, at + 1u64, end, first_ca, argc, 0u64)
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine release_call_temp_refs(
+        module: @mutable CanonicalStage03Module,
+        ir: @|psi|::TerminalMachine,
+        frame: @mutable ScalarFrame,
+        sframe: @StructFrame,
+        blk_refs: @mutable BlockRefs,
+        after_at: u64,
+        end: u64,
+        first_ca: u64,
+        argc: u64,
+        k: u64
+    ) -> bool
+        requires after_at <= |psi|::MAX_INSTS, k <= argc
+        terminates by argc - k
+    {
+        transition k == argc {
+            true -> true,
+            _ -> {
+                transition first_ca > |psi|::MAX_CALL_ARGS || k >= |psi|::MAX_CALL_ARGS - first_ca || blk_refs.count > 64u64 {
+                    true -> false,
+                    _ -> {
+                        let av: u64 = ir.call_args[first_ca + k];
+                        let ok: bool = match av > 0u64 && av < |psi|::MAX_VALS {
+                            true -> {
+                                let rpid: u64 = sframe.val_struct_place[av];
+                                let slot: u64 = match rpid != 0u64 {
+                                    true -> find_ref_slot(@blk_refs.ids, blk_refs.count, rpid, 0u64),
+                                    _ -> 64u64
+                                };
+                                match slot < blk_refs.count && slot < 64u64 && !val_used_after_in_block(ir, after_at, end, av) {
+                                    true -> {
+                                        let rel_sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                            op_tag: |sop_enc|::OP_RELEASE_REFERENCE,
+                                            id_a: rpid,
+                                            ..
+                                        };
+                                        match emit_struct_op_unit(module, frame, rel_sop, 0u64, 0u64) {
+                                            true -> {
+                                                blk_refs.ids[slot] = 0u64;
+                                                true
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> true
+                                }
+                            },
+                            _ -> true
+                        };
+                        transition ok {
+                            true -> release_call_temp_refs(module, ir, frame, sframe, blk_refs, after_at, end, first_ca, argc, k + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_ref_slot(
+        ids: @[u64; 64],
+        count: u64,
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= count, count <= 64u64
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> 64u64,
+            _ ->
+                match ids[idx] == target {
+                    true -> idx,
+                    _ -> find_ref_slot(ids, count, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine val_used_after_in_block(
+        ir: @|psi|::TerminalMachine,
+        pos: u64,
+        end: u64,
+        val: u64
+    ) -> bool
+        requires pos <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - pos
+    {
+        transition pos > end || pos >= |psi|::MAX_INSTS {
+            true -> false,
+            _ -> {
+                let erased: bool = (ir.inst_flags[pos] & |psi|::INST_ERASED) != 0u8;
+                let ins: |psi|::Inst = ir.insts[pos];
+                let used: bool = match erased {
+                    true -> false,
+                    _ ->
+                        match {
+                            ins.op == |psi|::OP_CALL -> ca_uses_val(ir, ins.arg1, ins.imm, val, 0u64),
+                            ins.op == |psi|::OP_MAKE_CASE -> ca_uses_val(ir, ins.arg0, ins.arg1, val, 0u64),
+                            ins.op == |psi|::OP_READ || ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || ins.op == |psi|::OP_GET_TAG || ins.op == |psi|::OP_CASE_PAYLOAD || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_BORROW_FIELD || ins.op == |psi|::OP_REBORROW || ins.op == |psi|::OP_DEREF_READ || ins.op == |psi|::OP_CONST_INT || ins.op == |psi|::OP_NOP || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_CRASH ->
+                                false,
+                            ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE || ins.op == |psi|::OP_DEREF_WRITE || ins.op == |psi|::OP_RETURN || ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_PROCESS_EXIT ->
+                                ins.arg0 == val,
+                            ins.op == |psi|::OP_INDEX_READ -> ins.arg1 == val,
+                            ins.op == |psi|::OP_INDEX_WRITE -> ins.arg0 == val || ins.arg1 == val,
+                            _ -> ins.arg0 == val || ins.arg1 == val
+                        }
+                };
+                transition used {
+                    true -> true,
+                    _ -> val_used_after_in_block(ir, pos + 1u64, end, val)
+                }
+            }
+        }
+    }
+
+    machine ca_uses_val(
+        ir: @|psi|::TerminalMachine,
+        first: u64,
+        cnt: u64,
+        val: u64,
+        k: u64
+    ) -> bool
+        requires k <= cnt
+        terminates by cnt - k
+    {
+        transition k == cnt {
+            true -> false,
+            _ ->
+                match first <= |psi|::MAX_CALL_ARGS && k < |psi|::MAX_CALL_ARGS - first && ir.call_args[first + k] == val {
+                    true -> true,
+                    _ -> ca_uses_val(ir, first, cnt, val, k + 1u64)
+                }
         }
     }
 
@@ -6709,7 +7397,7 @@ public machine canonical_stage03_append_checked(
                     !set_input(inputs, 128u64 + ins.dst, false) -> false,
                     ins.op == |psi|::OP_READ ->
                         ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES && (sframe.place_is_param_imm_scalar[ins.arg0] || set_input(inputs, ins.arg0, true)),
-                    ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || ins.op == |psi|::OP_GET_TAG || ins.op == |psi|::OP_CASE_PAYLOAD || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_BORROW_FIELD || ins.op == |psi|::OP_DEREF_READ ->
+                    ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || ins.op == |psi|::OP_GET_TAG || ins.op == |psi|::OP_CASE_PAYLOAD || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_BORROW_FIELD || ins.op == |psi|::OP_REBORROW || ins.op == |psi|::OP_DEREF_READ ->
                         ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES && set_input(inputs, ins.arg0, true),
                     ins.op == |psi|::OP_INDEX_READ ->
                         ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES && set_input(inputs, ins.arg0, true) && need_value(inputs, ins.arg1),
@@ -6990,7 +7678,7 @@ public machine canonical_stage03_append_checked(
                         match {
                             ins.op == |psi|::OP_CALL -> ca_uses(ir, ins.arg1, ins.imm, val, 0u64),
                             ins.op == |psi|::OP_MAKE_CASE -> ca_uses(ir, ins.arg0, ins.arg1, val, 0u64),
-                            ins.op == |psi|::OP_READ || ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || ins.op == |psi|::OP_GET_TAG || ins.op == |psi|::OP_CASE_PAYLOAD || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_BORROW_FIELD || ins.op == |psi|::OP_DEREF_READ || ins.op == |psi|::OP_CONST_INT || ins.op == |psi|::OP_NOP ->
+                            ins.op == |psi|::OP_READ || ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || ins.op == |psi|::OP_GET_TAG || ins.op == |psi|::OP_CASE_PAYLOAD || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_BORROW_FIELD || ins.op == |psi|::OP_REBORROW || ins.op == |psi|::OP_DEREF_READ || ins.op == |psi|::OP_CONST_INT || ins.op == |psi|::OP_NOP ->
                                 false,
                             ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE || ins.op == |psi|::OP_DEREF_WRITE ->
                                 ins.arg0 == val,
@@ -7311,9 +7999,10 @@ public machine canonical_stage03_append_checked(
                     ins.op == |psi|::OP_MOVE -> lower_struct_move(module, prog, ir, frame, sframe, at, ins),
                     ins.op == |psi|::OP_BORROW -> lower_struct_borrow(module, prog, ir, frame, sframe, blk_refs, at, ins, false),
                     ins.op == |psi|::OP_BORROW_FIELD -> lower_struct_borrow(module, prog, ir, frame, sframe, blk_refs, at, ins, true),
+                    ins.op == |psi|::OP_REBORROW -> lower_struct_reborrow(module, prog, ir, frame, sframe, blk_refs, at, ins),
                     ins.op == |psi|::OP_DEREF_READ -> lower_struct_deref_prim(module, prog, ir, frame, sframe, ins, false),
                     ins.op == |psi|::OP_DEREF_WRITE -> lower_struct_deref_prim(module, prog, ir, frame, sframe, ins, true),
-                    ins.op == |psi|::OP_CALL -> lower_struct_call(module, prog, ir, frame, sframe, at, ins),
+                    ins.op == |psi|::OP_CALL -> lower_struct_call(module, prog, ir, frame, sframe, blk_refs, at, end, ins),
                     ins.op == |psi|::OP_GET_TAG -> false,
                     _ -> lower_op(module, prog, ir, cs, frame, ins, flow.kinds[at])
                 };
