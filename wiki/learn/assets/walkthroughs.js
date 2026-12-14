@@ -122,7 +122,7 @@
     const fields = all(".walk-fields b"), labels = all(".walk-label span");
     const play = one('[data-action="play"]'), speed = one("input");
     const cells = one(".walk-cells"), board = one(".walk-board");
-    const end = one(".walk-end"), bar = one(".walk-progress b"), stepText = one(".walk-progress span");
+    const counter = one(".walk-step");
     let run = 0, step = 0, elapsed = 0, last = null, rate = 1;
     let visible = false, paused = reduced.matches, written = [];
     const steps = () => data.runs[run];
@@ -149,18 +149,16 @@
           return cell;
         }));
       }
-      stepText.textContent = "Step " + (step + 1) + " of " + steps().length;
-      end.textContent = data.runs.length > 1 ? "Example " + (run + 1) + " complete" : "Example complete";
+      counter.textContent = (step + 1) + "/" + steps().length;
+      counter.setAttribute("aria-valuenow", step + 1);
+      counter.setAttribute("aria-valuemax", steps().length);
+      counter.setAttribute("aria-valuetext", "Step " + (step + 1) + " of " + steps().length);
       written = board.querySelectorAll(".written");
       elapsed = 0;
       paint();
     }
 
     function paint() {
-      const done = step === steps().length - 1 && elapsed > 4100;
-      board.classList.toggle("complete", done);
-      const progress = (step + elapsed / duration()) / steps().length;
-      bar.style.transform = "scaleX(" + (reduced.matches ? (step + 1) / steps().length : progress) + ")";
       paintGraph(steps(), step, elapsed);
       if (written.length) {
         const fade = reduced.matches || elapsed >= 1080 ? 0 : Math.sin(Math.PI * elapsed / 1080);
