@@ -964,6 +964,65 @@ machine domain_cast_sites(
     ));
 }
 
+machine called_requirement_sites(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "main observe n > 0";
+    mutable buf: |diag|::DiagBuffer;
+    prog.decl_count = 2;
+    prog.decls[1] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, name_len: 4, .. };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        name_start: 5,
+        name_len: 7,
+        first_contract: 1,
+        contract_count: 3,
+        ..
+    };
+    prog.contract_count = 3;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_REQUIRES, .. };
+    prog.contracts[2] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_ENSURES, .. };
+    prog.contracts[3] = |ptab|::ContractSpan { kind: |arena|::CONTRACT_REQUIRES, start: 13, len: 5 };
+    ir.decl_id = 1;
+    ir.inst_count = 1;
+    ir.insts[1] = |psi|::Inst { op: |psi|::OP_ASSERT_REQ, .. };
+    ir.inst_contract[1] = 3;
+    cs.err_kind = |cst|::CHK_CALL_PRECOND;
+    cs.err_inst = 1;
+    let operation: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, operation, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "cannot prove requires clause 2 of the called machine `observe`: n > 0"
+    ));
+    prog.decls[2].flags = 0;
+    let direct: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, direct, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "requires contract for call observe from main: n > 0"
+    ));
+    prog.decls[2].kind = |arena|::DECL_CALLABLE_ALIAS;
+    let indirect: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, indirect, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "requires clause 2 of the called machine: n > 0"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "observe"));
+    ir.inst_contract[1] = 2;
+    |fix|::require_true(|diag|::checked_message(cs.err_kind, prog, ir, cs).clause == 0);
+    ir.inst_contract[1] = 0;
+    |fix|::require_true(|diag|::checked_message(cs.err_kind, prog, ir, cs).clause == 0);
+}
+
 machine contract_failure_sites(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

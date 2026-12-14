@@ -804,6 +804,7 @@ public data CheckMessage [copy] {
     target_start: u64;
     target_length: u64;
     target_kind: u8;
+    boundary_operation: bool;
     return_value: bool;
     clause: u64;
     predicate_start: u64;
@@ -922,10 +923,12 @@ public machine checked_message(
                     message.target_start = prog.decls[target].name_start;
                     message.target_length = prog.decls[target].name_len;
                     message.target_kind = prog.decls[target].kind;
+                    message.boundary_operation = message.target_kind == |arena|::DECL_MACHINE && (prog.decls[target].flags & |arena|::FLAG_BOUNDARY_OP) != 0;
                     let first: u64 = prog.decls[target].first_contract;
-                    match requirement && declared >= first && declared < |arena|::MAX_CONTRACTS {
+                    match requirement && first > 0 && declared >= first && declared <= prog.contract_count && declared < |arena|::MAX_CONTRACTS
+                            && prog.contracts[declared].kind == |arena|::CONTRACT_REQUIRES {
                         true -> {
-                            message.clause = declared - first + 1;
+                            message.clause = requirement_number(prog, first, declared, 1);
                         },
                         _ -> {}
                     };
@@ -1115,6 +1118,25 @@ public machine checked_message(
         message
     }
 
+    // Number obligations within their kind. A declaration can also own
+    // postconditions, which do not advance the requires clause number.
+    machine requirement_number(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        slot: u64,
+        number: u64
+    ) -> u64
+        requires slot < |arena|::MAX_CONTRACTS
+        terminates by slot
+    {
+        transition {
+            first >= slot -> number,
+            number >= |arena|::MAX_CONTRACTS -> 0,
+            prog.contracts[slot - 1].kind == |arena|::CONTRACT_REQUIRES -> requirement_number(prog, first, slot - 1, number + 1),
+            _ -> requirement_number(prog, first, slot - 1, number)
+        }
+    }
+
     // Resolve only on failure. Declaration contract ranges remain in the
     // program arena, including for obligations lowered before their calls.
     machine contract_owner(
@@ -1217,6 +1239,14 @@ machine append_check_message(
             ) && diag_push_slice(out, "`"))),
         caller && code == |cst|::CHK_POSTCOND ->
             diag_push_slice(out, "cannot prove ensures contract for exit from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
+        caller && code == |cst|::CHK_CALL_PRECOND && message.clause > 0 && (message.boundary_operation || message.target_kind == |arena|::DECL_CALLABLE_ALIAS) ->
+            diag_push_slice(out, "cannot prove requires clause ") && diag_push_u64(out, message.clause) && diag_push_slice(out, " of the called machine")
+                && (!message.boundary_operation || !target || (diag_push_slice(out, " `") && diag_push_subslice(
+                out,
+                src,
+                message.target_start,
+                message.target_length
+            ) && diag_push_slice(out, "`"))),
         caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_MACHINE ->
             diag_push_slice(out, "cannot prove requires contract for call ") && diag_push_subslice(out, src, message.target_start, message.target_length)
                 && diag_push_slice(out, " from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
