@@ -1,4 +1,5 @@
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as local_capture;
+use {package_manager_review_compare}/merge.omg as cmp_merge;
 
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
@@ -76,27 +77,8 @@ machine has_prefix_at(
     lit: @[u8]
 ) -> bool {
     transition pos <= buf.length && lit.length <= buf.length - pos {
-        true -> walk(buf, pos, lit, 0),
+        true -> |cmp_merge|::bytes_cmp_bounded(@buf[pos..pos + lit.length], lit.length, lit, lit.length) == 0i8,
         _ -> false
-    }
-    machine walk(
-        buf: @[u8],
-        pos: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires pos <= buf.length, lit.length <= buf.length - pos, i <= lit.length
-        terminates by lit.length - i
-    {
-        transition i < lit.length {
-            true -> {
-                transition buf[pos + i] == lit[i] {
-                    true -> walk(buf, pos, lit, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
     }
 }
 

@@ -19,6 +19,7 @@ M28 format-preserving `build.omg` dependency editor
 Fails closed with `CHK_BUILD_EDIT_UNSUPPORTED` (230).
 */
 
+use {package_manager_review_compare}/merge.omg as cmp_merge;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
 
 public const CHK_BUILD_EDIT_UNSUPPORTED: u8 = 230;
@@ -45,27 +46,8 @@ machine eb_match_at(
     lit: @[u8]
 ) -> bool {
     transition lim <= buf.length && pos <= lim && lit.length <= lim - pos && lit.length <= buf.length - pos {
-        true -> walk(buf, pos, lit, 0),
+        true -> |cmp_merge|::bytes_cmp_bounded(@buf[pos..pos + lit.length], lit.length, lit, lit.length) == 0i8,
         _ -> false
-    }
-    machine walk(
-        buf: @[u8],
-        pos: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires pos <= buf.length, lit.length <= buf.length - pos, i <= lit.length
-        terminates by lit.length - i
-    {
-        transition i < lit.length {
-            true -> {
-                transition buf[pos + i] == lit[i] {
-                    true -> walk(buf, pos, lit, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
     }
 }
 

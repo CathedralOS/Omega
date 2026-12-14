@@ -1,3 +1,5 @@
+use {pm_dependency_graph_reconcile}/reconcile.omg as dep_reconcile;
+
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -45,8 +47,7 @@ public machine reset_dep_graph(
             clear_nodes(g, 0);
             clear_edges(g, 0);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     g.dirty = 0;
     g.node_count = 0;
@@ -69,8 +70,7 @@ public machine reset_dep_graph(
                 g.node_export_type_hash[i] = 0;
                 clear_nodes(g, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_edges(
@@ -90,8 +90,7 @@ public machine reset_dep_graph(
                 g.edge_expect_type_hash[i] = 0;
                 clear_edges(g, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -234,112 +233,81 @@ public machine validate_dep_graph(
     machine check_acyclic(
         g: @mutable DepGraph
     ) -> u8 {
-        mutable indeg: [u8; 16];
-        mutable done: [u8; 16];
-        init_indeg(g, @mutable indeg, 0);
-        let peeled: u64 = peel_loop(g, @mutable indeg, @mutable done, 0, 0);
-        transition peeled == g.node_count {
-            true -> 0,
-            _ -> fail_g(g, CHK_GRAPH_CYCLE)
-        }
-    }
-    machine init_indeg(
-        g: @DepGraph,
-        indeg: @mutable [u8; 16],
-        e: u64
-    )
-        requires e <= 32
-        terminates by 32 - e
-    {
-        transition e < g.edge_count && e < 32 {
+        let node_count: u64 = g.node_count;
+        let edge_count: u64 = g.edge_count;
+        transition node_count <= 16 && edge_count <= 32 {
+            false -> fail_g(g, CHK_GRAPH_CYCLE),
             true -> {
-                let t: u64 = g.edge_to[e] as u64;
-                match t < 16 {
-                    true -> {
-                        indeg[t] = match indeg[t] < 250 {
-                            true -> indeg[t] + 1,
-                            _ -> indeg[t]
-                        };
-                    },
-                    _ -> {
-                    }
-                };
-                init_indeg(g, indeg, e + 1)
-            },
-            _ -> {
+                mutable nodes: [|dep_reconcile|::AcceptedNode; 16];
+                mutable edges: [|dep_reconcile|::ResolvedEdge; 32];
+                let packed_edges: u64 = pack_nodes_csr(g, node_count, edge_count, 0, 0, @mutable nodes, @mutable edges);
+                transition |dep_reconcile|::closure_has_cycle(@nodes[..], node_count, @edges[..], packed_edges) {
+                    true -> fail_g(g, CHK_GRAPH_CYCLE),
+                    _ -> 0
+                }
             }
         }
     }
-    machine find_zero(
+    machine pack_nodes_csr(
         g: @DepGraph,
-        indeg: @[u8; 16],
-        done: @[u8; 16],
-        n: u64
+        node_count: u64,
+        edge_count: u64,
+        node_index: u64,
+        edge_cursor: u64,
+        nodes: @mutable [|dep_reconcile|::AcceptedNode; 16],
+        edges: @mutable [|dep_reconcile|::ResolvedEdge; 32]
     ) -> u64
-        requires n <= 16
-        terminates by 16 - n
+        requires node_count <= 16, edge_count <= 32, node_index <= node_count, edge_cursor <= 32
+        ensures result <= 32
+        terminates by node_count - node_index
     {
-        transition n < g.node_count && n < 16 {
+        transition node_index < node_count {
+            false -> edge_cursor,
             true -> {
-                transition done[n] == 0 && indeg[n] == 0 {
-                    true -> n,
-                    _ -> find_zero(g, indeg, done, n + 1)
-                }
-            },
-            _ -> 16
-        }
-    }
-    machine peel_loop(
-        g: @DepGraph,
-        indeg: @mutable [u8; 16],
-        done: @mutable [u8; 16],
-        iter: u64,
-        count: u64
-    ) -> u64
-        requires iter <= 16, count <= 16
-        terminates by 16 - iter
-    {
-        transition iter < 16 && count < 16 && count < g.node_count {
-            true -> {
-                let n: u64 = find_zero(g, indeg, done, 0);
-                transition n < 16 {
-                    true -> {
-                        done[n] = 1;
-                        dec_outgoing(g, indeg, n as u8, 0);
-                        peel_loop(g, indeg, done, iter + 1, count + 1)
-                    },
-                    _ -> count
-                }
-            },
-            _ -> count
-        }
-    }
-    machine dec_outgoing(
-        g: @DepGraph,
-        indeg: @mutable [u8; 16],
-        from: u8,
-        e: u64
-    )
-        requires e <= 32
-        terminates by 32 - e
-    {
-        transition e < g.edge_count && e < 32 {
-            true -> {
-                let t: u64 = g.edge_to[e] as u64;
-                match g.edge_from[e] == from && t < 16 {
-                    true -> {
-                        indeg[t] = match indeg[t] > 0 {
-                            true -> indeg[t] - 1,
-                            _ -> 0
-                        };
-                    },
-                    _ -> {
-                    }
+                let next_cursor: u64 = pack_outgoing_edges(g, edge_count, node_index as u8, 0, edge_cursor, edges);
+                let out_len: u64 = next_cursor - edge_cursor;
+                nodes[node_index] = |dep_reconcile|::AcceptedNode {
+                    key_id: node_index as u32,
+                    custody_hash: 0u64,
+                    depth: 0u64,
+                    edges_start: edge_cursor,
+                    edges_len: out_len,
+                    has_conflict: false
                 };
-                dec_outgoing(g, indeg, from, e + 1)
-            },
-            _ -> {
+                pack_nodes_csr(g, node_count, edge_count, node_index + 1, next_cursor, nodes, edges)
             }
+        }
+    }
+    machine pack_outgoing_edges(
+        g: @DepGraph,
+        edge_count: u64,
+        requester: u8,
+        edge_index: u64,
+        edge_cursor: u64,
+        edges: @mutable [|dep_reconcile|::ResolvedEdge; 32]
+    ) -> u64
+        requires edge_count <= 32, edge_index <= edge_count, edge_cursor <= 32
+        ensures result >= edge_cursor && result <= 32
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> edge_cursor,
+            true ->
+                match g.edge_from[edge_index] == requester && edge_cursor < 32 {
+                    true -> {
+                        let target: u64 = g.edge_to[edge_index] as u64;
+                        edges[edge_cursor] = |dep_reconcile|::ResolvedEdge {
+                            requester_key: requester as u32,
+                            purpose: 0u8,
+                            dependency_index: edge_index,
+                            alias_id: 0u32,
+                            target_key: target as u32,
+                            target_node_index: target
+                        };
+                        pack_outgoing_edges(g, edge_count, requester, edge_index + 1, edge_cursor + 1, edges)
+                    },
+                    _ -> pack_outgoing_edges(g, edge_count, requester, edge_index + 1, edge_cursor, edges)
+                }
         }
     }
     machine fail_g(

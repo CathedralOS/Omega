@@ -8,7 +8,14 @@
 //   - `package_key.omg`, `editable_build.omg`, `review.omg` -> `pm_dependency_declarations_edit`
 //   - `security.omg` -> shared `path_has_escape_hazard` with `fetch_git.omg`
 //   - `source_acquisition.omg` -> `source_acquisition_selection`
-//   - `occurrences_and_compare.omg`, `closure_graph.omg` -> `package_manager_lockfile_primitives`
+//   - `occurrences_and_compare.omg`, `closure_graph.omg` -> `package_manager_lockfile_primitives`,
+//     `package_review_decision`, `package_manager_review_compare`, `package_manager_review_build_session`
+//   - `graph.omg` -> `pm_dependency_graph_reconcile`
+//   - `project_workspace.omg`, `source_acquisition.omg` -> `pm_project_services_and_command_state`,
+//     `package_manager_lockfile_primitives`
+//   - `review_and_proposal.omg` -> `package_manager_lockfile_primitives`
+//   - `package_key.omg`, `txn_journal.omg`, `lockfile.omg`, `security.omg`,
+//     `fetch_git.omg`, `editable_build.omg` -> `package_manager_review_compare`
 
 use txn_journal.omg;
 use lockfile.omg;
@@ -22,6 +29,8 @@ use review.omg;
 use source_acquisition.omg;
 use occurrences_and_compare.omg;
 use closure_graph.omg;
+use project_workspace.omg;
+use review_and_proposal.omg;
 
 public trait PkgConsolidationTests {
     machine run()
@@ -515,4 +524,344 @@ public machine test_canonical_paths_and_roster_consolidation_twins()
         @mutable occ_ws
     );
     require_true(bad_root.status == |occurrences_and_compare|::OCC_ERR_UNKNOWN_PACKAGE);
+}
+
+public machine test_compare_merge_replacements_and_closure_paths_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // `occurrences_and_compare::{merge_acceptance_rows, detect_source_replacements}` via `package_review_decision::compare`.
+    let base_rows: [|occurrences_and_compare|::AcceptanceRowSummary; 2] = [
+        |occurrences_and_compare|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 1u64,
+            text_hash: 100u64,
+            byte_cost: 12u64
+        },
+        |occurrences_and_compare|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 2u64,
+            text_hash: 200u64,
+            byte_cost: 20u64
+        }
+    ];
+    let cand_rows: [|occurrences_and_compare|::AcceptanceRowSummary; 2] = [
+        |occurrences_and_compare|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 1u64,
+            text_hash: 100u64,
+            byte_cost: 12u64
+        },
+        |occurrences_and_compare|::AcceptanceRowSummary {
+            kind: |occurrences_and_compare|::ROW_KIND_DOMAIN_ISSUANCE,
+            key_hash: 3u64,
+            text_hash: 300u64,
+            byte_cost: 15u64
+        }
+    ];
+    mutable changes: [|occurrences_and_compare|::PolicyRowChangeSummary; 4];
+    let ok_merge: |occurrences_and_compare|::MergeRowsResult = |occurrences_and_compare|::merge_acceptance_rows(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        false,
+        4u64,
+        100u64,
+        @mutable changes[..]
+    );
+    require_true(ok_merge.status == |occurrences_and_compare|::MERGE_OK && ok_merge.change_count == 2u64 && ok_merge.total_bytes == 35u64);
+    require_true(changes[0].change == |occurrences_and_compare|::CHANGE_REMOVED && changes[0].requires_decision);
+    require_true(changes[1].change == |occurrences_and_compare|::CHANGE_ADDED && !changes[1].requires_decision);
+
+    // Negative twins: tight row count limit, tight byte limit, and tight output capacity.
+    let count_lim: |occurrences_and_compare|::MergeRowsResult = |occurrences_and_compare|::merge_acceptance_rows(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        false,
+        1u64,
+        100u64,
+        @mutable changes[..]
+    );
+    require_true(count_lim.status == |occurrences_and_compare|::MERGE_ERR_COUNT_LIMIT);
+    let byte_lim: |occurrences_and_compare|::MergeRowsResult = |occurrences_and_compare|::merge_acceptance_rows(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        false,
+        4u64,
+        30u64,
+        @mutable changes[..]
+    );
+    require_true(byte_lim.status == |occurrences_and_compare|::MERGE_ERR_BYTE_LIMIT);
+    mutable tiny_changes: [|occurrences_and_compare|::PolicyRowChangeSummary; 1];
+    let out_cap: |occurrences_and_compare|::MergeRowsResult = |occurrences_and_compare|::merge_acceptance_rows(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        false,
+        4u64,
+        100u64,
+        @mutable tiny_changes[..]
+    );
+    require_true(out_cap.status == |occurrences_and_compare|::MERGE_ERR_OUT_CAPACITY);
+
+    // Source replacements positive & unchanged/truncated twins.
+    let old_edges: [|occurrences_and_compare|::DependencyEdge; 1] = [|occurrences_and_compare|::DependencyEdge { requester_id: 10u64, purpose: |occurrences_and_compare|::PURPOSE_PRODUCT, alias_hash: 7u64, selected_id: 20u64 }];
+    let new_edges: [|occurrences_and_compare|::DependencyEdge; 1] = [|occurrences_and_compare|::DependencyEdge { requester_id: 10u64, purpose: |occurrences_and_compare|::PURPOSE_PRODUCT, alias_hash: 7u64, selected_id: 21u64 }];
+    mutable reps: [|occurrences_and_compare|::SourceReplacementSummary; 2];
+    require_true(|occurrences_and_compare|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable reps[..]) == 2u64);
+    require_true(reps[0].site_kind == |occurrences_and_compare|::REPLACEMENT_ROOT && reps[1].site_kind == |occurrences_and_compare|::REPLACEMENT_DEPENDENCY);
+    require_true(|occurrences_and_compare|::detect_source_replacements(10u64, 10u64, @old_edges[..], @old_edges[..], @mutable reps[..]) == 0u64);
+    mutable tiny_reps: [|occurrences_and_compare|::SourceReplacementSummary; 1];
+    require_true(|occurrences_and_compare|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable tiny_reps[..]) == 1u64);
+
+    // `closure_graph::{build_shortest_paths, compute_dependency_first_order}` via `package_manager_review_compare::paths` & `package_manager_review_build_session::order`.
+    let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let cg_edges: [|closure_graph|::ClosureEdge; 4] = [
+        |closure_graph|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |occurrences_and_compare|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 1u64,
+            target_key: 30u64
+        },
+        |closure_graph|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |occurrences_and_compare|::PURPOSE_PRODUCT,
+            dependency_index: 1u64,
+            alias_hash: 2u64,
+            target_key: 20u64
+        },
+        |closure_graph|::ClosureEdge {
+            requester_key: 20u64,
+            purpose: |occurrences_and_compare|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 3u64,
+            target_key: 40u64
+        },
+        |closure_graph|::ClosureEdge {
+            requester_key: 30u64,
+            purpose: |occurrences_and_compare|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 4u64,
+            target_key: 40u64
+        }
+    ];
+    mutable path_tree: |closure_graph|::ShortestPathTree;
+    require_true(|closure_graph|::build_shortest_paths(@pkgs[..], @cg_edges[..], 0u64, @mutable path_tree) == |closure_graph|::WALK_OK);
+    mutable path_out: [u64; 4];
+    let path_40: |closure_graph|::PathResult = |closure_graph|::reconstruct_dependency_path(@path_tree, 3u64, 4u64, @mutable path_out[..]);
+    require_true(path_40.status == |closure_graph|::PATH_OK && path_40.step_count == 2u64 && path_out[0] == 0u64 && path_out[1] == 3u64);
+    require_true(|closure_graph|::build_shortest_paths(@pkgs[..], @cg_edges[..], 9u64, @mutable path_tree) == |closure_graph|::WALK_ERR_INVALID_ROOT);
+    let bad_target_edge: [|closure_graph|::ClosureEdge; 1] = [|closure_graph|::ClosureEdge { requester_key: 10u64, purpose: |occurrences_and_compare|::PURPOSE_PRODUCT, dependency_index: 0u64, alias_hash: 1u64, target_key: 999u64 }];
+    require_true(|closure_graph|::build_shortest_paths(@pkgs[..], @bad_target_edge[..], 0u64, @mutable path_tree) == |closure_graph|::WALK_ERR_MISSING_TARGET);
+
+    mutable order_ws: |closure_graph|::ClosureOrderWorkspace;
+    mutable order_out: [u64; 4];
+    let ord_ok: |closure_graph|::OrderResult = |closure_graph|::compute_dependency_first_order(
+        @pkgs[..],
+        @cg_edges[..],
+        0u64,
+        @mutable order_ws,
+        @mutable order_out[..]
+    );
+    require_true(ord_ok.status == |closure_graph|::ORDER_OK && ord_ok.count == 4u64);
+    require_true(order_out[0] == 40u64 && order_out[1] == 20u64 && order_out[2] == 30u64 && order_out[3] == 10u64);
+    require_true(|closure_graph|::compute_dependency_first_order(@pkgs[..], @bad_target_edge[..], 0u64, @mutable order_ws, @mutable order_out[..]).status == |closure_graph|::ORDER_ERR_MISSING_TARGET);
+    mutable tiny_order: [u64; 2];
+    require_true(|closure_graph|::compute_dependency_first_order(@pkgs[..], @cg_edges[..], 0u64, @mutable order_ws, @mutable tiny_order[..]).status == |closure_graph|::ORDER_ERR_CAPACITY);
+}
+
+public machine test_workspace_demands_host_roles_members_and_review_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // `project_workspace::validate_successor_demands` via `pm_project_services_and_command_state::find_prepared_request`.
+    let prepared: [|project_workspace|::PreparedRequestRow; 2] = [
+        |project_workspace|::PreparedRequestRow {
+            purpose: |project_workspace|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            settled_identity: 100u64
+        },
+        |project_workspace|::PreparedRequestRow {
+            purpose: |project_workspace|::PURPOSE_BUILD,
+            ordinal: 0u64,
+            settled_identity: 200u64
+        }
+    ];
+    let ok_demand: [|project_workspace|::DemandedSourceRow; 1] = [|project_workspace|::DemandedSourceRow { purpose: |project_workspace|::PURPOSE_BUILD, request_ordinal: 0u64, expected_identity: 200u64 }];
+    let missing_demand: [|project_workspace|::DemandedSourceRow; 1] = [|project_workspace|::DemandedSourceRow { purpose: |project_workspace|::PURPOSE_BUILD, request_ordinal: 1u64, expected_identity: 200u64 }];
+    let mismatch_demand: [|project_workspace|::DemandedSourceRow; 1] = [|project_workspace|::DemandedSourceRow { purpose: |project_workspace|::PURPOSE_PRODUCT, request_ordinal: 0u64, expected_identity: 999u64 }];
+    require_true(|project_workspace|::validate_successor_demands(@prepared[..], @ok_demand[..]) == |project_workspace|::PW_OK);
+    require_true(|project_workspace|::validate_successor_demands(@prepared[..], @missing_demand[..]) == |project_workspace|::PW_ERR_UNPREPARED_DEMAND);
+    require_true(|project_workspace|::validate_successor_demands(@prepared[..], @mismatch_demand[..]) == |project_workspace|::PW_ERR_DEMAND_MISMATCH);
+
+    // `project_workspace::validate_host_semantic_roles` via `policy_membership::binary_search_u64` & `check_unique_supplied_aliases`.
+    let allowed: [u64; 2] = [10u64, 20u64];
+    let ok_roles: [|project_workspace|::HostRoleBindingRow; 2] = [
+        |project_workspace|::HostRoleBindingRow { package_identity: 20u64, role_id: 9u64 },
+        |project_workspace|::HostRoleBindingRow { package_identity: 10u64, role_id: 3u64 }
+    ];
+    mutable role_scratch: [u64; 4];
+    require_true(|project_workspace|::validate_host_semantic_roles(@allowed[..], @ok_roles[..], @mutable role_scratch[..]) == |project_workspace|::PW_OK);
+    let dup_before_oos: [|project_workspace|::HostRoleBindingRow; 3] = [
+        |project_workspace|::HostRoleBindingRow { package_identity: 10u64, role_id: 5u64 },
+        |project_workspace|::HostRoleBindingRow { package_identity: 20u64, role_id: 5u64 },
+        |project_workspace|::HostRoleBindingRow { package_identity: 99u64, role_id: 6u64 }
+    ];
+    require_true(|project_workspace|::validate_host_semantic_roles(@allowed[..], @dup_before_oos[..], @mutable role_scratch[..]) == |project_workspace|::PW_ERR_DUPLICATE_ROLE);
+    let oos_only: [|project_workspace|::HostRoleBindingRow; 1] = [|project_workspace|::HostRoleBindingRow { package_identity: 99u64, role_id: 1u64 }];
+    require_true(|project_workspace|::validate_host_semantic_roles(@allowed[..], @oos_only[..], @mutable role_scratch[..]) == |project_workspace|::PW_ERR_ROLE_OUT_OF_SCOPE);
+    mutable tiny_roles: [u64; 1];
+    require_true(|project_workspace|::validate_host_semantic_roles(@allowed[..], @ok_roles[..], @mutable tiny_roles[..]) == |project_workspace|::PW_ERR_CAPACITY);
+
+    // `source_acquisition::validate_unique_workspace_members` & `verify_git_snapshot_shape`.
+    let members_ok: [u64; 3] = [30u64, 10u64, 20u64];
+    let members_dup: [u64; 3] = [10u64, 20u64, 10u64];
+    mutable mem_buf: [u64; 4];
+    mutable tiny_mem_buf: [u64; 2];
+    require_true(|source_acquisition|::validate_unique_workspace_members(@members_ok[..], 4u64, @mutable mem_buf[..]) == |source_acquisition|::ACQ_OK);
+    require_true(|source_acquisition|::validate_unique_workspace_members(@members_ok[..], 2u64, @mutable mem_buf[..]) == |source_acquisition|::ACQ_ERR_TOO_MANY_MEMBERS);
+    require_true(|source_acquisition|::validate_unique_workspace_members(@members_ok[..], 4u64, @mutable tiny_mem_buf[..]) == |source_acquisition|::ACQ_ERR_CAPACITY);
+    require_true(|source_acquisition|::validate_unique_workspace_members(@members_dup[..], 4u64, @mutable tiny_mem_buf[..]) == |source_acquisition|::ACQ_ERR_DUPLICATE_MEMBER);
+
+    let exp_dirs: [u64; 1] = [10u64];
+    let exp_leaves: [|source_acquisition|::GitLeafExpectation; 0] = [];
+    let good_cap: [|source_acquisition|::CapturedSnapshotRow; 1] = [|source_acquisition|::CapturedSnapshotRow { path_hash: 10u64, kind: |source_acquisition|::SNAP_KIND_DIR, executable: false }];
+    let bad_cap: [|source_acquisition|::CapturedSnapshotRow; 1] = [|source_acquisition|::CapturedSnapshotRow { path_hash: 99u64, kind: |source_acquisition|::SNAP_KIND_DIR, executable: false }];
+    mutable seen_dirs: [bool; 2];
+    mutable seen_leaves: [bool; 2];
+    require_true(|source_acquisition|::verify_git_snapshot_shape(
+        @exp_dirs[..],
+        @exp_leaves[..],
+        @good_cap[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..]
+    ) == |source_acquisition|::ACQ_OK);
+    require_true(|source_acquisition|::verify_git_snapshot_shape(@exp_dirs[..], @exp_leaves[..], @bad_cap[..], @mutable seen_dirs[..], @mutable seen_leaves[..]) == |source_acquisition|::ACQ_ERR_UNDECLARED_DIR);
+
+    // `review_and_proposal::{validate_consumer_semantic_bindings, merge_snapshot_patch_changes}`.
+    let roster: [|review_and_proposal|::RosterOccurrenceRow; 1] = [|review_and_proposal|::RosterOccurrenceRow { consumer_key: 10u64, purpose: |review_and_proposal|::PURPOSE_PRODUCT }];
+    let good_bind: [|review_and_proposal|::SemanticBindingInputRow; 1] = [|review_and_proposal|::SemanticBindingInputRow { consumer_key: 10u64, purpose: |review_and_proposal|::PURPOSE_PRODUCT, checked_target: 1u32, has_exec_profile: false, exec_profile: 0u32, role_id: 2u32 }];
+    let absent_bind: [|review_and_proposal|::SemanticBindingInputRow; 1] = [|review_and_proposal|::SemanticBindingInputRow { consumer_key: 77u64, purpose: |review_and_proposal|::PURPOSE_PRODUCT, checked_target: 1u32, has_exec_profile: false, exec_profile: 0u32, role_id: 2u32 }];
+    mutable seen_roles: [|review_and_proposal|::SeenRoleRow; 2];
+    require_true(|review_and_proposal|::validate_consumer_semantic_bindings(
+        @allowed[..],
+        @roster[..],
+        1u32,
+        false,
+        0u32,
+        @good_bind[..],
+        @mutable seen_roles[..]
+    ) == |review_and_proposal|::RP_OK);
+    require_true(|review_and_proposal|::validate_consumer_semantic_bindings(
+        @allowed[..],
+        @roster[..],
+        1u32,
+        false,
+        0u32,
+        @absent_bind[..],
+        @mutable seen_roles[..]
+    ) == |review_and_proposal|::RP_ERR_CONSUMER_ABSENT);
+
+    let snap_b: [|review_and_proposal|::SnapshotEntryRow; 2] = [
+        |review_and_proposal|::SnapshotEntryRow {
+            path_hash: 1u64,
+            content_hash: 10u64,
+            requires_standalone_audit: false
+        },
+        |review_and_proposal|::SnapshotEntryRow {
+            path_hash: 2u64,
+            content_hash: 20u64,
+            requires_standalone_audit: true
+        }
+    ];
+    let snap_c: [|review_and_proposal|::SnapshotEntryRow; 2] = [
+        |review_and_proposal|::SnapshotEntryRow {
+            path_hash: 1u64,
+            content_hash: 11u64,
+            requires_standalone_audit: false
+        },
+        |review_and_proposal|::SnapshotEntryRow {
+            path_hash: 3u64,
+            content_hash: 30u64,
+            requires_standalone_audit: false
+        }
+    ];
+    mutable snap_out: [|review_and_proposal|::SnapshotChangeRow; 4];
+    let snap_ok: |review_and_proposal|::SnapshotMergeOutcome = |review_and_proposal|::merge_snapshot_patch_changes(
+        @snap_b[..],
+        @snap_c[..],
+        @mutable snap_out[..]
+    );
+    require_true(snap_ok.status == |review_and_proposal|::RP_OK && snap_ok.changed_count == 3u64 && snap_ok.standalone_audit_count == 1u64);
+    mutable tiny_snap_out: [|review_and_proposal|::SnapshotChangeRow; 2];
+    require_true(|review_and_proposal|::merge_snapshot_patch_changes(@snap_b[..], @snap_c[..], @mutable tiny_snap_out[..]).status == |review_and_proposal|::RP_ERR_CAPACITY);
+}
+
+public machine test_byte_and_digest_compare_consolidation_twins()
+    satisfies PkgConsolidationTests::run
+    crashes? Trap
+{
+    // `package_key::digest_eq` via `package_manager_review_compare::replacements::digest32_cmp`.
+    let k1: |package_key|::PackageKeyIdentity = |package_key|::compute_key_github("pkg", "org", "repo");
+    let k2: |package_key|::PackageKeyIdentity = |package_key|::compute_key_github("pkg", "org", "repo");
+    let k3: |package_key|::PackageKeyIdentity = |package_key|::compute_key_github("pkg", "org", "other");
+    require_true(k1.ok && k2.ok && k3.ok && |package_key|::digest_eq(k1.digest, k2.digest) && !|package_key|::digest_eq(k1.digest, k3.digest));
+
+    // `lockfile::parse_lockfile_v4` via `package_manager_review_compare::merge::bytes_cmp_bounded`.
+    mutable ls: |lockfile|::LockState;
+    require_true(|lockfile|::parse_lockfile_v4("version = 4\n[target]\n", @mutable ls) && ls.ok);
+    require_true(!|lockfile|::parse_lockfile_v4("version = 3\n", @mutable ls) && ls.err_code == |lockfile|::CHK_LOCK_VERSION_INVALID);
+    require_true(!|lockfile|::parse_lockfile_v4("version = 4\nassumed_binding = true\n", @mutable ls) && ls.err_code == |lockfile|::CHK_LOCK_ASSUMED_BINDING);
+    require_true(!|lockfile|::parse_lockfile_v4("version = 4\r\n", @mutable ls) && ls.err_code == |lockfile|::CHK_LOCK_VERSION_INVALID);
+
+    // `security::check_transport_locator` via `bytes_cmp_bounded`.
+    require_true(|security|::check_transport_locator("https://github.com/org/repo.git") == 0);
+    require_true(|security|::check_transport_locator("ssh://git@github.com/org/repo.git") == 0);
+    require_true(|security|::check_transport_locator("git@github.com:org/repo.git") == 0);
+    require_true(|security|::check_transport_locator("http://github.com/org/repo.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://user:pass@github.com/org/repo.git") == |security|::CHK_RESOLVER_SECURITY);
+
+    // `fetch_git::parse_and_validate_ls_tree` member prefix boundary via `bytes_cmp_bounded`.
+    let ls_tree_raw: [u8; 127] = "100644 blob 0123456789abcdef0123456789abcdef01234567\tpkg/a.omg\0160000 commit 0123456789abcdef0123456789abcdef01234567\tpkg2/sub\0";
+    let member_ok: |fetch_git|::ResolvedGitSource = |fetch_git|::parse_and_validate_ls_tree(@ls_tree_raw[..], "pkg", 16, 8, 4096, 10);
+    require_true(member_ok.ok && member_ok.selected_count == 1 && member_ok.inert_gitlink_count == 1);
+    let member_miss: |fetch_git|::ResolvedGitSource = |fetch_git|::parse_and_validate_ls_tree(@ls_tree_raw[..], "other", 16, 8, 4096, 10);
+    require_true(!member_miss.ok && member_miss.err_code == |fetch_git|::GIT_ACQ_ERR_MEMBER_MISSING);
+
+    // `editable_build::editable_build_update` via `bytes_cmp_bounded`.
+    let init_build: @[u8] = "machine build(builder: @mutable BuildPlan) {\n    let alpha: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"a\" }));\n}";
+    mutable updated_buf: [u8; 2048];
+    mutable updated_len: u64 = 0;
+    require_true(|editable_build|::editable_build_update(
+        init_build,
+        init_build.length,
+        "alpha",
+        "Source::Path { location: \"b\" }",
+        @mutable updated_buf,
+        @mutable updated_len
+    ) == 0);
+    require_true(updated_len == init_build.length);
+    require_true(|editable_build|::editable_build_update(
+        init_build,
+        init_build.length,
+        "missing",
+        "Source::Path { location: \"b\" }",
+        @mutable updated_buf,
+        @mutable updated_len
+    ) == |editable_build|::CHK_BUILD_EDIT_UNSUPPORTED);
+
+    // `graph::validate_dep_graph` interleaved edges 3-cycle + multi-root DAG via `pm_dependency_graph_reconcile::closure_has_cycle`.
+    mutable dag: |graph|::DepGraph;
+    |graph|::reset_dep_graph(@mutable dag);
+    _ = |graph|::add_or_dedup_node(@mutable dag, 1, 10, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable dag, 2, 20, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable dag, 3, 30, 0, 0);
+    require_true(|graph|::add_dep_edge(@mutable dag, 2, 0, |graph|::SCOPE_PRODUCT, 1, 7, 0));
+    require_true(|graph|::add_dep_edge(@mutable dag, 1, 0, |graph|::SCOPE_PRODUCT, 2, 7, 0));
+    require_true(|graph|::validate_dep_graph(@mutable dag, 7) == 0);
+    require_true(|graph|::add_dep_edge(@mutable dag, 0, 2, |graph|::SCOPE_PRODUCT, 3, 7, 0));
+    require_true(|graph|::validate_dep_graph(@mutable dag, 7) == |graph|::CHK_GRAPH_CYCLE);
 }

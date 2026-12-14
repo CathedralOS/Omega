@@ -2,6 +2,8 @@
 // flat snapshot shape verification, and workspace member path deduplication.
 // Mirrors `source-rust/subsystems/package-manager/source-acquisition/{selection.rs,git/objects/authentication.rs,git/snapshot.rs,git/resolution/workspace_member/declarations.rs}` 1:1.
 
+use occurrences_and_compare.omg as oc;
+use {pm_project_services_and_command_state}/project_services_and_command_state.omg as proj_svc;
 use {source_acquisition_selection}/selection.omg as acq_sel;
 
 public const ACQ_OK: u8 = 0u8;
@@ -100,36 +102,6 @@ public machine git_tree_entry_order_lt(
     git_order_loop(left, left_is_tree, right, right_is_tree, common, 0u64)
 }
 
-machine find_sorted_u64_loop(
-    items: @[u64],
-    count: u64,
-    target: u64,
-    lo: u64,
-    span: u64
-) -> u64
-    requires count <= items.length && lo <= count && span <= count - lo
-    ensures result <= count
-    terminates by span
-{
-    match span > 0u64 {
-        false -> lo,
-        true -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match items[mid] < target {
-                        true -> find_sorted_u64_loop(items, count, target, mid + 1u64, span_minus_one - half),
-                        false -> find_sorted_u64_loop(items, count, target, lo, half)
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine find_sorted_leaf_loop(
     leaves: @[GitLeafExpectation],
     target: u64,
@@ -202,11 +174,11 @@ machine verify_snapshot_rows_loop(
             let row: CapturedSnapshotRow = captured[idx];
             match row.kind == SNAP_KIND_DIR {
                 true -> {
-                    let pos: u64 = find_sorted_u64_loop(expected_dirs, expected_dirs.length, row.path_hash, 0u64, expected_dirs.length);
+                    let pos: u64 = |oc|::find_package_index(expected_dirs, row.path_hash);
                     match pos < expected_dirs.length {
                         false -> ACQ_ERR_UNDECLARED_DIR,
                         true ->
-                            match expected_dirs[pos] == row.path_hash && !seen_dirs[pos] {
+                            match !seen_dirs[pos] {
                                 false -> ACQ_ERR_UNDECLARED_DIR,
                                 true -> {
                                     seen_dirs[pos] = true;
@@ -303,54 +275,22 @@ public machine verify_git_snapshot_shape(
     }
 }
 
-machine shift_u64_right_loop(
-    buf: @mutable [u64],
-    pos: u64,
-    cur: u64
-) -> bool
-    requires pos <= cur && cur < buf.length
-    terminates by cur - pos
-{
-    match cur > pos {
-        false -> true,
-        true -> {
-            buf[cur] = buf[cur - 1u64];
-            shift_u64_right_loop(buf, pos, cur - 1u64)
-        }
-    }
-}
-
-machine validate_unique_members_loop(
+machine member_in_prefix_loop(
     members: @[u64],
-    idx: u64,
-    unique_buf: @mutable [u64],
-    count: u64
-) -> u8
-    requires idx <= members.length && count <= unique_buf.length
-    terminates by members.length - idx
+    limit: u64,
+    target: u64,
+    probe_index: u64
+) -> bool
+    requires limit <= members.length && probe_index <= limit
+    terminates by limit - probe_index
 {
-    match idx < members.length {
-        false -> ACQ_OK,
-        true -> {
-            let m: u64 = members[idx];
-            let pos: u64 = find_sorted_u64_loop(unique_buf, count, m, 0u64, count);
-            let dup: bool = match pos < count {
-                true -> unique_buf[pos] == m,
-                false -> false
-            };
-            match dup {
-                true -> ACQ_ERR_DUPLICATE_MEMBER,
-                false ->
-                    match count < unique_buf.length {
-                        false -> ACQ_ERR_CAPACITY,
-                        true -> {
-                            _ = shift_u64_right_loop(unique_buf, pos, count);
-                            unique_buf[pos] = m;
-                            validate_unique_members_loop(members, idx + 1u64, unique_buf, count + 1u64)
-                        }
-                    }
+    transition probe_index < limit {
+        false -> false,
+        true ->
+            match members[probe_index] == target {
+                true -> true,
+                false -> member_in_prefix_loop(members, limit, target, probe_index + 1u64)
             }
-        }
     }
 }
 
@@ -359,8 +299,26 @@ public machine validate_unique_workspace_members(
     max_members: u64,
     unique_buf: @mutable [u64]
 ) -> u8 {
+    let _unused_buf: @mutable [u64] = unique_buf;
     match members.length <= max_members {
         false -> ACQ_ERR_TOO_MANY_MEMBERS,
-        true -> validate_unique_members_loop(members, 0u64, unique_buf, 0u64)
+        true -> {
+            let prefix_len: u64 = match members.length <= unique_buf.length {
+                true -> members.length,
+                false -> unique_buf.length
+            };
+            match |proj_svc|::check_unique_supplied_aliases(@members[0u64..prefix_len]) {
+                false -> ACQ_ERR_DUPLICATE_MEMBER,
+                true ->
+                    match members.length <= unique_buf.length {
+                        true -> ACQ_OK,
+                        false ->
+                            match member_in_prefix_loop(members, prefix_len, members[prefix_len], 0u64) {
+                                true -> ACQ_ERR_DUPLICATE_MEMBER,
+                                false -> ACQ_ERR_CAPACITY
+                            }
+                    }
+            }
+        }
     }
 }
