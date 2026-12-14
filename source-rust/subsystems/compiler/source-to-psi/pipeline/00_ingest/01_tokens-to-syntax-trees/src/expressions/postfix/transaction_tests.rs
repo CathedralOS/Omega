@@ -59,8 +59,54 @@ fn call_receivers_and_test_facet_owners_share_the_callee_path() {
 }
 
 #[test]
+fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
+    let tokens = crate::frontend_fixture::Lexer::new("::<'scope, Tool, 2,> /* gap */ ()")
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
+        .unwrap()
+        .expect("explicit call arguments");
+    assert!(opening.at_punctuation(PunctuationKind::LeftParen));
+    assert_eq!(call.lifetimes.len(), 1);
+    assert_eq!(call.lifetimes[0].as_str(&syntax), "scope");
+    assert_eq!(call.arguments.len(), 2);
+    assert_eq!(call.arguments[0].path[0].as_str(&syntax), "Tool");
+    assert!(call.arguments[1].const_literal.is_some());
+
+    let less = input
+        .take_punctuation(PunctuationKind::ColonColon, "::")
+        .unwrap();
+    let (symbol, rest) = try_parse_static_symbol_application(&mut syntax, less)
+        .unwrap()
+        .expect("static symbol application");
+    assert!(!symbol.member.is_valid());
+    assert_eq!(symbol.lifetime_arguments.len(), call.lifetimes.len());
+    assert_eq!(symbol.arguments.len(), call.arguments.len());
+    assert_eq!(rest.len(), opening.len());
+}
+
+#[test]
+fn uninvoked_symbols_still_validate_lifetime_order() {
+    let tokens = crate::frontend_fixture::Lexer::new("<T, 'late>")
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    assert!(try_parse_static_symbol_application(&mut syntax, input).is_err());
+}
+
+#[test]
 fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
     for spelling in [
+        "::<Outer<T>()",
+        "::<Outer<T>; next>()",
+        "::<Outer<T>)>()",
+        "::<Outer<T>>",
+        "::<T, 'late>()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
     ] {

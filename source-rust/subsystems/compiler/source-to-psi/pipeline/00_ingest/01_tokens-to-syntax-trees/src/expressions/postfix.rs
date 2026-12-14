@@ -367,16 +367,10 @@ pub(crate) fn try_parse_static_machine_arguments<'tokens, 'source>(
         return Ok(None);
     }
     let checkpoint = syntax_trees.append_checkpoint();
-    if let Ok(Some((arguments, rest))) = parse_static_symbol_application(syntax_trees, input)
+    if let Ok(Some((arguments, rest))) = parse_static_argument_list(syntax_trees, input)
         && rest.at_punctuation(PunctuationKind::LeftParen)
     {
-        return Ok(Some((
-            StaticCallArguments {
-                lifetimes: arguments.lifetime_arguments,
-                arguments: arguments.arguments,
-            },
-            rest,
-        )));
+        return Ok(Some((arguments, rest)));
     }
     syntax_trees.rewind_appended(checkpoint);
     Ok(None)
@@ -575,74 +569,71 @@ pub(crate) fn try_parse_static_symbol_application<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Result<Option<(Box<StaticSymbolApplication>, Input<'tokens, 'source>)>, ParseError> {
-    if !input.at_punctuation(PunctuationKind::Less) {
+    // Trying each argument as both a name and a value would double the
+    // work per nesting level if we descended into an unclosed list.
+    if input.after_static_argument_list().is_none() {
         return Ok(None);
     }
     let checkpoint = syntax_trees.append_checkpoint();
-    let result = parse_static_symbol_application(syntax_trees, input);
+    let result = parse_static_argument_list(syntax_trees, input);
     if !matches!(&result, Ok(Some(_))) {
         syntax_trees.rewind_appended(checkpoint);
     }
-    result
+    Ok(result?.map(|(items, rest)| {
+        let application = StaticSymbolApplication {
+            member: arena::Handle::invalid(),
+            lifetime_arguments: items.lifetimes,
+            arguments: items.arguments,
+        };
+        (Box::new(application), rest)
+    }))
 }
 
-fn parse_static_symbol_application<'tokens, 'source>(
+// Both callers have located the closing angle. Only a symbol selection
+// needs a member slot and a boxed application around these two slices.
+fn parse_static_argument_list<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Result<Option<(Box<StaticSymbolApplication>, Input<'tokens, 'source>)>, ParseError> {
-    if input.at_punctuation(PunctuationKind::Less) {
-        // A list that never closes is not an application. Refuse it before
-        // reading its arguments: each argument is tried as a name and then
-        // as a value, so reading an unclosed nested list doubles per level.
-        if input.after_static_argument_list().is_none() {
+) -> Result<Option<(StaticCallArguments, Input<'tokens, 'source>)>, ParseError> {
+    let mut cursor = input.take_punctuation(PunctuationKind::Less, "<")?;
+    let mut lifetime_arguments = Vec::new();
+    let mut arguments = Vec::new();
+    loop {
+        if cursor.at_punctuation(PunctuationKind::Apostrophe) {
+            if !arguments.is_empty() {
+                return Err(cursor.error_here(
+                    "lifetime arguments precede type, const, and static-machine arguments",
+                ));
+            }
+            cursor = cursor.take_punctuation(PunctuationKind::Apostrophe, "'")?;
+            let (lifetime, rest) = cursor.take_identifier()?;
+            lifetime_arguments.push(lifetime);
+            cursor = rest;
+        } else {
+            let Some((argument, rest)) = try_parse_static_argument(syntax_trees, cursor)? else {
+                return Ok(None);
+            };
+            arguments.push(argument);
+            cursor = rest;
+        }
+
+        if cursor.at_punctuation(PunctuationKind::Comma) {
+            cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
+            if !cursor.at_punctuation(PunctuationKind::Greater) {
+                continue;
+            }
+        }
+        if !cursor.at_punctuation(PunctuationKind::Greater) {
             return Ok(None);
         }
-        let mut cursor = input.take_punctuation(PunctuationKind::Less, "<")?;
-        let mut lifetime_arguments = Vec::new();
-        let mut arguments = Vec::new();
-        let mut saw_non_lifetime = false;
-        loop {
-            if cursor.at_punctuation(PunctuationKind::Apostrophe) {
-                if saw_non_lifetime {
-                    return Err(cursor.error_here(
-                        "lifetime arguments precede type, const, and static-machine arguments",
-                    ));
-                }
-                cursor = cursor.take_punctuation(PunctuationKind::Apostrophe, "'")?;
-                let (lifetime, rest) = cursor.take_identifier()?;
-                lifetime_arguments.push(lifetime);
-                cursor = rest;
-            } else {
-                saw_non_lifetime = true;
-                let Some((argument, rest)) = try_parse_static_argument(syntax_trees, cursor)?
-                else {
-                    return Ok(None);
-                };
-                arguments.push(argument);
-                cursor = rest;
-            }
-
-            if cursor.at_punctuation(PunctuationKind::Comma) {
-                cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
-                if !cursor.at_punctuation(PunctuationKind::Greater) {
-                    continue;
-                }
-            }
-            if !cursor.at_punctuation(PunctuationKind::Greater) {
-                return Ok(None);
-            }
-            cursor = cursor.take_punctuation(PunctuationKind::Greater, ">")?;
-            break Ok(Some((
-                Box::new(StaticSymbolApplication {
-                    member: arena::Handle::invalid(),
-                    lifetime_arguments: lifetime_arguments.into_boxed_slice(),
-                    arguments: arguments.into_boxed_slice(),
-                }),
-                cursor,
-            )));
-        }
-    } else {
-        Ok(None)
+        cursor = cursor.take_punctuation(PunctuationKind::Greater, ">")?;
+        return Ok(Some((
+            StaticCallArguments {
+                lifetimes: lifetime_arguments.into_boxed_slice(),
+                arguments: arguments.into_boxed_slice(),
+            },
+            cursor,
+        )));
     }
 }
 
