@@ -7690,6 +7690,43 @@ machine check_scalar_types_in_contracts(
     require_true(!compile_and_check_mono(shadowed, ts, prog, mono, ir, cs));
 }
 
+machine check_inline_assumption_origin(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "trait Step { machine other(z:u64)->u64 requires z<=4 ensures result<=4; machine run(x:u64)->u64 requires x<=8 ensures result<=8; } Worker satisfies Step { machine other(m:u64)->u64 {m} machine run(n:u64)->u64 {n} }";
+    require_true(compile_and_check_mono(source, ts, prog, mono, ir, cs));
+    let at: u64 = find_assumption(ir, 1);
+    // The two bodies share a conformance but cannot use each other's requirements.
+    match at > 0 && at < |psi|::MAX_INSTS && ir.inst_contract[at] != 1 && prog.contracts[1].kind == |arena|::CONTRACT_REQUIRES {
+        true -> {
+            ir.inst_contract[at] = 1;
+            require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BAD_IR);
+        },
+        _ -> require_true(false)
+    };
+    machine find_assumption(
+        body: @|psi|::TerminalMachine,
+        i: u64
+    ) -> u64
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition {
+            i > body.inst_count || i >= |psi|::MAX_INSTS -> 0,
+            body.insts[i].op == |psi|::OP_ASSUME && body.inst_contract[i] > 0 -> i,
+            _ -> find_assumption(body, i + 1)
+        }
+    }
+}
+
 machine check_inline_conformer_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
