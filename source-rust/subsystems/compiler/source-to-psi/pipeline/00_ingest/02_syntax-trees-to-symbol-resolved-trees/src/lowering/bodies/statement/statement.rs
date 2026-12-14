@@ -288,11 +288,12 @@ mod statement_nodes {
                     })
                     .transpose()?
                     .unwrap_or_else(ExpressionHandle::invalid);
-                let receiver = lower_statement_path_members(
-                    lowerer,
-                    syntax_trees,
-                    receiver_path.into_iter().flatten(),
-                );
+                let receiver = match receiver_path {
+                    Some((base, suffix_rev)) => {
+                        lower_statement_path_members(lowerer, syntax_trees, base, suffix_rev)
+                    }
+                    None => HandleSpan::empty(),
+                };
                 let arguments = lower_statement_expressions(
                     lowerer,
                     syntax_trees,
@@ -708,9 +709,7 @@ mod statement_nodes {
                 // Stage 01 classifies only bare unqualified calls as named
                 // transition targets (`classify_transition_target_handle`).
                 debug_assert!(
-                    syntax_trees
-                        .expression_identifier_path(call.receiver)
-                        .is_some_and(|path| path.is_empty()),
+                    syntax_trees.has_empty_receiver_path(call.receiver),
                     "a named transition target carries no receiver path"
                 );
                 for offset in 0..if unconditional { arguments.count() } else { 0 } {
@@ -735,7 +734,12 @@ mod statement_nodes {
                         callee,
                         unresolved_name: Default::default(),
                         operational_acknowledgement: call.operational_acknowledgement,
-                        path: lower_statement_path_members(lowerer, syntax_trees, [&call.target]),
+                        path: lower_statement_path_members(
+                            lowerer,
+                            syntax_trees,
+                            std::slice::from_ref(&call.target),
+                            std::iter::empty(),
+                        ),
                         arguments,
                         evidence_arguments: lower_names(syntax_trees, &call.evidence_arguments)
                             .into_boxed_slice(),
@@ -765,19 +769,22 @@ mod statement_nodes {
     fn lower_statement_path_members<'syntax>(
         lowerer: &mut Lowerer,
         syntax_trees: &SyntaxTrees,
-        members: impl IntoIterator<Item = &'syntax Identifier>,
+        base: &'syntax [Identifier],
+        suffix_rev: impl ExactSizeIterator<Item = &'syntax Identifier>,
     ) -> HandleSpan<DiagnosticName> {
-        let mut span = HandleSpan::empty();
-
-        for member in members {
-            lowerer
-                .symbol_resolved_trees
-                .tables
-                .declarations
-                .statement_path_members
-                .append_to_span(&mut span, lower_name(syntax_trees, member));
+        if base.is_empty() && suffix_rev.len() == 0 {
+            return HandleSpan::empty();
         }
-
+        let members = &mut lowerer
+            .symbol_resolved_trees
+            .tables
+            .declarations
+            .statement_path_members;
+        let path = base.iter().chain(suffix_rev);
+        let span = members.insert_many(path.map(|name| lower_name(syntax_trees, name)));
+        if span.len() - base.len() > 1 {
+            members.span_mut_or_empty(span)[base.len()..].reverse();
+        }
         span
     }
 }
@@ -833,7 +840,8 @@ pub(crate) fn lower_block_value(
             let span = match syntax_trees.statements.statement(*statement) {
                 syntax::statement::StatementNode::Call(call) => syntax_trees
                     .expression_identifier_path(call.call(syntax_trees).receiver)
-                    .and_then(|path| path.first().map(|owner| owner.source_span()))
+                    .and_then(|(base, suffix_rev)| base.first().or_else(|| suffix_rev.last()))
+                    .map(|owner| owner.source_span())
                     .unwrap_or(binding.source_span),
                 _ => binding.source_span,
             };

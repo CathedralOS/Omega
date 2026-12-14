@@ -63,8 +63,7 @@ fn classify_transition_target_handle(
             if target_shaped
                 && call.target_is_static
                 && call.machine_arguments.is_empty()
-                && let Some(receiver) = syntax_trees.expression_identifier_path(call.receiver)
-                && receiver.is_empty() =>
+                && syntax_trees.has_empty_receiver_path(call.receiver) =>
         {
             TransitionTargetNode::Named(expression)
         }

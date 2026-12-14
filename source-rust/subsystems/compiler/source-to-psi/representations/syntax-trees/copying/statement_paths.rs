@@ -1,37 +1,138 @@
 use crate::SyntaxTrees;
+use crate::expression::{ExpressionHandle, ExpressionNode};
+use crate::identifier::Identifier;
 
 impl SyntaxTrees {
+    /// Named transition targets have no receiver. A member always adds
+    /// at least one segment, so classification need not walk its receiver.
+    pub fn has_empty_receiver_path(&self, receiver: ExpressionHandle) -> bool {
+        !receiver.is_valid()
+            || (self.expressions.contains_expression(receiver)
+                && matches!(self.expressions.expression(receiver), ExpressionNode::Name { members, application: None } if members.is_empty()))
+    }
+
+    /// Borrow the base in written order and walk its member suffix from
+    /// leaf to root. Validate the chain before exposing either part.
     pub fn expression_identifier_path(
         &self,
-        mut expression: crate::expression::ExpressionHandle,
-    ) -> Option<Vec<&crate::identifier::Identifier>> {
-        use crate::expression::ExpressionNode;
-        let mut suffix = Vec::new();
-        loop {
-            if !expression.is_valid() {
-                suffix.reverse();
-                return Some(suffix);
+        expression: ExpressionHandle,
+    ) -> Option<(&[Identifier], impl ExactSizeIterator<Item = &Identifier>)> {
+        let mut receiver = expression;
+        let mut member_count = 0;
+        let base = loop {
+            if !receiver.is_valid() {
+                break &[][..];
             }
-            match self.expressions.expression(expression) {
+            if member_count >= self.expressions.expression_count()
+                || !self.expressions.contains_expression(receiver)
+            {
+                return None;
+            }
+            match self.expressions.expression(receiver) {
                 ExpressionNode::Name {
                     members,
                     application: None,
                 } => {
-                    let base = self.expressions.identifier_path_members(*members);
-                    if suffix.is_empty() {
-                        return Some(base.iter().collect());
-                    }
-                    let mut path = Vec::with_capacity(base.len() + suffix.len());
-                    path.extend(base.iter());
-                    path.extend(suffix.into_iter().rev());
-                    return Some(path);
+                    break self.expressions.identifier_path_members(*members);
                 }
                 ExpressionNode::Member(member) => {
-                    suffix.push(&member.member);
-                    expression = member.receiver;
+                    member_count += 1;
+                    receiver = member.receiver;
                 }
                 _ => return None,
             }
+        };
+        let mut receiver = expression;
+        let suffix_rev = (0..member_count).map(move |_| {
+            let ExpressionNode::Member(member) = self.expressions.expression(receiver) else {
+                unreachable!("validated receiver member")
+            };
+            receiver = member.receiver;
+            &member.member
+        });
+        Some((base, suffix_rev))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expression::{StaticSymbolApplication, TableMemberExpression};
+    use arena::HandleSpan;
+
+    fn member(trees: &mut SyntaxTrees, receiver: ExpressionHandle, name: &str) -> ExpressionHandle {
+        trees
+            .expressions
+            .insert(ExpressionNode::Member(TableMemberExpression {
+                receiver,
+                access_source_span: Default::default(),
+                qualifier: None,
+                member: Identifier::generated(name),
+                position: None,
+                case_variant: None,
+            }))
+    }
+
+    #[test]
+    fn receiver_paths_keep_the_base_and_every_projection() {
+        let mut trees = SyntaxTrees::default();
+        let mut members = HandleSpan::empty();
+        for name in ["module", "owner"] {
+            trees
+                .expressions
+                .append_identifier_path_member_to_span(&mut members, Identifier::generated(name));
         }
+        let base = trees.expressions.insert(ExpressionNode::Name {
+            members,
+            application: None,
+        });
+        let field = member(&mut trees, base, "field");
+        let leaf = member(&mut trees, field, "leaf");
+        assert!(trees.has_empty_receiver_path(ExpressionHandle::invalid()));
+        assert!(!trees.has_empty_receiver_path(base));
+        assert!(!trees.has_empty_receiver_path(leaf));
+        let (prefix, suffix_rev) = trees.expression_identifier_path(leaf).unwrap();
+        assert!(
+            prefix
+                .iter()
+                .map(|name| name.as_str(&trees))
+                .eq(["module", "owner"])
+        );
+        assert!(
+            suffix_rev
+                .map(|name| name.as_str(&trees))
+                .eq(["leaf", "field"])
+        );
+        let field = member(&mut trees, ExpressionHandle::invalid(), "field");
+        let (prefix, mut suffix_rev) = trees.expression_identifier_path(field).unwrap();
+        assert!(prefix.is_empty());
+        assert_eq!(suffix_rev.next().unwrap().as_str(&trees), "field");
+    }
+
+    #[test]
+    fn receiver_paths_reject_applied_bases_and_invalid_chains() {
+        let mut trees = SyntaxTrees::default();
+        let applied = trees.expressions.insert(ExpressionNode::Name {
+            members: HandleSpan::empty(),
+            application: Some(Box::new(StaticSymbolApplication {
+                member: Default::default(),
+                lifetime_arguments: Box::default(),
+                arguments: Box::default(),
+            })),
+        });
+        assert!(!trees.has_empty_receiver_path(applied));
+        let leaf = member(&mut trees, applied, "leaf");
+        assert!(trees.expression_identifier_path(leaf).is_none());
+        let stale = ExpressionHandle::from_parts(leaf.arena_index(), leaf.generation() + 1);
+        assert!(trees.expression_identifier_path(stale).is_none());
+        let cycle = member(&mut trees, leaf, "cycle");
+        let ExpressionNode::Member(mut member) = trees.expressions.expression(cycle).clone() else {
+            unreachable!()
+        };
+        member.receiver = cycle;
+        trees
+            .expressions
+            .replace_expression(cycle, ExpressionNode::Member(member));
+        assert!(trees.expression_identifier_path(cycle).is_none());
     }
 }
