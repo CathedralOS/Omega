@@ -1779,13 +1779,13 @@ mod tests {
                     requirement: original,
                 },
             )),
-            signature_free_requirement: Some(Ok(
+            signature_free_requirement: Some(Box::new(Ok(
                 crate::source_resolved::expression::ResolvedSignatureFreeRequirement {
                     trait_definition: original,
                     declaring_trait: original,
                     requirement: original,
                 },
-            )),
+            ))),
         };
         let source = program
             .expression_table_mut()
@@ -1837,7 +1837,10 @@ mod tests {
             })
         );
         assert_eq!(
-            call.machine_arguments[0].signature_free_requirement,
+            call.machine_arguments[0]
+                .signature_free_requirement
+                .as_deref()
+                .copied(),
             Some(Ok(
                 crate::source_resolved::expression::ResolvedSignatureFreeRequirement {
                     trait_definition: replacement,

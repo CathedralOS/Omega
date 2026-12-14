@@ -782,6 +782,23 @@ impl CallableApplication {
                                 let replacement = Self::selected_value_expression(
                                     program, argument, carrier, owner,
                                 )?;
+                                if let Some(plan) = program
+                                    .expression_table
+                                    .resolved_domain_cast(replacement)
+                                    .cloned()
+                                {
+                                    program
+                                        .expression_table
+                                        .set_resolved_domain_cast(handle, plan);
+                                }
+                                let constructed = program
+                                    .expression_table
+                                    .constructed_value_type_reference(replacement);
+                                if constructed.is_valid() {
+                                    program
+                                        .expression_table
+                                        .set_constructed_value_type_reference(handle, constructed);
+                                }
                                 Some(program.expression_table.expression(replacement).clone())
                             }
                         }

@@ -994,10 +994,16 @@ impl Value {
         })
     }
 
-    pub fn expression(&self, program: &mut TypedTrees) -> Served<ExpressionNode> {
+    pub fn expression_with_plan(
+        &self,
+        program: &mut TypedTrees,
+    ) -> Served<(
+        ExpressionNode,
+        Option<crate::source_state::expression::ResolvedDomainCast>,
+    )> {
         Ok(match self {
-            Self::Integer(literal) => ExpressionNode::Integer(literal.clone()),
-            Self::Boolean(value) => ExpressionNode::Boolean(*value),
+            Self::Integer(literal) => (ExpressionNode::Integer(literal.clone()), None),
+            Self::Boolean(value) => (ExpressionNode::Boolean(*value), None),
             Self::QualifiedScalar { carrier, scalar } => {
                 let decoded = match scalar.as_ref() {
                     Self::Integer(literal) => {
@@ -1020,7 +1026,7 @@ impl Value {
                     _ => return Err(Stop::Defect("qualified scalar is neither integer nor bool")),
                 };
                 program
-                    .materialize_canonical_const_value(*carrier, &decoded)
+                    .materialize_canonical_const_value_with_plan(*carrier, &decoded)
                     .ok_or(unserved(
                         "a domain-qualified static scalar could not be materialized in its \
                          declared carrier",
@@ -1031,7 +1037,7 @@ impl Value {
                     .decode_encoding()
                     .ok_or(Stop::Defect("checked static value has no encoding"))?;
                 program
-                    .materialize_canonical_const_value(*carrier, &decoded)
+                    .materialize_canonical_const_value_with_plan(*carrier, &decoded)
                     .ok_or(unserved(
                         "a static value could not be materialized in its declared carrier",
                     ))?
@@ -1049,9 +1055,42 @@ impl Value {
                             .map_err(unserved)?;
                     }
                 }
-                program.expression_table.expression(copy.root).clone()
+                let plan = program
+                    .expression_table
+                    .resolved_domain_cast(copy.root)
+                    .cloned();
+                (program.expression_table.expression(copy.root).clone(), plan)
             }
         })
+    }
+
+    pub fn materialize_into(
+        &self,
+        program: &mut TypedTrees,
+        target: crate::source_state::expression::ExpressionHandle,
+    ) -> Served<()> {
+        let (node, plan) = self.expression_with_plan(program)?;
+        *program.expression_table.expression_mut(target) = node;
+        if let Some(plan) = plan {
+            program
+                .expression_table
+                .set_resolved_domain_cast(target, plan);
+        }
+        Ok(())
+    }
+
+    pub fn materialize_inserted(
+        &self,
+        program: &mut TypedTrees,
+    ) -> Served<crate::source_state::expression::ExpressionHandle> {
+        let (node, plan) = self.expression_with_plan(program)?;
+        let handle = program.expression_table.insert(node);
+        if let Some(plan) = plan {
+            program
+                .expression_table
+                .set_resolved_domain_cast(handle, plan);
+        }
+        Ok(handle)
     }
 }
 

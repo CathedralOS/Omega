@@ -27,13 +27,13 @@ fn exact_static_input_attachment_round_trips_and_refuses_the_old_marker() {
                 requirement: SymbolHandle::from_parts(8, 5),
             },
         )),
-        signature_free_requirement: Some(Ok(
+        signature_free_requirement: Some(Box::new(Ok(
             crate::source_resolved::expression::ResolvedSignatureFreeRequirement {
                 trait_definition: SymbolHandle::from_parts(4, 5),
                 declaring_trait: SymbolHandle::from_parts(6, 5),
                 requirement: selected,
             },
-        )),
+        ))),
         ..Default::default()
     };
     let mut bytes = encode(&argument, RecordLimits::default()).unwrap();

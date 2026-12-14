@@ -11,7 +11,7 @@ impl StaticMachineArgument {
             projection.conformance = remap(projection.conformance);
             projection.requirement = remap(projection.requirement);
         }
-        if let Some(Ok(selected)) = &mut self.signature_free_requirement {
+        if let Some(Ok(selected)) = self.signature_free_requirement.as_deref_mut() {
             selected.trait_definition = remap(selected.trait_definition);
             selected.declaring_trait = remap(selected.declaring_trait);
             selected.requirement = remap(selected.requirement);

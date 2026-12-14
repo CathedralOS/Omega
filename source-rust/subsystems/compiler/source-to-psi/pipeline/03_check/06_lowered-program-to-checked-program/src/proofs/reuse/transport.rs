@@ -65,9 +65,28 @@ pub fn reverify(
         obligation,
         row.created_at,
     )?;
-    // `decide` numbers premises in the goal's connected component first.
-    // Reconstruct that same view from the consumer's available rows. A
-    // proof found by the producer's full-context fallback uses its ordinals.
+    // `decide_indexed` tries the goal's backward cone first (`narrowed_cone`),
+    // while undirected paths narrow to the goal's connected component
+    // (`connected`) and fallbacks use the full context. Reconstruct the same
+    // premise view from the consumer's available rows.
+    let mut knowledge = crate::KnowledgeIndex::new(&prepared.branch_inputs.graph, tables)?;
+    if let crate::NarrowedKnowledge::Narrowed(cone) = knowledge.narrowed_cone(
+        &prepared.branch_inputs.graph,
+        tables,
+        machine,
+        Construct::Obligation(obligation),
+        row.created_at,
+        &goal,
+    )? && let Ok(evidence) = crate::verify(
+        &prepared.branch_inputs.context,
+        machine,
+        obligation,
+        goal.clone(),
+        cone,
+        saved.clone(),
+    ) {
+        return Ok(evidence);
+    }
     if let Some(narrowed) = crate::connected(&goal, &hypotheses)
         && let Ok(evidence) = crate::verify(
             &prepared.branch_inputs.context,

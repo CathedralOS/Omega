@@ -103,7 +103,7 @@ fn a_data_predicate_cannot_bound_an_atomic_field() {
 
 #[test]
 fn atomic_needs_a_hardware_carrier() {
-    for resident in ["u23", "u128", "address"] {
+    for resident in ["u23", "i128", "address"] {
         let rejected = verdict(&format!(
             "data Cell {{ value: Atomic<{resident}>; }}
             machine build_entry() {{ let cell: Cell; }}"
@@ -113,6 +113,22 @@ fn atomic_needs_a_hardware_carrier() {
             "{resident}: {rejected}"
         );
     }
+    let qualified_u128 = verdict(
+        "domain u128::Any requires self == self;
+        data Cell { value: Atomic<u128 in Any>; }
+        machine build_entry() { let cell: Cell; }",
+    );
+    assert!(
+        qualified_u128.contains("needs a hardware atomic carrier"),
+        "u128 in Any: {qualified_u128}"
+    );
+    assert_eq!(
+        verdict(
+            "data Cell { value: Atomic<u128>; }
+            machine build_entry() { let cell: Cell; }"
+        ),
+        "accepted"
+    );
 }
 
 #[test]

@@ -507,6 +507,41 @@ mod tests {
     }
 
     #[test]
+    fn authorized_and_contained_artifacts_share_immutable_sections_and_custody() {
+        let original = artifact(false);
+        let received =
+            Arc::new(CanonicalTerminalArtifact::from_bytes(&original.to_bytes()).unwrap());
+        let producer = HostProducerTrust::accept("host's admitted compiler");
+        let admitted = authorize_terminal_artifact(Arc::clone(&received), Some(&producer))
+            .unwrap()
+            .shared_artifact()
+            .clone();
+        assert_eq!(*received, *admitted);
+        assert_eq!(received.closed_module(), admitted.closed_module());
+        assert!(std::ptr::eq(
+            received.semantic_bytes(),
+            admitted.semantic_bytes()
+        ));
+        assert!(std::ptr::eq(
+            received.optimization_bytes(),
+            admitted.optimization_bytes()
+        ));
+        assert!(!admitted.requires_host_trust());
+
+        let contained = admit_contained_interpretation(Arc::clone(&received)).unwrap();
+        assert_eq!(*received, *contained.artifact());
+        assert!(contained.artifact().admitted_for_contained_interpretation());
+        assert!(std::ptr::eq(
+            received.optimization_bytes(),
+            contained.artifact().optimization_bytes()
+        ));
+
+        let received_view: terminal_codec::TerminalExecutionView<'_> = received.view().into();
+        let admitted_view: terminal_codec::TerminalExecutionView<'_> = admitted.view().into();
+        assert!(received_view.same_custody(admitted_view));
+    }
+
+    #[test]
     fn equal_semantics_do_not_authorize_a_changed_artifact() {
         let original = artifact(false);
         let changed = artifact(true);
