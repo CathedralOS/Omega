@@ -30,6 +30,9 @@ public data Invocation [copy] {
     case ParseHelp;
     case ParseSource(length: u64);
     case ParseUsage;
+    case FormatHelp;
+    case FormatUsage;
+    case FormatSource(check: bool, start_index: u64);
     case MissingSource;
     case UnknownSource(length: u64);
     case PsiHelp;
@@ -199,6 +202,70 @@ machine parse_file(
     }
 }
 
+machine finish_format_help(
+    args: @mutable Arguments
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable extra: [u8; 9];
+    match next_argument(args, @mutable extra[..], false) {
+        |argv|::ArgumentRead::End -> Invocation::FormatHelp,
+        _ -> Invocation::FormatUsage
+    }
+}
+
+machine parse_format_files(
+    args: @mutable Arguments,
+    output: @mutable [u8],
+    start_index: u64,
+    literal: bool,
+    check: bool,
+    has_path: bool
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let next: |argv|::ArgumentRead = match literal {
+        true -> next_value(args, output),
+        false -> next_argument(args, output, false)
+    };
+    transition next {
+        |argv|::ArgumentRead::End ->
+            match has_path {
+                true -> Invocation::FormatSource { check: check, start_index: start_index },
+                false -> Invocation::FormatUsage
+            },
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0u64..length];
+                    transition {
+                        literal -> parse_format_files(args, output, start_index, true, check, true),
+                        |tokens|::bytes_equal(token, "--") -> parse_format_files(args, output, start_index, true, check, has_path),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
+                            transition check || has_path {
+                                true -> Invocation::FormatUsage,
+                                false -> finish_format_help(args)
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--check") -> {
+                            transition check {
+                                true -> Invocation::FormatUsage,
+                                false -> parse_format_files(args, output, start_index, false, true, has_path)
+                            }
+                        },
+                        length > 0u64 && token[0u64] == 45u8 -> Invocation::FormatUsage,
+                        _ -> parse_format_files(args, output, start_index, false, check, true)
+                    }
+                }
+            }
+        },
+        _ -> Invocation::ReadError
+    }
+}
+
 machine source_command(
     args: @mutable Arguments,
     output: @mutable [u8]
@@ -216,6 +283,10 @@ machine source_command(
                     let command: |tokens|::SourceSubcommand = |tokens|::classify_source_subcommand(true, @output[0..length]);
                     transition command {
                         |tokens|::SourceSubcommand::Parse -> parse_file(args, output, false),
+                        |tokens|::SourceSubcommand::Format -> {
+                            let start_index: u64 = args.index;
+                            parse_format_files(args, output, start_index, false, false, false)
+                        },
                         |tokens|::SourceSubcommand::Help -> Invocation::SourceHelp,
                         |tokens|::SourceSubcommand::Unknown -> Invocation::UnknownSource { length: length },
                         _ -> Invocation::Unavailable

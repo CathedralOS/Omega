@@ -1,5 +1,6 @@
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
+use commands/format.omg as format_cmd;
 use commands/inspect.omg as inspect_cmd;
 use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -33,7 +34,7 @@ machine inspect_usage_message(
 }
 
 public machine run()
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -54,6 +55,16 @@ public machine run()
         |args|::Invocation::ParseUsage -> {
             |usage|::parse(true);
             |process_exit|::ProcessExit::exit_process(2);
+        },
+        |args|::Invocation::FormatHelp -> {
+            |usage|::format(false);
+        },
+        |args|::Invocation::FormatUsage -> {
+            |usage|::format(true);
+            |process_exit|::ProcessExit::exit_process(2);
+        },
+        |args|::Invocation::FormatSource { check, start_index } -> {
+            blocks? |format_cmd|::run_format(start_index, check);
         },
         |args|::Invocation::MissingSource -> {
             |err|::ErrorConsole::write_line("missing source command");

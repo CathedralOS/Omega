@@ -27,6 +27,15 @@ public machine parse(
     write_usage(text, error)
 }
 
+public machine format(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega source format [--check] [--] <path>...";
+    write_usage(text, error)
+}
+
 public machine psi_inspect(
     error: bool
 )
