@@ -101,6 +101,14 @@ public machine requires_left_operand(
     }
 }
 
+// expressions/parse.rs::ChainKind::StaticArgument. Only arithmetic
+// operators continue the chain. Adjacent closing angles end two lists.
+public machine ends_static_argument(
+    op: Infix
+) -> bool {
+    (op.precedence > 0 && op.precedence < BITWISE_OR) || op.operator in |values|::BinaryOperator::ShiftRight
+}
+
 // The lexer leaves adjacent closing angle brackets separate. Only two
 // touching greater-than tokens form a right shift. Its policy suffix is
 // consumed separately and lies outside the operator's diagnostic span.

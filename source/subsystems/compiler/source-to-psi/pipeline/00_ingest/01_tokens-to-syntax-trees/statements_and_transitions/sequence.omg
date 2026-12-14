@@ -190,7 +190,7 @@ machine expression_statement(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> ExpressionStep {
-    transition |expressions|::parse_expression_handle(source, stream, cursor, generation, @mutable table.expressions) {
+    transition |expressions|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::Expression, @mutable table.expressions) {
         |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
         |expressions|::ExpressionResult::Expected { code, site } ->
             ExpressionStep::Stop {
@@ -234,7 +234,7 @@ machine assignment(
     discard: bool
 ) -> ExpressionStep {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, equal);
-    transition |expressions|::parse_expression_handle(source, stream, start, generation, @mutable table.expressions) {
+    transition |expressions|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, @mutable table.expressions) {
         |expressions|::ExpressionResult::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
         |expressions|::ExpressionResult::Expected { code, site } ->
             ExpressionStep::Stop {

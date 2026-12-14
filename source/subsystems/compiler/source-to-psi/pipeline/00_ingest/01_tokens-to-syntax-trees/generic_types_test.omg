@@ -87,3 +87,24 @@ public machine test_argument_positions_and_failed_parse_reuse()
     check(|syntax|::parse_text("data A = Box<'a>;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.type_references.lifetime_count == 1);
 }
+
+public machine test_static_argument_expression_probe()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data A = W<N.x, Box<1>>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 3 && file.roots.tables.type_references.argument_count == 3);
+    check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::ConstExpression);
+    check(|syntax|::parse_text("data A = W<N, A::B>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 0);
+    match |syntax|::parse_text("data A = Box<1;", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 13 && error.end == 14);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.count == 0);
+}

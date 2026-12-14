@@ -28,6 +28,7 @@ public data TypePosition [copy] {
 
 public data TypeError [copy] {
     case Expected(code: u8);
+    case ExpectedStaticArgument;
     case LateLifetime;
     case MisplacedOpening;
     case RetiredJoin;
@@ -42,6 +43,7 @@ public machine error_message(
     problem: TypeError
 ) -> @[u8] {
     match problem {
+        TypeError::ExpectedStaticArgument -> "expected static argument expression",
         TypeError::LateLifetime -> "lifetime arguments precede type, const, and machine arguments",
         TypeError::MisplacedOpening -> "a `some` opening belongs to a parameter or local annotation",
         TypeError::RetiredJoin -> "`Join<T>` is retired: task activation returns a linear `Task<T>`; settle it with `finish()` or transfer it to another owner",
@@ -307,32 +309,74 @@ machine enter_argument(
                 }
             }
         },
-        kind == |dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION -> {
-            // The closing angle belongs to the argument list. Keep compound
-            // expressions incomplete until the expression cursor handles them.
-            transition next == GREATER || next == |input|::PUNCT_COMMA {
-                false -> Step::Stop { result: TypeResult::Incomplete },
-                true -> {
-                    mutable expression: |input|::ParserCursor = cursor;
-                    expression.constant_position = true;
-                    expression.end = after.pos;
-                    transition |expressions|::parse_expression_handle(source, stream, expression, generation, @mutable tables.expressions) {
-                        |expressions|::ExpressionResult::Parsed { handle, rest } ->
-                            Step::Emit {
-                                node: |types|::TypeReferenceNode::ConstExpression { expression: handle },
-                                rest: after
-                            },
-                        |expressions|::ExpressionResult::Refused { error, site } ->
-                            Step::Stop {
-                                result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
-                            },
-                        |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
-                        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete }
+        kind == |dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION -> static_argument_expression(source, stream, cursor, generation, start, true, tables),
+        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && head == |tokens|::KIND_IDENTIFIER && next != |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR && !|tokens|::compact_is_identifier_for_parser(next) ->
+            static_argument_expression(source, stream, cursor, generation, start, false, tables),
+        _ -> enter_type(source, stream, cursor, generation, @mutable tables.type_references, start, false)
+    }
+}
+
+// expressions/static_arguments.rs. Only a non-name expression ending at
+// the list delimiter wins the path probe. A plain name stays a type.
+machine static_argument_expression(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    start: u64,
+    required: bool,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Step {
+    let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
+    mutable expression: |input|::ParserCursor = cursor;
+    expression.constant_position = true;
+    let result: |expressions|::ExpressionResult = |expressions|::parse_expression_handle(
+        source,
+        stream,
+        expression,
+        generation,
+        |expressions|::Goal::ConstInteger,
+        @mutable tables.expressions
+    );
+    transition result {
+        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            let next: u8 = |input|::cursor_code(stream, rest);
+            let index: u64 = handle.arena_index as u64;
+            transition {
+                index == 0 || index > tables.expressions.nodes.length -> Step::Stop { result: TypeResult::Incomplete },
+                (next == GREATER || next == |input|::PUNCT_COMMA) && !(tables.expressions.nodes[index - 1] in |values|::ExpressionNode::Name) -> {
+                    mutable after: |input|::ParserCursor = rest;
+                    after.constant_position = cursor.constant_position;
+                    Step::Emit {
+                        node: |types|::TypeReferenceNode::ConstExpression { expression: handle },
+                        rest: after
                     }
+                },
+                _ -> {
+                    |values|::rewind(@mutable tables.expressions, saved);
+                    argument_fallback(source, stream, cursor, generation, start, required, @mutable tables.type_references)
                 }
             }
         },
-        _ -> enter_type(source, stream, cursor, generation, @mutable tables.type_references, start, false)
+        _ -> argument_fallback(source, stream, cursor, generation, start, required, @mutable tables.type_references)
+    }
+}
+
+machine argument_fallback(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    start: u64,
+    required: bool,
+    table: @mutable |types|::TypeReferenceTable
+) -> Step {
+    transition required {
+        true -> Step::Stop {
+                result: TypeResult::Refused { error: TypeError::ExpectedStaticArgument, site: cursor }
+            },
+        false -> enter_type(source, stream, cursor, generation, table, start, false)
     }
 }
 
@@ -525,7 +569,7 @@ machine fixed_array(
 ) -> Step {
     mutable start: |input|::ParserCursor = cursor;
     start.constant_position = true;
-    transition |expressions|::parse_expression_handle(source, stream, start, element.generation, @mutable tables.expressions) {
+    transition |expressions|::parse_expression_handle(source, stream, start, element.generation, |expressions|::Goal::Expression, @mutable tables.expressions) {
         |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
         |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
         |expressions|::ExpressionResult::Refused { error, site } ->
