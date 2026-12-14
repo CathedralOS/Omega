@@ -1584,6 +1584,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "source_admission",
             "source_declarations",
             "psi_tokens",
+            "syntax_trees_text",
         ],
         "compiler_source_to_psi must not depend on psi-to-native or interpreter",
     ),
@@ -1742,6 +1743,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi/representations/tokens",
         "psi_tokens",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees",
+        "syntax_trees_text",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
@@ -3593,7 +3598,8 @@ mod tests {
         .unwrap();
         fs::write(
             source_to_psi.join("parser.omg"),
-            "use {psi_tokens}/compact.omg as compact;\n",
+            "use {psi_tokens}/compact.omg as compact;\n\
+             use {syntax_trees_text}/relocation.omg;\n",
         )
         .unwrap();
         fs::write(
@@ -3645,7 +3651,8 @@ mod tests {
         fs::write(
             interpreter.join("build.omg"),
             "let s = Source::Path { location: \"../compiler/psi/semantics/sync-model\" };\n\
-             let t = Source::Path { location: \"../compiler/source-to-psi/representations/tokens\" };\n",
+             let t = Source::Path { location: \"../compiler/source-to-psi/representations/tokens\" };\n\
+             let syntax = Source::Path { location: \"../compiler/source-to-psi/representations/syntax-trees\" };\n",
         )
         .unwrap();
         let violations = source_subsystem_violations(&dir);
@@ -3668,6 +3675,13 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("interpreter/build.omg:2") && v.contains("psi_tokens")),
             "the interpreter imported source tokens: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|violation| {
+                violation.contains("interpreter/build.omg:3")
+                    && violation.contains("syntax_trees_text")
+            }),
+            "the interpreter imported syntax trees: {violations:?}"
         );
         assert!(
             violations
