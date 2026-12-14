@@ -161,6 +161,7 @@ data Frame [copy] {
 }
 
 public data Step [copy] {
+    case Block(opening: |input|::ParserCursor, depth: u64);
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
     case Value(result: ExpressionResult, depth: u64);
@@ -194,6 +195,7 @@ public machine advance(
     transition step {
         Step::Stop { .. } -> step,
         Step::Cast { .. } -> step,
+        Step::Block { .. } -> step,
         Step::Operand { cursor, depth } -> {
             match depth < stack.starts.length {
                 true -> {
@@ -481,7 +483,10 @@ machine chain_operand(
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW || range_separator(code));
-            transition depth == stack.base && (stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
+            // The statement parser diagnoses a missing semicolon at the
+            // next bare identifier. A suffix or infix still owns its token.
+            let adjacent: bool = (stack.goal in Goal::Expression) && code == |tokens|::KIND_IDENTIFIER && next.infix.precedence == 0;
+            transition depth == stack.base && (adjacent || stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
                 true -> Step::Stop {
                         result: ExpressionResult::Parsed { handle: right, rest: rest }
@@ -1383,7 +1388,11 @@ machine match_after_pattern(
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, boundary);
     mutable next: |arms|::Frame = frame;
     transition {
-        code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE -> Step::Stop { result: ExpressionResult::Incomplete },
+        code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE && depth < stack.frames.length -> {
+            next.phase = |arms|::Phase::Value;
+            stack.frames[depth] = Frame::Match { state: next };
+            Step::Block { opening: after, depth: depth + 1 }
+        },
         code == ARROW -> {
             next.phase = |arms|::Phase::Value;
             descend(stack, depth, Frame::Match { state: next }, after)
@@ -1398,6 +1407,34 @@ machine match_after_pattern(
             descend(stack, depth, Frame::Match { state: next }, |input|::cursor_advance(stream, rest))
         },
         _ -> refuse(ExpressionError::PatternTail, rest)
+    }
+}
+
+// The statement parser has consumed the closing brace. Continue the
+// pending arm directly so the comma belongs to the match, not the block.
+public machine resume_match(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    root: u64,
+    block: |rel|::PageHandle,
+    rest: |input|::ParserCursor
+) -> Step {
+    let depth: u64 = stack.base;
+    transition root < depth && depth <= stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            transition stack.frames[depth - 1] {
+                Frame::Match { state } -> {
+                    stack.base = root;
+                    stack.field_lists.page_used = table.field_count;
+                    match_value(source, stream, generation, table, stack, depth - 1, state, block, rest)
+                },
+                _ -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
+        }
     }
 }
 

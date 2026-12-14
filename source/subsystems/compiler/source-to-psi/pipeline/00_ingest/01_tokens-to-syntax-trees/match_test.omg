@@ -1,3 +1,5 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
 
@@ -126,4 +128,94 @@ public machine test_match_errors_rewind_nested_pages()
     check(|syntax|::parse_text("machine f() { match x { 1 if -> a, _ -> b } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { match x { true -> 1, false -> 2 } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 2 && file.roots.tables.expressions.arm_count == 2);
+}
+
+public machine test_block_tail_is_not_a_second_statement_in_either_body()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine a() { pre(); match x { _ -> { y = 1; y } }; post(); } machine b() { z }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 6 && file.roots.tables.statements.handle_count == 4);
+    check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 4);
+    check(file.roots.tables.statements.handles[2].arena_index == 5 && file.roots.tables.statements.handles[3].arena_index == 6);
+    check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.block_statements[0].arena_index == 2);
+    check(file.roots.tables.statements.statements[1] in |flow|::StatementNode::Assignment);
+    match file.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.statements.start.arena_index == 4 && declaration.statements.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.arms[0].value.arena_index == 7);
+    check(file.roots.tables.expressions.spans[6].span.start == 36 && file.roots.tables.expressions.spans[6].span.end == 48);
+    match file.roots.tables.expressions.nodes[6] {
+        |values|::ExpressionNode::Block { value } -> {
+            check(value.statements.start.arena_index == 1 && value.statements.count == 1);
+            check(value.tail.arena_index == 6 && value.tail.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_nested_blocks_resume_initializers_and_pending_arguments()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { g(a, match x { _ -> { a(); let v: T = match y { _ -> { b(); y } }; v } }, z) }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.handle_count == 3 && file.roots.tables.expressions.arm_count == 2);
+    check(file.roots.tables.statements.handle_count == 1 && file.roots.tables.statements.handles[0].arena_index == 6);
+    check(file.roots.tables.statements.block_count == 3);
+    check(file.roots.tables.statements.block_statements[0].arena_index == 2);
+    check(file.roots.tables.statements.block_statements[1].arena_index == 1 && file.roots.tables.statements.block_statements[2].arena_index == 4);
+    check(file.roots.tables.statements.statements[3] in |flow|::StatementNode::LocalData);
+    check(|syntax|::parse_text("machine f() { let a: u32 = match x as u32 { _ -> { y as u32 } } as u32; a }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 4);
+    check(|syntax|::parse_text("machine f() { match { ok -> {}, _ -> { crash Trap; } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.block_statements[0].arena_index == 1);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Block { value } -> {
+            check(value.statements.count == 0 && value.tail.arena_index == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_block_refusals_restore_pages_and_point_to_the_statement()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine f() { match x { _ -> { let (v; proof: p) = f(); } } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 31 && error.end == 34);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |syntax|::parse_text("machine f() { match x { _ -> { a b } } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 33 && error.end == 34);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.statements.selector_count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine f() { g(); match x { 1 -> { let a: T = b; a }, _ -> { x = y } } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.count == 0 && file.roots.tables.statements.target_count == 0);
+    check(file.roots.tables.statements.block_count == 0 && file.roots.tables.statements.handle_count == 0);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.arm_count == 0);
+    check(|syntax|::parse_text("machine f() { x = match y { _ -> { t(); a + b } }; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.handle_count == 1);
 }
