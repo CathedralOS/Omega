@@ -230,6 +230,40 @@ machine test_integer_comparisons_across_carriers()
     }
 }
 
+machine test_integer_shifts_preserve_count_width_and_provenance()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let word: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 13u16).value;
+    let signed: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_SIGNED, 8u16).value;
+    let one: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(word, |types|::int_val_u(1u64));
+    let high: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(word, |types|::int_val_u(4096u64));
+    let negative: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed, |types|::int_val_s(-1i64));
+    let host: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(|types|::int_type_supported_address(), 28672u64);
+    let address: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(|types|::int_type_supported_address(), |types|::int_val_u(1u64));
+    let unbounded: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(|types|::int_type_unbounded(|carrier|::SIGN_UNSIGNED), |types|::int_val_u(1u64));
+
+    let left: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_WRAPPING_LEFT, word, one, negative, 0u64);
+    let right: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_WRAPPING_RIGHT, word, high, negative, 0u64);
+    assert_true(left.status == |int_ops|::SCALAR_FLOW_ADVANCE && left.result_cell.integer_value.unsigned_val == 4096u64);
+    assert_true(right.status == |int_ops|::SCALAR_FLOW_ADVANCE && right.result_cell.integer_value.unsigned_val == 1u64);
+    let exact_left: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_LEFT, word, one, one, 7u64);
+    let exact_right: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_RIGHT, word, high, one, 9u64);
+    assert_true(exact_left.status == |int_ops|::SCALAR_FLOW_ADVANCE && exact_left.result_cell.integer_value.unsigned_val == 2u64);
+    assert_true(exact_right.status == |int_ops|::SCALAR_FLOW_ADVANCE && exact_right.result_cell.integer_value.unsigned_val == 2048u64);
+    let overflow: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_LEFT, word, high, one, 7u64);
+    let invalid_count: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_RIGHT, word, one, negative, 9u64);
+    assert_true(overflow.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && overflow.obligation_id == 7u64);
+    assert_true(invalid_count.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && invalid_count.obligation_id == 9u64);
+    assert_true(|int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_RIGHT, word, host, one, 7u64).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    assert_true(|int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_WRAPPING_LEFT, word, one, host, 0u64).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    assert_true(|int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_WRAPPING_LEFT, word, one, address, 0u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_RIGHT, word, high, unbounded, 7u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_shift(255u8, word, high, one, 7u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_EXACT_RIGHT, word, high, one, 0u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_shift(|int_ops|::SHIFT_OP_WRAPPING_LEFT, word, one, one, 7u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+}
+
 machine test_integer_casts_preserve_value_and_host_provenance()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap

@@ -405,81 +405,24 @@ impl TerminalExecution<'_> {
         self.store_scalar(operation, stored)
     }
 
-    pub(crate) fn execute_wrapping_integer_shift_left(
+    pub(crate) fn execute_integer_shift(
         &mut self,
-        operation: &terminal_psi::Operation,
+        operation: &Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let (OperationKind::WrappingIntegerShiftLeft { value, count }
         | OperationKind::WrappingIntegerShiftRight { value, count }
         | OperationKind::ExactIntegerShiftLeft { value, count, .. }
         | OperationKind::ExactIntegerShiftRight { value, count, .. }) = operation.kind
         else {
-            unreachable!("dispatched execute_wrapping_integer_shift_left")
+            unreachable!("dispatched execute_integer_shift")
         };
-        let value_type = integer_scalar_type(operation)?;
-        if let (
-            Some(TerminalScalarValue::Integer {
-                scalar_type: actual_value_type,
-                value: shifted_value,
-            }),
-            Some(TerminalScalarValue::Integer {
-                scalar_type: count_type,
-                value: shift_count,
-            }),
-        ) = (self.values.get(&value), self.values.get(&count))
-            && value_type.bits().is_some_and(|bits| bits <= 128)
-        {
-            if *actual_value_type != value_type {
-                return Err(malformed());
-            }
-            let result = match operation.kind {
-                OperationKind::WrappingIntegerShiftLeft { .. } => {
-                    value_type.wrapping_shift_left(*shifted_value, *count_type, *shift_count)
-                }
-                OperationKind::WrappingIntegerShiftRight { .. } => {
-                    value_type.wrapping_shift_right(*shifted_value, *count_type, *shift_count)
-                }
-                OperationKind::ExactIntegerShiftLeft { .. } => {
-                    value_type.exact_shift_left(*shifted_value, *count_type, *shift_count)
-                }
-                OperationKind::ExactIntegerShiftRight { .. } => {
-                    value_type.exact_shift_right(*shifted_value, *count_type, *shift_count)
-                }
-                _ => unreachable!(),
-            }
-            .ok_or_else(|| Self::unrepresentable_result(operation))?;
-            return self.store_scalar(
-                operation,
-                TerminalScalarValue::Integer {
-                    scalar_type: value_type,
-                    value: result,
-                },
-            );
-        }
-        let (actual_value_type, value) =
-            self.scalar_value(value)?.integer_big().ok_or(malformed())?;
-        let (count_type, count) = self.integer_operand_big(count)?;
-        if actual_value_type != value_type {
-            return Err(malformed());
-        }
-        let value = match operation.kind {
-            OperationKind::WrappingIntegerShiftLeft { .. } => {
-                value_type.wrapping_shift_left_big(&value, count_type, &count)
-            }
-            OperationKind::WrappingIntegerShiftRight { .. } => {
-                value_type.wrapping_shift_right_big(&value, count_type, &count)
-            }
-            OperationKind::ExactIntegerShiftLeft { .. } => {
-                value_type.exact_shift_left_big(&value, count_type, &count)
-            }
-            OperationKind::ExactIntegerShiftRight { .. } => {
-                value_type.exact_shift_right_big(&value, count_type, &count)
-            }
-            _ => unreachable!(),
-        }
-        .ok_or_else(|| Self::unrepresentable_result(operation))?;
-        let stored = TerminalScalarValue::from_integer_big(value_type, value).ok_or(malformed())?;
-        self.store_scalar(operation, stored)
+        let result = shift_integer_value(
+            operation,
+            integer_scalar_type(operation)?,
+            self.scalar_value_ref(value)?,
+            self.scalar_value_ref(count)?,
+        )?;
+        self.store_scalar(operation, result)
     }
 
     pub(crate) fn execute_exact_integer_add(
@@ -675,6 +618,81 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn shift_integer_value(
+    operation: &Operation,
+    value_type: IntegerType,
+    value: &TerminalScalarValue,
+    count: &TerminalScalarValue,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    use OperationKind::{
+        ExactIntegerShiftLeft, ExactIntegerShiftRight, WrappingIntegerShiftLeft,
+        WrappingIntegerShiftRight,
+    };
+    use TerminalScalarValue::{HostAddress, Integer, WideInteger};
+    use std::borrow::Cow;
+
+    if matches!(value, HostAddress { .. }) || matches!(count, HostAddress { .. }) {
+        return Err(host_address_mixed());
+    }
+    let count_type = count.scalar_type().as_integer().ok_or_else(malformed)?;
+    if value.scalar_type() != ScalarType::Integer(value_type)
+        || !value_type.is_computational()
+        || !count_type.is_computational()
+        || count_type.bits().is_none()
+    {
+        return Err(malformed());
+    }
+    let width = value_type.bits().ok_or_else(malformed)?;
+    let unrepresentable = || TerminalExecution::unrepresentable_result(operation);
+    if let (Integer { value, .. }, Integer { value: count, .. }) = (value, count)
+        && width <= 128
+    {
+        let result = match operation.kind {
+            WrappingIntegerShiftLeft { .. } => {
+                value_type.wrapping_shift_left(*value, count_type, *count)
+            }
+            WrappingIntegerShiftRight { .. } => {
+                value_type.wrapping_shift_right(*value, count_type, *count)
+            }
+            ExactIntegerShiftLeft { .. } => value_type.exact_shift_left(*value, count_type, *count),
+            ExactIntegerShiftRight { .. } => {
+                value_type.exact_shift_right(*value, count_type, *count)
+            }
+            _ => return Err(malformed()),
+        }
+        .ok_or_else(unrepresentable)?;
+        return Ok(Integer {
+            scalar_type: value_type,
+            value: result,
+        });
+    }
+
+    fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::BigInt> {
+        match operand {
+            Integer { value, .. } => Cow::Owned(IntegerType::big_from_compact(*value)),
+            WideInteger { value, .. } => Cow::Borrowed(value),
+            _ => unreachable!("validated integer shift operand"),
+        }
+    }
+    let value = wide_operand(value);
+    let count = wide_operand(count);
+    let result = match operation.kind {
+        WrappingIntegerShiftLeft { .. } => {
+            value_type.wrapping_shift_left_big(&value, count_type, &count)
+        }
+        WrappingIntegerShiftRight { .. } => {
+            value_type.wrapping_shift_right_big(&value, count_type, &count)
+        }
+        ExactIntegerShiftLeft { .. } => value_type.exact_shift_left_big(&value, count_type, &count),
+        ExactIntegerShiftRight { .. } => {
+            value_type.exact_shift_right_big(&value, count_type, &count)
+        }
+        _ => return Err(malformed()),
+    }
+    .ok_or_else(unrepresentable)?;
+    TerminalScalarValue::from_integer_big(value_type, result).ok_or_else(malformed)
+}
+
 fn cast_integer_value(
     operation: &Operation,
     target_type: IntegerType,
@@ -771,6 +789,7 @@ fn integer_bit_op(
 mod tests {
     use super::{
         cast_integer_value, compare_integer_values, host_address_ordering, integer_bit_op,
+        shift_integer_value,
     };
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
@@ -846,6 +865,108 @@ mod tests {
             error,
             TerminalInterpretError::VerifiedOperationMalformed { .. }
         ));
+    }
+
+    #[test]
+    fn integer_shifts_preserve_count_width_and_provenance() {
+        use TerminalScalarValue::{HostAddress, Integer};
+        use bignum::BigInt;
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
+        let value = ValueId::new(1).unwrap();
+        let count = ValueId::new(2).unwrap();
+        let obligation = ObligationId::new(7).unwrap();
+        let wrap_left = operation(OperationKind::WrappingIntegerShiftLeft { value, count });
+        let wrap_right = operation(OperationKind::WrappingIntegerShiftRight { value, count });
+        let exact_left = operation(OperationKind::ExactIntegerShiftLeft {
+            value,
+            count,
+            obligation,
+        });
+        let exact_right = operation(OperationKind::ExactIntegerShiftRight {
+            value,
+            count,
+            obligation,
+        });
+        let word = IntegerType::new(Unsigned, 13).unwrap();
+        let unsigned = |bits| Integer {
+            scalar_type: word,
+            value: IntegerValue::Unsigned(bits),
+        };
+        let negative = Integer {
+            scalar_type: IntegerType::new(Signed, 8).unwrap(),
+            value: IntegerValue::Signed(-1),
+        };
+        let host = HostAddress {
+            scalar_type: IntegerType::address(64).unwrap(),
+            address: 0x7000,
+        };
+        let one = unsigned(1);
+        for shift in [&wrap_left, &wrap_right, &exact_left, &exact_right] {
+            for (input, amount) in [(&host, &one), (&one, &host)] {
+                assert_eq!(
+                    shift_integer_value(shift, word, input, amount),
+                    Err(TerminalInterpretError::HostAddressMixed)
+                );
+            }
+            for invalid in [
+                IntegerType::unbounded(Unsigned),
+                IntegerType::address(64).unwrap(),
+            ] {
+                let invalid_count = Integer {
+                    scalar_type: invalid,
+                    value: IntegerValue::Unsigned(1),
+                };
+                assert!(matches!(
+                    shift_integer_value(shift, word, &one, &invalid_count),
+                    Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+                ));
+            }
+        }
+        assert_eq!(
+            shift_integer_value(&wrap_left, word, &one, &negative),
+            Ok(unsigned(4096))
+        );
+        assert_eq!(
+            shift_integer_value(&wrap_right, word, &unsigned(4096), &negative),
+            Ok(unsigned(1))
+        );
+        assert_eq!(
+            shift_integer_value(&exact_left, word, &one, &one),
+            Ok(unsigned(2))
+        );
+        assert_eq!(
+            shift_integer_value(&exact_right, word, &unsigned(4096), &one),
+            Ok(unsigned(2048))
+        );
+        let violated = TerminalInterpretError::ScalarObligationViolated { obligation };
+        assert_eq!(
+            shift_integer_value(&exact_left, word, &unsigned(4096), &one),
+            Err(violated.clone())
+        );
+        assert_eq!(
+            shift_integer_value(&exact_right, word, &one, &negative),
+            Err(violated.clone())
+        );
+
+        let wide = IntegerType::new(Signed, 256).unwrap();
+        let power = |exponent| {
+            TerminalScalarValue::from_integer_big(wide, BigInt::from_u64(1).shl_bits(exponent))
+                .unwrap()
+        };
+        // 2^200 reduces to 9 modulo 13. Narrowing first would yield zero.
+        assert_eq!(
+            shift_integer_value(&wrap_left, word, &one, &power(200)),
+            Ok(unsigned(512))
+        );
+        assert_eq!(
+            shift_integer_value(&exact_right, word, &one, &power(200)),
+            Err(violated)
+        );
+        assert_eq!(
+            shift_integer_value(&exact_right, wide, &power(200), &one),
+            Ok(power(199))
+        );
     }
 
     #[test]
