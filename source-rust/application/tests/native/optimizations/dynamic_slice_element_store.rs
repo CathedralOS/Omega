@@ -95,7 +95,11 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, sys, @services[..]);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
 "#;
     let scratch = project::stage(
@@ -267,7 +271,11 @@ machine build(builder: @mutable BuildPlan) {
     ];
     _ = |dependency|::add(builder, sys, @services[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
 "#;
     let scratch = project::stage(

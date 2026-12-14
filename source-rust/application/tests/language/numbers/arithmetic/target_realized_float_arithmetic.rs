@@ -697,7 +697,7 @@ machine entry_start() reaches |process_exit|::ProcessExit terminates? {
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command
-        .args(["--every-validator", "build.omg"])
+        .args(["build", "--every-validator", "build.omg"])
         .current_dir(project.path())
         .stdin(Stdio::null());
     let built = build_and_run_command(&mut command);

@@ -149,10 +149,7 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
         let ran = project::omega(&consumer, &args);
         let stderr = String::from_utf8_lossy(&ran.stderr);
         assert!(ran.status.success(), "{args:?}: {stderr}");
-        assert!(
-            stderr.lines().any(|line| line == "Psi exit 0"),
-            "{args:?}: {stderr}"
-        );
+        assert!(stderr.is_empty(), "{args:?}: {stderr}");
     }
 
     // Compile the saved Psi to every hosted target in one consumer invocation.
@@ -460,8 +457,8 @@ machine build(builder: @mutable BuildPlan) {{
         assert!(psi.status.success(), "{args:?} failed: {psi_stderr}");
         assert_eq!(psi.stdout, b"OK\n", "{args:?} unexpected Psi stdout");
         assert!(
-            psi_stderr.lines().any(|line| line == "Psi exit 0"),
-            "{args:?} missing Psi exit 0: {psi_stderr}"
+            psi_stderr.is_empty(),
+            "{args:?} unexpected Psi stderr: {psi_stderr}"
         );
     }
 
@@ -561,11 +558,8 @@ fn saved_case_predicate_survives_separate_consumption() {
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
-        assert!(run.status.success() && run.stdout.is_empty(), "{run:?}");
         assert!(
-            String::from_utf8_lossy(&run.stderr)
-                .lines()
-                .any(|line| line == "Psi exit 0"),
+            run.status.success() && run.stdout.is_empty() && run.stderr.is_empty(),
             "{run:?}"
         );
     }

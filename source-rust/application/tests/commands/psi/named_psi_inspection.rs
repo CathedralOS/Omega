@@ -823,12 +823,7 @@ fn reopened_program_can_be_interpreted_and_compiled_after_the_source_is_gone() {
     // but it compiles native code only for an artifact it trusts.
     let contained = command(&["run"], length);
     assert!(contained.status.success(), "{contained:?}");
-    assert!(
-        String::from_utf8_lossy(&contained.stderr)
-            .lines()
-            .any(|line| line == "Psi exit 0"),
-        "{contained:?}"
-    );
+    assert!(contained.stderr.is_empty(), "{contained:?}");
     let withheld = command(&[], length);
     assert!(!withheld.status.success());
     assert!(String::from_utf8_lossy(&withheld.stderr).contains("requires --trusted-artifact"));
@@ -871,12 +866,7 @@ fn reopened_program_can_be_interpreted_and_compiled_after_the_source_is_gone() {
     let observed = command(&["run", "--trusted-artifact", &manifest], length);
     assert!(observed.status.success(), "{observed:?}");
     assert!(observed.stdout.is_empty(), "{observed:?}");
-    assert!(
-        String::from_utf8_lossy(&observed.stderr)
-            .lines()
-            .any(|line| line == "Psi exit 0"),
-        "{observed:?}"
-    );
+    assert!(observed.stderr.is_empty(), "{observed:?}");
 }
 
 #[test]
@@ -922,9 +912,10 @@ RejectArrival satisfies |firmware|::UefiPhysicalEntry {
 machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
 crashes? Abort { crash Abort; }
 "#).unwrap();
-        let issue = |flag: &str, destination: &Path| {
+        let issue = |prefix: &[&str], flag: &str, destination: &Path| {
             let out = omega(producer.path())
                 .env("OMEGA_LIBRARY_ROOT", &library)
+                .args(prefix)
                 .args(["--target", "uefi_x86_64", flag])
                 .arg(destination)
                 .arg("build.omg")
@@ -934,8 +925,8 @@ crashes? Abort { crash Abort; }
             out
         };
         let direct = consumer.path().join("direct");
-        issue("--build-dir", &direct);
-        let out = issue("--emit-psi", &program);
+        issue(&["build"], "--build-dir", &direct);
+        let out = issue(&[], "--emit-psi", &program);
         let stdout = String::from_utf8(out.stdout).unwrap();
         let manifest = stdout
             .lines()
@@ -1088,12 +1079,7 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
     assert_eq!(status.code(), Some(0));
     let observed = receive(&["run"], Some(&digest));
     assert!(observed.status.success(), "{observed:?}");
-    assert!(
-        String::from_utf8_lossy(&observed.stderr)
-            .lines()
-            .any(|line| line == "Psi exit 0"),
-        "{observed:?}"
-    );
+    assert!(observed.stderr.is_empty(), "{observed:?}");
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

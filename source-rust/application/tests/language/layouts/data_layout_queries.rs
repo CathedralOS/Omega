@@ -201,10 +201,7 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
     assert_returned_error(saved.clone(), error, temperature);
     let ran = project::omega(consumer.path(), &["run", "--target", target, "reading.psi"]);
     let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(
-        ran.status.success() && stderr.lines().any(|line| line == "Psi exit 0"),
-        "{ran:?}"
-    );
+    assert!(ran.status.success() && stderr.is_empty(), "{ran:?}");
 }
 
 fn assert_returned_error(
@@ -1048,10 +1045,7 @@ fn untagged_integer_views_observe_each_others_writes() {
     assert!(emitted.status.success(), "{emitted:?}");
     let run = project::omega(program.path(), &["run", "--target", target, "reading.psi"]);
     let (ok, stderr) = project::status(&run);
-    assert!(
-        ok && stderr.lines().any(|line| line == "Psi exit 0"),
-        "{run:?}"
-    );
+    assert!(ok && stderr.is_empty(), "{run:?}");
 
     let bytes = std::fs::read(file).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();

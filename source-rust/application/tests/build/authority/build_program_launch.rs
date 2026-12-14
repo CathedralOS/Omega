@@ -1060,11 +1060,12 @@ machine build(builder: @mutable BuildPlan) blocks? {
     assert!(audit.status.success(), "{}", show(&audit));
     assert_eq!(fs::read(&lock).unwrap(), locked);
 
-    // Version 4 compilation route (`omega --allow ProgramLaunch --program ... build.omg`) consumes lock.
+    // Version 4 compilation route (`omega build --allow ProgramLaunch --program ... build.omg`) consumes lock.
     let v4_compile = || {
         run_omega(
             &app,
             &[
+                "build",
                 "--allow",
                 "ProgramLaunch",
                 "--program",

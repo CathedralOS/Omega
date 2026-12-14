@@ -196,7 +196,7 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 fn assert_immediate_return_image(directory: &std::path::Path, inputs: &[&str], expected: &[u32]) {
-    let mut options = vec!["--target", "linux_x86_64", "--build-dir", "image"];
+    let mut options = vec!["build", "--target", "linux_x86_64", "--build-dir", "image"];
     options.extend_from_slice(inputs);
     let output = project::omega(directory, &options);
     assert!(output.status.success(), "{output:?}");
@@ -521,10 +521,7 @@ machine main() terminates? crashes? Trap {
         &["run", "--target", "linux_x86_64"],
         &["main.omg"],
     );
-    assert!(
-        run.status.success() && report.contains("Psi exit 0"),
-        "{report}"
-    );
+    assert!(run.status.success() && run.stdout.is_empty(), "{report}");
 
     let uninitialized = positive.replace("mov eax, seed;\n        ", "");
     let (refused, refused_report) = check_x86_source(&uninitialized);
@@ -561,10 +558,7 @@ machine main() crashes? Trap {
         &["run", "--target", "linux_x86_64"],
         &["main.omg"],
     );
-    assert!(
-        run.status.success() && report.contains("Psi exit 0"),
-        "{report}"
-    );
+    assert!(run.status.success() && run.stdout.is_empty(), "{report}");
 
     let wrong_edge = positive.replace("transition -> done;", "transition -> missing;");
     let (bad_edge, bad_edge_report) = check_x86_source(&wrong_edge);
@@ -649,10 +643,7 @@ public machine main() terminates? crashes? Trap {
         &["run", "--target", "linux_x86_64"],
         &["main.omg"],
     );
-    assert!(
-        run.status.success() && report.contains("Psi exit 0"),
-        "{report}"
-    );
+    assert!(run.status.success() && run.stdout.is_empty(), "{report}");
 
     // Negative twin 1: conditional branch without explicit adjacent `transition -> next;`.
     let missing_not_taken = drain.replace("transition -> step;", "");

@@ -357,8 +357,8 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
         assert!(psi_run.stdout.is_empty());
         let psi_stderr = String::from_utf8_lossy(&psi_run.stderr);
         assert!(
-            psi_stderr.lines().any(|line| line == "Psi exit 0"),
-            "Psi run did not report exit 0:\n{psi_stderr}"
+            psi_stderr.is_empty(),
+            "unexpected Psi stderr:\n{psi_stderr}"
         );
     }
 }

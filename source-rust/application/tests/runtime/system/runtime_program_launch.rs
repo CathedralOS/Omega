@@ -429,8 +429,7 @@ terminates? {
         ],
     );
     assert!(run_psi.status.success(), "{}", show(&run_psi));
-    let psi_stderr = String::from_utf8_lossy(&run_psi.stderr);
-    assert!(psi_stderr.contains("Psi exit 0"), "{}", show(&run_psi));
+    assert!(run_psi.stderr.is_empty(), "{}", show(&run_psi));
 
     // Negative twin 4: saved `.psi` without `--run-allow ProgramLaunch` refuses before entry.
     let psi_no_allow = run_omega(&psi_dir, &["run", "simple.psi"]);

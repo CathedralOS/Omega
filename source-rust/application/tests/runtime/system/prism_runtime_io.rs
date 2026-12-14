@@ -1120,9 +1120,7 @@ machine build(plan: @mutable BuildPlan) {
             let psi = psi_child.wait_with_output().unwrap();
             assert!(psi.status.success(), "Psi failed: {}", show(&psi));
             assert_eq!(psi.stdout, native.stdout);
-            let mut expected_psi_stderr = native.stderr.clone();
-            expected_psi_stderr.extend_from_slice(b"Psi exit 0\n");
-            assert_eq!(psi.stderr, expected_psi_stderr);
+            assert_eq!(psi.stderr, native.stderr);
         }
     }
 }
@@ -1545,9 +1543,7 @@ machine build(plan: @mutable BuildPlan) {
             let psi = psi_child.wait_with_output().unwrap();
             assert!(psi.status.success(), "Psi failed: {}", show(&psi));
             assert_eq!(psi.stdout, native.stdout);
-            let mut expected_psi_stderr = native.stderr.clone();
-            expected_psi_stderr.extend_from_slice(b"Psi exit 0\n");
-            assert_eq!(psi.stderr, expected_psi_stderr);
+            assert_eq!(psi.stderr, native.stderr);
         }
     }
 }
