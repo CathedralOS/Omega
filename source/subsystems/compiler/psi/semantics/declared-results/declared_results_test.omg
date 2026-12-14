@@ -267,8 +267,14 @@ public machine test_family_path_tip_and_signature_grouping()
     };
     mutable out_groups: [|dr|::GroupedRange; 4] = [zero_g, zero_g, zero_g, zero_g];
 
-    let n: u64 = |dr|::group_signature_lifetimes(@sig_inputs[..], @sig_results[..], @mutable out_inputs[..], @mutable out_results[..], @mutable out_groups[..]);
-    require_true(n == 2u64);
+    let n_res: |dr|::GroupSignatureResult = |dr|::group_signature_lifetimes(
+        @sig_inputs[..],
+        @sig_results[..],
+        @mutable out_inputs[..],
+        @mutable out_results[..],
+        @mutable out_groups[..]
+    );
+    require_true(n_res.ok && n_res.group_count == 2u64);
     require_true(out_groups[0u64].lifetime == 0u64);
     require_true(out_groups[0u64].input_len == 2u64);
     require_true(out_groups[0u64].result_len == 2u64);
@@ -315,14 +321,14 @@ public machine test_monotonic_two_pointer_signature_grouping()
     };
     mutable out_groups: [|dr|::GroupedRange; 4] = [zero_group, zero_group, zero_group, zero_group];
 
-    let group_count: u64 = |dr|::group_signature_lifetimes(
+    let group_res: |dr|::GroupSignatureResult = |dr|::group_signature_lifetimes(
         @sig_inputs[..],
         @sig_results[..],
         @mutable out_inputs[..],
         @mutable out_results[..],
         @mutable out_groups[..]
     );
-    require_true(group_count == 3u64);
+    require_true(group_res.ok && group_res.group_count == 3u64);
     // Group 0: lifetime 1 -> inputs [11], results [100]
     require_true(out_groups[0u64].lifetime == 1u64 && out_groups[0u64].input_len == 1u64 && out_groups[0u64].result_len == 1u64);
     require_true(out_inputs[0u64] == 11u64 && out_results[0u64] == 100u64);
@@ -333,4 +339,61 @@ public machine test_monotonic_two_pointer_signature_grouping()
     require_true(out_groups[2u64].lifetime == 4u64 && out_groups[2u64].input_len == 2u64 && out_groups[2u64].result_len == 2u64);
     require_true(out_inputs[1u64] == 41u64 && out_inputs[2u64] == 42u64);
     require_true(out_results[2u64] == 400u64 && out_results[3u64] == 401u64);
+
+    // Negative twin 1: undersized out_groups / out_inputs / out_results fail closed instead of silently truncating.
+    mutable tiny_groups: [|dr|::GroupedRange; 2] = [zero_group, zero_group];
+    let ov_g: |dr|::GroupSignatureResult = |dr|::group_signature_lifetimes(
+        @sig_inputs[..],
+        @sig_results[..],
+        @mutable out_inputs[..],
+        @mutable out_results[..],
+        @mutable tiny_groups[..]
+    );
+    require_true(!ov_g.ok);
+    mutable tiny_in: [u64; 1] = [0u64];
+    let ov_in: |dr|::GroupSignatureResult = |dr|::group_signature_lifetimes(
+        @sig_inputs[..],
+        @sig_results[..],
+        @mutable tiny_in[..],
+        @mutable out_results[..],
+        @mutable out_groups[..]
+    );
+    require_true(!ov_in.ok);
+    mutable tiny_res: [u64; 2] = [0u64, 0u64];
+    let ov_res: |dr|::GroupSignatureResult = |dr|::group_signature_lifetimes(
+        @sig_inputs[..],
+        @sig_results[..],
+        @mutable out_inputs[..],
+        @mutable tiny_res[..],
+        @mutable out_groups[..]
+    );
+    require_true(!ov_res.ok);
+
+    // Negative twin 2: OOB path slice in cmp_path / cmp_input returns CMP_INVALID (never 0u64 EQUAL).
+    let segs: [|dr|::PathSeg; 1] = [|dr|::PathSeg { kind: |dr|::SEG_FIELD, id: 1u64 }];
+    let p_oob: |dr|::PathSlice = |dr|::PathSlice { start: 5u64, len: 1u64 };
+    let p_wrap: |dr|::PathSlice = |dr|::PathSlice { start: 18446744073709551615u64, len: 2u64 };
+    let p_ok: |dr|::PathSlice = |dr|::PathSlice { start: 0u64, len: 1u64 };
+    require_true(|dr|::cmp_path(@segs[..], p_oob, p_ok) == |dr|::CMP_INVALID);
+    require_true(|dr|::cmp_path(@segs[..], p_wrap, p_ok) == |dr|::CMP_INVALID);
+    let inp_oob_a: |dr|::LifetimeInputRow = |dr|::LifetimeInputRow {
+        kind: |dr|::INPUT_STORED,
+        argument_index: 0u64,
+        access: |dr|::ACCESS_SHARED,
+        path: p_oob
+    };
+    let inp_oob_b: |dr|::LifetimeInputRow = |dr|::LifetimeInputRow {
+        kind: |dr|::INPUT_STORED,
+        argument_index: 0u64,
+        access: |dr|::ACCESS_MUTABLE,
+        path: p_oob
+    };
+    require_true(|dr|::cmp_input(@segs[..], inp_oob_a, inp_oob_b) == |dr|::CMP_INVALID);
+
+    // Negative twin 3: unknown LifetimeInputRow.kind fails closed in validate_result_lifetime_groups.
+    let bad_kind_inputs: [|dr|::LifetimeInputRow; 1] = [|dr|::LifetimeInputRow { kind: 99u64, argument_index: 0u64, access: |dr|::ACCESS_SHARED, path: p_ok }];
+    let res_ok: [|dr|::PathSlice; 1] = [p_ok];
+    let grp_bad_kind: [|dr|::LifetimeGroupRow; 1] = [|dr|::LifetimeGroupRow { input_start: 0u64, input_len: 1u64, result_start: 0u64, result_len: 1u64 }];
+    let gv_bad_kind: |dr|::GroupValidationResult = |dr|::validate_result_lifetime_groups(@segs[..], @bad_kind_inputs[..], @res_ok[..], @grp_bad_kind[..]);
+    require_true(gv_bad_kind.status == |dr|::STATUS_ERR_NOT_STATIC_BORROWED);
 }
