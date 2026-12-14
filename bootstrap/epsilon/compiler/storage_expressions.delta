@@ -385,46 +385,55 @@
       ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
       ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
 
-; Base snapshot and place are captured before the index. The shared primitive
-; rereads a live array from the post-index store, and checks view/array bounds.
+; The checked index has the same scalar evaluation rules as a binary operand.
+; The shared index primitive uses the post-index store to read the backing.
+(def epsilon_delta_stored_subscript ((context EpsilonDeltaContext)
+  (baseValue Bytes) (basePlace Bytes) (index EpsilonExpression)
+  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (let coordinate Int (epsilon_expression_start index)
+      (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context index)
+        (match (epsilon_delta_stored_operand context index operand store output)
+          ((EpsilonDeltaCompiled text)
+            (match (epsilon_delta_operand_result pool operand coordinate text store output)
+              ((EpsilonDeltaScalarResultAt scalar nextStore nextOutput)
+                (match pool
+                  ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+                    (match ops
+                      ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
+                        (let selected Bytes (epsilon_pool_call pool index_val
+                          (epsilon_pool_spaced pool baseValue (epsilon_pool_spaced pool basePlace
+                            (epsilon_pool_spaced pool scalar (epsilon_pool_spaced pool nextStore nextOutput)))))
+                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
+                            text store output selected))))))))))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))
+
+; Only a view parameter can be an indexable direct binding. It already holds
+; the descriptor, with no assignable place. Evaluate every other base first.
 (def epsilon_delta_stored_index ((context EpsilonDeltaContext)
   (base EpsilonExpression) (index EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
-    (match pool
-      ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-        (match ops
-          ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
-            (let baseCoordinate Int (epsilon_expression_start base)
-              (match (epsilon_delta_stored_expression context base store output)
-                ((EpsilonDeltaCompiled baseText)
-                  (if (epsilon_delta_is_total_scalar index 0)
-                    (match (epsilon_delta_total_scalar context index)
-                      ((EpsilonDeltaCompiled indexValue)
-                        (let selected Bytes (epsilon_pool_call pool index_val
-                          (epsilon_pool_spaced pool (epsilon_pool_gen_value pool baseCoordinate)
-                            (epsilon_pool_spaced pool (epsilon_pool_gen_place pool baseCoordinate)
-                              (epsilon_pool_spaced pool indexValue
-                                (epsilon_pool_spaced pool (epsilon_pool_gen_store pool baseCoordinate)
-                                  (epsilon_pool_gen_output pool baseCoordinate))))))
-                          (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool baseCoordinate baseText selected))))
-                      ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                      ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                      ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
-                    (let indexCoordinate Int (epsilon_expression_start index)
-                      (match (epsilon_delta_stored_expression context index
-                        (epsilon_pool_gen_store pool baseCoordinate) (epsilon_pool_gen_output pool baseCoordinate))
-                        ((EpsilonDeltaCompiled indexText)
-                          (let selected Bytes (epsilon_pool_call pool index_val
-                            (epsilon_pool_spaced pool (epsilon_pool_gen_value pool baseCoordinate)
-                              (epsilon_pool_spaced pool (epsilon_pool_gen_place pool baseCoordinate)
-                                (epsilon_pool_spaced pool (epsilon_pool_gen_scalar pool indexCoordinate)
-                                  (epsilon_pool_spaced pool (epsilon_pool_gen_store pool indexCoordinate)
-                                    (epsilon_pool_gen_output pool indexCoordinate))))))
-                            (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool baseCoordinate baseText
-                              (epsilon_emit_stored_scalar_then pool indexCoordinate indexText selected)))))
-                        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+    (match (epsilon_delta_local_access context (epsilon_call_head_core base))
+      ((EpsilonDeltaDirectValue value)
+        (match pool
+          ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+            (match names
+              ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+                (epsilon_delta_stored_subscript context value no_place index store output))))))
+      ((EpsilonDeltaStoredPlace access)
+        (let coordinate Int (epsilon_expression_start base)
+          (match (epsilon_delta_stored_expression context base store output)
+            ((EpsilonDeltaCompiled text)
+              (match (epsilon_delta_stored_subscript context
+                (epsilon_pool_gen_value pool coordinate) (epsilon_pool_gen_place pool coordinate) index
+                (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
+                ((EpsilonDeltaCompiled selected)
+                  (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool coordinate text selected)))
                 ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                 ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))
+                ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))

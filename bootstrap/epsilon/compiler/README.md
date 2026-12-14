@@ -68,6 +68,13 @@ without changing the operands or the order of the arms. The compiler and
 its linked storage runtime must agree on these names.
 [Step types](runtime/storage_values.delta) · [Step functions](runtime/storage_effects.delta)
 
+A view parameter carries its backing descriptor directly into an indexed
+read. The index follows the same rules as a scalar operand. Literals supply
+the integer directly, immutable bindings keep their integer tag check, and
+other expressions run with the store and output left by the base. The index
+operation checks bounds and reads live storage after any index effects.
+[Stored indexing tests](../../../tests/bootstrap/independent/epsilon/stored_index_operands.epsilon)
+
 ## Assemble and run a program
 
 `compiler.parts` lists the complete compiler source in order. Paths are relative

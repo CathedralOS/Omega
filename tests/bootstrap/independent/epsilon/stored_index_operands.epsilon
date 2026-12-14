@@ -1,0 +1,39 @@
+data Main { console: Console; bytes: [u8; 2]; rows: [[u8; 2]; 1]; }
+
+machine Main::mark(@mutable self, index: i32) -> i32 {
+    self.console.write_byte('M');
+    self.bytes[1] = 42;
+    return index;
+}
+
+machine Main::read(@mutable self, bytes: @[u8], index: i32) -> i32 {
+    return (bytes)[(index)];
+}
+
+machine Main::live(@mutable self, bytes: @[u8], index: i32) -> i32 {
+    return bytes[self.mark(index)];
+}
+
+machine Main::main(@mutable self) {
+    let mode: i32 = self.console.read_byte();
+    self.bytes[1] = 17;
+    self.console.write_byte('A');
+    transition mode {
+        0 -> capture(self.bytes.as_slice, 1)
+        1 -> self.console.exit_process(self.read("OK", -1))
+        2 -> self.console.exit_process(self.live(self.bytes.as_slice, 1))
+        3 -> self.console.exit_process(self.live(self.bytes.as_slice, 2))
+        4 -> self.console.exit_process(self.rows[1][self.mark(0)])
+        5 -> self.console.exit_process(self.bytes[self.mark(1)])
+        _ -> self.console.exit_process(self.read(self.console.remaining_input, 0))
+    }
+
+    machine capture(bytes: @[u8], index: i32) {
+        let selected: i32 = index;
+        self.console.write_byte(bytes[(selected)]);
+        let other: i32 = index;
+        other = 0;
+        self.console.write_byte(bytes[other]);
+        self.console.exit_process(self.read("OK", index));
+    }
+}
