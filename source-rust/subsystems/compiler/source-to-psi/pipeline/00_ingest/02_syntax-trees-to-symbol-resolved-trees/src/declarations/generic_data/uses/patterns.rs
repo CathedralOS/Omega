@@ -2,9 +2,10 @@
 use super::super::{
     ExpressionNode, HandleSpan, Identifier, SyntaxTrees, TypeReferenceHandle, TypeReferenceNode,
 };
+use crate::declarations::constructor_aliases::constructor_path_name;
 use crate::declarations::generic_data::uses::{
     closed_constructor_carrier, collect_statement_expression_handles, concrete_state_local_types,
-    constructor_carrier_span, constructor_path_name, expected_instance, selected_constructor,
+    constructor_carrier_span, expected_instance, selected_constructor,
 };
 
 use crate::declarations::generic_data::Instantiation;

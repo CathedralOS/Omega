@@ -2,6 +2,7 @@
 //! expansion. Its fields and cases belong to the underlying data declaration.
 
 use super::declaration_selection::ConstantSelection;
+use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionNode, TableDestructurePattern, TableStructLiteral};
 use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
@@ -11,6 +12,22 @@ pub(super) struct SelectedAlias {
     pub(super) carrier: Identifier,
     pub(super) case: Option<Identifier>,
     pub(super) declaration: source_text::SourceSpan,
+}
+
+/// Constructors and pattern heads share the same authored path. A rewritten
+/// head can come from another source, so keep its original lookup coordinates.
+pub(super) fn constructor_path_name(
+    syntax: &SyntaxTrees,
+    path: HandleSpan<Identifier>,
+) -> Option<Identifier> {
+    let members = syntax.expressions.identifier_path_members(path);
+    let mut location = members.first()?.source_span();
+    let last = members.last()?.source_span();
+    if location.source_id == last.source_id {
+        return Some(Identifier::from_path(syntax, members));
+    }
+    location.span.end = last.span.end;
+    Some(Identifier::new(members.joined_path_in(syntax), location))
 }
 
 pub(super) fn selected(
@@ -85,17 +102,13 @@ pub(super) fn expand_pattern_head(
     else {
         return;
     };
-    let path = syntax.expressions.identifier_path_members(*members);
-    let Some((first, last)) = path.first().zip(path.last()) else {
+    let Some(name) = constructor_path_name(syntax, *members) else {
         return;
     };
-    let mut span = first.source_span();
-    span.span.end = last.source_span().span.end;
-    let name = Identifier::new(path.joined_path_in(syntax), span);
     let Some((owner, case)) = expanded(syntax, selection, pattern.application_type, &name) else {
         return;
     };
-    let mut members = arena::HandleSpan::empty();
+    let mut members = HandleSpan::empty();
     for member in std::iter::once(owner).chain(case) {
         syntax
             .expressions
@@ -138,4 +151,37 @@ fn expanded(
         Identifier::new(lookup, alias.carrier.source_span()),
         alias.case,
     ))
+}
+
+#[test]
+fn constructor_names_retain_exact_paths_and_normalize_spaced_paths() {
+    use source_text::{SourceId, SourceSpan, Span};
+    use std::sync::Arc;
+
+    let source_id = SourceId(17);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let text: Arc<str> = Arc::from("Queue::Ready Queue :: Ready");
+    let source = syntax.text.retain(text.clone());
+    let location = |start, end| SourceSpan::new(source_id, Span::new(start, end));
+    let member = |start, end| Identifier::source_backed(source, location(start, end));
+    let mut path = HandleSpan::empty();
+    assert!(constructor_path_name(&syntax, path).is_none());
+    for name in [member(0, 5), member(7, 12)] {
+        syntax
+            .expressions
+            .append_identifier_path_member_to_span(&mut path, name);
+    }
+    let exact = constructor_path_name(&syntax, path).unwrap();
+    assert!(std::ptr::eq(exact.as_str(&syntax), &text[..12]));
+    assert_eq!(exact.source_span(), location(0, 12));
+
+    let mut spaced = HandleSpan::empty();
+    for name in [member(13, 18), member(22, 27)] {
+        syntax
+            .expressions
+            .append_identifier_path_member_to_span(&mut spaced, name);
+    }
+    let normalized = constructor_path_name(&syntax, spaced).unwrap();
+    assert_eq!(normalized.as_str(&syntax), "Queue::Ready");
+    assert_eq!(normalized.source_span(), location(13, 27));
 }

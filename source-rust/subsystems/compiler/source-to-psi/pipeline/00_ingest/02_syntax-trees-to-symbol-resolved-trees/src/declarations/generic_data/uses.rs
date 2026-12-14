@@ -16,7 +16,7 @@ pub(super) use assignments::{
 };
 pub(super) use calls::relabel_closed_data_uses_in_exact_calls_and_returns;
 pub(super) use constructors::{
-    closed_constructor_carrier, constructor_carrier_span, constructor_path_name, expected_instance,
+    closed_constructor_carrier, constructor_carrier_span, expected_instance,
     relabel_data_literal_for_expected_type, selected_constructor,
 };
 pub(super) use expressions::{
