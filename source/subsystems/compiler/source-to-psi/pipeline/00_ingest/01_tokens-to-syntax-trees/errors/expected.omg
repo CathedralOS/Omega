@@ -8,6 +8,7 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -26,6 +27,10 @@ public data DataError [copy] {
 }
 
 data Reason [copy] {
+    case MutableInput;
+    case RetiredSelf;
+    case DuplicateErased;
+    case UnknownProperty(name: |tokens|::TokenSpan);
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
@@ -486,6 +491,21 @@ public machine error_message(
                 0,
                 "standalone `boundary operator` declarations are retired; bind fixed operator tokens on a `boundary machine <token> Name(...)` declaration"
             ),
+        Reason::MutableInput -> |src|::append_bytes(out, 0, "a parameter is an immutable input; declare a writable local with `mutable name: T`"),
+        Reason::RetiredSelf -> |src|::append_bytes(out, 0, "`self` receivers are retired; declare an explicit named parameter and type"),
+        Reason::DuplicateErased -> |src|::append_bytes(out, 0, "duplicate binding property `erased`"),
+        Reason::UnknownProperty { name } -> {
+            let start: u64 = name.start as u64;
+            let end: u64 = name.end as u64;
+            transition start <= end && end <= source.length {
+                true -> {
+                    let prefix: u64 = |src|::append_bytes(out, 0, "unknown parameter binding property `");
+                    let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
+                    |src|::append_bytes(out, written, "`; declared binding properties are `erased`")
+                },
+                false -> 0
+            }
+        },
         Reason::MachineClause { issue } -> clause_message(source, issue, out),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {
@@ -569,5 +589,19 @@ machine clause_message(
                 false -> 0
             }
         }
+    }
+}
+
+public machine parameter_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    error: |callable|::Error
+) -> ParseError {
+    match error {
+        |callable|::Error::Type { issue } -> type_error(stream, cursor, issue),
+        |callable|::Error::MutableInput -> here(stream, cursor, Reason::MutableInput),
+        |callable|::Error::RetiredSelf -> here(stream, cursor, Reason::RetiredSelf),
+        |callable|::Error::DuplicateErased -> here(stream, cursor, Reason::DuplicateErased),
+        |callable|::Error::UnknownProperty { name } -> here(stream, cursor, Reason::UnknownProperty { name: name })
     }
 }

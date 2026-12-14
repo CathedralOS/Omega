@@ -1,0 +1,278 @@
+// parameters/callable.rs. Parameter lists have their own page. All annotations
+// and return types reuse the same file type table as data declarations.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {syntax_trees_text}/machine_declarations.omg as syntax;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/types.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+
+public data Error [copy] {
+    case Type(issue: |refs|::TypeError);
+    case MutableInput;
+    case RetiredSelf;
+    case DuplicateErased;
+    case UnknownProperty(name: |tokens|::TokenSpan);
+}
+
+public data Result [copy] {
+    case Parsed(declaration: |syntax|::Machine, after_signature: |input|::ParserCursor);
+    case Refused(error: Error, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine expected(
+    site: |input|::ParserCursor,
+    code: u8
+) -> Result {
+    Result::Refused {
+        error: Error::Type { issue: |refs|::TypeError::Expected { code: code } },
+        site: site
+    }
+}
+
+public machine parse_signature(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    parameters: @mutable |syntax|::ParameterPage,
+    table: @mutable |types|::TypeReferenceTable
+) -> Result
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
+        false -> parse_optional_return_type(source, stream, cursor, declaration, table),
+        true -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let first: u32 = parameters.used;
+            transition |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN {
+                true -> parse_optional_return_type(source, stream, |input|::cursor_advance(stream, next), declaration, table),
+                false -> parse_parameters(source, stream, next, declaration, parameters, table, first, first)
+            }
+        }
+    }
+}
+
+machine parse_optional_return_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    table: @mutable |types|::TypeReferenceTable
+) -> Result {
+    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
+        false -> Result::Parsed { declaration: declaration, after_signature: cursor },
+        true -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |refs|::parse_type_reference_handle(source, stream, next, declaration.path.start.generation, table) {
+                |refs|::TypeResult::Parsed { handle, rest } -> {
+                    mutable item: |syntax|::Machine = declaration;
+                    item.return_type = handle;
+                    Result::Parsed { declaration: item, after_signature: rest }
+                },
+                |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: Error::Type { issue: error }, site: site },
+                |refs|::TypeResult::Incomplete -> Result::Incomplete
+            }
+        }
+    }
+}
+
+data Parameter [copy] {
+    case Parsed(node: |syntax|::StateParameterNode, rest: |input|::ParserCursor);
+    case Stop(result: Result);
+}
+
+machine parse_parameters(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    parameters: @mutable |syntax|::ParameterPage,
+    table: @mutable |types|::TypeReferenceTable,
+    first: u32,
+    index: u32
+) -> Result
+    requires first <= index
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let generation: u32 = declaration.path.start.generation;
+    transition index < 4294967295u32 && (index as u64) < parameters.items.length {
+        false -> Result::Incomplete,
+        true -> {
+            transition parse_parameter(source, stream, cursor, generation, table) {
+                Parameter::Stop { result } -> result,
+                Parameter::Parsed { node, rest } -> {
+                    parameters.items[index as u64] = node;
+                    let code: u8 = |input|::cursor_code(stream, rest);
+                    let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition {
+                        code == |input|::PUNCT_COMMA -> parse_parameters(source, stream, next, declaration, parameters, table, first, index + 1u32),
+                        code == |input|::PUNCT_RIGHT_PAREN -> {
+                            mutable item: |syntax|::Machine = declaration;
+                            item.parameters = |spans|::PageHandleSpan {
+                                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                                count: (index - first) + 1u32
+                            };
+                            parameters.used = index + 1u32;
+                            parse_optional_return_type(source, stream, next, item, table)
+                        },
+                        _ -> expected(rest, |input|::PUNCT_RIGHT_PAREN)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine at_word(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    word: @[u8]
+) -> bool {
+    |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), word)
+}
+
+machine parse_parameter(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |types|::TypeReferenceTable
+) -> Parameter {
+    let is_const: bool = at_word(source, stream, cursor, "const");
+    let original: |input|::ParserCursor = match is_const {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    };
+    let next: |input|::ParserCursor = |input|::cursor_advance(stream, original);
+    let next_code: u8 = |input|::cursor_code(stream, next);
+    let at: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AT;
+    let leading_mutable: bool = at_word(source, stream, original, "mutable") && (next_code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(next_code)
+        || next_code == at);
+    let head: |input|::ParserCursor = match leading_mutable {
+        true -> next,
+        false -> original
+    };
+    let receiver: bool = |input|::cursor_code(stream, head) == at;
+    let access: |input|::ParserCursor = match receiver {
+        true -> |input|::cursor_advance(stream, head),
+        false -> head
+    };
+    let exclusive: bool = receiver && (at_word(source, stream, access, "mutable") || at_word(source, stream, access, "write"));
+    let name: |input|::ParserCursor = match exclusive {
+        true -> |input|::cursor_advance(stream, access),
+        false -> access
+    };
+    transition {
+        |input|::cursor_code(stream, name) == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE ->
+            Parameter::Stop {
+                result: Result::Refused { error: Error::RetiredSelf, site: name }
+            },
+        leading_mutable -> Parameter::Stop {
+                result: Result::Refused { error: Error::MutableInput, site: original }
+            },
+        _ -> {
+            transition |input|::take_identifier(stream, name, generation) {
+                |input|::IdentifierResult::Refused { .. } -> Parameter::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let node: |syntax|::StateParameterNode = |syntax|::StateParameterNode { name: member, is_const: is_const, is_mutable: exclusive, .. };
+                    parse_relevance(source, stream, rest, generation, node, table)
+                }
+            }
+        }
+    }
+}
+
+// parameters/relevance.rs. Only erased is currently declared, so the
+// second property must be either a duplicate or an unknown name.
+machine parse_relevance(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    node: |syntax|::StateParameterNode,
+    table: @mutable |types|::TypeReferenceTable
+) -> Parameter {
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
+        false -> parse_annotation(source, stream, cursor, generation, node, table),
+        true -> {
+            let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let erased: bool = at_word(source, stream, first, "erased");
+            let after: |input|::ParserCursor = match erased {
+                true -> |input|::cursor_advance(stream, first),
+                false -> first
+            };
+            let comma: bool = erased && |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA;
+            let last: |input|::ParserCursor = match comma {
+                true -> |input|::cursor_advance(stream, after),
+                false -> after
+            };
+            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, last);
+            transition {
+                |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> {
+                    mutable binding: |syntax|::StateParameterNode = node;
+                    binding.is_erased = erased;
+                    parse_annotation(source, stream, rest, generation, binding, table)
+                },
+                erased && !comma -> Parameter::Stop { result: expected(last, |input|::PUNCT_RIGHT_BRACKET) },
+                at_word(source, stream, last, "erased") -> Parameter::Stop {
+                        result: Result::Refused { error: Error::DuplicateErased, site: rest }
+                    },
+                |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, last)) ->
+                    Parameter::Stop {
+                        result: Result::Refused {
+                            error: Error::UnknownProperty { name: |tokens|::stream_span(stream, last.pos) },
+                            site: rest
+                        }
+                    },
+                _ -> Parameter::Stop { result: expected(last, |tokens|::KIND_IDENTIFIER) }
+            }
+        }
+    }
+}
+
+machine parse_annotation(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    node: |syntax|::StateParameterNode,
+    table: @mutable |types|::TypeReferenceTable
+) -> Parameter {
+    let colon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
+    transition |input|::cursor_code(stream, cursor) == colon {
+        false -> Parameter::Stop { result: expected(cursor, colon) },
+        true -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |refs|::parse_type_reference_handle(source, stream, start, generation, table) {
+                |refs|::TypeResult::Refused { error, site } -> Parameter::Stop {
+                        result: Result::Refused { error: Error::Type { issue: error }, site: site }
+                    },
+                |refs|::TypeResult::Incomplete -> Parameter::Stop { result: Result::Incomplete },
+                |refs|::TypeResult::Parsed { handle, rest } -> {
+                    let index: u64 = handle.arena_index as u64;
+                    transition index > 0 && index <= table.count && index <= table.nodes.length {
+                        false -> Parameter::Stop { result: Result::Incomplete },
+                        true -> {
+                            let borrowed_mutable: bool = match table.nodes[index - 1] {
+                                |types|::TypeReferenceNode::Reference { access,.. } -> |semantics|::ref_access_is_exclusive(access),
+                                _ -> false
+                            };
+                            mutable binding: |syntax|::StateParameterNode = node;
+                            binding.type_reference = handle;
+                            binding.is_mutable = node.is_mutable || borrowed_mutable;
+                            Parameter::Parsed { node: binding, rest: rest }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

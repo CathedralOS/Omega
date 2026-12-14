@@ -25,6 +25,7 @@ public data Root [copy] {
 public data ParsedRootItems {
     items: [Root; 128];
     clauses: |machine_declarations|::ClausePage;
+    parameters: |machine_declarations|::ParameterPage;
     count: u64;
     members: [|ids|::Identifier; 128];
     used: u32;
@@ -46,6 +47,7 @@ public machine clear(
 {
     roots.count = 0;
     roots.clauses.used = 0;
+    roots.parameters.used = 0;
     roots.used = 0;
     roots.import_count = 0;
     roots.definitions.count = 0;
@@ -189,7 +191,18 @@ machine parse_input_items(
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
             transition {
                 word == |items|::ITEM_WORD_MACHINE -> {
-                    transition |machines|::parse_machine(source, @mutable roots.clauses, stream, after, visible, generation, @mutable roots.members[..], used) {
+                    transition |machines|::parse_machine(
+                            source,
+                            @mutable roots.clauses,
+                            @mutable roots.parameters,
+                            @mutable roots.definitions.types,
+                            stream,
+                            after,
+                            visible,
+                            generation,
+                            @mutable roots.members[..],
+                            used
+                        ) {
                         |machines|::MachineResult::Parsed { declaration, rest } -> {
                             let n: u32 = declaration.path.count;
                             transition used <= 128u32 && n <= 128u32 - used && rest.pos > cursor.pos {
@@ -202,6 +215,7 @@ machine parse_input_items(
                                 }
                             }
                         },
+                        |machines|::MachineResult::Signature { error, site } -> ParseResult::Refused { error: |expected|::parameter_error(stream, site, error) },
                         |machines|::MachineResult::InvalidClause { issue, site } -> ParseResult::Refused { error: |expected|::machine_clause(issue, site) },
                         |machines|::MachineResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
                         |machines|::MachineResult::Incomplete -> ParseResult::Incomplete

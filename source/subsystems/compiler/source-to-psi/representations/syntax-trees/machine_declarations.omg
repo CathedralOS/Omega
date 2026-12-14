@@ -23,9 +23,24 @@ public data ClausePage {
     used: u32;
 }
 
+public data StateParameterNode [copy] {
+    name: |ids|::Identifier;
+    type_reference: |spans|::PageHandle;
+    is_const: bool;
+    is_mutable: bool;
+    is_erased: bool;
+}
+
+public data ParameterPage {
+    items: [StateParameterNode; 128];
+    used: u32;
+}
+
 public data Machine [copy] {
     path: |spans|::PageHandleSpan;
     entry_name: |ids|::Identifier;
+    parameters: |spans|::PageHandleSpan;
+    return_type: |spans|::PageHandle;
     is_public: bool;
     bodyless: bool;
     terminates_guarantee: bool;
