@@ -402,7 +402,7 @@ public machine stream_push_raw(
     start: u32
 ) -> bool {
     let token_count: u64 = stream.token_len;
-    match !stream.finished && token_count < COMPACT_MAX_TOKENS && kind_code < COMPACT_KIND_COUNT {
+    match !stream.finished && token_count < COMPACT_MAX_TOKENS && kind_code < COMPACT_KIND_COUNT && kind_code != KIND_STRING_LITERAL {
         true -> {
             stream.kinds[token_count] = kind_code;
             stream.starts[token_count] = start;

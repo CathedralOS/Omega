@@ -1,5 +1,6 @@
 // Stage 01 machine body lookahead. Like declarations/machine_bodies.rs,
 // inspect only compact kinds and the spelling of contextual words.
+use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
@@ -26,12 +27,7 @@ machine at_contextual(
 ) -> bool {
     transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
         false -> false,
-        true -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
-            let start: u64 = span.start as u64;
-            let end: u64 = span.end as u64;
-            start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
-        }
+        true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, index)), word)
     }
 }
 
@@ -69,24 +65,12 @@ machine is_retired_entry_signature_tail(
     transition {
         kind == |delimiters|::LEFT_BRACE || kind == ARROW -> true,
         kind == |tokens|::KIND_IDENTIFIER -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
-            let start: u64 = span.start as u64;
-            let end: u64 = span.end as u64;
-            transition start < end && end <= source.length {
-                false -> false,
-                true -> {
-                    let word: @[u8] = @source[start..end];
-                    match word.length {
-                        6u64 -> |keywords|::lexeme_equals(word, "blocks"),
-                        7u64 ->
-                            |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(
-                                word,
-                                "reaches"
-                            ),
-                        8u64 -> |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "suspends"),
-                        _ -> false
-                    }
-                }
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, index));
+            match word.length {
+                6u64 -> |keywords|::lexeme_equals(word, "blocks"),
+                7u64 -> |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(word, "reaches"),
+                8u64 -> |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "suspends"),
+                _ -> false
             }
         },
         _ -> false
@@ -154,13 +138,7 @@ public machine classify_machine_body_member_start(
             },
         kind == STATE && |tokens|::compact_is_identifier_for_parser(|tokens|::code_at(kinds, |tokens|::following(kinds, first))) ->
             BODY_MEMBER_REFUSE_RETIRED_STATE,
-        kind == |tokens|::KIND_IDENTIFIER -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, first);
-            transition span.start < span.end && (span.end as u64) <= source.length {
-                true -> contextual_member(source, stream, kinds, first, @source[span.start as u64..span.end as u64]),
-                false -> BODY_MEMBER_STATEMENT
-            }
-        },
+        kind == |tokens|::KIND_IDENTIFIER -> contextual_member(source, stream, kinds, first, |text|::spelling(source, |tokens|::stream_span(stream, first))),
         _ -> BODY_MEMBER_STATEMENT
     }
 
