@@ -20,6 +20,7 @@ use {wire}/codec_bytes.omg as wire_bytes;
 use {interpreter_byte_sequences}/equality.omg as byte_equality;
 use {interpreter_host_numerics}/c_integer_word.omg as host_cword;
 use {interpreter_host_numerics}/integer_division.omg as host_division;
+use {interpreter_host_imports}/clock_and_wasm_host.omg as host_clock;
 use {interpreter_numeric_imports}/numeric_imports.omg;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
@@ -346,13 +347,27 @@ public machine host_clock_wait(
 ) -> u8 {
     transition {
         !host_has_cap(env, HOST_CAP_CLOCK) -> CHK_HOST_DENIED,
-        env.waited_ns > env.wait_budget_ns || delta_ns > env.wait_budget_ns - env.waited_ns -> CHK_HOST_LIMIT,
-        delta_ns > 18446744073709551615u64 - env.clock_ns -> CHK_HOST_LIMIT,
+        env.waited_ns > env.wait_budget_ns -> CHK_HOST_LIMIT,
         _ -> {
-            env.waited_ns = env.waited_ns + delta_ns;
-            env.clock_ns = env.clock_ns + delta_ns;
-            env.dirty = 1;
-            CHK_HOST_OK
+            mutable snapshot: |host_clock|::ClockSnapshotState = |host_clock|::ClockSnapshotState {
+                monotonic_nanoseconds: env.clock_ns,
+                unix_nanoseconds: env.clock_ns,
+                has_wait_ceiling: true,
+                remaining_wait_nanoseconds: env.wait_budget_ns - env.waited_ns
+            };
+            match |host_clock|::advance_clock_with_wait(@mutable snapshot, delta_ns) == |host_clock|::CLOCK_STATUS_OK {
+                true -> {
+                    let next_waited: u64 = match snapshot.remaining_wait_nanoseconds <= env.wait_budget_ns {
+                        true -> env.wait_budget_ns - snapshot.remaining_wait_nanoseconds,
+                        _ -> env.wait_budget_ns
+                    };
+                    env.waited_ns = next_waited;
+                    env.clock_ns = snapshot.monotonic_nanoseconds;
+                    env.dirty = 1;
+                    CHK_HOST_OK
+                },
+                _ -> CHK_HOST_LIMIT
+            }
         }
     }
 }
