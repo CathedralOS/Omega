@@ -1,3 +1,5 @@
+use {package_manager_review_compare}/merge.omg as cmp_merge;
+
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -19,26 +21,8 @@ machine starts_with(
     pref: @[u8]
 ) -> bool {
     transition pref.length <= s.length {
-        true -> walk(s, pref, 0),
+        true -> |cmp_merge|::bytes_cmp_bounded(@s[0..pref.length], pref.length, pref, pref.length) == 0i8,
         _ -> false
-    }
-    machine walk(
-        s: @[u8],
-        pref: @[u8],
-        i: u64
-    ) -> bool
-        requires pref.length <= s.length, i <= pref.length
-        terminates by pref.length - i
-    {
-        transition i < pref.length {
-            true -> {
-                transition s[i] == pref[i] {
-                    true -> walk(s, pref, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
     }
 }
 

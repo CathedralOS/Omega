@@ -21,6 +21,7 @@ Fail-closed live Git source acquisition pipeline (`wiki/spec/packages/resolver_s
 use security.omg as sec;
 use package_key.omg as pkey;
 use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lockfile_hex;
+use {package_manager_review_compare}/merge.omg as cmp_merge;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
 
 public const GIT_ACQ_OK: u8 = 0;
@@ -236,42 +237,15 @@ public machine hardened_arg_equals(
     expected: @[u8]
 ) -> bool {
     transition idx < args.count && idx < 24 {
-        true -> check_span(args, idx, expected),
+        true -> {
+            let off: u64 = args.offsets[idx];
+            let len: u64 = args.lens[idx];
+            transition len == expected.length && off <= 512 && len <= 512 - off {
+                true -> |cmp_merge|::bytes_cmp_bounded(@args.buf[off..off + len], len, expected, len) == 0i8,
+                _ -> false
+            }
+        },
         _ -> false
-    }
-    machine check_span(
-        args: @HardenedGitArgs,
-        idx: u64,
-        expected: @[u8]
-    ) -> bool
-        requires idx < 24
-    {
-        let off: u64 = args.offsets[idx];
-        let len: u64 = args.lens[idx];
-        transition len == expected.length && off <= 512 && len <= 512 - off {
-            true -> walk(args, off, len, expected, 0),
-            _ -> false
-        }
-    }
-    machine walk(
-        args: @HardenedGitArgs,
-        off: u64,
-        len: u64,
-        expected: @[u8],
-        i: u64
-    ) -> bool
-        requires len == expected.length, off <= 512, len <= 512 - off, i <= len
-        terminates by len - i
-    {
-        transition i < len {
-            true -> {
-                transition args.buf[off + i] == expected[i] {
-                    true -> walk(args, off, len, expected, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
     }
 }
 
@@ -371,37 +345,12 @@ machine path_in_member(
 ) -> bool {
     transition member_prefix.length == 0 {
         true -> true,
-        _ -> check_pref(path, member_prefix)
-    }
-    machine check_pref(
-        path: @[u8],
-        pref: @[u8]
-    ) -> bool {
-        transition pref.length <= path.length {
-            true -> walk(path, pref, 0),
-            _ -> false
-        }
-    }
-    machine walk(
-        path: @[u8],
-        pref: @[u8],
-        i: u64
-    ) -> bool
-        requires pref.length <= path.length, i <= pref.length
-        terminates by pref.length - i
-    {
-        transition i < pref.length {
-            true -> {
-                transition path[i] == pref[i] {
-                    true -> walk(path, pref, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> {
-                transition pref.length == path.length {
-                    true -> true,
-                    _ -> (path[pref.length] == 47)
-                }
+        _ -> {
+            transition member_prefix.length <= path.length {
+                true ->
+                    |cmp_merge|::bytes_cmp_bounded(@path[0..member_prefix.length], member_prefix.length, member_prefix, member_prefix.length) == 0i8
+                        && (member_prefix.length == path.length || path[member_prefix.length] == 47),
+                _ -> false
             }
         }
     }

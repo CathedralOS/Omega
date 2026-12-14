@@ -2,6 +2,8 @@
 // snapshot merging, and restricted Build request/grant admission.
 // Mirrors `source-rust/subsystems/package-manager/{review/candidate/semantic_bindings.rs,review/audit/{snapshot.rs,audit.rs},review/restricted_build_grants.rs,transaction/restricted_build.rs}` 1:1.
 
+use {package_manager_lockfile_primitives}/policy_membership.omg as policy_mem;
+
 public const RP_OK: u8 = 0u8;
 public const RP_ERR_CONSUMER_ABSENT: u8 = 1u8;
 public const RP_ERR_CONTEXT_MISMATCH: u8 = 2u8;
@@ -64,39 +66,6 @@ public data RequestMergeOutcome [copy] {
     count: u64;
 }
 
-machine contains_sorted_u64_loop(
-    items: @[u64],
-    target: u64,
-    lo: u64,
-    span: u64
-) -> bool
-    requires lo <= items.length && span <= items.length - lo
-    terminates by span
-{
-    match span > 0u64 {
-        false -> false,
-        true -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < items.length - lo {
-                false -> false,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let cur: u64 = items[mid];
-                    match cur == target {
-                        true -> true,
-                        false ->
-                            match cur < target {
-                                true -> contains_sorted_u64_loop(items, target, mid + 1u64, span_minus_one - half),
-                                false -> contains_sorted_u64_loop(items, target, lo, half)
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine roster_has_occurrence_loop(
     roster: @[RosterOccurrenceRow],
     consumer_key: u64,
@@ -155,7 +124,7 @@ machine validate_bindings_loop(
         false -> RP_OK,
         true -> {
             let inp: SemanticBindingInputRow = inputs[idx];
-            match contains_sorted_u64_loop(closure_keys, inp.consumer_key, 0u64, closure_keys.length) {
+            match |policy_mem|::binary_search_u64(closure_keys, closure_keys.length, inp.consumer_key) {
                 false -> RP_ERR_CONSUMER_ABSENT,
                 true -> {
                     let target_ok: bool = match inp.purpose == PURPOSE_PRODUCT {
@@ -244,13 +213,65 @@ machine merge_snapshot_loop(
                 changed_count: changed_count,
                 standalone_audit_count: audit_count
             },
-        false ->
-            match bi < baseline.length && ci < candidate.length {
-                true -> {
-                    let b: SnapshotEntryRow = baseline[bi];
-                    let c: SnapshotEntryRow = candidate[ci];
-                    match b.path_hash == c.path_hash {
+        false -> {
+            let take_base: bool = bi < baseline.length && (ci == candidate.length || baseline[bi].path_hash < candidate[ci].path_hash);
+            let take_cand: bool = !take_base && (bi == baseline.length || baseline[bi].path_hash > candidate[ci].path_hash);
+            match take_base {
+                true ->
+                    match changed_count < out_changes.length {
+                        false -> SnapshotMergeOutcome {
+                                status: RP_ERR_CAPACITY,
+                                changed_count: changed_count,
+                                standalone_audit_count: audit_count
+                            },
+                        true -> {
+                            let b: SnapshotEntryRow = baseline[bi];
+                            out_changes[changed_count] = SnapshotChangeRow {
+                                path_hash: b.path_hash,
+                                change_kind: PATCH_REMOVED,
+                                needs_standalone_audit: b.requires_standalone_audit
+                            };
+                            merge_snapshot_loop(
+                                baseline,
+                                candidate,
+                                bi + 1u64,
+                                ci,
+                                out_changes,
+                                changed_count + 1u64,
+                                inc_if(b.requires_standalone_audit, audit_count)
+                            )
+                        }
+                    },
+                false ->
+                    match take_cand {
                         true ->
+                            match changed_count < out_changes.length {
+                                false -> SnapshotMergeOutcome {
+                                        status: RP_ERR_CAPACITY,
+                                        changed_count: changed_count,
+                                        standalone_audit_count: audit_count
+                                    },
+                                true -> {
+                                    let c: SnapshotEntryRow = candidate[ci];
+                                    out_changes[changed_count] = SnapshotChangeRow {
+                                        path_hash: c.path_hash,
+                                        change_kind: PATCH_ADDED,
+                                        needs_standalone_audit: c.requires_standalone_audit
+                                    };
+                                    merge_snapshot_loop(
+                                        baseline,
+                                        candidate,
+                                        bi,
+                                        ci + 1u64,
+                                        out_changes,
+                                        changed_count + 1u64,
+                                        inc_if(c.requires_standalone_audit, audit_count)
+                                    )
+                                }
+                            },
+                        false -> {
+                            let b: SnapshotEntryRow = baseline[bi];
+                            let c: SnapshotEntryRow = candidate[ci];
                             match b.content_hash == c.content_hash && b.requires_standalone_audit == c.requires_standalone_audit {
                                 true -> merge_snapshot_loop(baseline, candidate, bi + 1u64, ci + 1u64, out_changes, changed_count, audit_count),
                                 false ->
@@ -268,92 +289,22 @@ machine merge_snapshot_loop(
                                                 change_kind: PATCH_MODIFIED,
                                                 needs_standalone_audit: needs_audit
                                             };
-                                            let next_audit: u64 = inc_if(needs_audit, audit_count);
-                                            merge_snapshot_loop(baseline, candidate, bi + 1u64, ci + 1u64, out_changes, changed_count + 1u64, next_audit)
-                                        }
-                                    }
-                            },
-                        false ->
-                            match b.path_hash < c.path_hash {
-                                true ->
-                                    match changed_count < out_changes.length {
-                                        false ->
-                                            SnapshotMergeOutcome {
-                                                status: RP_ERR_CAPACITY,
-                                                changed_count: changed_count,
-                                                standalone_audit_count: audit_count
-                                            },
-                                        true -> {
-                                            out_changes[changed_count] = SnapshotChangeRow {
-                                                path_hash: b.path_hash,
-                                                change_kind: PATCH_REMOVED,
-                                                needs_standalone_audit: b.requires_standalone_audit
-                                            };
-                                            let next_audit: u64 = inc_if(b.requires_standalone_audit, audit_count);
-                                            merge_snapshot_loop(baseline, candidate, bi + 1u64, ci, out_changes, changed_count + 1u64, next_audit)
-                                        }
-                                    },
-                                false ->
-                                    match changed_count < out_changes.length {
-                                        false ->
-                                            SnapshotMergeOutcome {
-                                                status: RP_ERR_CAPACITY,
-                                                changed_count: changed_count,
-                                                standalone_audit_count: audit_count
-                                            },
-                                        true -> {
-                                            out_changes[changed_count] = SnapshotChangeRow {
-                                                path_hash: c.path_hash,
-                                                change_kind: PATCH_ADDED,
-                                                needs_standalone_audit: c.requires_standalone_audit
-                                            };
-                                            let next_audit: u64 = inc_if(c.requires_standalone_audit, audit_count);
-                                            merge_snapshot_loop(baseline, candidate, bi, ci + 1u64, out_changes, changed_count + 1u64, next_audit)
+                                            merge_snapshot_loop(
+                                                baseline,
+                                                candidate,
+                                                bi + 1u64,
+                                                ci + 1u64,
+                                                out_changes,
+                                                changed_count + 1u64,
+                                                inc_if(needs_audit, audit_count)
+                                            )
                                         }
                                     }
                             }
-                    }
-                },
-                false ->
-                    match bi < baseline.length {
-                        true ->
-                            match changed_count < out_changes.length {
-                                false -> SnapshotMergeOutcome {
-                                        status: RP_ERR_CAPACITY,
-                                        changed_count: changed_count,
-                                        standalone_audit_count: audit_count
-                                    },
-                                true -> {
-                                    let b: SnapshotEntryRow = baseline[bi];
-                                    out_changes[changed_count] = SnapshotChangeRow {
-                                        path_hash: b.path_hash,
-                                        change_kind: PATCH_REMOVED,
-                                        needs_standalone_audit: b.requires_standalone_audit
-                                    };
-                                    let next_audit: u64 = inc_if(b.requires_standalone_audit, audit_count);
-                                    merge_snapshot_loop(baseline, candidate, bi + 1u64, ci, out_changes, changed_count + 1u64, next_audit)
-                                }
-                            },
-                        false ->
-                            match changed_count < out_changes.length {
-                                false -> SnapshotMergeOutcome {
-                                        status: RP_ERR_CAPACITY,
-                                        changed_count: changed_count,
-                                        standalone_audit_count: audit_count
-                                    },
-                                true -> {
-                                    let c: SnapshotEntryRow = candidate[ci];
-                                    out_changes[changed_count] = SnapshotChangeRow {
-                                        path_hash: c.path_hash,
-                                        change_kind: PATCH_ADDED,
-                                        needs_standalone_audit: c.requires_standalone_audit
-                                    };
-                                    let next_audit: u64 = inc_if(c.requires_standalone_audit, audit_count);
-                                    merge_snapshot_loop(baseline, candidate, bi, ci + 1u64, out_changes, changed_count + 1u64, next_audit)
-                                }
-                            }
+                        }
                     }
             }
+        }
     }
 }
 

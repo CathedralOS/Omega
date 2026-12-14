@@ -3,6 +3,9 @@
 // Mirrors `source-rust/subsystems/package-manager/{dependencies/graph/{graph.rs,reconcile/dependency_paths.rs,subject/validation/walk.rs},review/{build_session/order.rs,compare/paths.rs}}` 1:1.
 
 use occurrences_and_compare.omg as oc;
+use {package_manager_review_build_session}/order.omg as rev_order;
+use {package_manager_review_compare}/limits.omg as cmp_lim;
+use {package_manager_review_compare}/paths.omg as rev_paths;
 
 public const MAX_CLOSURE_NODES: u64 = 64u64;
 public const MAX_CLOSURE_EDGES: u64 = 256u64;
@@ -121,11 +124,11 @@ machine find_edge_range(
 ) -> EdgeRange
     reaches none
 {
-    let start: u64 = lower_bound(edges, key, 0u64, edges.length);
+    let start: u64 = edge_bound(edges, key, false, 0u64, edges.length);
     match start <= edges.length {
         false -> EdgeRange { start: edges.length, end: edges.length },
         true -> {
-            let end: u64 = upper_bound(edges, key, start, edges.length - start);
+            let end: u64 = edge_bound(edges, key, true, start, edges.length - start);
             match end <= edges.length && start <= end {
                 true -> EdgeRange { start: start, end: end },
                 false -> EdgeRange { start: start, end: start }
@@ -133,69 +136,41 @@ machine find_edge_range(
         }
     }
 
-    machine lower_bound(
-        arr: @[ClosureEdge],
-        target: u64,
-        lo: u64,
+    machine edge_bound(
+        edges_slice: @[ClosureEdge],
+        target_key: u64,
+        include_equal: bool,
+        low_index: u64,
         span: u64
     ) -> u64
         terminates by span
     {
         transition span == 0u64 {
-            true -> lo,
+            true -> low_index,
             false -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> lo,
+                let half_span: u64 = span / 2u64;
+                match half_span < span && half_span <= 18446744073709551615u64 - low_index {
+                    false -> low_index,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> lo,
-                            true ->
-                                match arr[mid].requester_key < target {
+                        let middle_index: u64 = low_index + half_span;
+                        let remaining_span: u64 = span - half_span;
+                        match middle_index < edges_slice.length {
+                            false -> low_index,
+                            true -> {
+                                let requester_key: u64 = edges_slice[middle_index].requester_key;
+                                let advance_low: bool = match include_equal {
+                                    true -> requester_key <= target_key,
+                                    false -> requester_key < target_key
+                                };
+                                match advance_low {
                                     true ->
-                                        match rem >= 1u64 {
-                                            true -> lower_bound(arr, target, mid + 1u64, rem - 1u64),
-                                            false -> lo
+                                        match remaining_span >= 1u64 {
+                                            true -> edge_bound(edges_slice, target_key, include_equal, middle_index + 1u64, remaining_span - 1u64),
+                                            false -> low_index
                                         },
-                                    false -> lower_bound(arr, target, lo, half)
+                                    false -> edge_bound(edges_slice, target_key, include_equal, low_index, half_span)
                                 }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine upper_bound(
-        arr: @[ClosureEdge],
-        target: u64,
-        lo: u64,
-        span: u64
-    ) -> u64
-        terminates by span
-    {
-        transition span == 0u64 {
-            true -> lo,
-            false -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> lo,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> lo,
-                            true ->
-                                match arr[mid].requester_key <= target {
-                                    true ->
-                                        match rem >= 1u64 {
-                                            true -> upper_bound(arr, target, mid + 1u64, rem - 1u64),
-                                            false -> lo
-                                        },
-                                    false -> upper_bound(arr, target, lo, half)
-                                }
+                            }
                         }
                     }
                 }
@@ -967,9 +942,7 @@ public machine validate_closure_graph(
     }
 }
 
-// Mirrors `review/compare/paths.rs::Paths::new`: builds a single BFS shortest
-// predecessor tree storing both `parent_req[v]` and `parent_edge[v]` so
-// subsequent path reconstructions run in `O(depth)` with zero binary searches.
+// Mirrors `review/compare/paths.rs::Paths::new` via canonical `{package_manager_review_compare}/paths.omg::build_bfs_paths`.
 public machine build_shortest_paths(
     packages: @[u64],
     edges: @[ClosureEdge],
@@ -984,104 +957,103 @@ public machine build_shortest_paths(
             match root_idx >= packages.length {
                 true -> WALK_ERR_INVALID_ROOT,
                 false -> {
-                    init_parents(tree, 0u64, packages.length);
-                    tree.package_count = packages.length;
-                    tree.root_idx = root_idx;
-                    tree.queue[0] = root_idx as u8;
-                    bfs(packages, edges, root_idx, tree, 0u64, 1u64, packages.length)
+                    mutable record_edges: [|rev_paths|::DependencyEdgeRecord; 256];
+                    let record_count: u64 = pack_bfs_edges(packages, edges, 0u64, 0u64, @mutable record_edges);
+                    mutable budget: |cmp_lim|::Budget = |cmp_lim|::budget_new(|cmp_lim|::default_limits());
+                    mutable table: |rev_paths|::PathsTable;
+                    let bfs_status: u8 = |rev_paths|::build_bfs_paths(
+                        packages.length,
+                        root_idx,
+                        @record_edges[0u64..record_count],
+                        @mutable budget,
+                        @mutable table
+                    );
+                    match bfs_status != |cmp_lim|::CMP_OK {
+                        true -> WALK_ERR_MISSING_TARGET,
+                        false -> {
+                            tree.package_count = packages.length;
+                            tree.root_idx = root_idx;
+                            copy_bfs_parents(@table.parents, @record_edges, record_count, tree, 0u64, packages.length);
+                            WALK_OK
+                        }
+                    }
                 }
             }
     }
 
-    machine init_parents(
-        t: @mutable ShortestPathTree,
-        idx: u64,
-        len: u64
-    )
-        requires idx <= len && len <= MAX_CLOSURE_NODES
-        terminates by len - idx
+    machine pack_bfs_edges(
+        package_keys: @[u64],
+        source_edges: @[ClosureEdge],
+        edge_index: u64,
+        written_count: u64,
+        out_records: @mutable [|rev_paths|::DependencyEdgeRecord; 256]
+    ) -> u64
+        requires package_keys.length <= MAX_CLOSURE_NODES
+            && source_edges.length <= MAX_CLOSURE_EDGES
+            && edge_index <= source_edges.length
+            && written_count <= edge_index
+        ensures result <= MAX_CLOSURE_EDGES
+        terminates by source_edges.length - edge_index
     {
-        transition idx < len {
-            false -> {},
+        transition edge_index < source_edges.length {
+            false -> written_count,
             true -> {
-                t.parent_req[idx] = PARENT_NONE;
-                t.parent_edge[idx] = PARENT_NONE;
-                init_parents(t, idx + 1u64, len)
-            }
-        }
-    }
-
-    machine bfs(
-        pkgs: @[u64],
-        edg: @[ClosureEdge],
-        r_idx: u64,
-        t: @mutable ShortestPathTree,
-        head: u64,
-        tail: u64,
-        budget: u64
-    ) -> u8
-        requires pkgs.length <= MAX_CLOSURE_NODES && tail <= MAX_CLOSURE_NODES
-        terminates by budget
-    {
-        transition head >= tail || head >= MAX_CLOSURE_NODES || budget == 0u64 {
-            true -> WALK_OK,
-            false -> {
-                let req_idx: u64 = t.queue[head] as u64;
-                match req_idx < pkgs.length {
-                    false -> WALK_ERR_INVALID_ROOT,
+                let edge: ClosureEdge = source_edges[edge_index];
+                let requester_index: u64 = find_package_index(package_keys, edge.requester_key);
+                match requester_index < package_keys.length {
+                    false -> pack_bfs_edges(package_keys, source_edges, edge_index + 1u64, written_count, out_records),
                     true -> {
-                        let range: EdgeRange = find_edge_range(edg, pkgs[req_idx]);
-                        match range.start <= range.end && range.end <= edg.length {
-                            false -> WALK_ERR_MISSING_TARGET,
-                            true -> {
-                                let next_tail: u64 = relax_edges(pkgs, edg, r_idx, req_idx, t, range.start, range.end, tail);
-                                match next_tail > MAX_CLOSURE_NODES {
-                                    true -> WALK_ERR_MISSING_TARGET,
-                                    false -> bfs(pkgs, edg, r_idx, t, head + 1u64, next_tail, budget - 1u64)
-                                }
-                            }
-                        }
+                        let target_index: u64 = find_package_index(package_keys, edge.target_key);
+                        let selected_u32: u32 = match target_index < package_keys.length {
+                            true -> target_index as u32,
+                            false -> package_keys.length as u32
+                        };
+                        mutable empty_alias: [u8; 32];
+                        out_records[written_count] = |rev_paths|::DependencyEdgeRecord {
+                            requester_idx: requester_index as u32,
+                            purpose: edge.purpose,
+                            dependency_index: edge_index,
+                            alias_len: 0u64,
+                            alias: empty_alias,
+                            selected_idx: selected_u32
+                        };
+                        pack_bfs_edges(package_keys, source_edges, edge_index + 1u64, written_count + 1u64, out_records)
                     }
                 }
             }
         }
     }
 
-    // Returns `MAX_CLOSURE_NODES + 1` on missing target, otherwise updated `tail <= MAX_CLOSURE_NODES`.
-    machine relax_edges(
-        pkgs: @[u64],
-        edg: @[ClosureEdge],
-        r_idx: u64,
-        req_idx: u64,
-        t: @mutable ShortestPathTree,
-        ei: u64,
-        ee: u64,
-        tail: u64
-    ) -> u64
-        requires pkgs.length <= MAX_CLOSURE_NODES && ei <= ee && ee <= edg.length && tail <= MAX_CLOSURE_NODES
-        terminates by ee - ei
+    machine copy_bfs_parents(
+        parents: @[|rev_paths|::ParentLink; 64],
+        records: @[|rev_paths|::DependencyEdgeRecord; 256],
+        record_count: u64,
+        out_tree: @mutable ShortestPathTree,
+        node_index: u64,
+        node_count: u64
+    )
+        requires node_count <= MAX_CLOSURE_NODES && node_index <= node_count && record_count <= MAX_CLOSURE_EDGES
+        terminates by node_count - node_index
     {
-        transition ei < ee {
-            false -> tail,
+        transition node_index < node_count {
+            false -> {},
             true -> {
-                let sel: u64 = find_package_index(pkgs, edg[ei].target_key);
-                match sel >= pkgs.length {
-                    true -> MAX_CLOSURE_NODES + 1u64,
-                    false ->
-                        match sel != r_idx && t.parent_edge[sel] == PARENT_NONE {
-                            true ->
-                                match tail < MAX_CLOSURE_NODES {
-                                    true -> {
-                                        t.parent_req[sel] = req_idx;
-                                        t.parent_edge[sel] = ei;
-                                        t.queue[tail] = sel as u8;
-                                        relax_edges(pkgs, edg, r_idx, req_idx, t, ei + 1u64, ee, tail + 1u64)
-                                    },
-                                    false -> MAX_CLOSURE_NODES + 1u64
-                                },
-                            false -> relax_edges(pkgs, edg, r_idx, req_idx, t, ei + 1u64, ee, tail)
-                        }
-                }
+                let link: |rev_paths|::ParentLink = parents[node_index];
+                match link.edge == |rev_paths|::PARENT_NONE {
+                    true -> {
+                        out_tree.parent_req[node_index] = PARENT_NONE;
+                        out_tree.parent_edge[node_index] = PARENT_NONE;
+                    },
+                    false -> {
+                        let record_index: u64 = link.edge as u64;
+                        out_tree.parent_req[node_index] = link.requester as u64;
+                        out_tree.parent_edge[node_index] = match record_index < record_count {
+                            true -> records[record_index].dependency_index,
+                            false -> PARENT_NONE
+                        };
+                    }
+                };
+                copy_bfs_parents(parents, records, record_count, out_tree, node_index + 1u64, node_count)
             }
         }
     }
@@ -1199,9 +1171,7 @@ public machine reconstruct_dependency_path(
     }
 }
 
-// Mirrors `review/build_session/order.rs::dependency_first_package_order`:
-// deterministic post-order DFS visiting each package's dependencies in
-// ascending canonical key order, emitting dependencies before dependents.
+// Mirrors `review/build_session/order.rs::dependency_first_package_order` via canonical `{package_manager_review_build_session}/order.omg`.
 public machine compute_dependency_first_order(
     packages: @[u64],
     edges: @[ClosureEdge],
@@ -1211,6 +1181,7 @@ public machine compute_dependency_first_order(
 ) -> OrderResult
     reaches none
 {
+    let _unused_workspace: @mutable ClosureOrderWorkspace = ws;
     match packages.length == 0u64 || packages.length > MAX_CLOSURE_NODES || edges.length > MAX_CLOSURE_EDGES {
         true -> OrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
         false ->
@@ -1220,17 +1191,19 @@ public machine compute_dependency_first_order(
                     match packages.length > out_order.length {
                         true -> OrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
                         false -> {
-                            clear_visited(ws, 0u64, packages.length);
-                            let root_load: LoadResult = load_sorted_children(packages, edges, root_idx, ws, 0u64);
-                            match root_load.status != ORDER_OK {
-                                true -> OrderResult { status: root_load.status, count: 0u64 },
+                            mutable graph: |rev_order|::PackageClosureGraph;
+                            graph.root_pos = root_idx;
+                            graph.package_count = packages.length;
+                            let pack_status: u8 = pack_order_nodes(packages, edges, 0u64, 0u64, @mutable graph);
+                            match pack_status != ORDER_OK {
+                                true -> OrderResult { status: pack_status, count: 0u64 },
                                 false -> {
-                                    ws.visited[root_idx] = 1u8;
-                                    ws.stack_pkg[0] = root_idx as u8;
-                                    ws.stack_next[0] = 0u64;
-                                    ws.stack_end[0] = root_load.next_pool;
-                                    let budget: u64 = packages.length * 2u64 + edges.length + 1u64;
-                                    dfs_postorder(packages, edges, ws, out_order, 1u64, root_load.next_pool, 0u64, budget)
+                                    let ordered: |rev_order|::PackageOrderResult = |rev_order|::dependency_first_package_order(@graph, out_order);
+                                    match ordered.status {
+                                        |rev_order|::ORDER_OK -> OrderResult { status: ORDER_OK, count: ordered.count },
+                                        |rev_order|::ORDER_ERR_INVALID_ROOT -> OrderResult { status: ORDER_ERR_INVALID_ROOT, count: 0u64 },
+                                        _ -> OrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 }
+                                    }
                                 }
                             }
                         }
@@ -1238,167 +1211,82 @@ public machine compute_dependency_first_order(
             }
     }
 
-    machine clear_visited(
-        w: @mutable ClosureOrderWorkspace,
-        idx: u64,
-        len: u64
-    )
-        requires idx <= len && len <= MAX_CLOSURE_NODES
-        terminates by len - idx
+    machine pack_order_nodes(
+        package_keys: @[u64],
+        source_edges: @[ClosureEdge],
+        node_index: u64,
+        edge_cursor: u64,
+        graph: @mutable |rev_order|::PackageClosureGraph
+    ) -> u8
+        requires package_keys.length <= MAX_CLOSURE_NODES && node_index <= package_keys.length && edge_cursor <= MAX_CLOSURE_EDGES
+        terminates by package_keys.length - node_index
     {
-        transition idx < len {
-            false -> {},
-            true -> {
-                w.visited[idx] = 0u8;
-                clear_visited(w, idx + 1u64, len)
-            }
-        }
-    }
-
-    machine dfs_postorder(
-        pkgs: @[u64],
-        edg: @[ClosureEdge],
-        w: @mutable ClosureOrderWorkspace,
-        out: @mutable [u64],
-        sp: u64,
-        pool_len: u64,
-        emitted: u64,
-        budget: u64
-    ) -> OrderResult
-        requires pkgs.length <= MAX_CLOSURE_NODES && sp <= MAX_CLOSURE_NODES && pool_len <= MAX_CLOSURE_EDGES && emitted <= out.length
-        terminates by budget
-    {
-        transition sp == 0u64 || budget == 0u64 {
-            true -> OrderResult { status: ORDER_OK, count: emitted },
+        transition node_index < package_keys.length {
             false -> {
-                let top: u64 = sp - 1u64;
-                let next_c: u64 = w.stack_next[top];
-                let end_c: u64 = w.stack_end[top];
-                match next_c < end_c && next_c < MAX_CLOSURE_EDGES {
-                    false -> {
-                        let pkg: u64 = w.stack_pkg[top] as u64;
-                        match pkg < pkgs.length && emitted < out.length {
-                            true -> {
-                                out[emitted] = pkgs[pkg];
-                                dfs_postorder(pkgs, edg, w, out, top, pool_len, emitted + 1u64, budget - 1u64)
-                            },
-                            false -> OrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 }
-                        }
-                    },
-                    true -> {
-                        w.stack_next[top] = next_c + 1u64;
-                        let tgt: u64 = w.child_pool[next_c] as u64;
-                        match tgt >= pkgs.length {
-                            true -> OrderResult { status: ORDER_ERR_MISSING_TARGET, count: 0u64 },
-                            false ->
-                                match w.visited[tgt] != 0u8 {
-                                    true -> dfs_postorder(pkgs, edg, w, out, sp, pool_len, emitted, budget - 1u64),
-                                    false ->
-                                        match sp >= MAX_CLOSURE_NODES {
-                                            true -> OrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
-                                            false -> {
-                                                let load: LoadResult = load_sorted_children(pkgs, edg, tgt, w, pool_len);
-                                                match load.status != ORDER_OK {
-                                                    true -> OrderResult { status: load.status, count: 0u64 },
-                                                    false -> {
-                                                        w.visited[tgt] = 1u8;
-                                                        w.stack_pkg[sp] = tgt as u8;
-                                                        w.stack_next[sp] = pool_len;
-                                                        w.stack_end[sp] = load.next_pool;
-                                                        dfs_postorder(pkgs, edg, w, out, sp + 1u64, load.next_pool, emitted, budget - 1u64)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-data LoadResult [copy] {
-    status: u8;
-    next_pool: u64;
-}
-
-// Appends all target package indices of `pkg_idx` into `ws.child_pool[pool_start..]`
-// sorted in ascending target-index (= canonical key) order.
-machine load_sorted_children(
-    packages: @[u64],
-    edges: @[ClosureEdge],
-    pkg_idx: u64,
-    ws: @mutable ClosureOrderWorkspace,
-    pool_start: u64
-) -> LoadResult
-    requires packages.length <= MAX_CLOSURE_NODES && pkg_idx < packages.length && pool_start <= MAX_CLOSURE_EDGES
-    ensures result.next_pool <= MAX_CLOSURE_EDGES
-    reaches none
-{
-    let range: EdgeRange = find_edge_range(edges, packages[pkg_idx]);
-    match range.start <= range.end && range.end <= edges.length {
-        false -> LoadResult { status: ORDER_ERR_MISSING_TARGET, next_pool: pool_start },
-        true -> gather(packages, edges, ws, range.start, range.end, pool_start, pool_start)
-    }
-
-    machine gather(
-        pkgs: @[u64],
-        edg: @[ClosureEdge],
-        w: @mutable ClosureOrderWorkspace,
-        ei: u64,
-        ee: u64,
-        base: u64,
-        cur: u64
-    ) -> LoadResult
-        requires pkgs.length <= MAX_CLOSURE_NODES && ei <= ee && ee <= edg.length && base <= cur && cur <= MAX_CLOSURE_EDGES
-        ensures result.next_pool <= MAX_CLOSURE_EDGES
-        terminates by ee - ei
-    {
-        transition ei < ee {
-            false -> LoadResult { status: ORDER_OK, next_pool: cur },
-            true -> {
-                let tgt: u64 = find_package_index(pkgs, edg[ei].target_key);
-                match tgt >= pkgs.length {
-                    true -> LoadResult { status: ORDER_ERR_MISSING_TARGET, next_pool: base },
-                    false ->
-                        match cur >= MAX_CLOSURE_EDGES {
-                            true -> LoadResult { status: ORDER_ERR_CAPACITY, next_pool: base },
-                            false -> {
-                                insert_sorted(w, base, cur, tgt as u8);
-                                gather(pkgs, edg, w, ei + 1u64, ee, base, cur + 1u64)
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    // Insertion step maintaining ascending `child_pool[base..=cur]`.
-    machine insert_sorted(
-        w: @mutable ClosureOrderWorkspace,
-        base: u64,
-        pos: u64,
-        val: u8
-    )
-        requires base <= pos && pos < MAX_CLOSURE_EDGES
-        terminates by pos - base
-    {
-        transition pos == base {
-            true -> {
-                w.child_pool[base] = val;
+                graph.edge_count = edge_cursor;
+                ORDER_OK
             },
-            false -> {
-                let prev: u8 = w.child_pool[pos - 1u64];
-                match prev <= val {
+            true -> {
+                let range: EdgeRange = find_edge_range(source_edges, package_keys[node_index]);
+                match range.start <= range.end && range.end <= source_edges.length {
+                    false -> ORDER_ERR_MISSING_TARGET,
                     true -> {
-                        w.child_pool[pos] = val;
-                    },
-                    false -> {
-                        w.child_pool[pos] = prev;
-                        insert_sorted(w, base, pos - 1u64, val)
+                        let edge_len: u64 = range.end - range.start;
+                        match edge_len <= MAX_CLOSURE_EDGES - edge_cursor {
+                            false -> ORDER_ERR_CAPACITY,
+                            true -> {
+                                let target_status: u8 = pack_node_targets(
+                                    package_keys,
+                                    source_edges,
+                                    range.start,
+                                    range.end,
+                                    edge_cursor,
+                                    @mutable graph.edge_targets
+                                );
+                                match target_status != ORDER_OK {
+                                    true -> target_status,
+                                    false -> {
+                                        graph.nodes[node_index] = |rev_order|::PackageGraphNode {
+                                            package_key: package_keys[node_index],
+                                            edge_start: edge_cursor,
+                                            edge_count: edge_len
+                                        };
+                                        pack_order_nodes(package_keys, source_edges, node_index + 1u64, edge_cursor + edge_len, graph)
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    machine pack_node_targets(
+        package_keys: @[u64],
+        source_edges: @[ClosureEdge],
+        edge_index: u64,
+        edge_end: u64,
+        dst_index: u64,
+        edge_targets: @mutable [u64; 256]
+    ) -> u8
+        requires package_keys.length <= MAX_CLOSURE_NODES && edge_index <= edge_end && edge_end <= source_edges.length && dst_index <= MAX_CLOSURE_EDGES
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> ORDER_OK,
+            true -> {
+                let target_index: u64 = find_package_index(package_keys, source_edges[edge_index].target_key);
+                match target_index >= package_keys.length {
+                    true -> ORDER_ERR_MISSING_TARGET,
+                    false ->
+                        match dst_index < MAX_CLOSURE_EDGES {
+                            false -> ORDER_ERR_CAPACITY,
+                            true -> {
+                                edge_targets[dst_index] = target_index;
+                                pack_node_targets(package_keys, source_edges, edge_index + 1u64, edge_end, dst_index + 1u64, edge_targets)
+                            }
+                        }
                 }
             }
         }

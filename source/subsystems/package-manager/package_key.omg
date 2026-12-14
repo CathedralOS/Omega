@@ -2,6 +2,7 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/digest_encoder.omg as digest;
 use {pm_dependency_declarations_edit}/identity.omg as decl_identity;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
+use {package_manager_review_compare}/replacements.omg as cmp_rep;
 /*
 Mechanism (Notes Last Updated: 2026-12-03)
 
@@ -110,25 +111,7 @@ public machine digest_eq(
     a: Digest32,
     b: Digest32
 ) -> bool {
-    walk(a, b, 0)
-    machine walk(
-        a: Digest32,
-        b: Digest32,
-        i: u64
-    ) -> bool
-        requires i <= 32
-        terminates by 32 - i
-    {
-        transition i < 32 {
-            true -> {
-                transition a.bytes[i] == b.bytes[i] {
-                    true -> walk(a, b, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    |cmp_rep|::digest32_cmp(@a.bytes, @b.bytes) == 0i8
 }
 
 machine hex_nibble(

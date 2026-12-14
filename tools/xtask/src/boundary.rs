@@ -1646,8 +1646,13 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_source",
             "package_manager_local_capture_policy_and_identity",
             "package_manager_lockfile_primitives",
+            "package_manager_review_build_session",
+            "package_manager_review_compare",
             "package_manager_transaction_review_and_state",
+            "package_review_decision",
             "pm_dependency_declarations_edit",
+            "pm_dependency_graph_reconcile",
+            "pm_project_services_and_command_state",
             "pm_publication_transaction",
             "source_acquisition_selection",
         ],
@@ -1888,6 +1893,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "pm_dependency_declarations_edit",
     ),
     (
+        "source/subsystems/package-manager/dependency-graph-reconcile",
+        "pm_dependency_graph_reconcile",
+    ),
+    (
         "source/subsystems/package-manager/local-capture-policy-and-identity",
         "package_manager_local_capture_policy_and_identity",
     ),
@@ -1896,8 +1905,24 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "package_manager_lockfile_primitives",
     ),
     (
+        "source/subsystems/package-manager/project-services-and-command-state",
+        "pm_project_services_and_command_state",
+    ),
+    (
         "source/subsystems/package-manager/publication-transaction",
         "pm_publication_transaction",
+    ),
+    (
+        "source/subsystems/package-manager/review/build_session",
+        "package_manager_review_build_session",
+    ),
+    (
+        "source/subsystems/package-manager/review/compare",
+        "package_manager_review_compare",
+    ),
+    (
+        "source/subsystems/package-manager/review/decision",
+        "package_review_decision",
     ),
     (
         "source/subsystems/package-manager/source-acquisition",
