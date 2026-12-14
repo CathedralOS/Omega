@@ -600,7 +600,8 @@ public machine check_add_inst(
         |crel|::record_val_alias(dst, original, cs);
         // A dominating bound on a larger constant offset already proves this edge.
         // Retaining the weaker edge can evict the bound needed by later operations.
-        match lim_v > 0 && !|crel|::has_rel_le_direct(ir, cs, dst, lim_v) {
+        // A strict comparison already proves the inclusive one.
+        match lim_v > 0 && !lim_strict && !|crel|::has_rel_le_direct(ir, cs, dst, lim_v) {
             true -> |crel|::record_rel_le(dst, lim_v, cs),
             _ -> {}
         };
@@ -4681,11 +4682,14 @@ public machine check_bitwise_inst(
         requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
         let ok: bool = |cint|::set_val_bounds(dst, rlo, rhi, cs);
-        match ok && nonneg && is_and {
-            true -> {
-                |crel|::record_rel_le(dst, a0, cs);
-                |crel|::record_rel_le(dst, a1, cs);
-            },
+        // A mask such as 255 already bounds the result interval. Recording
+        // the same inequality per byte can evict the guard for the buffer.
+        match ok && nonneg && is_and && rhi.mag > cs.val_lo[a0] {
+            true -> |crel|::record_rel_le(dst, a0, cs),
+            _ -> {}
+        };
+        match ok && nonneg && is_and && rhi.mag > cs.val_lo[a1] {
+            true -> |crel|::record_rel_le(dst, a1, cs),
             _ -> {}
         };
         match ok && nonneg && is_or {
