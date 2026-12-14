@@ -272,110 +272,91 @@ public machine test_operation_result_and_home_queries()
     satisfies TargetOperationsTests::run
     crashes? Trap
 {
-    let empty_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
-        kind: |tvops|::HOME_AGGREGATE,
-        shape: |tvops|::ValueShape { byte_size: 16u32, alignment: 8u16 },
-        sum_layout_digest: 0u64
-    };
-    let matching_home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
+    let home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
         origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
         operation_or_block_id: 12u64,
         place_id: 500u64,
         structural_type_id: 77u64,
         multiplicity: 1u8,
         block_param_access: |tvops|::ACCESS_OWNED,
-        claim_count: 0u32,
-        layout: empty_layout
+        layout: |tvops|::TargetStructuralHomeLayout {
+            kind: |tvops|::HOME_AGGREGATE,
+            shape: |tvops|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+            ..
+        },
+        ..
     };
-    let mismatched_home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
-        origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
-        operation_or_block_id: 999u64,
-        place_id: 501u64,
-        structural_type_id: 78u64,
-        multiplicity: 0u8,
-        block_param_access: |tvops|::ACCESS_OWNED,
-        claim_count: 0u32,
-        layout: empty_layout
-    };
-    let direct_res: |toops|::StructuralOperationResultDesc = |toops|::StructuralOperationResultDesc { place: 400u64, structural_type: 55u64, multiplicity: 0u8 };
-
-    // InstallStaticInterrupt reports installation_operation and no structural home.
-    let op_install: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+    mutable operation: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
         kind: |toops|::OP_INSTALL_STATIC_INTERRUPT,
         psi_operation: 7u64,
-        view_place: 0u64,
-        has_direct_result: false,
-        direct_result: direct_res,
-        has_result_home: false,
-        result_home: matching_home
+        result_home: home,
+        ..
     };
-    let inst_q: |toops|::OptOperationId = |toops|::installation_operation(op_install);
-    require_true(inst_q.some && inst_q.operation == 7u64);
-    require_true(!|toops|::structural_result_home(op_install).found);
+    require_true(|toops|::installation_operation(@operation) == 7u64);
+    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
 
-    // Home producer with matching operation_id resolves both home and structural_result.
-    let op_home_ok: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_HOME_PRODUCER,
-        psi_operation: 12u64,
-        view_place: 0u64,
-        has_direct_result: false,
-        direct_result: direct_res,
-        has_result_home: true,
-        result_home: matching_home
-    };
-    require_true(!|toops|::installation_operation(op_home_ok).some);
-    let hq: |toops|::StructuralHomeQuery = |toops|::structural_result_home(op_home_ok);
-    require_true(hq.found && hq.operation == 12u64 && hq.home.place_id == 500u64);
-    let rq: |toops|::StructuralResultQuery = |toops|::structural_result(op_home_ok);
-    require_true(rq.found && rq.operation == 12u64 && rq.result.place == 500u64 && rq.result.structural_type == 77u64);
+    operation.kind = |toops|::OP_HOME_PRODUCER;
+    operation.psi_operation = 12u64;
+    require_true(|toops|::installation_operation(@operation) == 0u64);
+    let storage: |toops|::StructuralHomeQuery = |toops|::structural_result_home(@operation);
+    require_true(storage.operation == 12u64 && storage.home.place_id == 500u64);
+    let produced: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    require_true(produced.operation == 12u64 && produced.result.place == 500u64 && produced.result.structural_type == 77u64);
+    require_true(produced.result.multiplicity == 1u8);
 
-    // Home producer with mismatched home.operation_id exposes home, but structural_result rejects it.
-    let op_home_bad: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_HOME_PRODUCER,
-        psi_operation: 12u64,
-        view_place: 0u64,
-        has_direct_result: false,
-        direct_result: direct_res,
-        has_result_home: true,
-        result_home: mismatched_home
-    };
-    require_true(|toops|::structural_result_home(op_home_bad).found);
-    require_true(!|toops|::structural_result(op_home_bad).found);
+    operation.result_home.operation_or_block_id = 99u64;
+    operation.result_home.place_id = 501u64;
+    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
 
-    // IeeeFloatClassify resolves structural_result from operation_result even without producer==origin check.
-    let op_classify: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_IEEE_FLOAT_CLASSIFY,
-        psi_operation: 20u64,
-        view_place: 0u64,
-        has_direct_result: false,
-        direct_result: direct_res,
-        has_result_home: true,
-        result_home: mismatched_home
-    };
-    let cq: |toops|::StructuralResultQuery = |toops|::structural_result(op_classify);
-    require_true(cq.found && cq.operation == 20u64 && cq.result.place == 501u64);
+    operation.kind = |toops|::OP_IEEE_FLOAT_CLASSIFY;
+    operation.psi_operation = 20u64;
+    let classification: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    require_true(classification.operation == 20u64 && classification.result.place == 501u64);
+    operation.result_home.origin_kind = |tvops|::HOME_ORIGIN_BLOCK_PARAM;
+    require_true(|toops|::structural_result_home(@operation).operation == 20u64);
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
 
-    // View subslice requires view_place == direct_result.place.
-    let op_view_ok: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_VIEW_SUBSLICE_OR_ESTABLISH,
-        psi_operation: 30u64,
-        view_place: 400u64,
-        has_direct_result: true,
-        direct_result: direct_res,
-        has_result_home: false,
-        result_home: matching_home
-    };
-    let vq_ok: |toops|::StructuralResultQuery = |toops|::structural_result(op_view_ok);
-    require_true(vq_ok.found && vq_ok.operation == 30u64 && vq_ok.result.place == 400u64);
+    // Even a matching home cannot supply a missing structural call result.
+    operation.kind = |toops|::OP_CALL_STRUCTURAL;
+    operation.psi_operation = 12u64;
+    operation.result_home = home;
+    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    operation.direct_result = |toops|::StructuralOperationResultDesc { place: 400u64, structural_type: 55u64, .. };
+    let call: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    require_true(call.operation == 12u64 && call.result.place == 400u64);
+    operation.result_home = |tvops|::TargetStructuralHomeRequirement { .. };
+    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
+    require_true(|toops|::structural_result(@operation).result.place == 400u64);
 
-    let op_view_bad: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_VIEW_SUBSLICE_OR_ESTABLISH,
-        psi_operation: 30u64,
-        view_place: 401u64,
-        has_direct_result: true,
-        direct_result: direct_res,
-        has_result_home: false,
-        result_home: matching_home
-    };
-    require_true(!|toops|::structural_result(op_view_bad).found);
+    operation.kind = |toops|::OP_VIEW_SUBSLICE_OR_ESTABLISH;
+    operation.psi_operation = 30u64;
+    operation.view_place = 400u64;
+    let view: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    require_true(view.operation == 30u64 && view.result.place == 400u64);
+    operation.view_place = 401u64;
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    operation.kind = |toops|::OP_ESTABLISH_PRIMITIVE_OR_CONCAT;
+    require_true(|toops|::structural_result(@operation).operation == 30u64);
+    operation.direct_result.structural_type = 0u64;
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
+
+    operation.kind = |toops|::OP_OPTIONAL_HOME_PRODUCER;
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    operation.result_home = home;
+    operation.psi_operation = 12u64;
+    require_true(|toops|::structural_result(@operation).operation == 12u64);
+    operation.kind = |toops|::OP_BOUNDARY_OR_FOREIGN;
+    require_true(|toops|::structural_result(@operation).operation == 12u64);
+    operation.result_home.origin_kind = 99u8;
+    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
+    operation.result_home = home;
+    operation.result_home.place_id = 0u64;
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    operation.result_home = home;
+    operation.psi_operation = 0u64;
+    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
+    require_true(|toops|::structural_result(@operation).result.place == 0u64);
 }
