@@ -53,7 +53,7 @@ pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
 #[cfg(target_os = "macos")]
 pub use host_macos_gui::macos_gui;
-pub use host_process::{linux_getpgid, linux_getpid};
+pub use host_process::{linux_getpgid, linux_getpid, windows_logical_processor_information};
 #[cfg(windows)]
 pub use host_windows_gui::windows_gui;
 #[cfg(windows)]

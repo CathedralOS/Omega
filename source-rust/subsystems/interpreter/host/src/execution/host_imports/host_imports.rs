@@ -711,6 +711,9 @@ pub(super) fn bind<'host>(
     }
     let linux_argument_files =
         std::sync::Arc::new(std::sync::Mutex::new(process::LinuxArgumentFiles::default()));
+    let linux_topology_files = std::sync::Arc::new(std::sync::Mutex::new(
+        topology::LinuxTopologyFiles::default(),
+    ));
     let windows_stdio_last_error = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     for slot in imports {
         if let Some(declaration) = instance.import(*slot)
@@ -822,6 +825,7 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding,
                     layouts,
+                    std::sync::Arc::clone(&linux_topology_files),
                 ));
                 bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
                     &context.filesystem,
