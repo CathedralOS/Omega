@@ -2511,6 +2511,10 @@ machine bundled_data_keeps_the_original_file_offsets(
     |fix|::require_true(end == 214 && source[39] == 10 && source[159] == 10);
     |fix|::require_true(end <= source.length && |index|::scan_file(@source[0..end], ts, prog));
     |fix|::require_true(prog.decl_count == 2 && prog.decls[1].name_start == 62 && prog.decls[2].name_start == 172);
+    mutable api: [u8; 131] = "public data Reply { case Yes; case No; } public boundary trait Lookup { machine get() -> Reply reaches none; } machine ignored() {}";
+    let retained: u64 = |loader|::retain_bundled_data(@mutable api[..]);
+    |fix|::require_true(retained == 110 && retained <= api.length && |index|::scan_file(@api[0..retained], ts, prog));
+    |fix|::require_true(prog.decl_count == 3 && prog.decls[2].kind == |arena|::DECL_BOUNDARY && prog.decls[3].parent_decl == 2 && prog.decls[3].ret_type_len == 5);
     mutable provider: [u8; 19] = "machine helper() {}";
     |fix|::require_true(|loader|::retain_bundled_data(@mutable provider[..]) == 0);
 }

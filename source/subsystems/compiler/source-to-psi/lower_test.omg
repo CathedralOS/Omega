@@ -3970,6 +3970,102 @@ machine lower_large_byte_array_borrow(
     require_true(|index|::scan_file(past_end, ts, prog) && !lower_plain(past_end, prog, mono, 2, ts, ir));
 }
 
+machine lower_system_names_keep_requirements(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "public boundary trait Clock { machine ticks(n:u64) -> u64 reaches none; } machine read() -> u64 { Clock::ticks(7u64) } machine wrong() -> u64 { Clock::ticks(false) }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(!lower_plain(source, prog, mono, 3, ts, ir) && mono.err_code == |arena|::CHK_BOUNDARY_UNBOUND);
+    // The project checker may defer binding. The requirement and argument
+    // must survive so the entry's reachable calls can still be checked.
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 1);
+    providers.allow_unbound = true;
+    let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+    |mono|::reset_mono(mono);
+    require_true(|lower|::lower_machine_mono_prov(source, prog, mono, @providers, 3, @empty, 0, ts, ir) && ir.ok && mono.used_unbound_bnd);
+    require_true(has_call(ir, 1));
+    |mono|::reset_mono(mono);
+    require_true(!|lower|::lower_machine_mono_prov(source, prog, mono, @providers, 4, @empty, 0, ts, ir));
+    let local: @[u8] = "public boundary trait Filesystem { machine create(path:@[u8]) -> u64 reaches none; } machine probe(p:@[u8]) -> u64 { Filesystem::create(p) }";
+    require_true(|index|::scan_file(local, ts, prog));
+    require_true(!lower_plain(local, prog, mono, 3, ts, ir) && mono.err_code == |arena|::CHK_BOUNDARY_UNBOUND);
+
+    machine has_call(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let call: |psi|::Inst = ir.insts[i];
+                transition call.op == |psi|::OP_CALL {
+                    true -> call.arg0 == 2 && call.imm == 1 && call.arg1 > 0 && call.arg1 < |psi|::MAX_CALL_ARGS && ir.call_args[call.arg1] != 0,
+                    _ -> has_call(ir, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine lower_system_result_match(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Neither the caller's result nor the match supplies the subject type.
+    let source: @[u8] = "systemfilesystem.omgmain.omgpublic data Reply { case Ok(file:u64); case Error; } public boundary trait Filesystem { machine create(path:@[u8]) -> Reply blocks? reaches none; }use {system}/filesystem.omg as disk; machine probe(path:@[u8]) -> bool blocks? { match blocks? |disk|::Filesystem::create(path) { |disk|::Reply::Ok { file } -> { true }, _ -> false } } machine wrong(path:@[u8]) -> u64 blocks? { blocks? |disk|::Filesystem::create(path) }";
+    |arena|::reset_program(prog);
+    require_true(|arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 6, 0));
+    require_true(|index|::scan_file_in_pkg(source, 1, 0, 6, 14, 28, 147, ts, prog));
+    require_true(|index|::scan_file_append(source, 20, 8, 175, 270, ts, prog));
+    require_true(|index|::resolve_layouts(source, prog));
+    require_true(lower_plain(source, prog, mono, 4, ts, ir) && ir.ok && result_before_tag(ir, 1, false));
+    require_true(!lower_plain(source, prog, mono, 5, ts, ir));
+    // Imported requirements use their resolved type after the source window expires.
+    prog.decls[3].ret_type_start = 0;
+    prog.decls[3].ret_type_len = 0;
+    prog.decls[3].byte_size = (|psi|::TY_DATA_BASE as u64) + 1;
+    require_true(lower_plain(source, prog, mono, 4, ts, ir) && ir.ok && result_before_tag(ir, 1, false));
+    require_true(!lower_plain(source, prog, mono, 5, ts, ir));
+
+    machine result_before_tag(
+        ir: @|psi|::TerminalMachine,
+        i: u64,
+        saw_result: bool
+    ) -> bool
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                transition {
+                    ins.op == |psi|::OP_GET_TAG -> saw_result,
+                    ins.op == |psi|::OP_IO_CALL && ins.imm == |psi|::IO_FS_CREATE && ins.type_id == |psi|::TY_DATA_BASE + 1 ->
+                        result_before_tag(ir, i + 1, true),
+                    ins.op == |psi|::OP_IO_CALL -> false,
+                    _ -> result_before_tag(ir, i + 1, saw_result)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine lower_streamed_console_result(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
