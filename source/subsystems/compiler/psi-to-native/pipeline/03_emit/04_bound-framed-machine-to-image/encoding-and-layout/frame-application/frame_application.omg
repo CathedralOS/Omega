@@ -338,37 +338,41 @@ machine compute_layout_pass_rows(
     requires rel <= row_count
     terminates by row_count - rel
 {
-    transition (rel < row_count && start_row <= 1000000000u64 && rel <= 1000000000u64) {
+    transition rel < row_count {
         false -> cursor,
-        true -> {
-            let idx: u64 = start_row + rel;
-            match idx < rows.length && idx < widths.length && idx < row_offsets.length {
-                false -> 18446744073709551615u64,
-                true -> {
-                    let row: InstructionRow = rows[idx];
-                    let needs_epilogue: bool = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
-                    let after_epilogue: u64 = match needs_epilogue {
-                        true ->
-                            match cursor <= 1000000000000u64 && epilogue_len <= 1000000000000u64 {
-                                true -> cursor + epilogue_len,
-                                false -> 18446744073709551615u64
-                            },
-                        false -> cursor
-                    };
-                    match after_epilogue == 18446744073709551615u64 {
-                        true -> 18446744073709551615u64,
-                        false -> {
-                            row_offsets[idx] = after_epilogue;
-                            let next_c: u64 = safe_add_u64(after_epilogue, widths[idx]);
-                            match next_c == 18446744073709551615u64 {
+        true ->
+            match start_row > 1000000000u64 || rel > 1000000000u64 {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let idx: u64 = start_row + rel;
+                    match idx < rows.length && idx < widths.length && idx < row_offsets.length {
+                        false -> 18446744073709551615u64,
+                        true -> {
+                            let row: InstructionRow = rows[idx];
+                            let needs_epilogue: bool = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
+                            let after_epilogue: u64 = match needs_epilogue {
+                                true ->
+                                    match cursor <= 1000000000000u64 && epilogue_len <= 1000000000000u64 {
+                                        true -> cursor + epilogue_len,
+                                        false -> 18446744073709551615u64
+                                    },
+                                false -> cursor
+                            };
+                            match after_epilogue == 18446744073709551615u64 {
                                 true -> 18446744073709551615u64,
-                                false -> compute_layout_pass_rows(rows, widths, epilogue_len, row_offsets, start_row, row_count, rel + 1u64, next_c)
+                                false -> {
+                                    row_offsets[idx] = after_epilogue;
+                                    let next_c: u64 = safe_add_u64(after_epilogue, widths[idx]);
+                                    match next_c == 18446744073709551615u64 {
+                                        true -> 18446744073709551615u64,
+                                        false -> compute_layout_pass_rows(rows, widths, epilogue_len, row_offsets, start_row, row_count, rel + 1u64, next_c)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -564,7 +568,7 @@ machine finalize_rows_loop(
     requires rel <= row_count
     terminates by row_count - rel
 {
-    transition (rel < row_count && start_row <= 1000000000u64 && rel <= 1000000000u64) {
+    transition rel < row_count {
         false ->
             FrameLayoutSummary {
                 status: FRAME_OK,
@@ -573,98 +577,119 @@ machine finalize_rows_loop(
                 widened_count: widened_count,
                 last_shifted_fixup: last_fixup
             },
-        true -> {
-            let idx: u64 = start_row + rel;
-            match idx < rows.length && idx < widths.length && idx < row_offsets.length {
-                false ->
+        true ->
+            match start_row > 1000000000u64 || rel > 1000000000u64 {
+                true ->
                     FrameLayoutSummary {
-                        status: FRAME_ERR_ARTIFACT_MISMATCH,
+                        status: FRAME_ERR_OFFSET_OVERFLOW,
                         total_bytes: 0u64,
                         epilogue_count: 0u64,
                         widened_count: 0u64,
                         last_shifted_fixup: 0u64
                     },
-                true -> {
-                    let row: InstructionRow = rows[idx];
-                    let is_last: bool = rel + 1u64 == row_count;
-                    let is_ret: bool = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
-                    let is_term_no_epi: bool = row.control_kind == CONTROL_TERMINAL_NO_EPILOGUE;
-                    let bad_term: bool = (is_ret && !is_last) || (is_term_no_epi && (!is_last || widths[idx] == 0u64));
-                    match bad_term {
-                        true ->
+                false -> {
+                    let idx: u64 = start_row + rel;
+                    match idx < rows.length && idx < widths.length && idx < row_offsets.length {
+                        false ->
                             FrameLayoutSummary {
-                                status: FRAME_ERR_MISSING_FINAL_RETURN,
+                                status: FRAME_ERR_ARTIFACT_MISMATCH,
                                 total_bytes: 0u64,
                                 epilogue_count: 0u64,
                                 widened_count: 0u64,
                                 last_shifted_fixup: 0u64
                             },
-                        false -> {
-                            let row_off: u64 = row_offsets[idx];
-                            let w: u64 = widths[idx];
-                            let next_epi: u64 = match is_ret {
-                                true -> {
-                                    let epi_off: u64 = match row_off >= epilogue_len {
-                                        true -> row_off - epilogue_len,
-                                        false -> 0u64
-                                    };
-                                    match epilogue_count < epilogues_out.length {
-                                        true -> {
-                                            epilogues_out[epilogue_count] = AppliedEpilogue {
-                                                block_id: block_id,
-                                                row_index: idx,
-                                                function_offset: epi_off,
-                                                byte_count: epilogue_len
+                        true -> {
+                            let row: InstructionRow = rows[idx];
+                            let is_last: bool = rel + 1u64 == row_count;
+                            let is_ret: bool = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
+                            let is_term_no_epi: bool = row.control_kind == CONTROL_TERMINAL_NO_EPILOGUE;
+                            let bad_term: bool = (is_ret && !is_last) || (is_term_no_epi && (!is_last || widths[idx] == 0u64));
+                            match bad_term {
+                                true ->
+                                    FrameLayoutSummary {
+                                        status: FRAME_ERR_MISSING_FINAL_RETURN,
+                                        total_bytes: 0u64,
+                                        epilogue_count: 0u64,
+                                        widened_count: 0u64,
+                                        last_shifted_fixup: 0u64
+                                    },
+                                false -> {
+                                    let row_off: u64 = row_offsets[idx];
+                                    let w: u64 = widths[idx];
+                                    match is_ret && (epilogue_count >= epilogues_out.length || epilogue_count >= 1000000000u64) {
+                                        true ->
+                                            FrameLayoutSummary {
+                                                status: FRAME_ERR_OFFSET_OVERFLOW,
+                                                total_bytes: 0u64,
+                                                epilogue_count: 0u64,
+                                                widened_count: 0u64,
+                                                last_shifted_fixup: 0u64
+                                            },
+                                        false -> {
+                                            let next_epi: u64 = match is_ret {
+                                                true -> {
+                                                    let epi_off: u64 = match row_off >= epilogue_len {
+                                                        true -> row_off - epilogue_len,
+                                                        false -> 0u64
+                                                    };
+                                                    epilogues_out[epilogue_count] = AppliedEpilogue {
+                                                        block_id: block_id,
+                                                        row_index: idx,
+                                                        function_offset: epi_off,
+                                                        byte_count: epilogue_len
+                                                    };
+                                                    epilogue_count + 1u64
+                                                },
+                                                false -> epilogue_count
                                             };
-                                        },
-                                        false -> {}
-                                    };
-                                    match epilogue_count < 1000000000u64 {
-                                        true -> epilogue_count + 1u64,
-                                        false -> epilogue_count
+                                            let next_widened: u64 = match w > row.short_width && widened_count < 1000000000u64 {
+                                                true -> widened_count + 1u64,
+                                                false -> widened_count
+                                            };
+                                            let fixup_overflow: bool = match row.has_fixup && row_off >= row.source_offset {
+                                                true -> safe_add_u64(row.fixup_patch_offset, row_off - row.source_offset) == 18446744073709551615u64,
+                                                false -> false
+                                            };
+                                            match fixup_overflow || row_off > 1000000000000u64 || w > 1000000000000u64 {
+                                                true ->
+                                                    FrameLayoutSummary {
+                                                        status: FRAME_ERR_OFFSET_OVERFLOW,
+                                                        total_bytes: 0u64,
+                                                        epilogue_count: 0u64,
+                                                        widened_count: 0u64,
+                                                        last_shifted_fixup: 0u64
+                                                    },
+                                                false -> {
+                                                    let next_fixup: u64 = match row.has_fixup && row_off >= row.source_offset {
+                                                        true -> safe_add_u64(row.fixup_patch_offset, row_off - row.source_offset),
+                                                        false -> last_fixup
+                                                    };
+                                                    let next_end: u64 = row_off + w;
+                                                    finalize_rows_loop(
+                                                        block_id,
+                                                        start_row,
+                                                        row_count,
+                                                        rows,
+                                                        widths,
+                                                        row_offsets,
+                                                        epilogue_len,
+                                                        epilogues_out,
+                                                        rel + 1u64,
+                                                        next_epi,
+                                                        next_widened,
+                                                        next_fixup,
+                                                        next_end
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
-                                },
-                                false -> epilogue_count
-                            };
-                            let next_widened: u64 = match w > row.short_width && widened_count < 1000000000u64 {
-                                true -> widened_count + 1u64,
-                                false -> widened_count
-                            };
-                            let next_fixup: u64 = match row.has_fixup && row_off >= row.source_offset {
-                                true -> {
-                                    let shift: u64 = row_off - row.source_offset;
-                                    let shifted: u64 = safe_add_u64(row.fixup_patch_offset, shift);
-                                    match shifted == 18446744073709551615u64 {
-                                        true -> last_fixup,
-                                        false -> shifted
-                                    }
-                                },
-                                false -> last_fixup
-                            };
-                            let next_end: u64 = match row_off <= 1000000000000u64 && w <= 1000000000000u64 {
-                                true -> row_off + w,
-                                false -> end_cursor
-                            };
-                            finalize_rows_loop(
-                                block_id,
-                                start_row,
-                                row_count,
-                                rows,
-                                widths,
-                                row_offsets,
-                                epilogue_len,
-                                epilogues_out,
-                                rel + 1u64,
-                                next_epi,
-                                next_widened,
-                                next_fixup,
-                                next_end
-                            )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -776,63 +801,89 @@ public machine apply_frame_layout(
                 widened_count: 0u64,
                 last_shifted_fixup: 0u64
             },
-        false -> {
-            init_row_widths(rows, widths, row_count, 0u64);
-            let relax_status: u8 = match has_any_conditional_branch(rows, row_count, 0u64) {
-                false -> {
-                    let end_cursor: u64 = compute_layout_pass_blocks(
-                        blocks,
-                        block_count,
-                        rows,
-                        widths,
-                        epilogue_len,
-                        block_offsets,
-                        row_offsets,
-                        0u64,
-                        prologue_len
-                    );
-                    match end_cursor == 18446744073709551615u64 {
-                        true -> FRAME_ERR_OFFSET_OVERFLOW,
-                        false -> {
-                            sort_block_offsets(block_offsets, block_count);
-                            match has_duplicate_block_ids(block_offsets, block_count) {
-                                true -> FRAME_ERR_ARTIFACT_MISMATCH,
-                                false -> FRAME_OK
-                            }
-                        }
-                    }
-                },
-                true -> {
-                    let max_rounds: u64 = match row_count < 1000000u64 {
-                        true -> row_count + 2u64,
-                        false -> 1000002u64
-                    };
-                    relax_widths_fixpoint(
-                        blocks,
-                        block_count,
-                        rows,
-                        row_count,
-                        prologue_len,
-                        epilogue_len,
-                        widths,
-                        block_offsets,
-                        row_offsets,
-                        0u64,
-                        max_rounds
-                    )
-                }
-            };
-            match relax_status != FRAME_OK {
-                true -> FrameLayoutSummary {
-                        status: relax_status,
+        false ->
+            match block_count > blocks.length || block_count > block_offsets.length || row_count > rows.length || row_count > widths.length || row_count > row_offsets.length {
+                true ->
+                    FrameLayoutSummary {
+                        status: FRAME_ERR_ARTIFACT_MISMATCH,
                         total_bytes: 0u64,
                         epilogue_count: 0u64,
                         widened_count: 0u64,
                         last_shifted_fixup: 0u64
                     },
-                false -> finalize_blocks_loop(blocks, block_count, rows, widths, row_offsets, epilogue_len, epilogues_out, 0u64, 0u64, 0u64, 0u64, prologue_len)
+                false -> {
+                    init_row_widths(rows, widths, row_count, 0u64);
+                    let relax_status: u8 = match has_any_conditional_branch(rows, row_count, 0u64) {
+                        false -> {
+                            let end_cursor: u64 = compute_layout_pass_blocks(
+                                blocks,
+                                block_count,
+                                rows,
+                                widths,
+                                epilogue_len,
+                                block_offsets,
+                                row_offsets,
+                                0u64,
+                                prologue_len
+                            );
+                            match end_cursor == 18446744073709551615u64 {
+                                true -> FRAME_ERR_OFFSET_OVERFLOW,
+                                false -> {
+                                    sort_block_offsets(block_offsets, block_count);
+                                    match has_duplicate_block_ids(block_offsets, block_count) {
+                                        true -> FRAME_ERR_ARTIFACT_MISMATCH,
+                                        false -> FRAME_OK
+                                    }
+                                }
+                            }
+                        },
+                        true -> {
+                            let max_rounds: u64 = match row_count < 1000000u64 {
+                                true -> row_count + 2u64,
+                                false -> 1000002u64
+                            };
+                            relax_widths_fixpoint(
+                                blocks,
+                                block_count,
+                                rows,
+                                row_count,
+                                prologue_len,
+                                epilogue_len,
+                                widths,
+                                block_offsets,
+                                row_offsets,
+                                0u64,
+                                max_rounds
+                            )
+                        }
+                    };
+                    match relax_status != FRAME_OK {
+                        true ->
+                            FrameLayoutSummary {
+                                status: relax_status,
+                                total_bytes: 0u64,
+                                epilogue_count: 0u64,
+                                widened_count: 0u64,
+                                last_shifted_fixup: 0u64
+                            },
+                        false ->
+                            finalize_blocks_loop(
+                                blocks,
+                                block_count,
+                                rows,
+                                widths,
+                                row_offsets,
+                                epilogue_len,
+                                epilogues_out,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                prologue_len
+                            )
+                    }
+                }
             }
-        }
     }
 }
 

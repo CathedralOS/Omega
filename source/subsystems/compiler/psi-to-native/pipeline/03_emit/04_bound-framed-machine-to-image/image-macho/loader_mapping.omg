@@ -332,8 +332,9 @@ public machine validate_macho_executable_mapping(
 ) -> u8
     reaches none
 {
+    let valid_isa: bool = isa == |misa|::MACHO_ISA_AARCH64 || isa == |misa|::MACHO_ISA_X86_64;
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match bytes.length < 32u64 {
+    match !valid_isa || bytes.length < 32u64 {
         true -> MAP_ERR_INVALID,
         false ->
             match read_le_u32(bytes, 0u64) != 0xfeedfacfu32 || read_le_u32(bytes, 4u64) != |misa|::macho_isa_cpu_type(isa) || read_le_u32(bytes, 8u64) != |misa|::macho_isa_cpu_subtype(isa)

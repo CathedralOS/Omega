@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_u8(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -411,4 +409,64 @@ public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
     assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 9u32), 3u64);
     assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 4u32), |fa|::PROTOCOL_LOOKUP_MISSING);
     assert_eq_u64(|fa|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 5u32), |fa|::PROTOCOL_LOOKUP_DUPLICATE);
+
+    // Negative twin: block_count > blocks.length fails closed instead of truncating blocks.
+    let bad_blocks_cnt: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        2u64,
+        @rows[..],
+        2u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(bad_blocks_cnt.status, |fa|::FRAME_ERR_ARTIFACT_MISMATCH);
+
+    // Negative twin: empty epilogues_out fails closed instead of silently dropping epilogue record.
+    mutable no_epilogues: [|fa|::AppliedEpilogue; 0] = [];
+    let epi_over: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        1u64,
+        @rows[..],
+        2u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable no_epilogues[..]
+    );
+    assert_eq_u8(epi_over.status, |fa|::FRAME_ERR_OFFSET_OVERFLOW);
+
+    // Negative twin: fixup_patch_offset + shift overflow fails closed instead of preserving prior fixup.
+    let overflow_rows: [|fa|::InstructionRow; 2] = [
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 0u64,
+            short_width: 4u64,
+            wide_width: 4u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: true,
+            fixup_patch_offset: 18446744073709551614u64
+        },
+        rows[1]
+    ];
+    let fixup_over: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        1u64,
+        @overflow_rows[..],
+        2u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(fixup_over.status, |fa|::FRAME_ERR_OFFSET_OVERFLOW);
 }

@@ -78,6 +78,22 @@ public machine test_register_home_and_spill_invariants()
     ];
     require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_OK);
     require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_bad[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_SPILL);
+
+    // Out-of-range spill vreg, duplicate spill vreg, and out-of-range interference edge must fail closed.
+    let spills_oob: [|inv|::SpillSlotAssignment; 2] = [
+        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |inv|::SpillSlotAssignment { vreg: 3u32, slot_id: 10u64 }
+    ];
+    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_oob[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_CAPACITY);
+
+    let spills_dup: [|inv|::SpillSlotAssignment; 2] = [
+        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 20u64 }
+    ];
+    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_dup[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_DUPLICATE_HOME);
+
+    let edges_oob: [|inv|::InterferenceEdge; 1] = [|inv|::InterferenceEdge { lower: 0u32, higher: 3u32 }];
+    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges_oob[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_CAPACITY);
 }
 
 public machine test_frame_layout_and_physical_facts()
@@ -108,6 +124,10 @@ public machine test_frame_layout_and_physical_facts()
         |inv|::FrameSlotInterval { slot_id: 3u64, offset: 24u64, size: 16u64 }
     ];
     require_ok(|inv|::verify_frame_layout_disjointness(32u64, @ov_then_oob[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_SLOT_OUT_OF_BOUNDS);
+
+    // Overflowing offset + size must fail as out-of-bounds even when frame_size == u64::MAX.
+    let slot_overflow: [|inv|::FrameSlotInterval; 1] = [|inv|::FrameSlotInterval { slot_id: 9u64, offset: 18446744073709551611u64, size: 16u64 }];
+    require_ok(|inv|::verify_frame_layout_disjointness(18446744073709551615u64, @slot_overflow[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_SLOT_OUT_OF_BOUNDS);
 
     // Temporary stack bounds, port write provenance, and hardware entry checks.
     let t_insts: [|pf|::TempStackInstRow; 3] = [

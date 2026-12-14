@@ -33,8 +33,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -485,6 +484,22 @@ public machine test_final_image_validation_and_unwind_check(
     let r_szs: [u64; 2] = [16u64, 32u64];
     let r_syms: [u32; 2] = [2u32, 1u32];
     require_ok(|fiv|::validate_compiler_region_bijection(@e_offs[..], @e_szs[..], @e_syms[..], @r_offs[..], @r_szs[..], @r_syms[..]) == |fiv|::FIV_OK);
+
+    // Duplicate expected spans must not mask an unverified rogue executable region.
+    let dup_e_offs: [u64; 2] = [0u64, 0u64];
+    let dup_e_szs: [u64; 2] = [16u64, 16u64];
+    let dup_e_syms: [u32; 2] = [1u32, 1u32];
+    let rogue_r_offs: [u64; 2] = [0u64, 16u64];
+    let rogue_r_szs: [u64; 2] = [16u64, 32u64];
+    let rogue_r_syms: [u32; 2] = [1u32, 99u32];
+    require_ok(|fiv|::validate_compiler_region_bijection(
+        @dup_e_offs[..],
+        @dup_e_szs[..],
+        @dup_e_syms[..],
+        @rogue_r_offs[..],
+        @rogue_r_szs[..],
+        @rogue_r_syms[..]
+    ) == |fiv|::FIV_ERR_REGION_MISMATCH);
 
     // 4. PE32+ unwind image base, RVA span calculation, register name parsing, and frame comparison.
     // Put e_lfanew = 64 at offset 60, and ImageBase = 0x1_4000_0000 at 64 + 48 = 112.

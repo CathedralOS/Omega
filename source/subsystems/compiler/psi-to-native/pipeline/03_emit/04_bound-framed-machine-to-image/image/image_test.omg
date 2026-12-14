@@ -178,6 +178,12 @@ public machine test_text_and_data_relocation_envelopes(
     // Flipping top opcode bit (bit 31) inside the Branch26 word is rejected!
     bufs.text_b[7u64] = bufs.text_b[7u64] ^ 128u8;
     require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @text_relocs[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+
+    // Unknown relocation kind must fail closed instead of authorizing a 4-byte text mutation.
+    let bad_geom: |rel|::RelocationFieldGeometry = |rel|::relocation_field_geometry(99u8);
+    require_ok(bad_geom.byte_width == 0u64 && bad_geom.mask == 0u64);
+    let bad_kind_relocs: [|rel|::RelocationRecord; 1] = [|rel|::RelocationRecord { section: |rel|::SEC_TEXT, offset: 4u64, byte_width: 4u64, kind: 99u8 }];
+    require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @bad_kind_relocs[..]) == |rel|::REL_ERR_ARCH_MISMATCH);
 }
 
 public machine test_region_extent_place_replay_and_exports(

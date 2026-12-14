@@ -101,8 +101,7 @@ machine copy_slice_at(
                 dst[dst_pos] = src[i];
                 loop (src, dst, dst_pos + 1u64, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -131,8 +130,7 @@ machine zero_range(
                 dst[i] = 0u8;
                 loop (dst, i + 1u64, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -249,32 +247,27 @@ public machine build_macho_symtab(
                 match s.name.len == 0u64 || s.section == |mreb|::SECTION_NONE {
                     true -> loop (pool, symbols, bss_sect, text_addr, data_addr, bss_addr, nlists, strtab, idx + 1u64, npos, spos, nsyms),
                     false -> {
-                        let n_sect: u8 = match s.section {
-                            1u8 -> 1u8,
-                            2u8 -> 2u8,
-                            _ -> bss_sect
-                        };
-                        let base: u64 = match s.section {
-                            1u8 -> text_addr,
-                            2u8 -> data_addr,
-                            _ -> bss_addr
-                        };
-                        match s.offset > 18446744073709551615u64 - base || s.name.len > pool.length || s.name.start > pool.length - s.name.len
-                                || s.name.len > 4096u64 || spos > 4294967295u64 || nlists.length < 16u64 || npos > nlists.length - 16u64 {
+                        let invalid_section: bool = (s.section != 1u8 && s.section != 2u8 && s.section != 3u8) || (s.section == 2u8 && bss_sect != 3u8);
+                        match invalid_section {
                             true -> SymtabBuildResult {
-                                    status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                    status: EMIT_ERR_INVALID_INPUT,
                                     nlist_len: 0u64,
                                     strtab_len: 0u64,
                                     nsyms: 0u64
                                 },
                             false -> {
-                                let n_value: u64 = base + s.offset;
-                                let name_slice: @[u8] = @pool[s.name.start..s.name.start + s.name.len];
-                                let need_under: u64 = match name_slice.length > 0u64 && name_slice[0] == 0x5fu8 {
-                                    true -> 0u64,
-                                    false -> 1u64
+                                let n_sect: u8 = match s.section {
+                                    1u8 -> 1u8,
+                                    2u8 -> 2u8,
+                                    _ -> bss_sect
                                 };
-                                match strtab.length < 1u64 || spos >= strtab.length {
+                                let base: u64 = match s.section {
+                                    1u8 -> text_addr,
+                                    2u8 -> data_addr,
+                                    _ -> bss_addr
+                                };
+                                match s.offset > 18446744073709551615u64 - base || s.name.len > pool.length || s.name.start > pool.length - s.name.len
+                                        || s.name.len > 4096u64 || spos > 4294967295u64 || nlists.length < 16u64 || npos > nlists.length - 16u64 {
                                     true -> SymtabBuildResult {
                                             status: EMIT_ERR_BUFFER_TOO_SMALL,
                                             nlist_len: 0u64,
@@ -282,15 +275,13 @@ public machine build_macho_symtab(
                                             nsyms: 0u64
                                         },
                                     false -> {
-                                        let strx: u32 = spos as u32;
-                                        let s1: u64 = match need_under == 1u64 {
-                                            true -> {
-                                                strtab[spos] = 0x5fu8;
-                                                spos + 1u64
-                                            },
-                                            false -> spos
+                                        let n_value: u64 = base + s.offset;
+                                        let name_slice: @[u8] = @pool[s.name.start..s.name.start + s.name.len];
+                                        let need_under: u64 = match name_slice.length > 0u64 && name_slice[0] == 0x5fu8 {
+                                            true -> 0u64,
+                                            false -> 1u64
                                         };
-                                        match name_slice.length >= strtab.length || s1 >= strtab.length - name_slice.length {
+                                        match strtab.length < 1u64 || spos >= strtab.length {
                                             true -> SymtabBuildResult {
                                                     status: EMIT_ERR_BUFFER_TOO_SMALL,
                                                     nlist_len: 0u64,
@@ -298,28 +289,47 @@ public machine build_macho_symtab(
                                                     nsyms: 0u64
                                                 },
                                             false -> {
-                                                let s2: u64 = copy_slice_at(name_slice, strtab, s1);
-                                                strtab[s2] = 0u8;
-                                                let n1: u64 = write_le_u32(nlists, npos, strx);
-                                                nlists[n1] = 0x0eu8;
-                                                nlists[n1 + 1u64] = n_sect;
-                                                nlists[n1 + 2u64] = 0u8;
-                                                nlists[n1 + 3u64] = 0u8;
-                                                let n2: u64 = write_le_u64(nlists, n1 + 4u64, n_value);
-                                                loop (
-                                                    pool,
-                                                    symbols,
-                                                    bss_sect,
-                                                    text_addr,
-                                                    data_addr,
-                                                    bss_addr,
-                                                    nlists,
-                                                    strtab,
-                                                    idx + 1u64,
-                                                    n2,
-                                                    s2 + 1u64,
-                                                    nsyms + 1u64
-                                                )
+                                                let strx: u32 = spos as u32;
+                                                let s1: u64 = match need_under == 1u64 {
+                                                    true -> {
+                                                        strtab[spos] = 0x5fu8;
+                                                        spos + 1u64
+                                                    },
+                                                    false -> spos
+                                                };
+                                                match name_slice.length >= strtab.length || s1 >= strtab.length - name_slice.length {
+                                                    true ->
+                                                        SymtabBuildResult {
+                                                            status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                                            nlist_len: 0u64,
+                                                            strtab_len: 0u64,
+                                                            nsyms: 0u64
+                                                        },
+                                                    false -> {
+                                                        let s2: u64 = copy_slice_at(name_slice, strtab, s1);
+                                                        strtab[s2] = 0u8;
+                                                        let n1: u64 = write_le_u32(nlists, npos, strx);
+                                                        nlists[n1] = 0x0eu8;
+                                                        nlists[n1 + 1u64] = n_sect;
+                                                        nlists[n1 + 2u64] = 0u8;
+                                                        nlists[n1 + 3u64] = 0u8;
+                                                        let n2: u64 = write_le_u64(nlists, n1 + 4u64, n_value);
+                                                        loop (
+                                                            pool,
+                                                            symbols,
+                                                            bss_sect,
+                                                            text_addr,
+                                                            data_addr,
+                                                            bss_addr,
+                                                            nlists,
+                                                            strtab,
+                                                            idx + 1u64,
+                                                            n2,
+                                                            s2 + 1u64,
+                                                            nsyms + 1u64
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -472,8 +482,7 @@ public machine emit_macho_executable_image(
                                 true -> {
                                     _ = copy_slice_at(data_bytes, out, p.data_offset);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             _ = copy_slice_at(rebase_bytes, out, p.rebase_offset);
                             _ = copy_slice_at(bind_bytes, out, p.bind_offset);
@@ -482,8 +491,7 @@ public machine emit_macho_executable_image(
                                     _ = copy_slice_at(symtab_bytes, out, p.symtab_offset);
                                     _ = copy_slice_at(strtab_bytes, out, p.strtab_offset);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match p.code_signature_offset <= 268435456u64 {
                                 false -> MachoEmitResult {

@@ -47,11 +47,12 @@ public machine relocation_field_geometry(
     kind: u8
 ) -> RelocationFieldGeometry {
     match kind {
+        0u8 -> RelocationFieldGeometry { byte_width: 8u64, mask: 18446744073709551615u64 },
+        1u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 4294967295u64 },
         2u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 1627389920u64 },
         3u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 4193280u64 },
         4u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 67108863u64 },
-        0u8 -> RelocationFieldGeometry { byte_width: 8u64, mask: 18446744073709551615u64 },
-        _ -> RelocationFieldGeometry { byte_width: 4u64, mask: 4294967295u64 }
+        _ -> RelocationFieldGeometry { byte_width: 0u64, mask: 0u64 }
     }
 }
 
@@ -645,26 +646,30 @@ public machine validate_final_text_relocation_envelope(
                     true -> collect_text(sec_len, relocs, i + 1u64, spans, count),
                     _ -> {
                         let geom: RelocationFieldGeometry = relocation_field_geometry(r.kind);
-                        match r.byte_width != geom.byte_width {
-                            true -> CollectRes { status: REL_ERR_WIDTH, count: count },
+                        match geom.byte_width == 0u64 {
+                            true -> CollectRes { status: REL_ERR_ARCH_MISMATCH, count: count },
                             _ ->
-                                match r.offset <= sec_len && sec_len - r.offset >= geom.byte_width {
-                                    false -> CollectRes { status: REL_ERR_OOB, count: count },
-                                    _ -> {
-                                        let next_c: u64 = append_span(
-                                            spans,
-                                            count,
-                                            SpanEntry {
-                                                offset: r.offset,
-                                                end: r.offset + geom.byte_width,
-                                                mask: geom.mask
+                                match r.byte_width != geom.byte_width {
+                                    true -> CollectRes { status: REL_ERR_WIDTH, count: count },
+                                    _ ->
+                                        match r.offset <= sec_len && sec_len - r.offset >= geom.byte_width {
+                                            false -> CollectRes { status: REL_ERR_OOB, count: count },
+                                            _ -> {
+                                                let next_c: u64 = append_span(
+                                                    spans,
+                                                    count,
+                                                    SpanEntry {
+                                                        offset: r.offset,
+                                                        end: r.offset + geom.byte_width,
+                                                        mask: geom.mask
+                                                    }
+                                                );
+                                                match next_c <= MAX_ENVELOPE_RELOCS {
+                                                    true -> collect_text(sec_len, relocs, i + 1u64, spans, next_c),
+                                                    _ -> CollectRes { status: REL_ERR_RANGE, count: count }
+                                                }
                                             }
-                                        );
-                                        match next_c <= MAX_ENVELOPE_RELOCS {
-                                            true -> collect_text(sec_len, relocs, i + 1u64, spans, next_c),
-                                            _ -> CollectRes { status: REL_ERR_RANGE, count: count }
                                         }
-                                    }
                                 }
                         }
                     }

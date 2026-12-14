@@ -59,9 +59,13 @@ public data PeHeaderInput [copy] {
 public machine pe_isa_machine(
     isa: u8
 ) -> u16 {
-    match isa == PE_ISA_AARCH64 {
-        true -> IMAGE_FILE_MACHINE_ARM64,
-        _ -> IMAGE_FILE_MACHINE_AMD64
+    match isa == PE_ISA_X86_64 {
+        true -> IMAGE_FILE_MACHINE_AMD64,
+        false ->
+            match isa == PE_ISA_AARCH64 {
+                true -> IMAGE_FILE_MACHINE_ARM64,
+                false -> 0u16
+            }
     }
 }
 
@@ -102,8 +106,7 @@ machine zero_range_8(
                     buf[i] = 0u8;
                     zero_range_8(buf, i + 1u64, end)
                 },
-                false -> {
-                }
+                false -> {}
             }
     }
 }
@@ -174,7 +177,8 @@ public machine write_pe_headers(
     input: PeHeaderInput
 ) -> |cb|::WriteResult {
     let total: u64 = 264u64;
-    match pos > 18446744073709551351u64 || buf.length < total || pos > buf.length - total {
+    let valid_isa: bool = input.isa == PE_ISA_X86_64 || input.isa == PE_ISA_AARCH64;
+    match !valid_isa || pos > 18446744073709551351u64 || buf.length < total || pos > buf.length - total {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
         false -> {
             let end_pos: u64 = pos + total;
@@ -296,8 +300,7 @@ public machine write_section_header(
                 buf[dst_pos] = name[byte_index];
                 copy_prefix(buf, dst_pos + 1u64, name, byte_index + 1u64, len)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
