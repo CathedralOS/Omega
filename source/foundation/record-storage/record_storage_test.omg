@@ -439,6 +439,24 @@ machine test_values_codecs_and_canonical_order(
     require_true(!|val|::canonical_key_order(@blob[..], @inv_spans[..], 2u64, @mutable bad_order[..]));
     mutable bad_entries: [|val|::KeyedEntry; 1] = [|val|::KeyedEntry { payload_id: 1u64, key_span: |val|::KeyByteSpan { start: 0u64, end: 10u64 } }];
     require_true(!|val|::sort_keyed_entries_in_place(@blob[..], @mutable bad_entries[..], 1u64));
+
+    // Invalid/OOB span comparisons must never return equality (0i8).
+    require_true(!|val|::compare_key_spans_checked(@blob[..], bad_spans[0u64], spans[0u64]).valid);
+    require_true(!|val|::compare_key_spans_checked(@blob[..], inv_spans[1u64], spans[0u64]).valid);
+    require_true(|val|::compare_key_spans(@blob[..], bad_spans[0u64], spans[0u64]) == |val|::KEY_CMP_INVALID);
+
+    // Order indices >= count (referencing unvalidated tail spans) and unsorted rosters must be rejected.
+    let tail_bad_spans: [|val|::KeyByteSpan; 3] = [
+        |val|::KeyByteSpan { start: 3u64, end: 6u64 },
+        |val|::KeyByteSpan { start: 6u64, end: 9u64 },
+        |val|::KeyByteSpan { start: 5u64, end: 2u64 }
+    ];
+    let oob_single_order: [u64; 1] = [2u64];
+    let oob_pair_order: [u64; 2] = [0u64, 2u64];
+    let unsorted_order: [u64; 3] = [0u64, 1u64, 2u64];
+    require_true(!|val|::sorted_keys_are_distinct(@blob[..], @tail_bad_spans[..], @oob_single_order[..], 1u64));
+    require_true(!|val|::sorted_keys_are_distinct(@blob[..], @tail_bad_spans[..], @oob_pair_order[..], 2u64));
+    require_true(!|val|::sorted_keys_are_distinct(@blob[..], @spans[..], @unsorted_order[..], 3u64));
 }
 
 machine test_varint_wire_limits(

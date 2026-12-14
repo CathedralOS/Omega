@@ -585,33 +585,51 @@ public machine mappings_remount(
 {
     match access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE {
         true -> MAP_ERR_INVALID_INPUT,
-        false -> {
-            let root: ResolveResult = mappings_resolve_entry(src, from, reject_colon);
-            match root.status != MAP_OK {
-                true -> root.status,
-                false ->
-                    match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
-                        true -> MAP_ERR_PERMISSION_DENIED,
-                        false -> {
-                            dst.count = 0u64;
-                            dst.pool_used = 0u64;
-                            let ins: u8 = mappings_insert(dst, to, new_root_backing_id, access, reject_colon);
-                            match ins != MAP_OK {
-                                true -> ins,
+        false ->
+            match src.count > MAX_MOUNTS {
+                true -> MAP_ERR_INVALID_INPUT,
+                false -> {
+                    let root: ResolveResult = mappings_resolve_entry(src, from, reject_colon);
+                    match root.status != MAP_OK {
+                        true -> root.status,
+                        false ->
+                            match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
+                                true -> MAP_ERR_PERMISSION_DENIED,
                                 false -> {
-                                    let from_pref_len: u64 = trim_trailing_slashes(from);
-                                    let to_pref_len: u64 = trim_trailing_slashes(to);
-                                    let n: u64 = match src.count <= MAX_MOUNTS {
-                                        true -> src.count,
-                                        false -> MAX_MOUNTS
-                                    };
-                                    copy_descendants(src, @from[0..from_pref_len], @to[0..to_pref_len], access, reject_colon, dst, 0u64, n)
+                                    mutable staged: DirectoryMappings = mappings_empty();
+                                    let ins: u8 = mappings_insert(@mutable staged, to, new_root_backing_id, access, reject_colon);
+                                    match ins != MAP_OK {
+                                        true -> ins,
+                                        false -> {
+                                            let from_pref_len: u64 = trim_trailing_slashes(from);
+                                            let to_pref_len: u64 = trim_trailing_slashes(to);
+                                            let st: u8 = copy_descendants(
+                                                src,
+                                                @from[0..from_pref_len],
+                                                @to[0..to_pref_len],
+                                                access,
+                                                reject_colon,
+                                                @mutable staged,
+                                                0u64,
+                                                src.count
+                                            );
+                                            match st != MAP_OK {
+                                                true -> st,
+                                                false -> {
+                                                    dst.count = staged.count;
+                                                    dst.pool_used = staged.pool_used;
+                                                    dst.entries = staged.entries;
+                                                    dst.pool = staged.pool;
+                                                    MAP_OK
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 
     machine copy_slice(
