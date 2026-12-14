@@ -221,6 +221,71 @@ fn dispatch_rejects_missing_or_doubled_arm_commas_at_the_offending_token() {
 }
 
 #[test]
+fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
+    use syntax_trees::expression::MatchFieldAction;
+
+    // Inspect the parsed names before resolution checks proof use and redeclarations.
+    let source = "match record {
+        Outer { expected, local } -> {
+            transition result {
+                Outcome::Success { tag: expected, value: local; selected: local } if local -> local,
+                _ -> local
+            }
+        }
+    }";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+    assert!(rest.is_empty());
+    let table = &trees.expressions;
+    let ExpressionNode::Match(outer) = table.expression(expression) else {
+        panic!("outer match");
+    };
+    let ExpressionNode::Block(block) = table.expression(table.match_arms(outer.arms)[0].value)
+    else {
+        panic!("block arm");
+    };
+    let statement = trees.statements.block_statements(block.statements)[0];
+    let dispatch = crate::tests::dispatch(&trees, statement);
+    let [success, fallback] = dispatch.arms.as_ref() else {
+        panic!("two arms")
+    };
+    let MatchPattern::Destructure(pattern) = success.patterns[0].pattern else {
+        panic!("case pattern")
+    };
+    let fields = table.match_fields(pattern.fields);
+    assert_eq!(fields.len(), 2);
+    for (field, name) in fields.iter().zip(["expected", "local"]) {
+        let MatchFieldAction::Equal(expected) = field.action else {
+            panic!("field equality");
+        };
+        assert!(
+            matches!(table.expression(expected), ExpressionNode::Member(member)
+            if member.member.as_str(&trees) == name)
+        );
+    }
+    let target = |arm: &syntax_trees::statement::DispatchArm| {
+        trees
+            .statements
+            .transition_target(arm.target)
+            .expression()
+            .unwrap()
+    };
+    for local in [pattern.guard, target(success)] {
+        assert!(
+            matches!(table.expression(local), ExpressionNode::Name { members, .. }
+            if table.identifier_path_members(*members)[0].as_str(&trees) == "local")
+        );
+    }
+    assert!(
+        matches!(table.expression(target(fallback)), ExpressionNode::Member(member)
+        if member.member.as_str(&trees) == "local")
+    );
+}
+
+#[test]
 fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
     let source = "match read() {
         outer_value -> match (outer_value, match outer_value { inner_value -> inner_value }) {
