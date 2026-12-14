@@ -7,6 +7,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use representations/layout.omg as lay;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations/imports.omg;
 
 public machine tok_kind(
     ts: @|lex|::TokenStream,
@@ -311,7 +312,7 @@ public machine parse_import(
             true -> {
                 let k: u16 = ts.tokens[i].kind;
                 transition {
-                    k == |lex|::TOK_SEMI -> emit_imp(src, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, tok_end(ts, last_tok), 0, 0),
+                    k == |lex|::TOK_SEMI -> finish_import(src, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, tok_end(ts, last_tok), 0, 0),
                     k == |lex|::TOK_AS -> parse_alias(src, ts, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s),
                     k == |lex|::TOK_COLON2 || k == |lex|::TOK_STAR -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[i].start),
                     _ -> walk(src, ts, i + 1, p_start, i, r_s, r_l, rel_s)
@@ -352,31 +353,48 @@ public machine parse_import(
         let a_s: u64 = tok_start(ts, a_idx);
         let a_e: u64 = tok_end(ts, a_idx);
         transition a_e > a_s {
-            true -> emit_imp(src, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, a_s, a_e - a_s),
+            true -> finish_import(src, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, a_s, a_e - a_s),
             _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, a_s)
         }
     }
 
-    machine emit_imp(
-        src: @[u8],
-        next_i: u64,
-        p_start: u64,
-        p_end: u64,
-        r_s: u64,
-        r_l: u64,
-        rel_s: u64,
-        rel_e: u64,
-        a_s: u64,
-        a_l: u64
+    machine finish_import(
+        source: @[u8],
+        next_token: u64,
+        path_start: u64,
+        path_end: u64,
+        root_start: u64,
+        root_length: u64,
+        relative_start: u64,
+        relative_end: u64,
+        alias_start: u64,
+        alias_length: u64
     ) -> ParsedImport {
-        let rel_l: u64 = match rel_e >= rel_s {
-            true -> rel_e - rel_s,
+        let relative_length: u64 = match relative_end >= relative_start {
+            true -> relative_end - relative_start,
             _ -> 0
         };
-        let path_ok: bool = p_end >= p_start && |arena|::is_logical_filename(src, rel_s, rel_l);
-        transition path_ok && rel_e >= 4 && rel_e < 2000000000 && rel_s <= rel_e - 4 && rel_e <= src.length {
-            true -> check_alias(src, next_i, p_start, p_end - p_start, r_s, r_l, rel_s, rel_l, rel_e - 4, a_s, a_l),
-            _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, p_start)
+        let path_ok: bool = path_end >= path_start && |arena|::is_logical_filename(source, relative_start, relative_length);
+        transition {
+            !path_ok || relative_end < 4 || relative_end >= 2000000000 || relative_start > relative_end - 4 || relative_end > source.length ->
+                invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, path_start),
+            root_start > source.length || root_length > source.length - root_start -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, path_start),
+            |imports|::is_packed_contract_import_path(@source[root_start..root_start + root_length], @source[relative_start..relative_end]) ->
+                invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, path_start),
+            _ ->
+                check_alias(
+                    source,
+                    next_token,
+                    path_start,
+                    path_end - path_start,
+                    root_start,
+                    root_length,
+                    relative_start,
+                    relative_length,
+                    relative_end - 4,
+                    alias_start,
+                    alias_length
+                )
         }
     }
 

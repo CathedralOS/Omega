@@ -1,3 +1,60 @@
+use {compiler_foundation}/language-core/inline_assembly.omg;
+
+const PATH_SEPARATOR: u8 = 47u8;
+
+// An explicit root is stored without braces. Otherwise the first path
+// component names the root. Both forms keep the .omg extension.
+public machine is_packed_contract_import_path(
+    root: @[u8],
+    path: @[u8]
+) -> bool {
+    let expected: @[u8] = |inline_assembly|::asm_packed_integer_contracts_root();
+    let count: u64 = |inline_assembly|::asm_packed_integer_contracts_component_count();
+    transition {
+        root.length > 0 -> root.length == expected.length && starts_with(root, expected, 0) && matches_components(path, 0, count),
+        path.length <= expected.length || path[expected.length] != PATH_SEPARATOR -> false,
+        _ -> starts_with(path, expected, 0) && matches_components(@path[expected.length + 1..], 0, count)
+    }
+
+    machine matches_components(
+        path: @[u8],
+        index: u64,
+        count: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        transition index == count {
+            true -> path.length == 4 && starts_with(path, ".omg", 0),
+            false -> {
+                let component: @[u8] = |inline_assembly|::asm_packed_integer_contracts_component_at(index);
+                let end: u64 = component.length;
+                transition {
+                    end >= path.length || !starts_with(path, component, 0) -> false,
+                    index + 1 == count -> matches_components(@path[end..], index + 1, count),
+                    path[end] != PATH_SEPARATOR -> false,
+                    _ -> matches_components(@path[end + 1..], index + 1, count)
+                }
+            }
+        }
+    }
+
+    machine starts_with(
+        text: @[u8],
+        prefix: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= prefix.length
+        terminates by prefix.length - offset
+    {
+        transition {
+            offset == prefix.length -> true,
+            offset >= text.length || text[offset] != prefix[offset] -> false,
+            _ -> starts_with(text, prefix, offset + 1)
+        }
+    }
+}
+
 // File aliases are nonempty and arrive in source order. A zero length
 // leaves both diagnostic sites invalid, even when offset zero is valid.
 public data DuplicateAlias [copy] {

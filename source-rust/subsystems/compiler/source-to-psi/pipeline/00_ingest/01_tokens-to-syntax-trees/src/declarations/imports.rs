@@ -92,6 +92,24 @@ fn file_component<'tokens, 'source>(
     Ok((input.name_until(rest), rest))
 }
 
+fn is_packed_contract_import_path(trees: &SyntaxTrees, import: &UseItem) -> bool {
+    use language_core::inline_assembly::{
+        PACKED_INTEGER_CONTRACTS_COMPONENTS, PACKED_INTEGER_CONTRACTS_ROOT,
+    };
+
+    let components = trees.items.identifier_path_members(import.components);
+    let (root, components) = match (&import.root, components) {
+        (Some(root), path) | (None, [root, path @ ..]) => (root, path),
+        (None, []) => return false,
+    };
+    components.len() == PACKED_INTEGER_CONTRACTS_COMPONENTS.len()
+        && root.as_str(trees) == PACKED_INTEGER_CONTRACTS_ROOT
+        && components
+            .iter()
+            .map(|component| component.as_str(trees))
+            .eq(PACKED_INTEGER_CONTRACTS_COMPONENTS)
+}
+
 /// Core's packed-integer instruction contracts are reached only through `asm`.
 /// A written import of that file would turn the instructions back into
 /// ordinary callable core API.
@@ -99,34 +117,11 @@ pub(crate) fn reject_packed_contract_imports(
     trees: &SyntaxTrees,
     roots: &syntax_trees::ParsedRootItems,
 ) -> Result<(), ParseError> {
-    use language_core::inline_assembly::{
-        PACKED_INTEGER_CONTRACTS_COMPONENTS, PACKED_INTEGER_CONTRACTS_ROOT,
-    };
     for handle in &roots.items[roots.import_range.clone()] {
         let syntax_trees::item::Item::Use(import) = trees.root_item(*handle) else {
             continue;
         };
-        let root = import.root.as_ref().map(|name| name.as_str(trees));
-        let components = trees.items.identifier_path_members(import.components);
-        let names_contracts = match root {
-            Some(root) => {
-                root == PACKED_INTEGER_CONTRACTS_ROOT
-                    && components.len() == PACKED_INTEGER_CONTRACTS_COMPONENTS.len()
-                    && components
-                        .iter()
-                        .zip(PACKED_INTEGER_CONTRACTS_COMPONENTS)
-                        .all(|(component, expected)| component.as_str(trees) == expected)
-            }
-            None => {
-                components.len() == PACKED_INTEGER_CONTRACTS_COMPONENTS.len() + 1
-                    && components[0].as_str(trees) == PACKED_INTEGER_CONTRACTS_ROOT
-                    && components[1..]
-                        .iter()
-                        .zip(PACKED_INTEGER_CONTRACTS_COMPONENTS)
-                        .all(|(component, expected)| component.as_str(trees) == expected)
-            }
-        };
-        if names_contracts {
+        if is_packed_contract_import_path(trees, import) {
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
                 "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead",

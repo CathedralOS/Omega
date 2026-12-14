@@ -309,30 +309,17 @@ machine test_import_packed_contracts()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
-    let rooted_components: [u64; 8] = [
-        |rules|::PATH_SEGMENT_LANGUAGE,
-        |rules|::PATH_SEGMENT_CORE,
-        |rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|rules|::is_packed_contract_import_path(true, |rules|::PATH_SEGMENT_OMEGA, rooted_components, 3u64));
-    assert_true(!|rules|::is_packed_contract_import_path(true, |rules|::PATH_SEGMENT_OTHER, rooted_components, 3u64));
-
-    let unrooted_components: [u64; 8] = [
-        |rules|::PATH_SEGMENT_OMEGA,
-        |rules|::PATH_SEGMENT_LANGUAGE,
-        |rules|::PATH_SEGMENT_CORE,
-        |rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|rules|::is_packed_contract_import_path(false, 0u64, unrooted_components, 4u64));
+    let relative: @[u8] = "language/core/hardware/assembly_packed_integer.omg";
+    assert_true(|imports|::is_packed_contract_import_path("omega", relative));
+    assert_true(|imports|::is_packed_contract_import_path("", "omega/language/core/hardware/assembly_packed_integer.omg"));
+    assert_true(!|imports|::is_packed_contract_import_path("other", relative));
+    assert_true(!|imports|::is_packed_contract_import_path("", relative));
+    assert_true(!|imports|::is_packed_contract_import_path("omega", "language/core/assembly_packed_integer.omg"));
+    assert_true(!|imports|::is_packed_contract_import_path("", "omega/language/core/assembly_packed_integer.omg"));
+    assert_true(!|imports|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer_extra.omg"));
+    assert_true(!|imports|::is_packed_contract_import_path("", "omegaXlanguage/core/hardware/assembly_packed_integer.omg"));
+    assert_true(!|imports|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer"));
+    assert_true(!|imports|::is_packed_contract_import_path("", ""));
 }
 
 machine test_file_aliases_follow_spelling_then_source_order()
