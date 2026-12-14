@@ -47,11 +47,10 @@ public machine validate_strictly_increasing_keys(
     keys: @[u64],
     count: u64
 ) -> bool {
-    let bound: u64 = match count <= keys.length {
-        true -> count,
-        false -> keys.length
-    };
-    strictly_increasing_step(keys, bound, 0u64)
+    match count > keys.length {
+        true -> false,
+        false -> strictly_increasing_step(keys, count, 0u64)
+    }
 }
 
 public machine validate_targets(
@@ -106,6 +105,25 @@ machine binary_search_u64_step(
     }
 }
 
+machine slice_contains_u64(
+    values: @[u64],
+    len: u64,
+    index: u64,
+    needle: u64
+) -> bool
+    requires len <= values.length && index <= len
+    terminates by len - index
+{
+    transition index < len {
+        false -> false,
+        true ->
+            match values[index] == needle {
+                true -> true,
+                false -> slice_contains_u64(values, len, index + 1u64, needle)
+            }
+    }
+}
+
 machine match_resume_step(
     requested_keys: @[u64],
     requested_bound: u64,
@@ -115,14 +133,18 @@ machine match_resume_step(
     out_matched: @mutable [u64],
     matched_len: u64
 ) -> u64
-    requires requested_bound <= requested_keys.length, index <= accepted_bound
+    requires requested_bound <= requested_keys.length
+    requires accepted_bound <= accepted_pkgs.length
+    requires index <= accepted_bound
+    requires matched_len <= out_matched.length
     terminates by accepted_bound - index
 {
-    match index >= accepted_bound || index >= accepted_pkgs.length {
+    transition index >= accepted_bound {
         true -> matched_len,
         false -> {
             let pkg: u64 = accepted_pkgs[index];
-            let next_len: u64 = match binary_search_u64_step(requested_keys, 0u64, requested_bound, pkg) {
+            let already_matched: bool = slice_contains_u64(@out_matched[..], matched_len, 0u64, pkg);
+            let next_len: u64 = match !already_matched && binary_search_u64_step(requested_keys, 0u64, requested_bound, pkg) {
                 true ->
                     match matched_len >= out_matched.length {
                         true -> matched_len,
@@ -150,38 +172,52 @@ public machine match_resume_updates(
     match !has_refresh {
         true -> ResumeMatchResult { status: ResumeMatchStatus::RefreshAll, matched_count: 0u64 },
         false ->
-            match requested_count == 0u64 {
+            match requested_count > requested_keys.length {
                 true -> ResumeMatchResult {
-                        status: ResumeMatchStatus::SelectedMatched,
+                        status: ResumeMatchStatus::SelectionDiffers,
                         matched_count: 0u64
                     },
                 false ->
-                    match !has_accepted {
+                    match requested_count == 0u64 {
                         true -> ResumeMatchResult {
-                                status: ResumeMatchStatus::MissingAcceptedGraph,
+                                status: ResumeMatchStatus::SelectedMatched,
                                 matched_count: 0u64
                             },
-                        false -> {
-                            let req_bound: u64 = match requested_count <= requested_keys.length {
-                                true -> requested_count,
-                                false -> requested_keys.length
-                            };
-                            let acc_bound: u64 = match accepted_count <= accepted_pkgs.length {
-                                true -> accepted_count,
-                                false -> accepted_pkgs.length
-                            };
-                            let matched: u64 = match_resume_step(requested_keys, req_bound, accepted_pkgs, acc_bound, 0u64, out_matched, 0u64);
-                            match matched == requested_count {
+                        false ->
+                            match !has_accepted {
                                 true -> ResumeMatchResult {
-                                        status: ResumeMatchStatus::SelectedMatched,
-                                        matched_count: matched
+                                        status: ResumeMatchStatus::MissingAcceptedGraph,
+                                        matched_count: 0u64
                                     },
-                                false -> ResumeMatchResult {
-                                        status: ResumeMatchStatus::SelectionDiffers,
-                                        matched_count: matched
+                                false ->
+                                    match accepted_count > accepted_pkgs.length || !validate_strictly_increasing_keys(requested_keys, requested_count) {
+                                        true -> ResumeMatchResult {
+                                                status: ResumeMatchStatus::SelectionDiffers,
+                                                matched_count: 0u64
+                                            },
+                                        false -> {
+                                            let matched: u64 = match_resume_step(
+                                                requested_keys,
+                                                requested_count,
+                                                accepted_pkgs,
+                                                accepted_count,
+                                                0u64,
+                                                out_matched,
+                                                0u64
+                                            );
+                                            match matched == requested_count {
+                                                true -> ResumeMatchResult {
+                                                        status: ResumeMatchStatus::SelectedMatched,
+                                                        matched_count: matched
+                                                    },
+                                                false -> ResumeMatchResult {
+                                                        status: ResumeMatchStatus::SelectionDiffers,
+                                                        matched_count: matched
+                                                    }
+                                            }
+                                        }
                                     }
                             }
-                        }
                     }
             }
     }

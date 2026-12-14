@@ -14,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -242,6 +241,32 @@ public machine test_policy_source_membership_and_owner_validation()
         _ -> false
     };
     require_true(is_oom);
+
+    // Oversized pkg_count or baseline_count fails closed in both unbudgeted and budgeted validators.
+    let v_oob_pkg: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 4u64, @valid_baselines[..], 3u64);
+    let is_oob_pkg: bool = match v_oob_pkg {
+        |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
+        _ -> false
+    };
+    require_true(is_oob_pkg);
+    let v_oob_base: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 3u64, @valid_baselines[..], 4u64);
+    let is_oob_base: bool = match v_oob_base {
+        |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
+        _ -> false
+    };
+    require_true(is_oob_base);
+    let s_oob: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(
+        @mutable unsorted_pkgs[..],
+        3u64,
+        @mutable unsorted_bases[..],
+        5u64,
+        4096u64
+    );
+    let is_s_oob: bool = match s_oob.verdict {
+        |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
+        _ -> false
+    };
+    require_true(is_s_oob);
 
     // Sufficient budget sorts once and validates cleanly; second pass skips both sorts.
     let s_unsorted: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(

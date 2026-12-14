@@ -66,11 +66,10 @@ public machine binary_search_u64(
     count: u64,
     needle: u64
 ) -> bool {
-    let bound: u64 = match count <= sorted_ids.length {
-        true -> count,
-        false -> sorted_ids.length
-    };
-    binary_search_u64_step(sorted_ids, 0u64, bound, needle)
+    match count > sorted_ids.length {
+        true -> false,
+        false -> binary_search_u64_step(sorted_ids, 0u64, count, needle)
+    }
 }
 
 machine lower_bound_baseline_step(
@@ -134,14 +133,15 @@ public machine has_matching_owner_in_context(
     owner_pkg: u64,
     context_id: u32
 ) -> bool {
-    let bound: u64 = match count <= sorted_baselines.length {
-        true -> count,
-        false -> sorted_baselines.length
-    };
-    let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, bound, owner_pkg);
-    match start > bound {
+    match count > sorted_baselines.length {
         true -> false,
-        false -> scan_owner_context(sorted_baselines, bound, start, owner_pkg, context_id)
+        false -> {
+            let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
+            match start > count {
+                true -> false,
+                false -> scan_owner_context(sorted_baselines, count, start, owner_pkg, context_id)
+            }
+        }
     }
 }
 
@@ -177,15 +177,13 @@ public machine validate_policy_source_membership(
     sorted_baselines: @[PolicyBaselineRow],
     baseline_count: u64
 ) -> MembershipVerdict {
-    match baseline_count == 0u64 {
-        true -> MembershipVerdict::Valid,
-        false -> {
-            let bound: u64 = match baseline_count <= sorted_baselines.length {
-                true -> baseline_count,
-                false -> sorted_baselines.length
-            };
-            validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, bound, 0u64)
-        }
+    match pkg_count > sorted_packages.length || baseline_count > sorted_baselines.length {
+        true -> MembershipVerdict::AllocationLimitExceeded,
+        false ->
+            match baseline_count == 0u64 {
+                true -> MembershipVerdict::Valid,
+                false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, baseline_count, 0u64)
+            }
     }
 }
 
@@ -247,8 +245,7 @@ machine sort_u64_if_needed(
                 shift(values, key, i);
                 outer(values, bound, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -338,8 +335,7 @@ machine sort_baselines_if_needed(
                 shift(rows, key, i);
                 outer(rows, bound, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -406,35 +402,26 @@ public machine validate_policy_source_membership_budgeted(
     baseline_count: u64,
     maximum_owned_bytes: u64
 ) -> MembershipIndexStats {
-    let p_bound: u64 = match pkg_count <= packages.length {
-        true -> pkg_count,
-        false -> packages.length
-    };
-    let b_bound: u64 = match baseline_count <= baselines.length {
-        true -> baseline_count,
-        false -> baselines.length
-    };
-    match b_bound == 0u64 {
+    match pkg_count > packages.length || baseline_count > baselines.length {
         true ->
             MembershipIndexStats {
-                verdict: MembershipVerdict::Valid,
-                remaining_owned_bytes: maximum_owned_bytes,
+                verdict: MembershipVerdict::AllocationLimitExceeded,
+                remaining_owned_bytes: 0u64,
                 sorted_packages_performed: false,
                 sorted_baselines_performed: false
             },
-        false -> {
-            let pkg_charge: IndexChargeResult = charge_index_budget(maximum_owned_bytes, p_bound, PACKAGE_IDENTITY_ENTRY_BYTES);
-            match !pkg_charge.ok {
+        false ->
+            match baseline_count == 0u64 {
                 true ->
                     MembershipIndexStats {
-                        verdict: MembershipVerdict::AllocationLimitExceeded,
-                        remaining_owned_bytes: 0u64,
+                        verdict: MembershipVerdict::Valid,
+                        remaining_owned_bytes: maximum_owned_bytes,
                         sorted_packages_performed: false,
                         sorted_baselines_performed: false
                     },
                 false -> {
-                    let base_charge: IndexChargeResult = charge_index_budget(pkg_charge.remaining, b_bound, BASELINE_INDEX_ENTRY_BYTES);
-                    match !base_charge.ok {
+                    let pkg_charge: IndexChargeResult = charge_index_budget(maximum_owned_bytes, pkg_count, PACKAGE_IDENTITY_ENTRY_BYTES);
+                    match !pkg_charge.ok {
                         true ->
                             MembershipIndexStats {
                                 verdict: MembershipVerdict::AllocationLimitExceeded,
@@ -443,19 +430,30 @@ public machine validate_policy_source_membership_budgeted(
                                 sorted_baselines_performed: false
                             },
                         false -> {
-                            let did_sort_pkgs: bool = sort_u64_if_needed(packages, p_bound);
-                            let did_sort_bases: bool = sort_baselines_if_needed(baselines, b_bound);
-                            let verdict: MembershipVerdict = validate_baselines_step(@packages[..], p_bound, @baselines[..], b_bound, 0u64);
-                            MembershipIndexStats {
-                                verdict: verdict,
-                                remaining_owned_bytes: base_charge.remaining,
-                                sorted_packages_performed: did_sort_pkgs,
-                                sorted_baselines_performed: did_sort_bases
+                            let base_charge: IndexChargeResult = charge_index_budget(pkg_charge.remaining, baseline_count, BASELINE_INDEX_ENTRY_BYTES);
+                            match !base_charge.ok {
+                                true ->
+                                    MembershipIndexStats {
+                                        verdict: MembershipVerdict::AllocationLimitExceeded,
+                                        remaining_owned_bytes: 0u64,
+                                        sorted_packages_performed: false,
+                                        sorted_baselines_performed: false
+                                    },
+                                false -> {
+                                    let did_sort_pkgs: bool = sort_u64_if_needed(packages, pkg_count);
+                                    let did_sort_bases: bool = sort_baselines_if_needed(baselines, baseline_count);
+                                    let verdict: MembershipVerdict = validate_baselines_step(@packages[..], pkg_count, @baselines[..], baseline_count, 0u64);
+                                    MembershipIndexStats {
+                                        verdict: verdict,
+                                        remaining_owned_bytes: base_charge.remaining,
+                                        sorted_packages_performed: did_sort_pkgs,
+                                        sorted_baselines_performed: did_sort_bases
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
