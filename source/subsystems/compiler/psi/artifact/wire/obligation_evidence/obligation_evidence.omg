@@ -648,14 +648,16 @@ public machine names_one_site(
     machine_goals: @MachineEvidenceGoals,
     site: ExecutionSite
 ) -> bool {
-    let sc: u64 = match machine_goals.site_count > MAX_SITES_PER_MACHINE {
-        true -> MAX_SITES_PER_MACHINE,
-        _ -> machine_goals.site_count
-    };
-    let pos: u64 = pp(machine_goals, 0, sc, site);
-    match pos < sc && site_eq(machine_goals.sites[pos], site) {
-        true -> pos + 1 >= sc || !site_eq(machine_goals.sites[pos + 1], site),
-        _ -> false
+    match machine_goals.site_count > MAX_SITES_PER_MACHINE {
+        true -> false,
+        _ -> {
+            let sc: u64 = machine_goals.site_count;
+            let pos: u64 = pp(machine_goals, 0, sc, site);
+            match pos < sc && site_eq(machine_goals.sites[pos], site) {
+                true -> pos + 1 >= sc || !site_eq(machine_goals.sites[pos + 1], site),
+                _ -> false
+            }
+        }
     }
 
     machine pp(
@@ -686,25 +688,27 @@ public machine names_one_site(
 }
 
 // Returns the unique goal index in `machine_goals.goals[0..goal_count]` (sorted by `obligation_id`),
-// or `MAX_GOALS_PER_MACHINE` when absent or ambiguous.
+// or `MAX_GOALS_PER_MACHINE` when absent, ambiguous, or `goal_count` exceeds capacity.
 public machine unique_goal_index(
     machine_goals: @MachineEvidenceGoals,
     obligation_id: u64
 ) -> u64
     ensures result <= MAX_GOALS_PER_MACHINE
 {
-    let gc: u64 = match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
+    match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
         true -> MAX_GOALS_PER_MACHINE,
-        _ -> machine_goals.goal_count
-    };
-    let pos: u64 = pp(machine_goals, 0, gc, obligation_id);
-    match pos < gc && machine_goals.goals[pos].obligation_id == obligation_id {
-        true ->
-            match pos + 1 >= gc || machine_goals.goals[pos + 1].obligation_id != obligation_id {
-                true -> pos,
+        _ -> {
+            let gc: u64 = machine_goals.goal_count;
+            let pos: u64 = pp(machine_goals, 0, gc, obligation_id);
+            match pos < gc && machine_goals.goals[pos].obligation_id == obligation_id {
+                true ->
+                    match pos + 1 >= gc || machine_goals.goals[pos + 1].obligation_id != obligation_id {
+                        true -> pos,
+                        _ -> MAX_GOALS_PER_MACHINE
+                    },
                 _ -> MAX_GOALS_PER_MACHINE
-            },
-        _ -> MAX_GOALS_PER_MACHINE
+            }
+        }
     }
 
     machine pp(

@@ -185,6 +185,15 @@ machine test_validate_and_fingerprint_positive_and_negative()
     bundle.seals[2].obligation_id = 999;
     let unowned: |oe|::ValidationOutcome = |oe|::validate_all_seals(@table, @bundle, false);
     require_true(unowned.status == |oe|::VALIDATE_UNOWNED_SEAL && unowned.machine_id == 20 && unowned.obligation_id == 999);
+
+    // Negative twin 4: oversized site_count / goal_count fail closed instead of clamping to capacity.
+    mutable oversized: |oe|::MachineEvidenceGoals = table.machines[1];
+    require_true(|oe|::names_one_site(@oversized, |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 }));
+    require_true(|oe|::unique_goal_index(@oversized, 7) == 0);
+    oversized.site_count = |oe|::MAX_SITES_PER_MACHINE + 1;
+    require_true(!|oe|::names_one_site(@oversized, |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 }));
+    oversized.goal_count = |oe|::MAX_GOALS_PER_MACHINE + 1;
+    require_true(|oe|::unique_goal_index(@oversized, 7) == |oe|::MAX_GOALS_PER_MACHINE);
 }
 
 machine test_projection_scope_and_dormant_validation()
