@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -66,6 +65,9 @@ machine test_project_orchestration_checks(
     require_true(|po|::admit_root_declaration_kind(|po|::OPEN_PRODUCT, |po|::DECL_WORKSPACE) == |po|::ROOT_DECL_ERR_PRODUCT_CATALOG);
     require_true(|po|::admit_root_declaration_kind(|po|::OPEN_MEMBER, |po|::DECL_NONE) == |po|::ROOT_DECL_ERR_MEMBER_ANONYMOUS);
     require_true(|po|::admit_root_declaration_kind(|po|::OPEN_PRODUCT, |po|::DECL_PACKAGE) == |po|::ROOT_DECL_OK_PRODUCT);
+    // Negative twins: unknown open_purpose (>= 3) or unknown decl_kind (>= 5) fail closed.
+    require_true(|po|::admit_root_declaration_kind(99, |po|::DECL_PACKAGE) == |po|::ROOT_DECL_ERR_INVALID_INPUT);
+    require_true(|po|::admit_root_declaration_kind(|po|::OPEN_PRODUCT, 99) == |po|::ROOT_DECL_ERR_INVALID_INPUT);
 
     require_true(|po|::can_open_shared_product(false, 0, true));
     require_true(!|po|::can_open_shared_product(true, 0, true));
@@ -73,16 +75,24 @@ machine test_project_orchestration_checks(
 
     // Canonical target deduplication (including <= 1 fast path)
     bufs.profiles[0] = 30;
-    let one: u64 = |po|::canonicalize_target_profiles(@bufs.profiles[0..1], @mutable bufs.canon_targets[..]);
-    require_true(one == 1 && bufs.canon_targets[0] == 30);
+    let one: |po|::TargetProfileCanonResult = |po|::canonicalize_target_profiles(@bufs.profiles[0..1], @mutable bufs.canon_targets[..]);
+    require_true(one.ok && one.count == 1 && bufs.canon_targets[0] == 30);
+
+    // Negative twin: 0-capacity output buffer fails closed on 1-element fast path.
+    let zero_cap: |po|::TargetProfileCanonResult = |po|::canonicalize_target_profiles(@bufs.profiles[0..1], @mutable bufs.canon_targets[0..0]);
+    require_true(!zero_cap.ok && zero_cap.count == 0);
 
     bufs.profiles[0] = 30;
     bufs.profiles[1] = 10;
     bufs.profiles[2] = 30;
     bufs.profiles[3] = 20;
-    let three: u64 = |po|::canonicalize_target_profiles(@bufs.profiles[..], @mutable bufs.canon_targets[..]);
-    require_true(three == 3);
+    let three: |po|::TargetProfileCanonResult = |po|::canonicalize_target_profiles(@bufs.profiles[..], @mutable bufs.canon_targets[..]);
+    require_true(three.ok && three.count == 3);
     require_true(bufs.canon_targets[0] == 10 && bufs.canon_targets[1] == 20 && bufs.canon_targets[2] == 30);
+
+    // Negative twin: 2-capacity output buffer fails closed instead of silently dropping the 3rd distinct target.
+    let overflow: |po|::TargetProfileCanonResult = |po|::canonicalize_target_profiles(@bufs.profiles[..], @mutable bufs.canon_targets[0..2]);
+    require_true(!overflow.ok);
 }
 
 machine test_lock_target_and_package_lock_validation(
@@ -121,6 +131,15 @@ machine test_lock_target_and_package_lock_validation(
     };
 
     require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 999, 999) == |po|::LOCK_OK);
+
+    // Negative twin: unknown purpose (>= 2) matching in both roster and occurrence must not bypass product target validation.
+    bufs.roster[0].purpose = 99;
+    bufs.occurrences[0].purpose = 99;
+    bufs.occurrences[0].target_id = 777;
+    require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 999, 999) == |po|::LOCK_ERR_OCCURRENCE_COVERAGE);
+    bufs.roster[0].purpose = |po|::PURPOSE_PRODUCT;
+    bufs.occurrences[0].purpose = |po|::PURPOSE_PRODUCT;
+    bufs.occurrences[0].target_id = 5;
 
     // Decision fingerprint mismatch rejected
     require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 998, 999) == |po|::LOCK_ERR_DECISION_SOURCE_MISMATCH);

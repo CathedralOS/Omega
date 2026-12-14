@@ -291,13 +291,18 @@ machine insert_req_sorted_shift(
     }
 }
 
+public data UpsertCountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 public machine upsert_prepared_request(
     entries: @mutable [RequestEntry],
     count: u64,
     entry: RequestEntry
-) -> u64
+) -> UpsertCountResult
     requires count <= entries.length
-    ensures result <= entries.length
+    ensures result.count <= entries.length
 {
     // O(1) ascending append fast path matching `services.rs::SourceServices::dependency`
     transition count == 0 {
@@ -305,9 +310,9 @@ public machine upsert_prepared_request(
             transition count < entries.length {
                 true -> {
                     entries[0] = entry;
-                    1
+                    UpsertCountResult { ok: true, count: 1 }
                 },
-                false -> 0
+                false -> UpsertCountResult { ok: false, count: 0 }
             }
         },
         false -> {
@@ -317,9 +322,9 @@ public machine upsert_prepared_request(
                     transition count < entries.length {
                         true -> {
                             entries[count] = entry;
-                            count + 1
+                            UpsertCountResult { ok: true, count: count + 1 }
                         },
-                        false -> count
+                        false -> UpsertCountResult { ok: false, count: count }
                     }
                 },
                 false -> {
@@ -329,18 +334,18 @@ public machine upsert_prepared_request(
                             transition existing.value < entries.length {
                                 true -> {
                                     entries[existing.value] = entry;
-                                    count
+                                    UpsertCountResult { ok: true, count: count }
                                 },
-                                false -> count
+                                false -> UpsertCountResult { ok: false, count: count }
                             }
                         },
                         false -> {
                             transition count < entries.length {
                                 true -> {
                                     let _pos: u64 = insert_req_sorted_shift(entries, entry, count);
-                                    count + 1
+                                    UpsertCountResult { ok: true, count: count + 1 }
                                 },
-                                false -> count
+                                false -> UpsertCountResult { ok: false, count: count }
                             }
                         }
                     }
@@ -468,9 +473,9 @@ public machine record_completed_dependency(
     entries: @mutable [CompletedDependencyEntry],
     count: u64,
     entry: CompletedDependencyEntry
-) -> u64
+) -> UpsertCountResult
     requires count <= entries.length
-    ensures result <= entries.length
+    ensures result.count <= entries.length
 {
     // O(1) ascending append fast path matching `services.rs::DependencyProducts::record_completed`
     transition count == 0 {
@@ -478,9 +483,9 @@ public machine record_completed_dependency(
             transition count < entries.length {
                 true -> {
                     entries[0] = entry;
-                    1
+                    UpsertCountResult { ok: true, count: 1 }
                 },
-                false -> 0
+                false -> UpsertCountResult { ok: false, count: 0 }
             }
         },
         false -> {
@@ -490,9 +495,9 @@ public machine record_completed_dependency(
                     transition count < entries.length {
                         true -> {
                             entries[count] = entry;
-                            count + 1
+                            UpsertCountResult { ok: true, count: count + 1 }
                         },
-                        false -> count
+                        false -> UpsertCountResult { ok: false, count: count }
                     }
                 },
                 false -> {
@@ -502,18 +507,18 @@ public machine record_completed_dependency(
                             transition existing.value < entries.length {
                                 true -> {
                                     entries[existing.value] = entry;
-                                    count
+                                    UpsertCountResult { ok: true, count: count }
                                 },
-                                false -> count
+                                false -> UpsertCountResult { ok: false, count: count }
                             }
                         },
                         false -> {
                             transition count < entries.length {
                                 true -> {
                                     let _pos: u64 = insert_completed_sorted_shift(entries, entry, count);
-                                    count + 1
+                                    UpsertCountResult { ok: true, count: count + 1 }
                                 },
-                                false -> count
+                                false -> UpsertCountResult { ok: false, count: count }
                             }
                         }
                     }
@@ -891,8 +896,7 @@ machine shift_u64_right(
             buf[dst] = buf[prev];
             shift_u64_right(buf, prev, slot)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -910,8 +914,7 @@ machine copy_u64_prefix(
             dst[idx] = src[idx];
             copy_u64_prefix(dst, src, count, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -1155,8 +1158,7 @@ machine clear_frame_buckets(
             buckets[bucket_index] = FRAME_BUCKET_EMPTY;
             clear_frame_buckets(buckets, bucket_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -1234,13 +1236,11 @@ machine seed_frame_buckets(
                 true -> {
                     buckets[outcome.bucket_slot] = existing_index;
                 },
-                false -> {
-                }
+                false -> {}
             };
             seed_frame_buckets(frame, frame_count, existing_index + 1u64, buckets)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
