@@ -13,7 +13,6 @@ public data Literal [copy] {
     recognized: bool;
     ok: bool;
     negative: bool;
-    suffix: u8;
     magnitude: u64;
     type_start: u64;
     type_length: u64;
@@ -71,7 +70,6 @@ public machine read_literal(
                                         ok: true,
                                         negative: signed && parsed.val != 0,
                                         magnitude: parsed.val,
-                                        suffix: parsed.suf_kind,
                                         type_start: after - length,
                                         type_length: length
                                     }
@@ -88,7 +86,7 @@ public machine read_literal(
                 let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, target.start, target.len);
                 let source_ty: u16 = |ptab|::resolve_stream_scalar_ty(src, operand.type_start, operand.type_length);
                 transition {
-                    |psi|::int_bit_width(ty) < 2 -> Literal { .. },
+                    !|scalars|::fixed_integer(ty) -> Literal { .. },
                     (operand.type_length > 0 && (source_ty == 0 || !|scalars|::fits(operand.magnitude, source_ty, operand.negative))) || !|scalars|::fits(operand.magnitude, ty, operand.negative) ->
                         Literal { recognized: true, .. },
                     _ ->
@@ -103,7 +101,6 @@ public machine read_literal(
                                 ok: true,
                                 negative: operand.negative,
                                 magnitude: operand.magnitude,
-                                suffix: |lex|::INT_SUF_NONE,
                                 type_start: target.start,
                                 type_length: target.len
                             }
@@ -147,7 +144,7 @@ public machine begin(
     length: u64
 ) -> Evaluation {
     let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, start, length);
-    let fixed_width: bool = |psi|::int_bit_width(ty) >= 2;
+    let fixed_width: bool = |scalars|::fixed_integer(ty);
     Evaluation {
         type_start: start,
         type_length: length,
@@ -187,10 +184,10 @@ machine record_number(
             let after: u64 = token.start + token.len;
             match length > 0 && length <= after {
                 true -> {
-                    let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, after - length, length);
+                    let ty: u16 = |scalars|::suffix_to_type(parsed.suf_kind);
                     state.spellings[slot] = Spelling { start: after - length, length: length };
                     state.values[slot] = |scalars|::integer(parsed.val, negative, ty);
-                    state.exact = state.exact && |psi|::int_bit_width(ty) >= 2 && state.values[slot].ok;
+                    state.exact = state.exact && |scalars|::fixed_integer(ty) && state.values[slot].ok;
                 },
                 _ -> {
                     state.exact = false;
@@ -297,7 +294,7 @@ machine bitwise(
     let second: u64 = |scalars|::word(right);
     transition {
         !left.ok || !right.ok || left.exact.valid != 0 || right.exact.valid != 0 -> |scalars|::Operand { .. },
-        width < 2 || width > 64 || !|scalars|::fits(left.val, carrier, left.negative) -> |scalars|::Operand { .. },
+        width == 0 || width > 64 || carrier == |psi|::TY_BOOL || !|scalars|::fits(left.val, carrier, left.negative) -> |scalars|::Operand { .. },
         shift && (right.negative || second >= width) -> |scalars|::Operand { .. },
         !shift && ((right.carrier != 0 && right.carrier != carrier) || !|scalars|::fits(right.val, carrier, right.negative)) -> |scalars|::Operand { .. },
         op == 5 && second < 64 -> {
@@ -464,7 +461,7 @@ public machine record_integer(
         true -> |scalars|::integer(operand.val, !operand.negative, carrier), _ -> operand
     }
     ;
-    state.exact = state.exact && |psi|::int_bit_width(carrier) >= 2 && operand.ok && result.ok && (!state.negate_name || |psi|::is_signed_type(carrier));
+    state.exact = state.exact && |scalars|::fixed_integer(carrier) && operand.ok && result.ok && (!state.negate_name || |psi|::is_signed_type(carrier));
     state.negate_name = false;
     state.spellings[slot] = Spelling { start: start, length: length };
     state.values[slot] = result;
@@ -628,7 +625,7 @@ machine drain(
                 true -> {
                     state.type_start = state.spellings[0].start;
                     state.type_length = state.spellings[0].length;
-                    state.exact = state.exact && |psi|::int_bit_width(target) >= 2;
+                    state.exact = state.exact && |scalars|::fixed_integer(target);
                 },
                 _ -> {}
             };

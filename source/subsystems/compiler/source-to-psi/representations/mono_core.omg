@@ -1082,21 +1082,6 @@ public machine eval_scalar_const(
         let product: |scalars|::Operand = |scalars|::apply_binary(group.multiplicative, group.product, atom);
         |scalars|::apply_binary(group.additive, group.sum, product)
     }
-    machine suffix_type(
-        suf: u8
-    ) -> u16 {
-        transition suf {
-            |lex|::INT_SUF_U8 -> |psi|::TY_U8,
-            |lex|::INT_SUF_U16 -> |psi|::TY_U16,
-            |lex|::INT_SUF_U32 -> |psi|::TY_U32,
-            |lex|::INT_SUF_U64 -> |psi|::TY_U64,
-            |lex|::INT_SUF_I8 -> |psi|::TY_I8,
-            |lex|::INT_SUF_I16 -> |psi|::TY_I16,
-            |lex|::INT_SUF_I32 -> |psi|::TY_I32,
-            |lex|::INT_SUF_I64 -> |psi|::TY_I64,
-            _ -> 0
-        }
-    }
     machine try_lit(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -1106,8 +1091,9 @@ public machine eval_scalar_const(
         negate: bool
     ) -> |scalars|::Operand {
         let p: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
-        transition p.ok && (p.suf_kind == |lex|::INT_SUF_NONE || suffix_type(p.suf_kind) != 0) {
-            true -> |scalars|::integer(p.val, negate, suffix_type(p.suf_kind)),
+        let carrier: u16 = |scalars|::suffix_to_type(p.suf_kind);
+        transition p.ok && (p.suf_kind == |lex|::INT_SUF_NONE || carrier != 0) {
+            true -> |scalars|::integer(p.val, negate, carrier),
             _ -> {
                 let value: |scalars|::Operand = try_subst(src, prog, s, l, subst);
                 match {
@@ -2657,157 +2643,14 @@ public machine resolve_fast_builtin(
     s: u64,
     l: u64
 ) -> u16 {
-    transition l {
-        0 -> |psi|::TY_UNIT,
-        2 ->
-            match s < 1000000000 && s + 2 <= src.length {
-                true -> check2(src, s),
-                _ -> 0
-            },
-        3 ->
-            match s < 1000000000 && s + 3 <= src.length {
-                true -> check3(src, s),
-                _ -> 0
-            },
-        4 ->
-            match s < 1000000000 && s + 4 <= src.length {
-                true -> check4(src, s),
-                _ -> 0
-            },
-        5 ->
-            match s < 1000000000 && s + 5 <= src.length {
-                true -> check5(src, s),
-                _ -> 0
-            },
-        7 ->
-            match s < 1000000000 && s + 7 <= src.length {
-                true -> check7(src, s),
-                _ -> 0
-            },
-        _ -> 0
-    }
-    machine check2(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 2 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        transition b0 {
-            40 ->
-                match b1 == 41 {
-                    true -> |psi|::TY_UNIT,
-                    _ -> 0
-                },
-            117 ->
-                match b1 == 56 {
-                    true -> |psi|::TY_U8,
-                    _ -> 0
-                },
-            105 ->
-                match b1 == 56 {
-                    true -> |psi|::TY_I8,
-                    _ -> 0
-                },
-            _ -> 0
-        }
-    }
-    machine check3(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 3 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let b2: u8 = src[s + 2];
-        transition b0 {
-            117 ->
-                match b1 == 54 && b2 == 52 {
-                    true -> |psi|::TY_U64,
-                    _ ->
-                        match b1 == 51 && b2 == 50 {
-                            true -> |psi|::TY_U32,
-                            _ ->
-                                match b1 == 49 && b2 == 54 {
-                                    true -> |psi|::TY_U16,
-                                    _ -> 0
-                                }
-                        }
-                },
-            105 ->
-                match b1 == 54 && b2 == 52 {
-                    true -> |psi|::TY_I64,
-                    _ ->
-                        match b1 == 51 && b2 == 50 {
-                            true -> |psi|::TY_I32,
-                            _ ->
-                                match b1 == 49 && b2 == 54 {
-                                    true -> |psi|::TY_I16,
-                                    _ -> 0
-                                }
-                        }
-                },
-            102 ->
-                match b1 == 51 && b2 == 50 {
-                    true -> |psi|::TY_F32,
-                    _ ->
-                        match b1 == 54 && b2 == 52 {
-                            true -> |psi|::TY_F64,
-                            _ -> 0
-                        }
-                },
-            73 ->
-                match b1 == 110 && b2 == 116 {
-                    true -> |psi|::TY_INT,
-                    _ -> 0
-                },
-            78 ->
-                match b1 == 97 && b2 == 116 {
-                    true -> |psi|::TY_NAT,
-                    _ -> 0
-                },
-            82 ->
-                match b1 == 97 && b2 == 116 {
-                    true -> |psi|::TY_RAT,
-                    _ -> 0
-                },
-            _ -> 0
-        }
-    }
-    machine check4(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 4 <= src.length
-    {
-        transition src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108 {
-            true -> |psi|::TY_BOOL,
-            _ -> 0
-        }
-    }
-    machine check5(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 5 <= src.length
-    {
-        transition src[s] == 78 && src[s + 1] == 101 && src[s + 2] == 118 && src[s + 3] == 101 && src[s + 4] == 114 {
-            true -> |psi|::TY_NEVER,
-            _ -> 0
-        }
-    }
-    machine check7(
-        src: @[u8],
-        s: u64
-    ) -> u16
-        requires s < 1000000000, s + 7 <= src.length
-    {
-        transition src[s] == 97 && src[s + 1] == 100 && src[s + 2] == 100 && src[s + 3] == 114 && src[s + 4] == 101 && src[s + 5] == 115 && src[s + 6] == 115 {
-            true -> |psi|::TY_ADDRESS,
-            _ -> 0
-        }
+    let builtin: u16 = |ptab|::stream_builtin(src, s, l);
+    transition {
+        builtin != 0 -> builtin,
+        span_eq_lit(src, s, l, "()") -> |psi|::TY_UNIT,
+        span_eq_lit(src, s, l, "Int") -> |psi|::TY_INT,
+        span_eq_lit(src, s, l, "Nat") -> |psi|::TY_NAT,
+        span_eq_lit(src, s, l, "Rat") -> |psi|::TY_RAT,
+        _ -> |psi|::TY_NONE
     }
 }
 

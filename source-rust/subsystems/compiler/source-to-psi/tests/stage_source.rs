@@ -1331,6 +1331,29 @@ fn constant_arguments_distinguish_exact_and_typed_division() {
 }
 
 #[test]
+fn a_const_array_argument_preserves_narrow_integer_widths() {
+    let package = PackageKeyIdentity::from_digest([0x7e; 32]).unwrap();
+    let valid = "machine take<const A: [u7; 2]>() {}
+    public machine probe() { take::<([5u7, 126u7 + 1])>(); }";
+    let (files, root) = captured(package, valid);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    for (element, reason) in [
+        ("128u7", "outside `u7`"),
+        ("127u7 + 1", "overflow `u7`"),
+        ("5u8", "no implicit scalar conversion"),
+    ] {
+        let invalid = valid.replace("126u7 + 1", element);
+        let (files, root) = captured(package, &invalid);
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{element}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_const_array_argument_uses_the_full_unsigned_range() {
     let package = PackageKeyIdentity::from_digest([0x7b; 32]).unwrap();
     let source = "machine take<const N: u64, const A: [u64; N * 2 - 8589934590]>() {}
