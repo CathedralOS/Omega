@@ -221,11 +221,30 @@ impl Default for ProofWorkPolicy {
     }
 }
 
+/// Controls opt-in Stage 06 -> Stage 07 semantic fact boundary accounting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FactAccountingMode {
+    /// Default compilation: collects no fact accounting rows and pays zero
+    /// accounting overhead.
+    #[default]
+    Disabled,
+    /// Opt-in boundary accounting: records accepted Stage 06 facts before proof
+    /// trees are released so Stage 07 can verify them against the published
+    /// artifact.
+    AccountPublicationBoundary,
+}
+
+impl FactAccountingMode {
+    pub const fn accounts_boundary(self) -> bool {
+        matches!(self, Self::AccountPublicationBoundary)
+    }
+}
+
 // Single production entry and publication outputs.
 pub use publication::{
     AcceptedAdvisories, CheckedPublication, PublicationRejection, judge_publication,
-    judge_publication_check_only, judge_publication_with_retry_info,
-    judge_publication_with_retry_info_eager_advisories,
+    judge_publication_check_only, judge_publication_with_fact_accounting,
+    judge_publication_with_retry_info, judge_publication_with_retry_info_eager_advisories,
 };
 pub use reports::slow_check::with_slow_check_timings;
 

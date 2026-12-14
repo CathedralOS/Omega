@@ -13,6 +13,7 @@ mod goals;
 mod knowledge_index;
 mod machine;
 mod preparation;
+mod semantic_facts;
 mod substitution;
 mod verification;
 
@@ -299,6 +300,7 @@ impl MachineDischarge {
 pub struct Discharge {
     pub machines: IdTable<MachineId, MachineDischarge>,
     pub(crate) seals: Vec<ObligationEvidenceSeal>,
+    pub(crate) semantic_facts: Option<checked_program::CheckedSemanticFacts>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -309,6 +311,7 @@ pub(crate) enum DischargeRetention {
         retain_branch_warnings: bool,
         eager_branch_warnings: bool,
         release_obligations: bool,
+        fact_accounting: crate::FactAccountingMode,
     },
 }
 
@@ -1273,6 +1276,14 @@ pub(crate) fn finish_discharge<'m>(
     let parallel_machine_batch =
         worker_budget::current_workers() > 1 && checking.machines.len() >= 2;
     let mut seals = Vec::new();
+    let mut collected_facts = matches!(
+        retention,
+        DischargeRetention::ReleaseProofEvidence {
+            fact_accounting,
+            ..
+        } if fact_accounting.accounts_boundary()
+    )
+    .then(checked_program::CheckedSemanticFacts::default);
     let machines = machine_batch::check_with_formed(
         &mut checking.machines,
         structures,
@@ -1302,6 +1313,7 @@ pub(crate) fn finish_discharge<'m>(
                         branch_warnings: branch_warnings::Deferred::default(),
                     },
                     Vec::new(),
+                    None,
                 ));
             }
             let lowered = terminal_machine(&module.machines, id, id)?;
@@ -1353,11 +1365,13 @@ pub(crate) fn finish_discharge<'m>(
             guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
             guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
+            let mut machine_facts = None;
             if let DischargeRetention::ReleaseProofEvidence {
                 seal_operations,
                 retain_branch_warnings,
                 eager_branch_warnings,
                 release_obligations,
+                fact_accounting,
             } = retention
             {
                 let all_ok = result.verdicts.values().all(Result::is_ok)
@@ -1375,6 +1389,15 @@ pub(crate) fn finish_discharge<'m>(
                         tables,
                         &mut result,
                     )?;
+                }
+                if fact_accounting.accounts_boundary() && all_ok {
+                    machine_facts = Some(semantic_facts::extract_machine_facts(
+                        id,
+                        lowered,
+                        tables,
+                        &result,
+                        &machine_seals,
+                    ));
                 }
                 release_machine_proof_evidence(&mut result);
                 if all_ok {
@@ -1431,14 +1454,25 @@ pub(crate) fn finish_discharge<'m>(
                     }
                 }
             }
-            Ok((result, machine_seals))
+            Ok((result, machine_seals, machine_facts))
         },
-        |(machine, mut machine_seals)| {
+        |(machine, mut machine_seals, machine_facts)| {
             seals.append(&mut machine_seals);
+            if let (Some(collected), Some(mut extracted)) = (&mut collected_facts, machine_facts) {
+                collected.facts.append(&mut extracted.facts);
+                collected.unresolved.append(&mut extracted.unresolved);
+            }
             machine
         },
     )?;
-    Ok(Discharge { machines, seals })
+    if let Some(collected) = &mut collected_facts {
+        collected.sort_by_machine();
+    }
+    Ok(Discharge {
+        machines,
+        seals,
+        semantic_facts: collected_facts,
+    })
 }
 
 pub(crate) fn publish_rankings(

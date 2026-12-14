@@ -436,6 +436,13 @@ impl FactValidityScope {
 pub enum SupportingEvidenceKind {
     /// 32-byte digest of a verified obligation proof seal or canonical identity.
     SealedObligation([u8; 32]),
+    /// 32-byte domain-separated digest of kernel proof evidence the checker
+    /// accepted but did not seal into `PSIOEVD\0`. It names the proof the
+    /// checker consumed; no downstream stage can verify it against a seal.
+    KernelProofDigest([u8; 32]),
+    /// Dense identity of a checker obligation whose verdict was accepted by a
+    /// structural (non-kernel) judgment, such as a loan or ownership check.
+    CheckedObligationVerdict(u64),
     /// Verified machine contract clause ordinal (`requires` / `ensures` / `invariant`).
     CheckedContractClause(u32),
     /// Verified branch-edge guard coordinate established by Stage 06.
@@ -459,7 +466,8 @@ impl SupportingEvidenceKind {
     /// Rejects all-zero seal digests and unassigned sentinel handles/sites.
     pub fn has_valid_witness(self) -> bool {
         match self {
-            Self::SealedObligation(digest) => digest != [0u8; 32],
+            Self::SealedObligation(digest) | Self::KernelProofDigest(digest) => digest != [0u8; 32],
+            Self::CheckedObligationVerdict(obligation_id) => obligation_id != UNASSIGNED_SITE_ID,
             Self::CheckedContractClause(clause_id) => clause_id != UNASSIGNED_CARRIER_ID,
             Self::CheckedBranchGuard(guard_site) => guard_site != UNASSIGNED_SITE_ID,
             Self::CheckedStorageVersion(version_site) => version_site != UNASSIGNED_SITE_ID,
@@ -2565,6 +2573,22 @@ mod tests {
         );
         assert!(
             errors.contains(&FactTransportValidationError::MissingPhysicalCarrier { fact_id: 2 })
+        );
+    }
+
+    #[test]
+    fn kernel_proof_digest_and_obligation_verdict_reject_sentinels() {
+        assert!(SupportingEvidenceKind::KernelProofDigest(sample_digest(3)).has_valid_witness());
+        assert!(!SupportingEvidenceKind::KernelProofDigest([0u8; 32]).has_valid_witness());
+        assert!(SupportingEvidenceKind::CheckedObligationVerdict(4).has_valid_witness());
+        assert!(
+            !SupportingEvidenceKind::CheckedObligationVerdict(UNASSIGNED_SITE_ID)
+                .has_valid_witness()
+        );
+        assert_ne!(
+            SupportingEvidenceKind::KernelProofDigest(sample_digest(3)),
+            SupportingEvidenceKind::SealedObligation(sample_digest(3)),
+            "an unsealed kernel proof must never be labelled as a PSIOEVD seal"
         );
     }
 

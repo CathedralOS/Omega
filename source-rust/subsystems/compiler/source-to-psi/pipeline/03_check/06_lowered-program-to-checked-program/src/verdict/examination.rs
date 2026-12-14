@@ -856,6 +856,13 @@ pub(super) fn conclude(
     } else {
         Vec::new()
     };
+    let semantic_facts = if matches!(subject, JudgmentSubject::SelectedClosure(..))
+        && elaboration.generic_binders.is_empty()
+    {
+        discharged.semantic_facts.take()
+    } else {
+        None
+    };
     opaque_storage
         .restore(&mut elaboration.module)
         .map_err(|reason| {
@@ -871,6 +878,7 @@ pub(super) fn conclude(
         discharge: discharged,
         seals,
         optimization: None,
+        semantic_facts,
     })))
 }
 

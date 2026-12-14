@@ -323,4 +323,171 @@ mod tests {
             "a different projection cannot replace published code or its refusal"
         );
     }
+
+    #[test]
+    fn stage06_to_07_publication_preserves_tag2_firewall_b_and_byte_identity() {
+        use psi_authorization::{
+            ArtifactTrustError, HostProducerTrust, authorize_terminal_artifact,
+        };
+        use semantic_vocabulary::{FactOriginStage, StageBoundary};
+        use terminal_codec::CanonicalTerminalArtifact;
+
+        let source = "
+            machine helper(value: u64) -> u64
+            requires value > 0u64 && value < 50u64
+            ensures result > 0u64 && result < 50u64
+            {
+                value
+            }
+            machine entry(input: u64) -> u64
+            requires input > 0u64 && input < 50u64
+            {
+                let checked: u64 = helper(input);
+                match input == 0u64 {
+                    true -> 0u64,
+                    false -> checked + 1u64,
+                }
+            }
+        ";
+        let lower_fixture = || {
+            let (typed, _) = crate::fixture_trees(
+                &[crate::FixtureFile {
+                    path: "f6_pub/source.omg",
+                    text: source,
+                    root: "f6_pub",
+                    package: Some(
+                        semantic_vocabulary::PackageKeyIdentity::from_digest([0x29; 32]).unwrap(),
+                    ),
+                    origin: source_admission::SourceOrigin::User,
+                    scope: source_provenance::DependencyScope::Product,
+                }],
+                |_| Vec::new(),
+            );
+            let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+            let entry = prepared
+                .trees()
+                .realized_machine_named("entry")
+                .unwrap()
+                .symbol;
+            crate::lowering::lower(crate::lowering::CompilationLowering {
+                owner: prepared,
+                compilation: crate::lowering::Compilation {
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    calling: None,
+                    providers: None,
+                    supplies: &[],
+                },
+                publication: terminal_codec::TerminalPublication::Portable,
+            })
+            .unwrap()
+        };
+
+        // Default path: judge_publication -> AcceptedTerminalSource::produce -> into_portable_publication.
+        let (default_judgment, _) = crate::checking::judge_publication(
+            lower_fixture(),
+            PsiOptimizationSelections::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let default_accepted =
+            crate::AcceptedTerminalSource::from_judgment(default_judgment).unwrap();
+        let default_produced = default_accepted
+            .produce(Default::default(), &mut Default::default())
+            .unwrap();
+        let default_artifact = default_produced.into_portable_publication().unwrap();
+        let default_bytes = default_artifact.to_bytes();
+
+        // Audited path: judge_publication_with_fact_accounting -> produce -> into_portable_publication + account_publication_boundary.
+        let (audited_judgment, _) = crate::checking::judge_publication_with_fact_accounting(
+            lower_fixture(),
+            PsiOptimizationSelections::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let audited_accepted =
+            crate::AcceptedTerminalSource::from_judgment(audited_judgment).unwrap();
+        let audited_produced = audited_accepted
+            .produce(Default::default(), &mut Default::default())
+            .unwrap();
+        let audited_artifact = audited_produced.into_portable_publication().unwrap();
+        let audited_bytes = audited_artifact.to_bytes();
+
+        // Byte-identity invariant: default and audited builds produce byte-identical `.psi`.
+        assert_eq!(
+            default_bytes, audited_bytes,
+            "default and audited publications MUST emit byte-identical .psi bytes"
+        );
+
+        // Decoded `.psi` requires host trust (Firewall B).
+        let decoded = Arc::new(
+            CanonicalTerminalArtifact::from_bytes(&default_bytes)
+                .expect("published .psi must decode cleanly"),
+        );
+        assert!(decoded.requires_host_trust());
+
+        // Stage 06 -> 07 opt-in boundary accounting passes with zero UnexplainedLoss!
+        let accounting = audited_accepted
+            .closure()
+            .account_publication_boundary(&decoded)
+            .expect("Stage 06 -> 07 boundary accounting must pass on intact published .psi");
+        assert!(!accounting.is_empty());
+        for (ledger, report) in &accounting {
+            assert_eq!(
+                ledger.boundary,
+                StageBoundary::new(
+                    FactOriginStage::SourceCheck06,
+                    FactOriginStage::PsiPublish07
+                )
+            );
+            assert!(report.is_accounting_clean());
+            assert_eq!(report.unexplained_loss, 0);
+            assert_eq!(report.invalidated_reused_count, 0);
+            assert_eq!(report.silent_substitution_count, 0);
+        }
+
+        // Firewall B + fail-closed accounting test: stripping PSIOEVD seals changes manifest
+        // identity -> ArtifactMismatch AND fails Stage 06 -> 07 accounting with UnexplainedFactLoss!
+        let trust = HostProducerTrust::accept("stage07 firewall b test");
+        let authorized = authorize_terminal_artifact(Arc::clone(&decoded), Some(&trust)).unwrap();
+
+        let stripped_artifact = CanonicalTerminalArtifact::from_closed_parts(
+            decoded.closed_module().clone(),
+            decoded.optimization().clone(),
+            None,
+        )
+        .unwrap()
+        .with_publication(
+            decoded
+                .publication_metadata()
+                .cloned()
+                .expect("published .psi carries publication metadata"),
+            None,
+        )
+        .unwrap();
+        assert_ne!(
+            stripped_artifact.manifest().identity(),
+            decoded.manifest().identity(),
+            "stripping PSIOEVD seals must change manifest identity"
+        );
+        let trust_error = authorized
+            .require_artifact(&stripped_artifact)
+            .expect_err("authorized handle must reject artifact with stripped PSIOEVD seals");
+        assert!(matches!(
+            trust_error,
+            ArtifactTrustError::ArtifactMismatch { .. }
+        ));
+        let boundary_errors = audited_accepted
+            .closure()
+            .account_publication_boundary(&stripped_artifact)
+            .expect_err("boundary accounting must fail closed when PSIOEVD seals are stripped");
+        assert!(boundary_errors.iter().any(|error| matches!(
+            error,
+            semantic_vocabulary::FactTransportValidationError::UnexplainedFactLoss { .. }
+        )));
+    }
 }

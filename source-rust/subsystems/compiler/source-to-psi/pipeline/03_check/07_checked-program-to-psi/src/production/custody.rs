@@ -11,6 +11,7 @@ use terminal_codec::{CanonicalTerminalArtifact, CanonicalTerminalArtifactError};
 pub struct ProducedTerminalProgram {
     pub(crate) program: terminal_codec::TerminalProgramProduct,
     pub(crate) evidence: Option<Arc<terminal_codec::EvidenceSeals>>,
+    pub(crate) semantic_facts: Option<Arc<checked_program::CheckedSemanticFacts>>,
     pub(crate) build_bindings: TerminalBuildBindings,
     pub(crate) build_requests: TerminalBuildRequests,
     pub(crate) build_filesystem: TerminalBuildFilesystem,
@@ -28,6 +29,9 @@ impl ProducedTerminalProgram {
     pub const fn evidence(&self) -> Option<&Arc<terminal_codec::EvidenceSeals>> {
         self.evidence.as_ref()
     }
+    pub const fn semantic_facts(&self) -> Option<&Arc<checked_program::CheckedSemanticFacts>> {
+        self.semantic_facts.as_ref()
+    }
     /// Compiler invocations need the source type applications produced beside
     /// their checked code. Borrow those existing rows from the same code owner.
     pub fn source_records(&self) -> &[crate::source_state::SourceRecordCorrespondence] {
@@ -43,7 +47,7 @@ impl ProducedTerminalProgram {
         self.exported_data = exported_data;
         self
     }
-    /// Seal source publication metadata into the artifact.
+    /// Seal source publication metadata and `PSIOEVD\0` evidence seals into the artifact.
     pub fn into_portable_publication(
         self,
     ) -> Result<CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
@@ -65,6 +69,22 @@ impl ProducedTerminalProgram {
         )
         .with_exported_data(self.exported_data);
         artifact.with_publication(Arc::new(entry_metadata), self.evidence)
+    }
+
+    /// Opt-in Stage 06 -> Stage 07 boundary accounting against an actually
+    /// published `CanonicalTerminalArtifact`.
+    pub fn account_publication_boundary(
+        &self,
+        published: &CanonicalTerminalArtifact,
+    ) -> Result<
+        Vec<checked_program::MachineBoundaryAccounting>,
+        Vec<semantic_vocabulary::FactTransportValidationError>,
+    > {
+        match self.semantic_facts.as_deref() {
+            Some(facts) => facts.account_publication_boundary(published),
+            None => checked_program::CheckedSemanticFacts::default()
+                .account_publication_boundary(published),
+        }
     }
     pub const fn build_filesystem(&self) -> &TerminalBuildFilesystem {
         &self.build_filesystem

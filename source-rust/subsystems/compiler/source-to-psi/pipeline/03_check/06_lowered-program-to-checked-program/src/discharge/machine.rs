@@ -130,6 +130,10 @@ fn check_prepared_machine(
         match retention {
             DischargeRetention::RetainAll => true,
             DischargeRetention::ReleaseProofEvidence {
+                fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
+                ..
+            } => true,
+            DischargeRetention::ReleaseProofEvidence {
                 seal_operations: false,
                 ..
             } => false,
@@ -167,7 +171,13 @@ fn check_prepared_machine(
         activity,
     )?;
     monitor.set_subphase("loans", tables.knowledge.len());
-    if matches!(retention, DischargeRetention::ReleaseProofEvidence { .. }) {
+    if matches!(
+        retention,
+        DischargeRetention::ReleaseProofEvidence {
+            fact_accounting: crate::FactAccountingMode::Disabled,
+            ..
+        }
+    ) {
         for slot in &mut decided {
             if matches!(slot, Some(Ok(Discharged::ProofEvidence(_)))) {
                 *slot = Some(Ok(Discharged::Verified));
