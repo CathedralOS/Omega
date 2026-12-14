@@ -1,3 +1,4 @@
+use {psi_tokens}/compact.omg as cm;
 use pattern_bindings.omg as pb;
 
 public data Trap {}
@@ -39,10 +40,14 @@ public machine test_capture_remapping_and_single_pass_name_rewrite()
     let miss: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 9u32);
     assert_true(!miss.found);
 
+    let source: @[u8] = "aa ab aa ab ac";
+    let member: |cm|::TokenSpan = |cm|::TokenSpan { start: 6u32, end: 8u32 };
+    let whole: |cm|::TokenSpan = |cm|::TokenSpan { start: 9u32, end: 11u32 };
+    let missing: |cm|::TokenSpan = |cm|::TokenSpan { start: 12u32, end: 14u32 };
     let fields: [|pb|::BoundFieldDescriptor; 2] = [
         |pb|::BoundFieldDescriptor {
             subject_expression: 100u32,
-            binding_name_hash: 111u64,
+            binding: |cm|::TokenSpan { start: 0u32, end: 2u32 },
             has_member: true,
             is_fields_component: true,
             member_id: 7u32,
@@ -50,7 +55,7 @@ public machine test_capture_remapping_and_single_pass_name_rewrite()
         },
         |pb|::BoundFieldDescriptor {
             subject_expression: 200u32,
-            binding_name_hash: 222u64,
+            binding: |cm|::TokenSpan { start: 3u32, end: 5u32 },
             has_member: false,
             is_fields_component: false,
             member_id: 0u32,
@@ -58,19 +63,22 @@ public machine test_capture_remapping_and_single_pass_name_rewrite()
         }
     ];
 
-    let member_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(false, 1u64, 111u64, @fields[..], 2u64);
+    let member_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, member, @fields[..]);
     assert_true(member_rewrite.kind == |pb|::REWRITE_MEMBER_PROJECTION);
     assert_true(member_rewrite.subject_expression == 100u32 && member_rewrite.member_id == 7u32);
 
-    let whole_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(false, 1u64, 222u64, @fields[..], 2u64);
+    let whole_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, whole, @fields[..]);
     assert_true(whole_rewrite.kind == |pb|::REWRITE_SAVED_SUBJECT);
     assert_true(whole_rewrite.subject_expression == 200u32);
 
+    let absent: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, missing, @fields[..]);
+    assert_true(absent.kind == |pb|::REWRITE_IDENTITY);
+
     // Qualified paths (`a::b`) and applied names (`foo::<T>`) stay identity.
-    let qualified_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(false, 2u64, 111u64, @fields[..], 2u64);
+    let qualified_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 2u64, member, @fields[..]);
     assert_true(qualified_skip.kind == |pb|::REWRITE_IDENTITY);
 
-    let applied_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(true, 1u64, 111u64, @fields[..], 2u64);
+    let applied_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, true, 1u64, member, @fields[..]);
     assert_true(applied_skip.kind == |pb|::REWRITE_IDENTITY);
 }
 
@@ -78,52 +86,58 @@ public machine test_copy_on_write_shadow_filtering()
     satisfies Stage01PatternBindingsTests::run
     crashes? Trap
 {
-    let outer_fields: [|pb|::BoundFieldDescriptor; 3] = [
-        |pb|::BoundFieldDescriptor {
-            subject_expression: 10u32,
-            binding_name_hash: 1u64,
-            has_member: true,
-            is_fields_component: true,
-            member_id: 1u32,
-            position: 0u32
-        },
-        |pb|::BoundFieldDescriptor {
-            subject_expression: 10u32,
-            binding_name_hash: 2u64,
-            has_member: true,
-            is_fields_component: true,
-            member_id: 2u32,
-            position: 1u32
-        },
-        |pb|::BoundFieldDescriptor {
-            subject_expression: 10u32,
-            binding_name_hash: 3u64,
-            has_member: true,
-            is_fields_component: true,
-            member_id: 3u32,
-            position: 2u32
-        }
+    let source: @[u8] = "aa ab ac ad ae aa ab ac ad ae ax";
+    let fields: [|pb|::BoundFieldDescriptor; 5] = [
+        field(0u32, 1u32),
+        field(3u32, 2u32),
+        field(6u32, 3u32),
+        field(9u32, 4u32),
+        field(12u32, 5u32)
     ];
-    let sentinel: |pb|::BoundFieldDescriptor = |pb|::BoundFieldDescriptor {
-        subject_expression: 999u32,
-        binding_name_hash: 999u64,
-        has_member: false,
-        is_fields_component: false,
-        member_id: 0u32,
-        position: 0u32
-    };
-    mutable output_fields: [|pb|::BoundFieldDescriptor; 3] = [sentinel, sentinel, sentinel];
+    let sentinel: |pb|::BoundFieldDescriptor = field(0u32, 99u32);
+    mutable output: [|pb|::BoundFieldDescriptor; 5] = [sentinel, sentinel, sentinel, sentinel, sentinel];
+    let shadows: [|cm|::TokenSpan; 6] = [
+        |cm|::TokenSpan { start: 30u32, end: 32u32 },
+        |cm|::TokenSpan { start: 15u32, end: 17u32 },
+        |cm|::TokenSpan { start: 27u32, end: 29u32 },
+        |cm|::TokenSpan { start: 18u32, end: 20u32 },
+        |cm|::TokenSpan { start: 24u32, end: 26u32 },
+        |cm|::TokenSpan { start: 21u32, end: 23u32 }
+    ];
 
-    // Disjoint shadow set keeps `any_shadowed == false` without touching `output_fields`.
-    let disjoint_shadows: [u64; 2] = [40u64, 50u64];
-    let no_shadow: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(@outer_fields[..], 3u64, @disjoint_shadows[..], 2u64, @mutable output_fields[..]);
-    assert_true(!no_shadow.any_shadowed && no_shadow.remaining_count == 3u64);
-    assert_true(output_fields[0u64].subject_expression == 999u32);
+    let disjoint: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[0u64..1u64], @mutable output[..]);
+    assert_true(!disjoint.compacted && disjoint.start == 0u64 && disjoint.end == 5u64);
+    let middle: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[1u64..3u64], @mutable output[..]);
+    assert_true(!middle.compacted && middle.start == 1u64 && middle.end == 4u64);
+    let empty: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[..], @mutable output[..]);
+    assert_true(!empty.compacted && empty.start == empty.end);
+    assert_true(output[0u64].member_id == 99u32);
 
-    // Shadowing binding hash 2 compacts remaining bindings to [1, 3].
-    let active_shadows: [u64; 1] = [2u64];
-    let filtered: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(@outer_fields[..], 3u64, @active_shadows[..], 1u64, @mutable output_fields[..]);
-    assert_true(filtered.any_shadowed && filtered.remaining_count == 2u64);
-    assert_true(output_fields[0u64].binding_name_hash == 1u64);
-    assert_true(output_fields[1u64].binding_name_hash == 3u64);
+    // Removing ab and ad leaves aa, ac and ae in source order.
+    let split: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @shadows[3u64..5u64], @mutable output[..]);
+    assert_true(split.compacted && split.start == 0u64 && split.end == 3u64);
+    assert_true(output[0u64].member_id == 1u32 && output[1u64].member_id == 3u32 && output[2u64].member_id == 5u32);
+    assert_true(output[3u64].member_id == 99u32);
+
+    // The copied range can also begin partway through the input.
+    let hide_first_and_fourth: [|cm|::TokenSpan; 2] = [shadows[1u64], shadows[4u64]];
+    let offset: |pb|::ShadowFilterResult = |pb|::filter_shadowed_bindings(source, @fields[..], @hide_first_and_fourth[..], @mutable output[..]);
+    assert_true(offset.compacted && offset.start == 0u64 && offset.end == 3u64);
+    assert_true(output[0u64].member_id == 2u32 && output[1u64].member_id == 3u32 && output[2u64].member_id == 5u32);
+
+    machine field(
+        start: u32,
+        member: u32
+    ) -> |pb|::BoundFieldDescriptor
+        requires start <= 12u32
+    {
+        |pb|::BoundFieldDescriptor {
+            subject_expression: 10u32,
+            binding: |cm|::TokenSpan { start: start, end: start + 2u32 },
+            has_member: true,
+            is_fields_component: true,
+            member_id: member,
+            position: 0u32
+        }
+    }
 }
