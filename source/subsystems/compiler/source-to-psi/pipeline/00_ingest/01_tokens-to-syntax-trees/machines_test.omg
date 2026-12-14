@@ -71,7 +71,7 @@ public machine test_machine_sequence_and_unparsed_input()
     check(text.roots.count == 0 && text.roots.used == 0);
     check(|syntax|::parse_text("machine f() {} machine g(x: u8) { x + 1 }", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 2 && text.roots.tables.expressions.count == 3);
-    check(|syntax|::parse_text("machine f() { work(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { work(); }", @mutable text) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() {", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() {} use a.omg; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
 }
@@ -297,10 +297,10 @@ public machine test_body_refusals_and_partial_transition_cleanup()
         }
     };
     check(text.roots.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
-    check(|syntax|::parse_text("machine a() { crash Trap; work(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine a() { crash Trap; work::<T>(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
     check(text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
     check(|syntax|::parse_text("machine f() { spawn /* gap */ { work(); } }", @mutable text) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { spawn(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { spawn(); }", @mutable text) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { crash Trap }", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { crash Trap;", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { crash Trap; }", @mutable text) in |syntax|::ParseResult::Complete);

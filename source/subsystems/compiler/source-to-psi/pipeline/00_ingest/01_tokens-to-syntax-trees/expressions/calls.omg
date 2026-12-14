@@ -127,32 +127,38 @@ machine static_target(
 ) -> bool {
     let first: u64 = members.start.arena_index as u64;
     let count: u64 = members.count as u64;
-    transition first > 0 && count > 0 && first - 1 + count <= table.path_members.length && first - 1 + count <= (table.path_count as u64) {
+    let used: u64 = table.path_count as u64;
+    transition first > 0 && first <= used && count > 0 && count - 1 <= used - first {
         false -> false,
         true -> {
-            let last: u64 = first - 1 + count - 1;
-            let target: |ids|::Identifier = table.path_members[last];
-            call.target_is_static = true;
-            call.target = target;
-            transition {
-                members.count == 1u32 -> true,
-                members.count > 1u32 && last > 0 -> {
-                    let prefix: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: members.start, count: members.count - 1u32 };
-                    let owner: |ids|::Identifier = table.path_members[last - 1];
-                    let receiver_name: |ids|::Identifier = match members.count == 2u32 {
-                        true -> owner,
-                        false -> prefix_name(name, owner, target)
-                    };
-                    transition receiver_name.kind == |ids|::IDENT_KIND_MISSING {
-                        true -> false,
-                        false -> {
-                            let receiver: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: receiver_name, members: prefix };
-                            call.receiver = |values|::insert(table, members.start.generation, |rel|::SyntaxSourceSpan { .. }, receiver);
-                            call.receiver.arena_index != 0u32
-                        }
+            let last: u64 = (first - 1) + (count - 1);
+            transition last < table.path_members.length {
+                false -> false,
+                true -> {
+                    let target: |ids|::Identifier = table.path_members[last];
+                    call.target_is_static = true;
+                    call.target = target;
+                    transition {
+                        members.count == 1u32 -> true,
+                        members.count > 1u32 && last > 0 -> {
+                            let prefix: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: members.start, count: members.count - 1u32 };
+                            let owner: |ids|::Identifier = table.path_members[last - 1];
+                            let receiver_name: |ids|::Identifier = match members.count == 2u32 {
+                                true -> owner,
+                                false -> prefix_name(name, owner, target)
+                            };
+                            transition receiver_name.kind == |ids|::IDENT_KIND_MISSING {
+                                true -> false,
+                                false -> {
+                                    let receiver: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: receiver_name, members: prefix };
+                                    call.receiver = |values|::insert(table, members.start.generation, |rel|::SyntaxSourceSpan { .. }, receiver);
+                                    call.receiver.arena_index != 0u32
+                                }
+                            }
+                        },
+                        _ -> false
                     }
-                },
-                _ -> false
+                }
             }
         }
     }
