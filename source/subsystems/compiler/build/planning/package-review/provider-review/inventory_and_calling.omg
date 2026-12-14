@@ -290,6 +290,11 @@ machine push_record_fields_to_stack(
     }
 }
 
+public data OpaqueOccurrenceCountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine count_opaque_occurrences_step(
     shapes: @[BoundaryShapeNode],
     shape_count: u64,
@@ -300,55 +305,25 @@ machine count_opaque_occurrences_step(
     stack_depth: u64,
     remaining_steps: u64,
     occurrence_count: u64
-) -> u64
+) -> OpaqueOccurrenceCountResult
     requires shape_count <= shapes.length
     requires record_field_count <= record_field_shapes.length
     requires stack_depth <= work_stack.length
     requires occurrence_count <= 1048576u64
     terminates by remaining_steps
 {
-    match remaining_steps == 0u64 || stack_depth == 0u64 {
-        true -> occurrence_count,
-        false -> {
-            let next_depth: u64 = stack_depth - 1u64;
-            let current_shape: u64 = work_stack[next_depth];
-            match current_shape == target_shape {
-                true -> {
-                    let next_count: u64 = match occurrence_count < 1048576u64 {
-                        true -> occurrence_count + 1u64,
-                        false -> occurrence_count
-                    };
-                    count_opaque_occurrences_step(
-                        shapes,
-                        shape_count,
-                        record_field_shapes,
-                        record_field_count,
-                        target_shape,
-                        work_stack,
-                        next_depth,
-                        remaining_steps - 1u64,
-                        next_count
-                    )
-                },
-                false ->
-                    match current_shape >= shape_count {
+    match stack_depth == 0u64 {
+        true -> OpaqueOccurrenceCountResult { ok: true, count: occurrence_count },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> OpaqueOccurrenceCountResult { ok: false, count: 0u64 },
+                false -> {
+                    let next_depth: u64 = stack_depth - 1u64;
+                    let current_shape: u64 = work_stack[next_depth];
+                    match current_shape == target_shape {
                         true ->
-                            count_opaque_occurrences_step(
-                                shapes,
-                                shape_count,
-                                record_field_shapes,
-                                record_field_count,
-                                target_shape,
-                                work_stack,
-                                next_depth,
-                                remaining_steps - 1u64,
-                                occurrence_count
-                            ),
-                        false -> {
-                            let node: BoundaryShapeNode = shapes[current_shape];
-                            match node.shape_class == SHAPE_CLASS_FIXED_ARRAY {
-                                true -> {
-                                    work_stack[next_depth] = node.first_child_or_element;
+                            match occurrence_count < 1048576u64 {
+                                true ->
                                     count_opaque_occurrences_step(
                                         shapes,
                                         shape_count,
@@ -356,36 +331,19 @@ machine count_opaque_occurrences_step(
                                         record_field_count,
                                         target_shape,
                                         work_stack,
-                                        next_depth + 1u64,
+                                        next_depth,
                                         remaining_steps - 1u64,
-                                        occurrence_count
-                                    )
-                                },
-                                false ->
-                                    match node.shape_class == SHAPE_CLASS_RECORD && node.first_child_or_element <= record_field_count && node.field_count <= record_field_count - node.first_child_or_element {
-                                        true -> {
-                                            let pushed_depth: u64 = push_record_fields_to_stack(
-                                                record_field_shapes,
-                                                record_field_count,
-                                                node.first_child_or_element,
-                                                0u64,
-                                                node.field_count,
-                                                work_stack,
-                                                next_depth
-                                            );
-                                            count_opaque_occurrences_step(
-                                                shapes,
-                                                shape_count,
-                                                record_field_shapes,
-                                                record_field_count,
-                                                target_shape,
-                                                work_stack,
-                                                pushed_depth,
-                                                remaining_steps - 1u64,
-                                                occurrence_count
-                                            )
-                                        },
-                                        false ->
+                                        occurrence_count + 1u64
+                                    ),
+                                false -> OpaqueOccurrenceCountResult { ok: false, count: 0u64 }
+                            },
+                        false ->
+                            match current_shape >= shape_count {
+                                true -> OpaqueOccurrenceCountResult { ok: false, count: 0u64 },
+                                false -> {
+                                    let node: BoundaryShapeNode = shapes[current_shape];
+                                    match node.shape_class == SHAPE_CLASS_LEAF {
+                                        true ->
                                             count_opaque_occurrences_step(
                                                 shapes,
                                                 shape_count,
@@ -396,13 +354,57 @@ machine count_opaque_occurrences_step(
                                                 next_depth,
                                                 remaining_steps - 1u64,
                                                 occurrence_count
-                                            )
+                                            ),
+                                        false ->
+                                            match node.shape_class == SHAPE_CLASS_FIXED_ARRAY {
+                                                true -> {
+                                                    work_stack[next_depth] = node.first_child_or_element;
+                                                    count_opaque_occurrences_step(
+                                                        shapes,
+                                                        shape_count,
+                                                        record_field_shapes,
+                                                        record_field_count,
+                                                        target_shape,
+                                                        work_stack,
+                                                        next_depth + 1u64,
+                                                        remaining_steps - 1u64,
+                                                        occurrence_count
+                                                    )
+                                                },
+                                                false ->
+                                                    match node.shape_class == SHAPE_CLASS_RECORD && node.first_child_or_element <= record_field_count
+                                                            && node.field_count <= record_field_count - node.first_child_or_element && node.field_count <= work_stack.length - next_depth {
+                                                        true -> {
+                                                            let pushed_depth: u64 = push_record_fields_to_stack(
+                                                                record_field_shapes,
+                                                                record_field_count,
+                                                                node.first_child_or_element,
+                                                                0u64,
+                                                                node.field_count,
+                                                                work_stack,
+                                                                next_depth
+                                                            );
+                                                            count_opaque_occurrences_step(
+                                                                shapes,
+                                                                shape_count,
+                                                                record_field_shapes,
+                                                                record_field_count,
+                                                                target_shape,
+                                                                work_stack,
+                                                                pushed_depth,
+                                                                remaining_steps - 1u64,
+                                                                occurrence_count
+                                                            )
+                                                        },
+                                                        false -> OpaqueOccurrenceCountResult { ok: false, count: 0u64 }
+                                                    }
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -415,7 +417,7 @@ public machine count_opaque_shape_occurrences(
     target_shape: u64,
     work_stack: @mutable [u64],
     maximum_steps: u64
-) -> u64
+) -> OpaqueOccurrenceCountResult
     requires shape_count <= shapes.length
     requires record_field_count <= record_field_shapes.length
     requires work_stack.length > 0u64

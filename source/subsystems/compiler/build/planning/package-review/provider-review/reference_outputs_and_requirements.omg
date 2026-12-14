@@ -17,9 +17,10 @@ public const REFERENCE_ACCESS_SHARED: u8 = 0u8;
 public const REFERENCE_ACCESS_MUTABLE: u8 = 1u8;
 public const REFERENCE_ACCESS_WRITE_ONLY: u8 = 2u8;
 
-public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 0u8;
-public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 1u8;
-public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+public const STRUCTURAL_ACCESS_INVALID: u8 = 255u8;
 
 public const PATH_SEGMENT_FIELD: u8 = 0u8;
 public const PATH_SEGMENT_CASE: u8 = 1u8;
@@ -46,6 +47,7 @@ public data StoragePathSegment [copy] {
 }
 
 public data StoragePathNormalizationResult [copy] {
+    valid: bool;
     rewrote_fixed_index: bool;
     segment_count: u64;
 }
@@ -68,7 +70,11 @@ public machine structural_access_from_reference_access(
         false ->
             match reference_access == REFERENCE_ACCESS_MUTABLE {
                 true -> STRUCTURAL_ACCESS_MUTABLE_BORROW,
-                false -> STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+                false ->
+                    match reference_access == REFERENCE_ACCESS_WRITE_ONLY {
+                        true -> STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
+                        false -> STRUCTURAL_ACCESS_INVALID
+                    }
             }
     }
 }
@@ -152,28 +158,40 @@ machine normalize_storage_path_loop(
     segment_index: u64,
     normalized_out: @mutable [StoragePathSegment],
     rewrote_any: bool
-) -> bool
+) -> StoragePathNormalizationResult
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
     requires segment_index <= segment_count
     terminates by segment_count - segment_index
 {
     match segment_index == segment_count {
-        true -> rewrote_any,
+        true -> StoragePathNormalizationResult {
+                valid: true,
+                rewrote_fixed_index: rewrote_any,
+                segment_count: segment_count
+            },
         false -> {
             let segment: StoragePathSegment = raw_segments[segment_index];
-            match segment.segment_kind == PATH_SEGMENT_FIXED_INDEX {
-                true -> {
-                    normalized_out[segment_index] = StoragePathSegment {
-                        segment_kind: PATH_SEGMENT_ALL_ELEMENTS,
-                        segment_identity: 0u64
-                    };
-                    normalize_storage_path_loop(raw_segments, segment_count, segment_index + 1u64, normalized_out, true)
-                },
-                false -> {
-                    normalized_out[segment_index] = segment;
-                    normalize_storage_path_loop(raw_segments, segment_count, segment_index + 1u64, normalized_out, rewrote_any)
-                }
+            match segment.segment_kind > PATH_SEGMENT_REFERENT {
+                true -> StoragePathNormalizationResult {
+                        valid: false,
+                        rewrote_fixed_index: false,
+                        segment_count: 0u64
+                    },
+                false ->
+                    match segment.segment_kind == PATH_SEGMENT_FIXED_INDEX {
+                        true -> {
+                            normalized_out[segment_index] = StoragePathSegment {
+                                segment_kind: PATH_SEGMENT_ALL_ELEMENTS,
+                                segment_identity: 0u64
+                            };
+                            normalize_storage_path_loop(raw_segments, segment_count, segment_index + 1u64, normalized_out, true)
+                        },
+                        false -> {
+                            normalized_out[segment_index] = segment;
+                            normalize_storage_path_loop(raw_segments, segment_count, segment_index + 1u64, normalized_out, rewrote_any)
+                        }
+                    }
             }
         }
     }
@@ -187,11 +205,7 @@ public machine normalize_declared_storage_path(
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
 {
-    let rewrote_fixed_index: bool = normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false);
-    StoragePathNormalizationResult {
-        rewrote_fixed_index: rewrote_fixed_index,
-        segment_count: segment_count
-    }
+    normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false)
 }
 
 public machine data_definition_is_retained(

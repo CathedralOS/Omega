@@ -342,8 +342,14 @@ public machine verify_boundary_output_dependencies(
                 match !contains_region_id(admitted, row.source_region_id, 0u64) {
                     true -> false,
                     false -> {
-                        accesses_out[dependency_index] = |ref_out|::structural_access_from_reference_access(row.reference_access);
-                        verify_step(admitted, dependencies, accesses_out, dependency_index + 1u64)
+                        let mapped: u8 = |ref_out|::structural_access_from_reference_access(row.reference_access);
+                        match mapped == |ref_out|::STRUCTURAL_ACCESS_INVALID {
+                            true -> false,
+                            false -> {
+                                accesses_out[dependency_index] = mapped;
+                                verify_step(admitted, dependencies, accesses_out, dependency_index + 1u64)
+                            }
+                        }
                     }
                 }
             }

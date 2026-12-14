@@ -805,7 +805,7 @@ machine validate_reviewed_boundary_coverage_loop(
             match reviewed_boundaries[boundary_index] != accepted_boundaries[boundary_index] {
                 true -> false,
                 false ->
-                    match boundary_index > 0u64 && reviewed_boundaries[boundary_index - 1u64] == reviewed_boundaries[boundary_index] {
+                    match boundary_index > 0u64 && reviewed_boundaries[boundary_index - 1u64] >= reviewed_boundaries[boundary_index] {
                         true -> false,
                         false -> validate_reviewed_boundary_coverage_loop(reviewed_boundaries, accepted_boundaries, boundary_count, boundary_index + 1u64)
                     }

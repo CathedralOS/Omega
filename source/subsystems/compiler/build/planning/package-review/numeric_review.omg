@@ -62,6 +62,8 @@ public const NUMERIC_ERR_CHECKED_ADAPTER_BINDING: u8 = 20u8;
 public const NUMERIC_ERR_UNCLOSED_REALIZATION: u8 = 21u8;
 public const NUMERIC_ERR_CAPACITY: u8 = 22u8;
 public const NUMERIC_ERR_INVALID_SPAN: u8 = 23u8;
+public const NUMERIC_ERR_DUPLICATE_BOUNDARY: u8 = 24u8;
+public const NUMERIC_ERR_UNSORTED_INPUT: u8 = 25u8;
 
 public data NameSpan [copy] {
     start: u64;
@@ -347,6 +349,26 @@ machine partition_point_plans_fast(
     }
 }
 
+machine all_plan_spans_valid(
+    plans: @[NumericProviderPlanRow],
+    plan_pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx < plans.length {
+        true -> {
+            let sp: NameSpan = plans[idx].plan_name;
+            match sp.start <= plan_pool_len && sp.len <= plan_pool_len - sp.start {
+                true -> all_plan_spans_valid(plans, plan_pool_len, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
 // Mirrors `numeric.rs::Application::finish`.
 public machine finish_numeric_application(
     plans: @[NumericProviderPlanRow],
@@ -355,7 +377,7 @@ public machine finish_numeric_application(
     query_pool: @[u8]
 ) -> NumericApplicationResult {
     let qsp: NameSpan = query.plan_name;
-    match qsp.start <= query_pool.length && qsp.len <= query_pool.length - qsp.start {
+    match qsp.start <= query_pool.length && qsp.len <= query_pool.length - qsp.start && all_plan_spans_valid(plans, plan_pool.length, 0u64) {
         true -> {
             let qname: @[u8] = @query_pool[qsp.start..qsp.start + qsp.len];
             let begin: u64 = partition_point_plans_fast(plans, plan_pool, qname, true, 0u64);
@@ -525,16 +547,61 @@ machine validate_numeric_boundary(
     }
 }
 
+machine u32_strictly_increasing(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition values.length > 1u64 && idx < values.length - 1u64 {
+        true ->
+            match values[idx] < values[idx + 1u64] {
+                true -> u32_strictly_increasing(values, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine prepared_contains_boundary(
+    rows: @[PreparedNumericRow],
+    len: u64,
+    boundary_id: u32,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true ->
+            match rows[idx].boundary_id == boundary_id {
+                true -> true,
+                _ -> prepared_contains_boundary(rows, len, boundary_id, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
 // Mirrors `numeric.rs::prepare`: filters `NumericPrimitive` boundaries,
-// enforces source-custody and catalog invariants, marks demanded boundaries
-// via binary search over `demanded_boundaries`, and requires exact count parity.
+// enforces source-custody, uniqueness, and catalog invariants, marks demanded
+// boundaries via binary search over strictly sorted `demanded_boundaries`, and
+// requires exact count parity.
 public machine prepare_numeric_declarations(
     boundaries: @[NumericBoundaryInput],
     demanded_boundaries: @[u32],
     target_profile: u8,
     out: @mutable [PreparedNumericRow]
 ) -> PrepareNumericOutcome {
-    walk(boundaries, demanded_boundaries, target_profile, out, 0u64, 0u64, 0u64)
+    match u32_strictly_increasing(demanded_boundaries, 0u64) {
+        false -> PrepareNumericOutcome {
+                status: NUMERIC_ERR_UNSORTED_INPUT,
+                declaration_count: 0u64,
+                demanded_count: 0u64,
+                target_profile: target_profile
+            },
+        true -> walk(boundaries, demanded_boundaries, target_profile, out, 0u64, 0u64, 0u64)
+    }
 
     machine walk(
         bs: @[NumericBoundaryInput],
@@ -563,26 +630,36 @@ public machine prepare_numeric_declarations(
                                     target_profile: target
                                 },
                             _ ->
-                                match out_len < dst.length {
-                                    true -> {
-                                        let is_dem: bool = contains_sorted_u32_fast(demanded, row.boundary_id);
-                                        dst[out_len] = PreparedNumericRow {
-                                            boundary_id: row.boundary_id,
-                                            is_demanded: is_dem,
-                                            callable_identity_span: row.callable_identity_span
-                                        };
-                                        let next_dem: u64 = match is_dem {
-                                            true -> demanded_matched + 1u64,
-                                            _ -> demanded_matched
-                                        };
-                                        walk(bs, demanded, target, dst, idx + 1u64, out_len + 1u64, next_dem)
-                                    },
-                                    _ ->
+                                match prepared_contains_boundary(@dst[..], out_len, row.boundary_id, 0u64) {
+                                    true ->
                                         PrepareNumericOutcome {
-                                            status: NUMERIC_ERR_CAPACITY,
+                                            status: NUMERIC_ERR_DUPLICATE_BOUNDARY,
                                             declaration_count: out_len,
                                             demanded_count: demanded_matched,
                                             target_profile: target
+                                        },
+                                    _ ->
+                                        match out_len < dst.length {
+                                            true -> {
+                                                let is_dem: bool = contains_sorted_u32_fast(demanded, row.boundary_id);
+                                                dst[out_len] = PreparedNumericRow {
+                                                    boundary_id: row.boundary_id,
+                                                    is_demanded: is_dem,
+                                                    callable_identity_span: row.callable_identity_span
+                                                };
+                                                let next_dem: u64 = match is_dem {
+                                                    true -> demanded_matched + 1u64,
+                                                    _ -> demanded_matched
+                                                };
+                                                walk(bs, demanded, target, dst, idx + 1u64, out_len + 1u64, next_dem)
+                                            },
+                                            _ ->
+                                                PrepareNumericOutcome {
+                                                    status: NUMERIC_ERR_CAPACITY,
+                                                    declaration_count: out_len,
+                                                    demanded_count: demanded_matched,
+                                                    target_profile: target
+                                                }
                                         }
                                 }
                         }

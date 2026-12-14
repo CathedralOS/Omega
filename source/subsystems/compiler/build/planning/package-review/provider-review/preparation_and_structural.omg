@@ -9,6 +9,7 @@ public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
 public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
 public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
 public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+public const STRUCTURAL_ACCESS_INVALID: u8 = 255u8;
 
 public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
 public const MULTIPLICITY_AFFINE: u8 = 1u8;
@@ -51,7 +52,11 @@ public machine expected_structural_access_for_reference(
         false ->
             match declared_access == REFERENCE_ACCESS_MUTABLE {
                 true -> STRUCTURAL_ACCESS_MUTABLE_BORROW,
-                false -> STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+                false ->
+                    match declared_access == REFERENCE_ACCESS_WRITE_ONLY {
+                        true -> STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
+                        false -> STRUCTURAL_ACCESS_INVALID
+                    }
             }
     }
 }

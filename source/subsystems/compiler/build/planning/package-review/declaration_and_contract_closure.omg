@@ -16,6 +16,8 @@ public const CLOSURE_ERR_INVALID_ARITH_DOMAIN: u8 = 6u8;
 public const CLOSURE_ERR_INVALID_REF_ACCESS: u8 = 7u8;
 public const CLOSURE_ERR_MATH_INT_REQUIRED: u8 = 8u8;
 public const CLOSURE_ERR_WORKLIST_OVERFLOW: u8 = 9u8;
+public const CLOSURE_ERR_UNKNOWN_CRASH_CAUSE: u8 = 10u8;
+public const CLOSURE_ERR_UNKNOWN_NODE_KIND: u8 = 11u8;
 
 // Semantic -> reviewed crash cause mapping (`callables.rs::reviewed_crash_cause`).
 public const SEM_CRASH_TRAP: u8 = 1u8;
@@ -352,19 +354,33 @@ public machine aggregate_callable_body_effects(
                             true -> classify_reviewed_crash_cause(row.crash_cause),
                             false -> REVIEW_CRASH_UNKNOWN
                         };
-                        accumulate(
-                            rows,
-                            known,
-                            admitted,
-                            row_index + 1u64,
-                            next_services,
-                            next_sync,
-                            may_suspend || row.may_suspend,
-                            may_block || row.may_block,
-                            next_crashes,
-                            has_trap || reviewed_cause == REVIEW_CRASH_TRAP,
-                            has_abort || reviewed_cause == REVIEW_CRASH_ABORT
-                        )
+                        match row.has_crash && reviewed_cause == REVIEW_CRASH_UNKNOWN {
+                            true ->
+                                BodyEffectSummary {
+                                    status: CLOSURE_ERR_UNKNOWN_CRASH_CAUSE,
+                                    referenced_service_count: service_count,
+                                    synchronous_invocation_count: sync_count,
+                                    checked_may_suspend: may_suspend,
+                                    checked_may_block: may_block,
+                                    crash_route_count: crash_count,
+                                    has_trap_crash: has_trap,
+                                    has_abort_crash: has_abort
+                                },
+                            false ->
+                                accumulate(
+                                    rows,
+                                    known,
+                                    admitted,
+                                    row_index + 1u64,
+                                    next_services,
+                                    next_sync,
+                                    may_suspend || row.may_suspend,
+                                    may_block || row.may_block,
+                                    next_crashes,
+                                    has_trap || reviewed_cause == REVIEW_CRASH_TRAP,
+                                    has_abort || reviewed_cause == REVIEW_CRASH_ABORT
+                                )
+                        }
                     }
                 }
             }
@@ -382,22 +398,64 @@ machine node_is_math_integer(
 ) -> bool
     requires node_index < nodes.length
 {
-    let node: ContractAstNode = nodes[node_index];
-    match node.node_kind {
-        2u8 -> true,
-        3u8 -> true,
-        4u8 -> {
-            let left_is_int: bool = match node.has_left_child && node.left_child_index < nodes.length {
-                true -> nodes[node.left_child_index].node_kind == AST_INTEGER_EMBED || nodes[node.left_child_index].node_kind == AST_ADDRESS_BOUND_MEMBER,
-                false -> false
-            };
-            let right_is_int: bool = match node.has_right_child && node.right_child_index < nodes.length {
-                true -> nodes[node.right_child_index].node_kind == AST_INTEGER_EMBED || nodes[node.right_child_index].node_kind == AST_ADDRESS_BOUND_MEMBER,
-                false -> false
-            };
-            left_is_int || right_is_int
-        },
-        _ -> false
+    mutable stack: [u64; 128];
+    stack[0u64] = node_index;
+    walk(nodes, @mutable stack[..], 1u64, 256u64)
+
+    machine walk(
+        ns: @[ContractAstNode],
+        st: @mutable [u64],
+        top: u64,
+        budget: u64
+    ) -> bool
+        requires top <= st.length
+        terminates by budget
+    {
+        transition top == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let next_top: u64 = top - 1u64;
+                let idx: u64 = st[next_top];
+                match idx < ns.length {
+                    false -> walk(ns, st, next_top, budget - 1u64),
+                    true -> {
+                        let node: ContractAstNode = ns[idx];
+                        match node.node_kind {
+                            2u8 -> true,
+                            3u8 -> true,
+                            4u8 ->
+                                match node.has_left_child && node.has_right_child {
+                                    true ->
+                                        match st.length >= 2u64 && next_top <= st.length - 2u64 {
+                                            true -> {
+                                                st[next_top] = node.right_child_index;
+                                                st[next_top + 1u64] = node.left_child_index;
+                                                walk(ns, st, next_top + 2u64, budget - 1u64)
+                                            },
+                                            false -> false
+                                        },
+                                    false ->
+                                        match node.has_left_child {
+                                            true -> {
+                                                st[next_top] = node.left_child_index;
+                                                walk(ns, st, next_top + 1u64, budget - 1u64)
+                                            },
+                                            false ->
+                                                match node.has_right_child {
+                                                    true -> {
+                                                        st[next_top] = node.right_child_index;
+                                                        walk(ns, st, next_top + 1u64, budget - 1u64)
+                                                    },
+                                                    false -> walk(ns, st, next_top, budget - 1u64)
+                                                }
+                                        }
+                                },
+                            _ -> walk(ns, st, next_top, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -490,126 +548,144 @@ public machine validate_contract_expression_tree(
                                         },
                                     false -> {
                                         let node: ContractAstNode = ast_nodes[item.node_index];
-                                        let arith_bad: bool = (node.node_kind == AST_BINARY_ADD_SUB_MUL || node.node_kind == AST_BINARY_OTHER)
-                                            && !arith_domain_tag_is_valid(node.arith_domain_tag);
-                                        let ref_bad: bool = node.node_kind == AST_REF_ACCESS && !ref_access_tag_is_valid(node.ref_access_tag);
-                                        let math_bad: bool = node.requires_math_int && !node_is_math_integer(ast_nodes, item.node_index);
-                                        match arith_bad {
+                                        match node.node_kind > AST_REF_ACCESS {
                                             true ->
                                                 ContractTreeOutcome {
-                                                    status: CLOSURE_ERR_INVALID_ARITH_DOMAIN,
+                                                    status: CLOSURE_ERR_UNKNOWN_NODE_KIND,
                                                     visited_nodes: visited_count,
                                                     max_depth: peak_depth,
                                                     root_is_math_integer: root_math
                                                 },
-                                            false ->
-                                                match ref_bad {
+                                            false -> {
+                                                let arith_bad: bool = (node.node_kind == AST_BINARY_ADD_SUB_MUL || node.node_kind == AST_BINARY_OTHER)
+                                                    && !arith_domain_tag_is_valid(node.arith_domain_tag);
+                                                let ref_bad: bool = node.node_kind == AST_REF_ACCESS && !ref_access_tag_is_valid(node.ref_access_tag);
+                                                let math_bad: bool = node.requires_math_int && !node_is_math_integer(ast_nodes, item.node_index);
+                                                match arith_bad {
                                                     true ->
                                                         ContractTreeOutcome {
-                                                            status: CLOSURE_ERR_INVALID_REF_ACCESS,
+                                                            status: CLOSURE_ERR_INVALID_ARITH_DOMAIN,
                                                             visited_nodes: visited_count,
                                                             max_depth: peak_depth,
                                                             root_is_math_integer: root_math
                                                         },
                                                     false ->
-                                                        match math_bad {
+                                                        match ref_bad {
                                                             true ->
                                                                 ContractTreeOutcome {
-                                                                    status: CLOSURE_ERR_MATH_INT_REQUIRED,
+                                                                    status: CLOSURE_ERR_INVALID_REF_ACCESS,
                                                                     visited_nodes: visited_count,
                                                                     max_depth: peak_depth,
                                                                     root_is_math_integer: root_math
                                                                 },
-                                                            false -> {
-                                                                let next_peak: u64 = match item.depth > peak_depth {
-                                                                    true -> item.depth,
-                                                                    false -> peak_depth
-                                                                };
-                                                                let next_visited: u64 = match visited_count < 1000000u64 {
-                                                                    true -> visited_count + 1u64,
-                                                                    false -> visited_count
-                                                                };
-                                                                let child_depth: u64 = item.depth + 1u64;
-                                                                match node.has_left_child && node.has_right_child {
+                                                            false ->
+                                                                match math_bad {
                                                                     true ->
-                                                                        match stack.length >= 2u64 && popped_len <= stack.length - 2u64 {
-                                                                            false ->
-                                                                                ContractTreeOutcome {
-                                                                                    status: CLOSURE_ERR_WORKLIST_OVERFLOW,
-                                                                                    visited_nodes: next_visited,
-                                                                                    max_depth: next_peak,
-                                                                                    root_is_math_integer: root_math
-                                                                                },
-                                                                            true -> {
-                                                                                stack[popped_len] = ContractWorkItem {
-                                                                                    node_index: node.right_child_index,
-                                                                                    depth: child_depth
-                                                                                };
-                                                                                stack[popped_len + 1u64] = ContractWorkItem {
-                                                                                    node_index: node.left_child_index,
-                                                                                    depth: child_depth
-                                                                                };
-                                                                                walk_worklist(
-                                                                                    ast_nodes,
-                                                                                    stack,
-                                                                                    popped_len + 2u64,
-                                                                                    remaining_steps - 1u64,
-                                                                                    next_visited,
-                                                                                    next_peak,
-                                                                                    root_math
-                                                                                )
-                                                                            }
+                                                                        ContractTreeOutcome {
+                                                                            status: CLOSURE_ERR_MATH_INT_REQUIRED,
+                                                                            visited_nodes: visited_count,
+                                                                            max_depth: peak_depth,
+                                                                            root_is_math_integer: root_math
                                                                         },
                                                                     false ->
-                                                                        match node.has_right_child {
-                                                                            true -> {
-                                                                                stack[popped_len] = ContractWorkItem {
-                                                                                    node_index: node.right_child_index,
-                                                                                    depth: child_depth
+                                                                        match visited_count >= 1000000u64 {
+                                                                            true ->
+                                                                                ContractTreeOutcome {
+                                                                                    status: CLOSURE_ERR_WORKLIST_OVERFLOW,
+                                                                                    visited_nodes: visited_count,
+                                                                                    max_depth: peak_depth,
+                                                                                    root_is_math_integer: root_math
+                                                                                },
+                                                                            false -> {
+                                                                                let next_peak: u64 = match item.depth > peak_depth {
+                                                                                    true -> item.depth,
+                                                                                    false -> peak_depth
                                                                                 };
-                                                                                walk_worklist(
-                                                                                    ast_nodes,
-                                                                                    stack,
-                                                                                    popped_len + 1u64,
-                                                                                    remaining_steps - 1u64,
-                                                                                    next_visited,
-                                                                                    next_peak,
-                                                                                    root_math
-                                                                                )
-                                                                            },
-                                                                            false ->
-                                                                                match node.has_left_child {
-                                                                                    true -> {
-                                                                                        stack[popped_len] = ContractWorkItem {
-                                                                                            node_index: node.left_child_index,
-                                                                                            depth: child_depth
-                                                                                        };
-                                                                                        walk_worklist(
-                                                                                            ast_nodes,
-                                                                                            stack,
-                                                                                            popped_len + 1u64,
-                                                                                            remaining_steps - 1u64,
-                                                                                            next_visited,
-                                                                                            next_peak,
-                                                                                            root_math
-                                                                                        )
-                                                                                    },
+                                                                                let next_visited: u64 = visited_count + 1u64;
+                                                                                let child_depth: u64 = item.depth + 1u64;
+                                                                                match node.has_left_child && node.has_right_child {
+                                                                                    true ->
+                                                                                        match stack.length >= 2u64 && popped_len <= stack.length - 2u64 {
+                                                                                            false ->
+                                                                                                ContractTreeOutcome {
+                                                                                                    status: CLOSURE_ERR_WORKLIST_OVERFLOW,
+                                                                                                    visited_nodes: next_visited,
+                                                                                                    max_depth: next_peak,
+                                                                                                    root_is_math_integer: root_math
+                                                                                                },
+                                                                                            true -> {
+                                                                                                stack[popped_len] = ContractWorkItem {
+                                                                                                    node_index: node.right_child_index,
+                                                                                                    depth: child_depth
+                                                                                                };
+                                                                                                stack[popped_len + 1u64] = ContractWorkItem {
+                                                                                                    node_index: node.left_child_index,
+                                                                                                    depth: child_depth
+                                                                                                };
+                                                                                                walk_worklist(
+                                                                                                    ast_nodes,
+                                                                                                    stack,
+                                                                                                    popped_len + 2u64,
+                                                                                                    remaining_steps - 1u64,
+                                                                                                    next_visited,
+                                                                                                    next_peak,
+                                                                                                    root_math
+                                                                                                )
+                                                                                            }
+                                                                                        },
                                                                                     false ->
-                                                                                        walk_worklist(
-                                                                                            ast_nodes,
-                                                                                            stack,
-                                                                                            popped_len,
-                                                                                            remaining_steps - 1u64,
-                                                                                            next_visited,
-                                                                                            next_peak,
-                                                                                            root_math
-                                                                                        )
+                                                                                        match node.has_right_child {
+                                                                                            true -> {
+                                                                                                stack[popped_len] = ContractWorkItem {
+                                                                                                    node_index: node.right_child_index,
+                                                                                                    depth: child_depth
+                                                                                                };
+                                                                                                walk_worklist(
+                                                                                                    ast_nodes,
+                                                                                                    stack,
+                                                                                                    popped_len + 1u64,
+                                                                                                    remaining_steps - 1u64,
+                                                                                                    next_visited,
+                                                                                                    next_peak,
+                                                                                                    root_math
+                                                                                                )
+                                                                                            },
+                                                                                            false ->
+                                                                                                match node.has_left_child {
+                                                                                                    true -> {
+                                                                                                        stack[popped_len] = ContractWorkItem {
+                                                                                                            node_index: node.left_child_index,
+                                                                                                            depth: child_depth
+                                                                                                        };
+                                                                                                        walk_worklist(
+                                                                                                            ast_nodes,
+                                                                                                            stack,
+                                                                                                            popped_len + 1u64,
+                                                                                                            remaining_steps - 1u64,
+                                                                                                            next_visited,
+                                                                                                            next_peak,
+                                                                                                            root_math
+                                                                                                        )
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        walk_worklist(
+                                                                                                            ast_nodes,
+                                                                                                            stack,
+                                                                                                            popped_len,
+                                                                                                            remaining_steps - 1u64,
+                                                                                                            next_visited,
+                                                                                                            next_peak,
+                                                                                                            root_math
+                                                                                                        )
+                                                                                                }
+                                                                                        }
                                                                                 }
+                                                                            }
                                                                         }
                                                                 }
-                                                            }
                                                         }
                                                 }
+                                            }
                                         }
                                     }
                                 }
