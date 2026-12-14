@@ -113,3 +113,23 @@ public machine test_failed_range_and_array_rewind()
     check(|syntax|::parse_text("machine f() { [3] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.handle_count == 1);
 }
+
+public machine test_full_utf16_array_has_room_for_its_own_node()
+    satisfies BracketTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\" }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 129 && file.roots.tables.expressions.handle_count == 128);
+    check(file.roots.tables.expressions.expression_handles[127].arena_index == 128);
+    match file.roots.tables.expressions.nodes[128] {
+        |values|::ExpressionNode::ArrayLiteral { elements } -> {
+            check(elements.start.arena_index == 1 && elements.count == 128);
+            check(file.roots.tables.expressions.spans[128].span.start == 14 && file.roots.tables.expressions.spans[128].span.end == source.length - 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

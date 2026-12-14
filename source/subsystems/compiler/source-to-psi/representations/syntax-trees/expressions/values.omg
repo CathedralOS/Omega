@@ -131,6 +131,10 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
+// A single array expression can have 128 operands, 127 binary nodes and
+// the enclosing array. Keep the node and its source span in lockstep.
+const EXPRESSION_CAPACITY: u64 = 256u64;
+
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; 128];
     patterns: [MatchPattern; 128];
@@ -138,8 +142,8 @@ public data ExpressionTable {
     arms: [TableMatchArm; 128];
     qualifiers: [ExpressionQualifier; 128];
     qualifier_count: u64;
-    nodes: [ExpressionNode; 128];
-    spans: [|rel|::SyntaxSourceSpan; 128];
+    nodes: [ExpressionNode; EXPRESSION_CAPACITY];
+    spans: [|rel|::SyntaxSourceSpan; EXPRESSION_CAPACITY];
     count: u64;
     expression_handles: [|rel|::PageHandle; 128];
     handle_count: u32;
