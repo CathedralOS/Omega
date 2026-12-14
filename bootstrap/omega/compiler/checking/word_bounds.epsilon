@@ -441,7 +441,9 @@ machine OmegaScalarCompiler::signed_i32_literal_ok(@mutable self, expression: i3
         _ -> return 0
     }
     machine wide(low: i32, high: i32) {
-        return ((high == 0) && (low >= 0)) || ((high == -1) && (low < 0) && (low > -2147483648));
+        // An unsigned literal with all high bits set is above i64::MAX.
+        return ((high == 0) && (low >= 0)) ||
+            ((self.cell_types[98304 + expression] == 65) && (high == -1) && (low < 0) && (low > -2147483648));
     }
 }
 
@@ -1091,8 +1093,8 @@ machine OmegaScalarCompiler::is_neg_i64_max_literal(@mutable self, expression: i
 machine OmegaScalarCompiler::is_i64_min_literal(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::WideLiteral -> return (self.value_payloads[origin] == 0) &&
-            (self.wide_literal_highs[origin] == -2147483648)
+        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + origin] == 65) &&
+            (self.value_payloads[origin] == 0) && (self.wide_literal_highs[origin] == -2147483648)
         OmegaCheckedValueKind::ExactSignedArithmetic -> sub_min(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         _ -> return 0
     }

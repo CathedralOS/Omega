@@ -1050,8 +1050,16 @@ execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
 Signed `i32` and `i64` values retain their sign through storage, parameters and returns.
-They compare in signed Alpha word order with either signed carrier or an unsigned
-carrier through 32 bits. Widening `i32` or an unsigned carrier through 32 bits
+Signed carriers compare directly with each other and with unsigned values
+through 32 bits. When comparing against a `u64`, a set high bit puts the
+unsigned word above every signed value. Otherwise signed Alpha order already
+agrees with mathematical order. Both operands are evaluated once, left to
+right, for a Boolean value or a branch.
+[Mixed word comparisons](../../../tests/fixtures/bootstrap/compiler_cases/mixed_word_comparisons)
+cover both operand orders and the boundaries at zero and the sign bit.
+A high unsigned literal cannot establish a negative bound or exclude the
+minimum signed value in a guard.
+Widening `i32` or an unsigned carrier through 32 bits
 to `i64` preserves its mathematical value. Signed indices require both a
 nonnegative lower bound and an upper bound within the array. [Signed word cases](../../../tests/fixtures/bootstrap/compiler_cases/signed_words)
 Comparisons between unsigned words bias both operands by the high bit first.

@@ -1,0 +1,12 @@
+machine check(signed_value: i8, word: u64) -> bool {
+    !(signed_value == word) &&
+        (signed_value != word) &&
+        (signed_value < word) &&
+        (signed_value <= word) &&
+        !(signed_value > word) &&
+        !(signed_value >= word)
+}
+
+machine main() -> u8 {
+    transition check(-128i8, 0u64) { true -> 42, _ -> 7 }
+}

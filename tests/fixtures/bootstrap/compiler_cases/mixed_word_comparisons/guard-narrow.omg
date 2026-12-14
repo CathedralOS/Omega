@@ -1,0 +1,4 @@
+machine narrow(value: i64) -> u8 {
+    transition value < 256u64 { true -> value as u8, _ -> 9 }
+}
+machine main() -> u8 { narrow(-1i64) }

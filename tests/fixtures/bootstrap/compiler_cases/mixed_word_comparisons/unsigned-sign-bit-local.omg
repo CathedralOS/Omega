@@ -1,0 +1,7 @@
+machine negate(value: i64) -> i64 {
+    let bound: u64 = 9223372036854775808u64;
+    transition { value != bound -> -value, _ -> 0 }
+}
+machine main() -> u8 {
+    transition negate(-42i64) == 42i64 { true -> 42, _ -> 7 }
+}
