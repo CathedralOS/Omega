@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -216,6 +215,20 @@ public machine test_disjointness_ceilings_and_entry_claims()
     };
     require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_ok) == |cc|::ERR_OK);
     require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_bad_roster) == |cc|::ERR_FORMAL_ROSTER_MISMATCH);
+    let decl_wrap_roster: |cc|::DeclContractSpec = |cc|::DeclContractSpec {
+        id: 5u64,
+        has_declaration: true,
+        commitment_nonzero: true,
+        decl_may_suspend: false,
+        decl_may_block: true,
+        contract_may_suspend: false,
+        contract_may_block: true,
+        decl_param_type_count: 1u64,
+        parameter_order_len: 18446744073709551615u64,
+        erased_scalar_len: 1u64,
+        erased_value_proof_len: 1u64
+    };
+    require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_wrap_roster) == |cc|::ERR_FORMAL_ROSTER_MISMATCH);
 
     // Entry claim lookup & multiplicity check.
     let params: [|cc|::StructuralParamSpec; 2] = [

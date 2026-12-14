@@ -225,8 +225,7 @@ public machine validate_callable_catalog_and_envelopes(
         terminates by src.length - idx
     {
         match idx >= src.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[idx] = src[idx];
                 copy_bounds(src, dst, idx + 1u64)
@@ -242,8 +241,7 @@ public machine validate_callable_catalog_and_envelopes(
         requires len <= buf.length
     {
         match len <= 1u64 {
-            true -> {
-            },
+            true -> {},
             false -> outer(buf, len, 1u64)
         }
 
@@ -257,8 +255,7 @@ public machine validate_callable_catalog_and_envelopes(
             terminates by len - i
         {
             match i >= len {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let key: BoundaryDeclSpec = buf[i];
                     shift_down(buf, key, i);
@@ -601,8 +598,7 @@ public machine validate_body_decl_contract_disjointness(
         terminates by src.length - idx
     {
         match idx >= src.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[idx] = src[idx];
                 copy_u64s(src, dst, idx + 1u64)
@@ -617,8 +613,7 @@ public machine validate_body_decl_contract_disjointness(
         requires len <= buf.length
     {
         match len <= 1u64 {
-            true -> {
-            },
+            true -> {},
             false -> outer(buf, len, 1u64)
         }
 
@@ -632,8 +627,7 @@ public machine validate_body_decl_contract_disjointness(
             terminates by len - i
         {
             match i >= len {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let key: u64 = buf[i];
                     shift_down(buf, key, i);
@@ -752,9 +746,19 @@ public machine validate_effect_ceilings_and_decl_contract(
                             match decl.decl_may_suspend != decl.contract_may_suspend || decl.decl_may_block != decl.contract_may_block {
                                 true -> ERR_OPERATIONAL_MISMATCH,
                                 false ->
-                                    match decl.decl_param_type_count != decl.parameter_order_len +% decl.erased_scalar_len +% decl.erased_value_proof_len {
+                                    match decl.parameter_order_len > decl.decl_param_type_count {
                                         true -> ERR_FORMAL_ROSTER_MISMATCH,
-                                        false -> ERR_OK
+                                        false -> {
+                                            let rem_after_order: u64 = decl.decl_param_type_count - decl.parameter_order_len;
+                                            match decl.erased_scalar_len > rem_after_order {
+                                                true -> ERR_FORMAL_ROSTER_MISMATCH,
+                                                false ->
+                                                    match decl.erased_value_proof_len != rem_after_order - decl.erased_scalar_len {
+                                                        true -> ERR_FORMAL_ROSTER_MISMATCH,
+                                                        false -> ERR_OK
+                                                    }
+                                            }
+                                        }
                                     }
                             }
                     }

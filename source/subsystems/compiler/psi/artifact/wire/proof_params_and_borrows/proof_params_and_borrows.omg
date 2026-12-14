@@ -19,6 +19,7 @@ public const ERR_ZERO_ID: u32 = 4u32;
 public const ERR_NESTED_PROOF_PARAMS: u32 = 5u32;
 public const ERR_LIST_TOO_LONG: u32 = 6u32;
 public const ERR_INVALID_OPTIONAL: u32 = 7u32;
+public const ERR_VALUE_OVERFLOW: u32 = 8u32;
 
 // TheoremSource tags (`theorem_parameter_wire.rs`)
 public const SOURCE_NAMED: u8 = 1u8;
@@ -439,13 +440,17 @@ public machine write_closed_callable_result(
 {
     match res.tag {
         1u8 -> write_u8(buf, offset, CC_RES_UNIT),
-        2u8 -> {
-            let c1: WireCursor = write_u8(buf, offset, CC_RES_SCALAR);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u8(buf, c1.offset, (res.scalar_or_id & 255u32) as u8)
-            }
-        },
+        2u8 ->
+            match res.scalar_or_id > 255u32 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c1: WireCursor = write_u8(buf, offset, CC_RES_SCALAR);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u8(buf, c1.offset, res.scalar_or_id as u8)
+                    }
+                }
+            },
         3u8 -> {
             let c1: WireCursor = write_u8(buf, offset, CC_RES_STRUCTURAL);
             match c1.code != OK {
@@ -637,13 +642,17 @@ public machine write_proof_runtime_result(
 {
     match res.tag {
         0u8 -> write_u8(buf, offset, PO_RES_UNIT),
-        1u8 -> {
-            let c1: WireCursor = write_u8(buf, offset, PO_RES_SCALAR);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u8(buf, c1.offset, (res.payload & 255u32) as u8)
-            }
-        },
+        1u8 ->
+            match res.payload > 255u32 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c1: WireCursor = write_u8(buf, offset, PO_RES_SCALAR);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u8(buf, c1.offset, res.payload as u8)
+                    }
+                }
+            },
         2u8 -> write_u8(buf, offset, PO_RES_NO_NORMAL),
         3u8 -> {
             let c1: WireCursor = write_u8(buf, offset, PO_RES_STRUCTURAL);
@@ -842,20 +851,28 @@ public machine write_borrow_place_segment(
     ensures result.offset <= MAX_BUF
 {
     match seg.tag {
-        1u8 -> {
-            let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_FIELD);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u32_le(buf, c1.offset, (seg.a & 4294967295u64) as u32)
-            }
-        },
-        2u8 -> {
-            let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_CASE);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u32_le(buf, c1.offset, (seg.a & 4294967295u64) as u32)
-            }
-        },
+        1u8 ->
+            match seg.a > 4294967295u64 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_FIELD);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u32_le(buf, c1.offset, seg.a as u32)
+                    }
+                }
+            },
+        2u8 ->
+            match seg.a > 4294967295u64 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_CASE);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u32_le(buf, c1.offset, seg.a as u32)
+                    }
+                }
+            },
         3u8 -> {
             let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_FIXED_INDEX);
             match c1.code != OK {
@@ -876,13 +893,17 @@ public machine write_borrow_place_segment(
                 }
             }
         },
-        5u8 -> {
-            let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_CAPTURED_SELECTOR);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u32_le(buf, c1.offset, (seg.a & 4294967295u64) as u32)
-            }
-        },
+        5u8 ->
+            match seg.a > 4294967295u64 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c1: WireCursor = write_u8(buf, offset, PLACE_SEG_CAPTURED_SELECTOR);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u32_le(buf, c1.offset, seg.a as u32)
+                    }
+                }
+            },
         _ -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
     }
 }
