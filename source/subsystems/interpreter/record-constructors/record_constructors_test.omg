@@ -17,8 +17,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -47,6 +46,12 @@ machine test_owned_value_range_custody()
     // Missing overlap for affine place 4 fails with STAGE_AFFINE_MISMATCH.
     let miss_aff: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value(|ov|::ACCESS_OWNED, false, |ov|::MULT_AFFINE, false, 4u64, frontier, 4u64);
     assert_true(miss_aff.status == |ov|::STAGE_AFFINE_MISMATCH && !miss_aff.transfers_custody);
+
+    // Oversized frontier_len (> 8) and unknown multiplicity fail closed instead of clamping.
+    let oob_len: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value(|ov|::ACCESS_OWNED, false, |ov|::MULT_UNRESTRICTED, false, 5u64, frontier, 9u64);
+    assert_true(oob_len.status == |ov|::STAGE_AFFINE_MISMATCH && !oob_len.transfers_custody);
+    let bad_mult: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value(|ov|::ACCESS_OWNED, false, 99u64, false, 5u64, frontier, 4u64);
+    assert_true(bad_mult.status == |ov|::STAGE_AFFINE_MISMATCH && !bad_mult.transfers_custody);
 }
 
 machine test_record_establishment()

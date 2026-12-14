@@ -3339,6 +3339,55 @@ machine link_psi_packages_sorted_and_unsorted_exports(
     );
     require_true(unsorted_rc == 0 && unsorted_view.len == 32);
     require_true(unsorted_out[17] == 243 && unsorted_out[22] == 230 && unsorted_out[27] == 229);
+
+    // 4. Oversized export_count or fixup_count fails closed with CHK_SLAB_CAPACITY.
+    mutable bad_cnt_out: [u8; 64];
+    mutable bad_cnt_view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let bad_exp_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @sorted_hashes[..],
+        @sorted_offsets[..],
+        6u64,
+        @fix_pos[..],
+        @fix_targets[..],
+        3u64,
+        @mutable bad_cnt_view,
+        @mutable bad_cnt_out[..]
+    );
+    require_true(bad_exp_rc == |arena|::CHK_SLAB_CAPACITY);
+
+    let bad_fix_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @sorted_hashes[..],
+        @sorted_offsets[..],
+        5u64,
+        @fix_pos[..],
+        @fix_targets[..],
+        4u64,
+        @mutable bad_cnt_view,
+        @mutable bad_cnt_out[..]
+    );
+    require_true(bad_fix_rc == |arena|::CHK_SLAB_CAPACITY);
+
+    // 5. Out-of-bounds export target offset (> out_view.len) fails closed with CHK_PSI_LINK_UNRESOLVED.
+    let oob_offsets: [u64; 5] = [0u64, 2u64, 4u64, 6u64, 5000u64];
+    mutable oob_out: [u8; 64];
+    mutable oob_view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let oob_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @sorted_hashes[..],
+        @oob_offsets[..],
+        5u64,
+        @fix_pos[..],
+        @fix_targets[..],
+        3u64,
+        @mutable oob_view,
+        @mutable oob_out[..]
+    );
+    require_true(oob_rc == |arena|::CHK_PSI_LINK_UNRESOLVED);
 }
 
 // A FieldInfo descriptor carries its stable number in the third word. A write

@@ -114,30 +114,40 @@ public machine push_frame(
         true -> st,
         false -> {
             let init_len: u64 = nonzero_len(cur_len);
-            let saved_cur: FrameSlot = FrameSlot {
-                caller: st.slots[cur].caller,
-                has_saved: true,
-                saved_tag: caller_tag
-            };
-            let slots1: [FrameSlot; 8] = set_slot(st.slots, cur, saved_cur);
-            let next_slot: FrameSlot = FrameSlot { caller: cur, has_saved: false, saved_tag: 0u64 };
-            let vac: u64 = st.vacant;
-            transition (vac < MAX_FRAMES) {
-                true -> {
-                    let next_vac: u64 = slots1[vac].caller;
-                    let slots2: [FrameSlot; 8] = set_slot(slots1, vac, next_slot);
-                    FrameStore { len: init_len, current: vac, vacant: next_vac, slots: slots2 }
-                },
+            transition (cur >= init_len) {
+                true -> st,
                 false -> {
-                    transition (init_len >= MAX_FRAMES) {
-                        true -> st,
+                    let saved_cur: FrameSlot = FrameSlot {
+                        caller: st.slots[cur].caller,
+                        has_saved: true,
+                        saved_tag: caller_tag
+                    };
+                    let slots1: [FrameSlot; 8] = set_slot(st.slots, cur, saved_cur);
+                    let next_slot: FrameSlot = FrameSlot { caller: cur, has_saved: false, saved_tag: 0u64 };
+                    let vac: u64 = st.vacant;
+                    transition (vac < MAX_FRAMES) {
+                        true -> {
+                            transition (vac >= init_len || vac == cur) {
+                                true -> st,
+                                false -> {
+                                    let next_vac: u64 = slots1[vac].caller;
+                                    let slots2: [FrameSlot; 8] = set_slot(slots1, vac, next_slot);
+                                    FrameStore { len: init_len, current: vac, vacant: next_vac, slots: slots2 }
+                                }
+                            }
+                        },
                         false -> {
-                            let slots2: [FrameSlot; 8] = set_slot(slots1, init_len, next_slot);
-                            FrameStore {
-                                len: init_len + 1u64,
-                                current: init_len,
-                                vacant: NO_SLOT,
-                                slots: slots2
+                            transition (init_len >= MAX_FRAMES) {
+                                true -> st,
+                                false -> {
+                                    let slots2: [FrameSlot; 8] = set_slot(slots1, init_len, next_slot);
+                                    FrameStore {
+                                        len: init_len + 1u64,
+                                        current: init_len,
+                                        vacant: NO_SLOT,
+                                        slots: slots2
+                                    }
+                                }
                             }
                         }
                     }
@@ -278,7 +288,9 @@ public machine enter_parked_frames(
         false -> {
             let rslot: FrameSlot = st.slots[root];
             let lslot: FrameSlot = st.slots[leaf];
-            transition (rslot.caller != NO_SLOT || !lslot.has_saved) {
+            let chain_ok: bool = chain_contains_loop(st.slots, len, leaf, root, MAX_FRAMES) && !chain_contains_loop(st.slots, len, leaf, cur, MAX_FRAMES)
+                && !chain_contains_loop(st.slots, len, cur, root, MAX_FRAMES) && !chain_contains_loop(st.slots, len, cur, leaf, MAX_FRAMES);
+            transition (rslot.caller != NO_SLOT || !lslot.has_saved || !chain_ok) {
                 true -> PopResult { ok: false, saved_tag: 0u64, store: st },
                 false -> {
                     let worker_tag: u64 = lslot.saved_tag;

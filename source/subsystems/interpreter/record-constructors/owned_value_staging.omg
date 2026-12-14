@@ -112,17 +112,25 @@ public machine check_stage_owned_value(
                         rows_inspected: 0u64
                     },
                 false -> {
-                    transition (has_claims) {
+                    transition (multiplicity > MULT_LINEAR || frontier_len > MAX_OWNED_FRONTIER) {
                         true -> StageOwnedOutcome {
-                                status: STAGE_OK,
-                                transfers_custody: true,
+                                status: STAGE_AFFINE_MISMATCH,
+                                transfers_custody: false,
                                 rows_inspected: 0u64
                             },
                         false -> {
-                            let clamped: u64 = min_u64(frontier_len, MAX_OWNED_FRONTIER);
-                            let raw_start: u64 = lower_bound_owned_place(frontier, clamped, 0u64, clamped, source_place);
-                            let start: u64 = min_u64(raw_start, MAX_OWNED_FRONTIER);
-                            scan_place_overlap(frontier, start, clamped, source_place, multiplicity, 0u64)
+                            transition (has_claims) {
+                                true -> StageOwnedOutcome {
+                                        status: STAGE_OK,
+                                        transfers_custody: true,
+                                        rows_inspected: 0u64
+                                    },
+                                false -> {
+                                    let raw_start: u64 = lower_bound_owned_place(frontier, frontier_len, 0u64, frontier_len, source_place);
+                                    let start: u64 = min_u64(raw_start, MAX_OWNED_FRONTIER);
+                                    scan_place_overlap(frontier, start, frontier_len, source_place, multiplicity, 0u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -166,7 +174,7 @@ machine finalize_custody(
     transfers_custody: bool,
     inspected: u64
 ) -> StageOwnedOutcome {
-    transition (multiplicity != MULT_UNRESTRICTED && !transfers_custody) {
+    transition (multiplicity > MULT_LINEAR || (multiplicity != MULT_UNRESTRICTED && !transfers_custody)) {
         true -> StageOwnedOutcome {
                 status: STAGE_AFFINE_MISMATCH,
                 transfers_custody: false,

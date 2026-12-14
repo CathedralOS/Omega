@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -182,4 +181,8 @@ machine test_range_scoped_operand_frontier_staging()
     // Overlapping double-consumed claim without affine custody is rejected.
     let dup_claim: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 4u64, 5u64, true, true, true);
     assert_true(dup_claim.status == |ofr|::OP_STAGE_CLAIM_MISMATCH);
+
+    // Oversized frontier_len (> 8) fails closed instead of clamping.
+    let oob_len: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 9u64, 1u64, true, false, false);
+    assert_true(oob_len.status == |ofr|::OP_STAGE_AFFINE_MISMATCH && !oob_len.transfers_custody);
 }
