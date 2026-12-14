@@ -4,6 +4,7 @@
 // - `fixed_byte_array_window`, `fixed_byte_array_loan` (with subrange predicate narrowing)
 // - `fixed_element_array_extent`
 // - `bounded_byte_owner_capacity` (cheap-first capacity & qualification checks before domain lookup)
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
@@ -24,11 +25,6 @@ public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
 public const PRES_NONE: u8 = 0u8;
 public const PRES_UNCHANGED: u8 = 1u8;
 public const PRES_ADDRESS_OF_BACKING: u8 = 2u8;
-
-public const PRED_ASCII_ONLY: u64 = 1u64;
-public const PRED_NO_NUL: u64 = 2u64;
-public const PRED_UTF8: u64 = 4u64;
-public const PRED_NON_EMPTY: u64 = 8u64;
 
 public data TypeShapeSpec [copy] {
     type_id: u32;
@@ -210,26 +206,6 @@ public machine fixed_byte_array_window(
     }
 }
 
-public machine predicates_imply(
-    offered: u64,
-    required: u64
-) -> bool {
-    (offered & required) == required
-}
-
-// Subrange narrowing: only AsciiOnly and NoNul are hereditary across slices.
-public machine narrow_byte_predicates_for_window(
-    original_mask: u64,
-    offset: u64,
-    length: u64,
-    backing_length: u64
-) -> u64 {
-    match offset != 0u64 || length != backing_length {
-        true -> original_mask & (PRED_ASCII_ONLY | PRED_NO_NUL),
-        false -> original_mask
-    }
-}
-
 // 1:1 port of `fixed_byte_array_loan`.
 public machine fixed_byte_array_loan(
     loan: LoanParamsSpec,
@@ -241,20 +217,22 @@ public machine fixed_byte_array_loan(
     has_range: bool,
     range_start: u64,
     range_end: u64,
-    original_predicates: u64,
-    required_predicates: u64
+    original_predicates: |predicates|::ByteSequencePredicateSet,
+    required_predicates: |predicates|::ByteSequencePredicateSet
 ) -> FixedWindowResult {
-    let win: FixedWindowResult = fixed_byte_array_window(loan, expected_decl, backing_decl, has_range, range_start, range_end);
-    match !win.ok || (!backing_path_empty && actual_has_whole_quals) || selected_has_projected_quals {
+    let window: FixedWindowResult = fixed_byte_array_window(loan, expected_decl, backing_decl, has_range, range_start, range_end);
+    match !window.ok || (!backing_path_empty && actual_has_whole_quals) || selected_has_projected_quals {
         true -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
         false -> {
-            let offered: u64 = narrow_byte_predicates_for_window(original_predicates, win.offset, win.length, win.backing_length);
-            let implies_ok: bool = predicates_imply(offered, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || predicates_imply(
-                required_predicates,
-                original_predicates
-            ));
-            match implies_ok {
-                true -> win,
+            let offered: |predicates|::ByteSequencePredicateSet = match window.offset != 0u64 || window.length != window.backing_length {
+                true -> |predicates|::bp_set_subslice(original_predicates),
+                false -> original_predicates
+            };
+            match |predicates|::bp_set_implies(offered, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || |predicates|::bp_set_implies(
+                    required_predicates,
+                    original_predicates
+                )) {
+                true -> window,
                 false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 }
             }
         }
@@ -286,8 +264,8 @@ public machine bounded_byte_owner_capacity(
     expected_decl: TypeShapeSpec,
     actual_decl_or_field_is_bounded_owned: bool,
     actual_capacity: u64,
-    actual_predicates: u64,
-    required_predicates: u64
+    actual_predicates: |predicates|::ByteSequencePredicateSet,
+    required_predicates: |predicates|::ByteSequencePredicateSet
 ) -> ExtentResult {
     let nonlinear_actual: bool = loan.actual_multiplicity == MULT_UNRESTRICTED || loan.actual_multiplicity == MULT_AFFINE;
     let basic_ok: bool = loan.actual_place == loan.arg_place && loan.arg_access == loan.expected_access && loan.expected_multiplicity == MULT_UNRESTRICTED
@@ -296,11 +274,10 @@ public machine bounded_byte_owner_capacity(
     match basic_ok {
         false -> ExtentResult { found: false, extent: 0u64 },
         true -> {
-            let preds_ok: bool = predicates_imply(actual_predicates, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || predicates_imply(
-                required_predicates,
-                actual_predicates
-            ));
-            match preds_ok {
+            match |predicates|::bp_set_implies(actual_predicates, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || |predicates|::bp_set_implies(
+                    required_predicates,
+                    actual_predicates
+                )) {
                 true -> ExtentResult { found: true, extent: expected_decl.capacity_or_len },
                 false -> ExtentResult { found: false, extent: 0u64 }
             }

@@ -1,11 +1,7 @@
 // Intrinsic scalar-restriction memberships, primitive-store byte narrowing,
 // and prerequisite domain closure checks.
 // Mirrors source-rust/subsystems/compiler/psi/semantics/src/descriptors/primitive_store_memberships/.
-
-public const BYTE_PRED_NONE: u64 = 0u64;
-public const BYTE_PRED_ASCII: u64 = 1u64;
-public const BYTE_PRED_NO_NUL: u64 = 2u64;
-public const BYTE_PRED_UTF8: u64 = 4u64;
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 
 public const STORE_RESTR_OK_UNCONSTRAINED: u64 = 0u64;
 public const STORE_RESTR_OK_EXISTING_SCALAR: u64 = 1u64;
@@ -20,7 +16,7 @@ public data DomainDeclRow [copy] {
     has_required_memberships: bool;
     has_establishment_routes: bool;
     has_content_projection: bool;
-    byte_pred_mask: u64;
+    byte_pred_mask: u8;
     // Closed scalar refinement interval [min_val, max_val] when present.
     has_scalar_refinement: bool;
     scalar_carrier: u64;
@@ -141,7 +137,7 @@ machine prepare_intrinsic_loop(
         true -> {
             let d: DomainDeclRow = domains[idx];
             let eligible: bool = d.complete_predicate_theory && !d.has_required_memberships && !d.has_establishment_routes && !d.has_content_projection
-                && d.byte_pred_mask == BYTE_PRED_NONE && d.has_scalar_refinement && count_domain_id_loop(domains, d.domain_id, 0u64, 0u64) == 1u64;
+                && d.byte_pred_mask == 0u8 && d.has_scalar_refinement && count_domain_id_loop(domains, d.domain_id, 0u64, 0u64) == 1u64;
             match eligible && plan_len < plan_out.length {
                 false -> prepare_intrinsic_loop(domains, restrictions, idx + 1u64, plan_out, plan_len, entail_out, entail_len),
                 true -> {
@@ -247,10 +243,11 @@ public machine intrinsic_entails(
 
 public machine narrow_byte_store_restriction(
     has_existing_scalar: bool,
-    enclosing_pred_mask: u64
+    enclosing: |predicates|::ByteSequencePredicateSet
 ) -> StoreByteRestriction {
-    let ascii: bool = (enclosing_pred_mask & BYTE_PRED_ASCII) != 0u64;
-    let nonzero: bool = (enclosing_pred_mask & BYTE_PRED_NO_NUL) != 0u64;
+    // UTF-8 alone imposes no ASCII bound on individual bytes.
+    let ascii: bool = (enclosing.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
+    let nonzero: bool = (enclosing.bits & |predicates|::BP_NO_NUL) != 0u8;
     match !ascii && !nonzero {
         true ->
             match has_existing_scalar {
@@ -273,18 +270,18 @@ public machine narrow_byte_store_restriction(
                         max_byte: 0u64
                     },
                 false -> {
-                    let lo: u64 = match nonzero {
+                    let min_byte: u64 = match nonzero {
                         true -> 1u64,
                         false -> 0u64
                     };
-                    let hi: u64 = match ascii {
+                    let max_byte: u64 = match ascii {
                         true -> 127u64,
                         false -> 255u64
                     };
                     StoreByteRestriction {
                         status: STORE_RESTR_OK_BYTE_BOUNDS,
-                        min_byte: lo,
-                        max_byte: hi
+                        min_byte: min_byte,
+                        max_byte: max_byte
                     }
                 }
             }
@@ -301,8 +298,7 @@ machine clear_u64_loop(
     terminates by buf.length - idx
 {
     match idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = 0u64;
             clear_u64_loop(buf, idx + 1u64)
