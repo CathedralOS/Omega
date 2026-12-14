@@ -1,6 +1,8 @@
 use assembly_adjacency.omg as adj;
 use loop_fusion.omg as lf;
 use component_suppliers.omg as cs;
+use admit_lowering.omg as al;
+use {admit_storage_lowering}/storage_lowering.omg as s0_sl;
 
 public trait AdmitLoweringTests {
     machine run()
@@ -473,4 +475,45 @@ public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
     // Disjoint places with non-IV writes never conflict -> FUSE_OK!
     let l2_other_place: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 9u64, index_kind: |lf|::INDEX_OTHER, access_kind: |lf|::ACCESS_WRITE }];
     require_ok(|lf|::check_cross_loop_dependence_flat_map(@l1_write_other[..], @l2_other_place[..], @mutable scratch[..]) == |lf|::FUSE_OK);
+}
+
+public machine test_stage00_admit_envelope()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    let ok_res: |al|::Stage00AdmitEnvelopeResult = |al|::validate_stage00_admit_envelope(
+        0u8,
+        0u8,
+        |s0_sl|::ACCESS_SHARED_BORROW,
+        |s0_sl|::ACCESS_SHARED_BORROW,
+        true,
+        0u8,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        11u64,
+        22u64,
+        33u64
+    );
+    require_ok(ok_res.status == |al|::STAGE00_OK);
+    require_ok(ok_res.paths_overlap && ok_res.default_abi_ok);
+
+    // Negative twin: unknown scope target requirement (99) must be refused.
+    let bad_scope: |al|::Stage00AdmitEnvelopeResult = |al|::validate_stage00_admit_envelope(
+        99u8,
+        0u8,
+        |s0_sl|::ACCESS_SHARED_BORROW,
+        |s0_sl|::ACCESS_SHARED_BORROW,
+        true,
+        0u8,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        11u64,
+        22u64,
+        33u64
+    );
+    require_ok(bad_scope.status == |al|::STAGE00_ERR_SCOPE_TARGET);
 }

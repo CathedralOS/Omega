@@ -1,0 +1,74 @@
+// Canonical Stage 01 `target-lowering` orchestration module composing all 10
+// modular target-lowering sub-packages.
+
+use {target_lowering_boundary_custody_and_writes}/boundary_custody_and_writes.omg as tl_bcw;
+use {target_lowering_control_flow_and_calls}/call_routing.omg as tl_cfc;
+use {backend_target_lowering_dense_id_tables}/dense_id_map.omg as tl_dit;
+use {target_lowering_floats_scalars_and_interrupts}/floats_scalars_and_interrupts.omg as tl_fsi;
+use {backend_target_lowering_function_signature_and_abi}/scalar_and_structural_shapes.omg as tl_fsa;
+use {target_lowering_observations_and_references}/observations_and_references.omg as tl_or;
+use {target_lowering_origins_interrupts_and_borrows}/origins_interrupts_and_borrows.omg as tl_oib;
+use {backend_target_lowering_preparation}/invariant_block_params.omg as tl_prep;
+use {backend_target_lowering_structural_layout}/layout_types_and_alignment.omg as tl_sl;
+use {target_lowering_unit_stores_and_case}/unit_stores_and_case.omg as tl_usc;
+
+public const TL_OK: u64 = 0u64;
+public const TL_ERR_QUALIFIED_OPS: u64 = 1u64;
+
+public data Stage01TargetLoweringEnvelopeResult [copy] {
+    status: u64;
+    dense_header_valid: bool;
+    empty_shape_bytes: u32;
+    invalid_shape_flag: bool;
+}
+
+public machine stage01_target_lowering_ready(
+) -> bool {
+    let hdr: |tl_dit|::DenseIdMapHeader = |tl_dit|::dense_id_map_empty();
+    let empty_shape: |tl_fsa|::ValueShape = |tl_fsa|::empty_value_shape();
+    let inv_shape: |tl_sl|::ValueShape = |tl_sl|::invalid_value_shape();
+    |tl_dit|::dense_id_map_header_valid(hdr, 0u64) && empty_shape.byte_size == 0u32 && !inv_shape.is_valid
+}
+
+public machine validate_stage01_target_lowering_envelope(
+    op_count: u64
+) -> Stage01TargetLoweringEnvelopeResult
+    requires op_count <= 16u64
+{
+    let zero_ops: [|tl_oib|::FloatOpRow; 16];
+    let zero_decls: [|tl_oib|::BoundaryDeclRow; 16];
+    let q_err: u8 = |tl_oib|::validate_qualified_numeric_ops(@zero_ops, op_count, @zero_decls, 0u64);
+    match q_err == 0u8 {
+        false ->
+            Stage01TargetLoweringEnvelopeResult {
+                status: TL_ERR_QUALIFIED_OPS,
+                dense_header_valid: false,
+                empty_shape_bytes: 0u32,
+                invalid_shape_flag: false
+            },
+        true -> {
+            let zero_acc: |tl_bcw|::AccessorAccessSpec;
+            _ = |tl_bcw|::validate_accessor_access(@zero_acc);
+            let zero_place: |tl_cfc|::PublishedScalarPlacementRequest;
+            _ = |tl_cfc|::validate_published_scalar_result_placement(zero_place);
+            let hdr: |tl_dit|::DenseIdMapHeader = |tl_dit|::dense_id_map_empty();
+            let hdr_ok: bool = |tl_dit|::dense_id_map_header_valid(hdr, 0u64);
+            let zero_tables: |tl_fsi|::ScalarTables;
+            _ = |tl_fsi|::resolved_scalar_source(@zero_tables, 0u64);
+            let empty_shape: |tl_fsa|::ValueShape = |tl_fsa|::empty_value_shape();
+            let zero_types: [|tl_or|::TypeDescriptor; 16];
+            _ = |tl_or|::opened_reference_field_new(@zero_types, 0u64, 0u64, 0u64);
+            let zero_lat: |tl_prep|::LatticeEntry;
+            _ = |tl_prep|::lattice_meet(zero_lat, zero_lat);
+            let inv_shape: |tl_sl|::ValueShape = |tl_sl|::invalid_value_shape();
+            let zero_ctx: |tl_usc|::FunctionRootContext;
+            _ = |tl_usc|::resolve_argument_root(@zero_ctx, 0u64, 0u64, 0u8);
+            Stage01TargetLoweringEnvelopeResult {
+                status: TL_OK,
+                dense_header_valid: hdr_ok,
+                empty_shape_bytes: empty_shape.byte_size,
+                invalid_shape_flag: !inv_shape.is_valid
+            }
+        }
+    }
+}
