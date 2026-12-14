@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "source_parser_token_input" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
     _ = builder.tests.group::<|titest|::TokenInputTests::run, |titest|::with_token_input_bufs>();
 }

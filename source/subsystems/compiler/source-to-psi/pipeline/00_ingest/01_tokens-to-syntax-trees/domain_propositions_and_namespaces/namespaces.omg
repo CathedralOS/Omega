@@ -1,0 +1,69 @@
+// declarations/namespaces.rs::parse_package_declaration, after "package".
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data PackageResult [copy] {
+    case Parsed(declaration: |declarations|::PackageDeclaration, rest: |input|::ParserCursor);
+    case Refused(refusal: |input|::ParseRefusal);
+    case Full;
+}
+
+// As with the Rust append-only item table, a path occupies a contiguous run.
+// Only a successful declaration commits the used count to the caller.
+public machine parse_package_declaration(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    source_generation: u32,
+    members: @mutable [|identifiers|::Identifier],
+    used: u32,
+    generation: u32
+) -> PackageResult {
+    parse_path(stream, cursor, source_generation, members, used, used, generation)
+
+    machine parse_path(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        source_generation: u32,
+        members: @mutable [|identifiers|::Identifier],
+        first: u32,
+        index: u32,
+        generation: u32
+    ) -> PackageResult
+        requires first <= index
+        terminates by 4294967295u32 - index
+    {
+        transition |input|::take_identifier(stream, cursor, source_generation) {
+            |input|::IdentifierResult::Refused { refusal } -> PackageResult::Refused { refusal: refusal },
+            |input|::IdentifierResult::Taken { member, rest } -> {
+                transition index < 4294967295u32 && (index as u64) < members.length {
+                    false -> PackageResult::Full,
+                    true -> {
+                        members[index as u64] = member;
+                        let code: u8 = |input|::cursor_code(stream, rest);
+                        transition code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON {
+                            true -> parse_path(stream, |input|::cursor_advance(stream, rest), source_generation, members, first, index + 1u32, generation),
+                            false -> {
+                                let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                                    start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                                    count: (index - first) + 1u32
+                                };
+                                let after: |input|::ParserCursor = match code == |input|::PUNCT_SEMICOLON {
+                                    true -> |input|::cursor_advance(stream, rest),
+                                    false -> rest
+                                };
+                                PackageResult::Parsed {
+                                    declaration: |declarations|::PackageDeclaration { path: path },
+                                    rest: after
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

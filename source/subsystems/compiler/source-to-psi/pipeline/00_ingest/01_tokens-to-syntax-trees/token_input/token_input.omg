@@ -5,6 +5,8 @@
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
+use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/relocation.omg as spans;
 
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
 
@@ -293,5 +295,43 @@ machine refusal_here(
                 found_eof: true,
                 found_kind: |cm|::TAG_INVALID
             }
+    }
+}
+
+// Respect the cursor's own end when parsing a slice of a larger file.
+public machine cursor_code(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> u8 {
+    match cursor.pos < token_limit(stream, cursor.end) && cursor.pos < |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.kinds[cursor.pos],
+        false -> |cm|::TAG_INVALID
+    }
+}
+
+public data IdentifierResult [copy] {
+    case Taken(member: |identifiers|::Identifier, rest: ParserCursor);
+    case Refused(refusal: ParseRefusal);
+}
+
+// token_input/cursor.rs::take_identifier. Keep the spelling in its source.
+public machine take_identifier(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    source_generation: u32
+) -> IdentifierResult {
+    transition |cm|::compact_is_identifier_for_parser(cursor_code(stream, cursor)) {
+        false -> IdentifierResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
+        true -> {
+            let span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: cursor.source_id as u64,
+                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+            };
+            IdentifierResult::Taken {
+                member: |identifiers|::ident_source_backed(source_generation, location),
+                rest: cursor_advance(stream, cursor)
+            }
+        }
     }
 }

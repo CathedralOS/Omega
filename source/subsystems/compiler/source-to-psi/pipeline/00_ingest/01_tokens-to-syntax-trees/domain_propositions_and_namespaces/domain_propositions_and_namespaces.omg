@@ -1,11 +1,10 @@
 // Stage 01 domain name/policy rules, proposition declaration retirement, and package path scanning.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/{domains.rs,propositions.rs,namespaces.rs,traits.rs}.
 
-public const PATH_TOKEN_OTHER: u32 = 0u32;
-public const PATH_TOKEN_IDENTIFIER: u32 = 1u32;
-public const PATH_TOKEN_DOT: u32 = 2u32;
-public const PATH_TOKEN_COLON_COLON: u32 = 3u32;
-public const PATH_TOKEN_SEMICOLON: u32 = 4u32;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {source_parser_token_input}/token_input.omg as input;
 
 public const DOMAIN_ACCESS_OK_SEMICOLON: u32 = 0u32;
 public const DOMAIN_ACCESS_OK_POLICY: u32 = 1u32;
@@ -38,13 +37,6 @@ public const PROPOSITION_STATUS_ERR_RETIRED_DECLARATION: u32 = 3u32;
 public const DOMAIN_CLASSIFICATION_UNKNOWN: u32 = 0u32;
 public const DOMAIN_CLASSIFICATION_PROGRESS_PROFILE: u32 = 1u32;
 
-public data PackagePathScanResult [copy] {
-    valid: bool;
-    segment_count: u64;
-    end_index: u64;
-    consumed_semicolon: bool;
-}
-
 // Mirrors `domains.rs`: decide whether the declaring file exposes `Carrier::Domain`
 // (`include_target = parameters_empty || fixed_name`) and whether the single-segment
 // generic-carrier fast path can reuse `first_segment` without heap allocation.
@@ -68,18 +60,9 @@ public machine can_reuse_single_domain_segment_identifier(
 public machine classify_domain_classification_word(
     word_bytes: @[u8]
 ) -> u32 {
-    transition word_bytes.length == 15u64 {
-        false -> DOMAIN_CLASSIFICATION_UNKNOWN,
-        true -> {
-            let is_progress_profile: bool = word_bytes[0u64] == 80u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 103u8
-                && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8 && word_bytes[7u64] == 115u8 && word_bytes[8u64] == 80u8
-                && word_bytes[9u64] == 114u8 && word_bytes[10u64] == 111u8 && word_bytes[11u64] == 102u8 && word_bytes[12u64] == 105u8 && word_bytes[13u64] == 108u8
-                && word_bytes[14u64] == 101u8;
-            match is_progress_profile {
-                true -> DOMAIN_CLASSIFICATION_PROGRESS_PROFILE,
-                false -> DOMAIN_CLASSIFICATION_UNKNOWN
-            }
-        }
+    match |keywords|::lexeme_equals(word_bytes, "ProgressProfile") {
+        true -> DOMAIN_CLASSIFICATION_PROGRESS_PROFILE,
+        false -> DOMAIN_CLASSIFICATION_UNKNOWN
     }
 }
 
@@ -112,53 +95,42 @@ public machine classify_domain_access_tail(
     }
 }
 
-machine legacy_route_tail_loop(
-    tokens: @[u32],
-    token_index: u64,
-    member_count: u64
-) -> bool
-    requires token_index <= tokens.length
-    requires member_count <= token_index
-    terminates by tokens.length - token_index
-{
-    let token_count: u64 = tokens.length;
-    transition token_index < token_count {
+// domains.rs::at_legacy_authored_route requires an ordinary identifier
+// at the head. Subsequent members follow take_identifier's keyword rule.
+public machine is_legacy_authored_route(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER {
         false -> false,
         true -> {
-            let current: u32 = tokens[token_index];
-            match current == PATH_TOKEN_COLON_COLON {
-                true -> {
-                    let member_index: u64 = token_index + 1u64;
-                    transition member_index < token_count {
-                        false -> false,
-                        true -> {
-                            match tokens[member_index] == PATH_TOKEN_IDENTIFIER {
-                                false -> false,
-                                true -> legacy_route_tail_loop(tokens, member_index + 1u64, member_count + 1u64)
-                            }
-                        }
-                    }
-                },
-                false -> member_count >= 2u64 && current == PATH_TOKEN_SEMICOLON
+            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition rest.pos <= rest.end {
+                true -> tail(stream, rest, false),
+                false -> false
             }
         }
     }
-}
 
-// Mirrors `domains.rs::at_legacy_authored_route`: checks `Ident (:: Ident)+ ;` with guarded head.
-public machine is_legacy_authored_route(
-    tokens: @[u32],
-    start_index: u64
-) -> bool
-    requires start_index <= tokens.length
-{
-    let token_count: u64 = tokens.length;
-    transition start_index < token_count {
-        false -> false,
-        true -> {
-            match tokens[start_index] == PATH_TOKEN_IDENTIFIER {
-                false -> false,
-                true -> legacy_route_tail_loop(tokens, start_index + 1u64, 1u64)
+    machine tail(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        has_member: bool
+    ) -> bool
+        terminates by cursor.end - cursor.pos
+        requires cursor.pos <= cursor.end
+    {
+        let code: u8 = |input|::cursor_code(stream, cursor);
+        transition {
+            code == |input|::PUNCT_SEMICOLON -> has_member,
+            code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON -> false,
+            _ -> {
+                let member: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                let rest: |input|::ParserCursor = |input|::cursor_advance(stream, member);
+                transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) && rest.pos <= rest.end && rest.end - rest.pos < cursor.end - cursor.pos {
+                    true -> tail(stream, rest, true),
+                    false -> false
+                }
             }
         }
     }
@@ -184,99 +156,6 @@ public machine validate_proposition_declaration(
                         false -> PROPOSITION_STATUS_ERR_RETIRED_DECLARATION
                     }
                 }
-            }
-        }
-    }
-}
-
-machine scan_package_path_tail_loop(
-    tokens: @[u32],
-    token_index: u64,
-    segment_count: u64
-) -> PackagePathScanResult
-    requires token_index <= tokens.length
-    requires segment_count <= token_index
-    terminates by tokens.length - token_index
-{
-    let token_count: u64 = tokens.length;
-    transition token_index < token_count {
-        false -> PackagePathScanResult {
-                valid: true,
-                segment_count: segment_count,
-                end_index: token_index,
-                consumed_semicolon: false
-            },
-        true -> {
-            let current: u32 = tokens[token_index];
-            match current == PATH_TOKEN_DOT || current == PATH_TOKEN_COLON_COLON {
-                true -> {
-                    let member_index: u64 = token_index + 1u64;
-                    transition member_index < token_count {
-                        false -> PackagePathScanResult {
-                                valid: false,
-                                segment_count: segment_count,
-                                end_index: member_index,
-                                consumed_semicolon: false
-                            },
-                        true -> {
-                            match tokens[member_index] == PATH_TOKEN_IDENTIFIER {
-                                false ->
-                                    PackagePathScanResult {
-                                        valid: false,
-                                        segment_count: segment_count,
-                                        end_index: member_index,
-                                        consumed_semicolon: false
-                                    },
-                                true -> scan_package_path_tail_loop(tokens, member_index + 1u64, segment_count + 1u64)
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    match current == PATH_TOKEN_SEMICOLON {
-                        true -> PackagePathScanResult {
-                                valid: true,
-                                segment_count: segment_count,
-                                end_index: token_index + 1u64,
-                                consumed_semicolon: true
-                            },
-                        false -> PackagePathScanResult {
-                                valid: true,
-                                segment_count: segment_count,
-                                end_index: token_index,
-                                consumed_semicolon: false
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `namespaces.rs::parse_package_declaration` and `parse_dot_or_colon_path`.
-public machine scan_package_declaration_path(
-    tokens: @[u32],
-    start_index: u64
-) -> PackagePathScanResult
-    requires start_index <= tokens.length
-{
-    let token_count: u64 = tokens.length;
-    transition start_index < token_count {
-        false -> PackagePathScanResult {
-                valid: false,
-                segment_count: 0u64,
-                end_index: start_index,
-                consumed_semicolon: false
-            },
-        true -> {
-            match tokens[start_index] == PATH_TOKEN_IDENTIFIER {
-                false -> PackagePathScanResult {
-                        valid: false,
-                        segment_count: 0u64,
-                        end_index: start_index,
-                        consumed_semicolon: false
-                    },
-                true -> scan_package_path_tail_loop(tokens, start_index + 1u64, 1u64)
             }
         }
     }
