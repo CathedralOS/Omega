@@ -5,7 +5,7 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/stderr.omg as err;
 
 use host_target.omg as hosted;
-use commands/build.omg;
+use commands/build_command.omg as build;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory.omg as vm;
