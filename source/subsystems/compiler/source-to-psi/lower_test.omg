@@ -475,8 +475,8 @@ machine test_lower_m3_track_b_and_hooks(
 ) -> bool
     terminates?
 {
-    let box_src: [u8; 171] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> u64 { mutable b: Box<u64> = Box<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; b.arr[1] }";
-    let ok_box: bool = |index|::scan_file(@box_src[..], ts, prog) && lower_plain(@box_src[..], prog, mono, 2, ts, ir) && ir.ok;
+    let box_src: @[u8] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> u64 { mutable b: Box<u64> = Box::<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; b.arr[1] }";
+    let ok_box: bool = |index|::scan_file(box_src, ts, prog) && lower_plain(box_src, prog, mono, 2, ts, ir) && ir.ok;
 
     let cmp_src: [u8; 36] = "machine f(x: u64) -> bool { 5 == x }";
     let ok_cmp: bool = |index|::scan_file(@cmp_src[..], ts, prog) && lower_plain(@cmp_src[..], prog, mono, 1, ts, ir) && ir.ok;
@@ -1093,10 +1093,10 @@ machine lower_body_syntax_refusals(
     crashes? Trap
     terminates?
 {
-    // Indexing owns mismatched delimiters. An extra operand inside a
-    // balanced group still reaches the lowerer's expression check.
+    // Both inputs require a closing parenthesis at the offending token.
     require_true(!|index|::scan_file("machine bad() -> u32 { (10 + 3 }", ts, prog) && prog.err_pos == 31);
-    require_body_refusal("machine bad() -> u32 { (10 + 3 4) }", 173, 23, ts, prog, mono, ir);
+    require_true(!|index|::scan_file("machine bad() -> u32 { (10 + 3 4) }", ts, prog) && prog.err_parse == |ptab|::PARSE_RPAREN && prog.err_token == |lex|::TOK_INT
+        && prog.err_pos == 31);
 }
 
 machine lower_m3_track_b_and_hooks(
@@ -2193,9 +2193,7 @@ machine lower_nested_record_operands(
 
     // A plus immediately after the carrier must introduce a domain.
     let malformed: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } data Pair [copy] { a:S; b:S; } machine read(w:u8) -> u8 { w } machine make(v:V,w:u8) -> Pair { Pair { a:S { n:v.tag as u32 + 1 }, b:S { n:read(w) as u32 } } }";
-    require_true(|index|::scan_file(malformed, ts, prog));
-    let bad_did: u64 = find_last_machine_did(prog);
-    require_true(!lower_plain(malformed, prog, mono, bad_did, ts, ir) && !ir.ok);
+    require_true(!|index|::scan_file(malformed, ts, prog) && prog.err_parse == |ptab|::PARSE_ADD_PATH && prog.err_pos == 176);
 }
 
 machine lower_deep_record_initializer(
