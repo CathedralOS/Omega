@@ -880,3 +880,120 @@ machine entry() {{
         "stricter requirement on closed generic data must be refused: {refused_generic}"
     );
 }
+
+#[test]
+fn non_trait_boundary_machine_provider_sets_absent_applications_and_passes_wire_validation() {
+    let source = r#"
+boundary trait Compute {
+    machine run(value: u32) -> u32 reaches none;
+}
+Native satisfies Compute {
+    machine run(value: u32) -> u32 reaches none {
+        value
+    }
+}
+machine entry() -> u32 {
+    Compute::run(7)
+}
+"#;
+    let typed = crate::prepare_fixture(crate::tests::build_purpose::frontier_with_core(
+        source,
+        "machine builder() {}",
+        source_provenance::DependencyScope::Product,
+        &[],
+    ));
+    let entry = crate::tests::build_purpose::symbol(typed.trees(), "entry");
+    let mut prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::tests::build_purpose::roster(
+            &[entry],
+            &[Some(crate::tests::build_purpose::package())],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("fixture must lower to checker input");
+
+    // First verify the trait control emits non-absent trait applications and passes validation.
+    let mut trait_verdicts = crate::judge_compilation(prepared.program.clone());
+    let trait_accepted = match trait_verdicts.remove(0) {
+        Ok(RouteVerdict::Accepted(accepted)) => accepted,
+        other => panic!("expected trait entry acceptance, got {other:?}"),
+    };
+    let trait_module = &trait_accepted.elaboration.module;
+    let trait_candidate = trait_module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .find(|candidate| {
+            trait_module
+                .boundary_machine(candidate.boundary)
+                .is_some_and(|boundary| {
+                    boundary.kind == terminal_psi::BoundaryRequirementKind::Trait
+                })
+        })
+        .expect("expected a trait provider candidate");
+    assert!(!trait_candidate.declaration_application.is_absent());
+    assert!(!trait_candidate.receiving_application.is_absent());
+
+    // Now switch the lowered boundary requirement to a non-trait machine requirement
+    // (as with target-realized `F64::multiply_then_add`) and verify both applications
+    // are emitted as ABSENT and pass wire + artifact validation.
+    let terminal_check_tables::TerminalCompilation::Prepared(compilation) = &mut prepared.program
+    else {
+        panic!("expected prepared compilation");
+    };
+    let closure = compilation
+        .closure
+        .as_mut()
+        .expect("closure must be elaborated");
+    for boundary in &mut closure.module.interfaces.boundary_machines {
+        boundary.kind = terminal_psi::BoundaryRequirementKind::Machine;
+        boundary.owning_service = None;
+    }
+
+    let mut verdicts = crate::judge_compilation(prepared.program);
+    let accepted = match verdicts.remove(0) {
+        Ok(RouteVerdict::Accepted(accepted)) => accepted,
+        other => panic!("expected entry acceptance, got {other:?}"),
+    };
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "all routes should be accepted: {verdicts:?}"
+    );
+    let module = &accepted.elaboration.module;
+    let non_trait_candidate = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .find(|candidate| {
+            module
+                .boundary_machine(candidate.boundary)
+                .is_some_and(|boundary| {
+                    boundary.kind != terminal_psi::BoundaryRequirementKind::Trait
+                })
+        })
+        .expect("expected a non-trait boundary machine provider candidate");
+    assert!(
+        non_trait_candidate.declaration_application.is_absent(),
+        "non-trait provider must omit declaration_application"
+    );
+    assert!(
+        non_trait_candidate.receiving_application.is_absent(),
+        "non-trait provider must omit receiving_application"
+    );
+    assert!(
+        non_trait_candidate.receiving_region_arguments.is_empty(),
+        "non-trait provider must have empty receiving_region_arguments"
+    );
+
+    let wire_bytes = terminal_codec::encode_module(module).expect("terminal module encodes");
+    terminal_codec::decode_module(&wire_bytes)
+        .expect("wire inspection must accept non-trait provider");
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone())
+        .expect("closed terminal module encodes");
+    terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+        .expect("independent artifact receiving must accept non-trait provider");
+}

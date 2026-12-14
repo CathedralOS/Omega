@@ -599,4 +599,29 @@ impl Prover<'_> {
         }
         seeds
     }
+
+    /// Build full-carrier `[min, max, interior]` seeds for an unconstrained
+    /// fixed-width computational integer input so mixed-corner counterexample
+    /// checks explore boundary combinations such as `(0, MAX)`.
+    pub(super) fn unconstrained_seed(&self, value: ValueId) -> Option<Seed> {
+        if self.definitions.get(value).is_some_and(Option::is_some) {
+            return None;
+        }
+        let integer = self.values.scalar_type(value)?.as_integer()?;
+        if !integer.is_computational() || integer.bits().is_none() {
+            return None;
+        }
+        let range = Interval::carrier(integer)?;
+        let lower = range.lower.scalar(integer);
+        let upper = range.upper.scalar(integer);
+        let interior = interior_point(integer, &range.lower, &range.upper)
+            .and_then(|point| point.scalar(integer));
+        if lower.is_none() && upper.is_none() {
+            return None;
+        }
+        Some(Seed {
+            value,
+            endpoints: [lower, upper, interior],
+        })
+    }
 }

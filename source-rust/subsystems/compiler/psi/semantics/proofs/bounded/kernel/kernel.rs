@@ -18,6 +18,7 @@ pub use terminal_psi::PrimitiveJudgment;
 #[path = "additive_comparison/additive_comparison.rs"]
 mod additive_comparison;
 mod quotient_remainder;
+mod saturating_cancellation;
 pub use additive_comparison::{MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS};
 #[path = "bitwise_relation/bitwise_relation.rs"]
 mod bitwise_relation;
@@ -125,13 +126,22 @@ pub(crate) fn decide_validated_primitive_after_size_check(
             crate::integer_rules::wrapping_equality::implies(premise, conclusion)
                 .map_err(KernelError::ClosedIntegerEvaluation)?
         }
-        (PrimitiveJudgment::ClosedIntegerRelation, Proposition::Implication { conclusion, .. })
-            if matches!(
+        (
+            PrimitiveJudgment::ClosedIntegerRelation,
+            Proposition::Implication {
+                premise,
+                conclusion,
+            },
+        ) if matches!(
+            **conclusion,
+            Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+        ) =>
+        {
+            (matches!(
                 **conclusion,
                 Proposition::LessThan(..) | Proposition::LessOrEqual(..)
-            ) =>
-        {
-            additive_comparison::establishes(proposition) == Some(true)
+            ) && additive_comparison::establishes(proposition) == Some(true))
+                || saturating_cancellation::establishes(premise, conclusion)
         }
         (
             PrimitiveJudgment::ClosedIntegerRelation,

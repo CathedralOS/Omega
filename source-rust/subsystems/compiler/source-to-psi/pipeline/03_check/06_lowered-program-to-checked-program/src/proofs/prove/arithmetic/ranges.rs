@@ -708,6 +708,219 @@ impl Prover<'_> {
         })
     }
 
+    /// Proves guarded unsigned non-clamping saturating cancellations:
+    /// - `(a -| b) +| b == a` (and `<= a`) when `b <= a`
+    /// - `(a +| b) -| b == a` (and `<= a`) when `a + b <= max`
+    pub(in crate::proofs::prove) fn guarded_saturating_cancellation(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let (left, right) = match goal {
+            Proposition::Equal(left, right) | Proposition::LessOrEqual(left, right) => {
+                (left, right)
+            }
+            _ => return None,
+        };
+        for (expr, target) in [(left, right), (right, left)] {
+            if let Some(proof) = self.guarded_saturating_subtract_then_add(goal, expr, target) {
+                return Some(proof);
+            }
+            if let Some(proof) = self.guarded_saturating_add_then_subtract(goal, expr, target) {
+                return Some(proof);
+            }
+        }
+        None
+    }
+
+    fn saturating_term_in_unsigned_range(term: &ScalarTerm, carrier: IntegerType) -> bool {
+        match term {
+            ScalarTerm::Value { scalar_type, .. }
+            | ScalarTerm::StructuralRead { scalar_type, .. } => {
+                *scalar_type == ScalarType::Integer(carrier)
+            }
+            ScalarTerm::Integer { scalar_type, value } => {
+                *scalar_type == carrier && carrier.admits(*value)
+            }
+            ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
+            | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. } => *scalar_type == carrier,
+            _ => false,
+        }
+    }
+
+    fn prove_unsigned_carrier_range(
+        &mut self,
+        term: &ScalarTerm,
+        carrier: IntegerType,
+    ) -> Option<Vec<ProofNode>> {
+        if Self::saturating_term_in_unsigned_range(term, carrier) {
+            return Some(Vec::new());
+        }
+        let math_term = IntegerMathTerm::embed(term.clone())?;
+        let zero = IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(0));
+        let max_value = carrier.maximum_value()?;
+        let max = IntegerMathTerm::literal(max_value);
+        let lower = self
+            .prove(&Proposition::IntegerMathLessOrEqual(
+                zero,
+                math_term.clone(),
+            ))
+            .ok()?;
+        let upper = self
+            .prove(&Proposition::IntegerMathLessOrEqual(math_term, max))
+            .ok()?;
+        Some(vec![lower, upper])
+    }
+
+    fn combine_saturating_cancellation_premise(mut parts: Vec<ProofNode>) -> ProofNode {
+        match parts.len() {
+            0 => primitive(Proposition::Truth, PrimitiveJudgment::Truth),
+            1 => parts.pop().expect("single premise part"),
+            _ => {
+                let conclusions = parts.iter().map(|part| part.conclusion.clone()).collect();
+                node(
+                    Proposition::Conjunction(conclusions),
+                    ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
+                )
+            }
+        }
+    }
+
+    fn guarded_saturating_subtract_then_add(
+        &mut self,
+        goal: &Proposition,
+        expr: &ScalarTerm,
+        target: &ScalarTerm,
+    ) -> Option<ProofNode> {
+        let ScalarTerm::SaturatingIntegerAdd {
+            scalar_type: carrier,
+            left,
+            right,
+        } = expr
+        else {
+            return None;
+        };
+        if carrier.sign() != IntegerSign::Unsigned
+            || carrier.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+            || carrier.bits().is_none()
+        {
+            return None;
+        }
+        let extract = |sub: &ScalarTerm, sibling: &ScalarTerm| -> Option<ScalarTerm> {
+            let ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type: inner_carrier,
+                left: inner_left,
+                right: inner_right,
+            } = sub
+            else {
+                return None;
+            };
+            if inner_carrier == carrier
+                && inner_left.as_ref() == target
+                && inner_right.as_ref() == sibling
+            {
+                Some(sibling.clone())
+            } else {
+                None
+            }
+        };
+        let subtrahend = extract(left, right).or_else(|| extract(right, left))?;
+        let guard = self
+            .prove(&Proposition::LessOrEqual(
+                subtrahend.clone(),
+                target.clone(),
+            ))
+            .ok()?;
+        let mut parts = vec![guard];
+        parts.extend(self.prove_unsigned_carrier_range(target, *carrier)?);
+        parts.extend(self.prove_unsigned_carrier_range(&subtrahend, *carrier)?);
+        let premise_node = Self::combine_saturating_cancellation_premise(parts);
+        let implication = primitive(
+            Proposition::Implication {
+                premise: Box::new(premise_node.conclusion.clone()),
+                conclusion: Box::new(goal.clone()),
+            },
+            PrimitiveJudgment::ClosedIntegerRelation,
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::ImplicationElimination {
+                implication: Arc::new(implication),
+                premise: Arc::new(premise_node),
+            },
+        ))
+    }
+
+    fn guarded_saturating_add_then_subtract(
+        &mut self,
+        goal: &Proposition,
+        expr: &ScalarTerm,
+        target: &ScalarTerm,
+    ) -> Option<ProofNode> {
+        let ScalarTerm::SaturatingIntegerSubtract {
+            scalar_type: carrier,
+            left,
+            right,
+        } = expr
+        else {
+            return None;
+        };
+        if carrier.sign() != IntegerSign::Unsigned
+            || carrier.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+            || carrier.bits().is_none()
+        {
+            return None;
+        }
+        let ScalarTerm::SaturatingIntegerAdd {
+            scalar_type: inner_carrier,
+            left: inner_left,
+            right: inner_right,
+        } = left.as_ref()
+        else {
+            return None;
+        };
+        if inner_carrier != carrier {
+            return None;
+        }
+        let addend = right.as_ref();
+        let matches_operands = (inner_left.as_ref() == target && inner_right.as_ref() == addend)
+            || (inner_right.as_ref() == target && inner_left.as_ref() == addend);
+        if !matches_operands {
+            return None;
+        }
+        let math_target = IntegerMathTerm::embed(target.clone())?;
+        let math_addend = IntegerMathTerm::embed(addend.clone())?;
+        let max_math = carrier
+            .maximum_value()
+            .map(IntegerMathTerm::literal)
+            .or_else(|| IntegerMathTerm::carrier_maximum(*carrier))?;
+        let sum_goal = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::Add(Box::new(math_target), Box::new(math_addend)),
+            max_math,
+        );
+        let sum_proof = self.prove(&sum_goal).ok()?;
+        let mut parts = vec![sum_proof];
+        parts.extend(self.prove_unsigned_carrier_range(target, *carrier)?);
+        parts.extend(self.prove_unsigned_carrier_range(addend, *carrier)?);
+        let premise_node = Self::combine_saturating_cancellation_premise(parts);
+        let implication = primitive(
+            Proposition::Implication {
+                premise: Box::new(premise_node.conclusion.clone()),
+                conclusion: Box::new(goal.clone()),
+            },
+            PrimitiveJudgment::ClosedIntegerRelation,
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::ImplicationElimination {
+                implication: Arc::new(implication),
+                premise: Arc::new(premise_node),
+            },
+        ))
+    }
+
     /// Proves `0 < upper - lower` from `lower < upper` via integer discreteness.
     pub(in crate::proofs::prove) fn positive_difference(
         &mut self,

@@ -502,3 +502,180 @@ machine main() {
         }
     }
 }
+
+#[test]
+fn arithmetic_cancellation_modes_parity_and_semantic_refusal() {
+    let judge_source = |source: &str| -> RouteVerdict {
+        let typed = crate::prepare_fixture(crate::tests::build_purpose::frontier_with_core(
+            source,
+            "machine builder() {}",
+            source_provenance::DependencyScope::Product,
+            &[],
+        ));
+        let entry = crate::tests::build_purpose::symbol(typed.trees(), "main");
+        let mut verdicts = crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::tests::build_purpose::roster(
+                    &[entry],
+                    &[Some(crate::tests::build_purpose::package())],
+                    source_provenance::DependencyScope::Product,
+                ),
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower")
+            .program,
+        );
+        verdicts
+            .remove(0)
+            .expect("route verdict should not be a compilation refusal")
+    };
+
+    for (label, positive) in [
+        (
+            "guarded saturating subtract-then-add equality and order",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    requires amount <= value
+    ensures result == value, result <= value
+    reaches none
+{
+    (value -| amount) +| amount
+}
+"#,
+        ),
+        (
+            "guarded saturating add-then-subtract equality",
+            r#"
+machine main(value: u8, amount: u8) -> u8
+    requires value <= 255u8 - amount
+    ensures result == value
+    reaches none
+{
+    (value +| amount) -| amount
+}
+"#,
+        ),
+        (
+            "exact cancellation under non-overflowing bounds",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    requires value <= 100, amount <= value
+    ensures result == value
+    reaches none
+{
+    amount + (value - amount)
+}
+"#,
+        ),
+        (
+            "wrapping subtract-then-add cancellation",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    ensures result == value
+    reaches none
+{
+    (value -% amount) +% amount
+}
+"#,
+        ),
+        (
+            "exact-inner addition under wrapping subtraction",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    requires value <= 100, amount <= 100
+    ensures result == value
+    reaches none
+{
+    (value + amount) -% amount
+}
+"#,
+        ),
+    ] {
+        match judge_source(positive) {
+            RouteVerdict::Accepted(_) => {}
+            other => panic!("{label} must be accepted, got {other:?}"),
+        }
+    }
+
+    for (label, negative) in [
+        (
+            "unguarded saturating subtract-then-add equality",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    ensures result == value
+    reaches none
+{
+    (value -| amount) +| amount
+}
+"#,
+        ),
+        (
+            "unguarded saturating subtract-then-add order",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    ensures result <= value
+    reaches none
+{
+    (value -| amount) +| amount
+}
+"#,
+        ),
+        (
+            "mixed saturating-then-wrapping",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    ensures result == value
+    reaches none
+{
+    (value -| amount) +% amount
+}
+"#,
+        ),
+        (
+            "mixed wrapping-then-saturating",
+            r#"
+machine main(value: u64, amount: u64) -> u64
+    ensures result == value
+    reaches none
+{
+    (value -% amount) +| amount
+}
+"#,
+        ),
+        (
+            "unguarded u8 saturating add-then-subtract overflow",
+            r#"
+machine main(value: u8, amount: u8) -> u8
+    ensures result == value
+    reaches none
+{
+    (value +| amount) -| amount
+}
+"#,
+        ),
+        (
+            "saturating vs wrapping comparison call",
+            r#"
+machine equal(left: u64, right: u64) requires left == right reaches none {}
+machine main(value: u64, amount: u64) reaches none {
+    equal(value -| amount, value -% amount);
+}
+"#,
+        ),
+    ] {
+        match judge_source(negative) {
+            RouteVerdict::Rejected { unproved, .. } => {
+                assert!(
+                    !unproved.is_empty()
+                        && unproved.iter().all(|obligation| matches!(
+                            obligation.cause,
+                            UnprovedCause::NoDerivation
+                        )),
+                    "{label} must fail with NoDerivation (exit 1), got {unproved:?}"
+                );
+            }
+            other => panic!("{label} must be rejected with NoDerivation, got {other:?}"),
+        }
+    }
+}

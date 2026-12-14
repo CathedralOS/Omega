@@ -672,7 +672,32 @@ impl Prover<'_> {
         {
             return false;
         }
-        let bounds = self.integer_seeds();
+        let mut bounds = self.integer_seeds();
+        let mut referenced = self.definitions.like(false);
+        for proposition in self.assumptions.iter().chain(self.axioms).chain([goal]) {
+            proposition.visit_value_ids(|id| {
+                if let Some(slot) = referenced.get_mut(id) {
+                    *slot = true;
+                }
+            });
+        }
+        for position in 0..self.values.count() {
+            if bounds.len() >= 8 {
+                break;
+            }
+            let Some(id) = self.values.identity(position) else {
+                continue;
+            };
+            if !referenced.get(id).copied().unwrap_or(false)
+                || !(self.values.is_scalar_input(id) || self.values.is_entry_storage_content(id))
+                || bounds.iter().any(|seed| seed.value == id)
+            {
+                continue;
+            }
+            if let Some(seed) = self.unconstrained_seed(id) {
+                bounds.push(seed);
+            }
+        }
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
