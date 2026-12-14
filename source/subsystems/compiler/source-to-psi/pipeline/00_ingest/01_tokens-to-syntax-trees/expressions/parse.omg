@@ -188,6 +188,7 @@ machine run(
                                     match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table) {
                                         |generic|::Result::Call { items, opening } ->
                                             begin_arguments(source, stream, table, stack, depth, handle, items, opening),
+                                        |generic|::Result::Uninvoked -> uninvoked(table, handle, rest),
                                         |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
                                         |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
                                     }
@@ -498,6 +499,19 @@ machine list_span(
     |rel|::SyntaxSourceSpan {
         source_id: closing.source_id as u64,
         span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u64 }
+    }
+}
+
+// Only a primary name can retain an application without a call.
+machine uninvoked(
+    table: @|values|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    separator: |input|::ParserCursor
+) -> Step {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Name) {
+        true -> Step::Stop { result: ExpressionResult::Incomplete },
+        false -> refuse(ExpressionError::ExplicitArguments, separator)
     }
 }
 

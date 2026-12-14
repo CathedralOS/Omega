@@ -7,6 +7,7 @@ use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 use paths.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
 
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
@@ -20,6 +21,7 @@ public data StaticCallArguments [copy] {
 
 public data Result [copy] {
     case Call(items: StaticCallArguments, opening: |input|::ParserCursor);
+    case Uninvoked;
     case Invalid;
     case Incomplete;
 }
@@ -79,7 +81,7 @@ machine argument_list(
                                 opening: after
                             },
                         // A name with an application may be a value on its own.
-                        false -> Result::Incomplete
+                        false -> Result::Uninvoked
                     }
                 },
                 comma && remaining > 0 -> argument_list(source, stream, next, generation, table, base, lifetime_base, remaining - 1),
@@ -152,13 +154,7 @@ machine take_argument(
                 |paths|::PathResult::Parsed { name, members, rest } -> {
                     transition members.count == 1u32 && |input|::cursor_code(stream, rest) == DOT {
                         false -> append(table, |values|::StaticMachineArgument::Name { path: members }, rest),
-                        true -> {
-                            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
-                                |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
-                                |input|::IdentifierResult::Taken { member, rest } ->
-                                    append(table, |values|::StaticMachineArgument::EvidenceProjection { term: name, member: member }, rest)
-                            }
-                        }
+                        true -> projection(stream, rest, generation, table, name)
                     }
                 }
             }
@@ -179,5 +175,19 @@ machine append(
             table.static_count = slot + 1u32;
             Taken::Next { rest: rest }
         }
+    }
+}
+
+machine projection(
+    stream: @|tokens|::CompactTokenStream,
+    dot: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    term: |ids|::Identifier
+) -> Taken {
+    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, dot), generation) {
+        |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
+        |input|::IdentifierResult::Taken { member, rest } ->
+            append(table, |values|::StaticMachineArgument::EvidenceProjection { term: term, member: member }, rest)
     }
 }
