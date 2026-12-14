@@ -1693,15 +1693,8 @@ machine index_selection_owners(
     |arena|::reset_stream_decl_index(@mutable declarations);
     |arena|::reset_program(prog);
     let provider: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 8, 16, 48, prog);
-    require_true(provider > 0 && |index|::scan_stream_item(src, 16, 64, ts, prog) && |index|::finish_indexed_stream_file_batch(
-        src,
-        provider,
-        ts,
-        prog,
-        false,
-        @declarations,
-        false
-    ));
+    require_true(provider > 0 && |index|::scan_stream_item(src, 16, 64, ts, prog) && |index|::register_stream_declarations(src, provider, prog)
+        && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, false));
     |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 0, 8), true, @mutable declarations);
     let caller: u64 = |index|::begin_stream_file_batch(src, 0, 0, 8, 8, 64, 103, prog);
     require_true(caller > 0 && |index|::scan_stream_item(src, 64, 82, ts, prog) && |index|::scan_stream_item(src, 82, 114, ts, prog) && |index|::scan_stream_item(
@@ -1711,11 +1704,14 @@ machine index_selection_owners(
         ts,
         prog
     ));
-    require_true(|index|::finish_indexed_stream_file_batch(src, caller, ts, prog, false, @declarations, true) && |index|::validate_stream_sat_sidx(
+    require_true(|index|::register_stream_declarations(src, caller, prog) && |index|::finish_indexed_stream_file_batch(
         src,
+        ts,
         prog,
-        @declarations
-    ));
+        false,
+        @declarations,
+        true
+    ) && |index|::validate_stream_sat_sidx(src, prog, @declarations));
     require_true(prog.sat_row_count == 1 && prog.sat_rows[1].impl_decl == 1 && prog.sat_rows[1].trait_op_decl > 0);
 }
 
@@ -1732,26 +1728,12 @@ machine index_stream_selected_machine(
     |arena|::reset_stream_decl_index(@mutable declarations);
     |arena|::reset_program(prog);
     let provider: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 8, 26, 82, prog);
-    require_true(provider > 0 && |index|::scan_stream_item(src, 26, 108, ts, prog) && |index|::finish_indexed_stream_file_batch(
-        src,
-        provider,
-        ts,
-        prog,
-        false,
-        @declarations,
-        false
-    ));
+    require_true(provider > 0 && |index|::scan_stream_item(src, 26, 108, ts, prog) && |index|::register_stream_declarations(src, provider, prog)
+        && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, false));
     |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 0, 8), true, @mutable declarations);
     let helper: u64 = |index|::begin_stream_file_batch(src, 0, 0, 8, 10, 108, 57, prog);
-    require_true(helper > 0 && |index|::scan_stream_item(src, 108, 165, ts, prog) && |index|::finish_indexed_stream_file_batch(
-        src,
-        helper,
-        ts,
-        prog,
-        false,
-        @declarations,
-        false
-    ));
+    require_true(helper > 0 && |index|::scan_stream_item(src, 108, 165, ts, prog) && |index|::register_stream_declarations(src, helper, prog)
+        && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, false));
     |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 8, 10), true, @mutable declarations);
     require_true(declarations.count == 2 && declarations.entries[2].signature.valid);
     require_true(validate(src, ts, prog, @declarations));
@@ -1795,11 +1777,8 @@ machine index_stream_selected_machine(
             441,
             ts,
             prog
-        ) && |index|::finish_indexed_stream_file_batch(src, caller, ts, prog, false, declarations, complete) && (!complete || |index|::validate_stream_sat_sidx(
-            src,
-            prog,
-            declarations
-        ))
+        ) && |index|::register_stream_declarations(src, caller, prog) && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, declarations, complete)
+            && (!complete || |index|::validate_stream_sat_sidx(src, prog, declarations))
     }
 
     machine validate(
@@ -1818,8 +1797,14 @@ machine index_stream_selected_machine(
             233,
             ts,
             prog
-        ) && |index|::scan_stream_item(src, 233, 291, ts, prog) && |index|::finish_indexed_stream_file_batch(src, caller, ts, prog, false, declarations, true)
-            && |index|::validate_stream_sat_sidx(src, prog, declarations)
+        ) && |index|::scan_stream_item(src, 233, 291, ts, prog) && |index|::register_stream_declarations(src, caller, prog) && |index|::finish_indexed_stream_file_batch(
+            src,
+            ts,
+            prog,
+            false,
+            declarations,
+            true
+        ) && |index|::validate_stream_sat_sidx(src, prog, declarations)
     }
 }
 
