@@ -6289,6 +6289,33 @@ machine check_embedded_cast_refusals(
     require_true(!compile_and_check(changed, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_address_integer_casts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let fields: @[u8] = "machine read(x:@[u64;17]) -> u64 { address_of(x) as u64 }";
+    let local: @[u8] = "machine read() -> u64 { mutable frame:u64; let p:u64=address_of(@mutable frame) as u64; p }";
+    let guarded: @[u8] = "machine read(x:address)->u64 { let bits:u64=x as u64; match bits>0u64 { true -> bits-1u64, _ -> 0u64 } }";
+    let zero: @[u8] = "machine read(x:address)->u64 { let bits:u64=x as u64; bits-1u64 }";
+    let narrow: @[u8] = "machine read(x:address)->u32 { x as u32 }";
+    |psi|::set_machine_address_bytes(ir, 8);
+    require_true(compile_and_check_mono(fields, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(local, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(zero, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    require_true(!compile_and_check_mono(narrow, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    |psi|::set_machine_address_bytes(ir, 4);
+    require_true(compile_and_check_mono(narrow, ts, prog, mono, ir, cs));
+    |psi|::set_machine_address_bytes(ir, 8);
+}
+
 machine check_const_ops_and_casts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
