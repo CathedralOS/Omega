@@ -858,6 +858,56 @@ machine index_optional_data_semicolons(
     require_true(!|index|::scan_file("data Bad { case A(x: u8) B }", ts, prog));
 }
 
+machine index_wide_sum_cases(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 2582];
+    write(@mutable source[0..10], "data Op { ", 0);
+    cases(@mutable source, 0);
+    source[2570] = 125;
+    require_true(|index|::parse_file(@source[0..2571], ts, prog));
+    require_true(prog.variant_count == 256 && prog.decls[1].member_count == 256 && prog.variants[256].tag == 255);
+    // The next ordinal cannot be stored in a byte.
+    write(@mutable source[2570..2582], "case Extra;}", 0);
+    require_true(!|index|::parse_file(@source[..], ts, prog) && prog.err_pos == 2570);
+
+    write(@mutable source[650..672], "case Last(value: u8);}", 0);
+    require_true(|index|::parse_file(@source[0..672], ts, prog) && prog.variants[65].tag == 64 && prog.variants[65].field_count == 1);
+    require_true(!|index|::scan_file(@source[0..672], ts, prog));
+    write(@mutable source[650..661], "case Last,}", 0);
+    require_true(!|index|::parse_file(@source[0..661], ts, prog) && prog.err_pos == 659);
+    source[650] = 125;
+    require_true(|index|::scan_file(@source[0..651], ts, prog) && prog.variants[64].tag == 63);
+    require_true(|index|::parse_file("data K { #255 case A #1 case B }", ts, prog) && prog.variants[1].tag == 255);
+    require_true(!|index|::parse_file("data K { #255 case A #255 case B }", ts, prog));
+    require_true(!|index|::parse_file("data K { #256 case A }", ts, prog));
+
+    machine cases(
+        source: @mutable [u8; 2582],
+        i: u64
+    )
+        requires i <= 256
+        terminates by 256 - i
+    {
+        transition i < 256 {
+            true -> {
+                let start: u64 = 10 + i * 10;
+                write(@mutable source[start..start + 10], "case V000;", 0);
+                source[start + 6] = (48 + i / 100) as u8;
+                source[start + 7] = (48 + (i / 10) % 10) as u8;
+                source[start + 8] = (48 + i % 10) as u8;
+                cases(source, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine index_case_payload_syntax(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

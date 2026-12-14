@@ -1415,7 +1415,7 @@ machine loop_items_stream(
         transition {
             k == |lex|::TOK_USE -> |icor|::scan_use(src, ts, idx, prog),
             k == |lex|::TOK_PUBLIC -> after_public(src, ts, idx + 1, syntax_only, prog),
-            k == |lex|::TOK_DATA -> |idcl|::scan_data(src, ts, idx, 0, prog),
+            k == |lex|::TOK_DATA -> |idcl|::scan_data(src, ts, idx, 0, syntax_only, prog),
             k == |lex|::TOK_DOMAIN && idx < 4091 -> |idcl|::scan_domain(src, ts, idx, 0, prog),
             k == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx, 0, prog),
             k == |lex|::TOK_CONST && idx < 4089 -> |ityp|::scan_const(src, ts, idx, 0, syntax_only, prog),
@@ -1424,7 +1424,7 @@ machine loop_items_stream(
             k == |lex|::TOK_BOUNDARY && idx < 4092 && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_TRAIT -> scan_trait(src, ts, idx + 1, 0, 1, prog),
             k == |lex|::TOK_BOUNDARY && idx < 4091 && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_LET -> |idcl|::scan_math_def(src, ts, idx + 1, 0, 1, prog),
             k == |lex|::TOK_BOUNDARY && idx < 4092 && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_DATA ->
-                |idcl|::scan_data(src, ts, idx + 1, |arena|::FLAG_BOUNDARY_OP, prog),
+                |idcl|::scan_data(src, ts, idx + 1, |arena|::FLAG_BOUNDARY_OP, syntax_only, prog),
             k == |lex|::TOK_BOUNDARY && idx < 4092 && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_MACHINE ->
                 scan_top_machine(src, ts, idx + 1, |arena|::FLAG_BOUNDARY_OP, prog),
             k == |lex|::TOK_IDENT && |ityp|::is_measure_kw_at(src, ts, idx) -> |idcl|::scan_measure(src, ts, idx, prog),
@@ -1448,7 +1448,7 @@ machine loop_items_stream(
     {
         let k: u16 = |icor|::tok_kind(ts, idx);
         transition {
-            idx < 4093 && k == |lex|::TOK_DATA -> |idcl|::scan_data(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
+            idx < 4093 && k == |lex|::TOK_DATA -> |idcl|::scan_data(src, ts, idx, |arena|::FLAG_PUBLIC, syntax_only, prog),
             idx < 4091 && k == |lex|::TOK_DOMAIN -> |idcl|::scan_domain(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
             idx < 4093 && k == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
             idx < 4089 && k == |lex|::TOK_CONST -> |ityp|::scan_const(src, ts, idx, |arena|::FLAG_PUBLIC, syntax_only, prog),
@@ -1459,7 +1459,7 @@ machine loop_items_stream(
             idx < 4091 && k == |lex|::TOK_BOUNDARY && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_LET ->
                 |idcl|::scan_math_def(src, ts, idx + 1, |arena|::FLAG_PUBLIC, 1, prog),
             idx < 4092 && k == |lex|::TOK_BOUNDARY && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_DATA ->
-                |idcl|::scan_data(src, ts, idx + 1, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, prog),
+                |idcl|::scan_data(src, ts, idx + 1, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, syntax_only, prog),
             idx < 4092 && k == |lex|::TOK_BOUNDARY && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_MACHINE ->
                 scan_top_machine(src, ts, idx + 1, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, prog),
             idx < 4093 && k == |lex|::TOK_IDENT && |ityp|::is_measure_kw_at(src, ts, idx) ->
