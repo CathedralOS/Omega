@@ -664,3 +664,55 @@ public machine test_invalid_static_call_blames_separator_and_rewinds()
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
 }
+
+public machine test_zero_value_keeps_the_array_type_before_postfix_indexing()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine m() { zero_value::<[u8; 20]>()[0] }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 2 && file.roots.tables.expressions.static_count == 0);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+            check(element_type.arena_index == 1);
+            match length {
+                |types|::FixedArrayLength::Literal { value } -> check(value == 20),
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    // The array length occupies the first expression slot.
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::ZeroValue { type_reference } -> check(type_reference.arena_index == 2 && type_reference.generation == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.spans[1].span.start == 14 && file.roots.tables.expressions.spans[1].span.end == source.length - 5);
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Indexed { expression } -> check(expression.collection.arena_index == 2 && expression.index.arena_index == 3),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_zero_value_requires_one_type_and_an_empty_call()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine m() { zero_value::<T, U>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine m() { zero_value::<[T; 3]>(x) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
+    check(|syntax|::parse_text("machine m() { consume(zero_value::<@mutable [u8]>(), 3) }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::ZeroValue);
+    check(|syntax|::parse_text("machine m() { zero_value(x) }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Call);
+}
