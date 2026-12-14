@@ -291,8 +291,11 @@ The direct `compile(source, entry)` boundary is an internal compilation customer
 not a replacement public request protocol.
 
 The internal `compile_set(source, entry_unit, entry)` customer accepts a bounded
-source set: at most 64 package identities, 256 direct dependency aliases and 512
-source units. Each unit has invocation-owned package membership, an exact
+source set with at most 128 package identities and 256 direct dependency
+aliases. The constructor allows up to 64 packages and 512 Product units in
+guest requests. Only a v2 frame that exactly matches the embedded deployment
+can use the larger tables of 128 packages and 2,048 combined Product and Build
+units. Each unit has invocation-owned package membership, an exact
 source interval and a logical package-relative path. Each import selects
 one complete filename in that package or a direct dependency. The parser
 rejects the retired `module` header. Types and calls retain
