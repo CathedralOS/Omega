@@ -2,6 +2,7 @@ use window_hazards.omg as wh;
 use place_storage.omg as ps;
 use condition_state.omg as cs;
 use progress_measure.omg as pm;
+use selected_rewrites.omg as sr;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -196,4 +197,58 @@ public machine test_condition_state_and_progress_measure()
     mutable slots: [|pm|::RankSlot; 4];
     let m: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @blocks[..], @insts[..], @operands[..], @mutable slots[..], 0u64);
     require_ok(m.ok && m.total == 4u64 && m.next_stamp == 2u64);
+}
+
+public machine test_stage02_rewrite_envelope()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    let flag_defs: [u64; 1] = [1u64];
+    let flag_clobbers: [u64; 1] = [2u64];
+    let dom_bits: [u64; 2] = [1u64, 3u64];
+    let sorted_u32: [u32; 3] = [10u32, 20u32, 30u32];
+
+    // Positive path across all 37 wired Stage 02 sub-packages.
+    let ok_res: |sr|::Stage02RewriteEnvelopeResult = |sr|::validate_stage02_rewrite_envelope(
+        1u8,
+        1u32,
+        16u32,
+        8u32,
+        8u64,
+        0u8,
+        @flag_defs[..],
+        @flag_clobbers[..],
+        @dom_bits[..],
+        @sorted_u32[..],
+        20u32,
+        64u64,
+        1u8,
+        64u64
+    );
+    require_ok(ok_res.status == |sr|::STAGE02_OK);
+    require_ok(ok_res.inverted_cond == 1u8);
+    require_ok(ok_res.nzcv_true == 4u8);
+    require_ok(ok_res.published_flag_units == 2u64);
+    require_ok(ok_res.partition_index == 1u64);
+    require_ok(ok_res.splat_mask == 255u64);
+    require_ok(ok_res.pow2_ok && ok_res.ranges_overlap && ok_res.dominates_self);
+
+    // Negative twin: unsupported inline codec byte size (3) must be refused.
+    let bad_codec: |sr|::Stage02RewriteEnvelopeResult = |sr|::validate_stage02_rewrite_envelope(
+        1u8,
+        1u32,
+        16u32,
+        8u32,
+        3u64,
+        0u8,
+        @flag_defs[..],
+        @flag_clobbers[..],
+        @dom_bits[..],
+        @sorted_u32[..],
+        20u32,
+        64u64,
+        1u8,
+        64u64
+    );
+    require_ok(bad_codec.status == |sr|::STAGE02_ERR_INLINE_CODEC);
 }
