@@ -116,16 +116,16 @@ fn run_on_execution_budget(
             return ExitCode::FAILURE;
         }
     };
+    if let Invocation::Run(request) = invocation {
+        commands::run::run(request, output, &budget);
+    }
     budget.run(move || {
-        if matches!(invocation, Invocation::Compile(_) | Invocation::Run(_))
-            && worker_budget::current_workers() > 1
-        {
+        if matches!(invocation, Invocation::Compile(_)) && worker_budget::current_workers() > 1 {
             worker_budget::spawn(compiler::warm_integer_proof_prefix);
         }
         match invocation {
             Invocation::ListProfiles(path) => commands::compile::list_profiles(&path),
             Invocation::Compile(request) => commands::compile::run(request, output),
-            Invocation::Run(request) => commands::run::run(request, output),
             Invocation::Analyze(request) => commands::analyze::run(request, output),
             Invocation::Complexity(request) => commands::inspect::complexity(request, output),
             Invocation::RewriteSource(request) => commands::rewrite::run(request, output),
@@ -138,7 +138,8 @@ fn run_on_execution_budget(
                 accept_all,
             } => commands::packages::run(command, options, accept_all, output),
             Invocation::AuditPackages(request) => commands::packages::run_audit(request),
-            Invocation::Help(_)
+            Invocation::Run(_)
+            | Invocation::Help(_)
             | Invocation::Version
             | Invocation::ParseSource(_)
             | Invocation::FormatSource { .. }

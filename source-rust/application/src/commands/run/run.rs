@@ -4,14 +4,19 @@ use omega::observation;
 use crate::arguments::RunArguments;
 use crate::diagnostic_output::DiagnosticOutput;
 use crate::execution::{
-    CaseRunRequest, RunError, RunRequest, TerminalOutcome, run_project, run_project_cases,
+    CaseRunRequest, RunError, RunRequest, TerminalOutcome, execute_prepared_project,
+    prepare_project, run_project_cases,
 };
 use compiler::CompilerRequestOutcome;
 use std::io::Write;
 
 use std::path::PathBuf;
 
-pub(crate) fn run(mut arguments: RunArguments, output: DiagnosticOutput) -> ! {
+pub(crate) fn run(
+    mut arguments: RunArguments,
+    output: DiagnosticOutput,
+    budget: &worker_budget::ExecutionBudget,
+) -> ! {
     // Pin runtime `--run-program` executables before any Build or guest starts
     // so replacing a file on disk cannot alter an already granted binary.
     let program_launch = std::mem::take(&mut arguments.run_programs)
@@ -45,34 +50,50 @@ pub(crate) fn run(mut arguments: RunArguments, output: DiagnosticOutput) -> ! {
     if let Some(outputs) = arguments.outputs.clone()
         && (arguments.inputs.is_some() || !arguments.input_files.is_empty())
     {
-        run_cases(arguments, program_launch, outputs, artifact, output);
+        budget.run(move || {
+            if worker_budget::current_workers() > 1 {
+                worker_budget::spawn(compiler::warm_integer_proof_prefix);
+            }
+            run_cases(arguments, program_launch, outputs, artifact, output);
+        });
     }
-    let outcome = match run_project(
-        artifact,
-        RunRequest {
-            run_directories: arguments.run_directories,
-            program_launch,
-            guest_arguments: arguments.guest_arguments,
-            build_snapshot: crate::arguments::build_snapshot(
-                arguments.profile_name,
-                arguments.build_arguments,
-                arguments.build_inputs,
-                arguments.build_directories,
-            ),
-            root_path: arguments.main_path,
-            target_name: arguments.target_name,
-            psi_work_budget: arguments.psi_work_budget,
-            keep_artifacts: arguments.keep,
-            stream_output: arguments.outputs.is_none() && !arguments.keep,
-            test_selection: arguments.test_selection,
-        },
-        |row| eprintln!("{row}"),
-    ) {
+    let keep = arguments.keep;
+    let outputs_directory = arguments.outputs;
+    let run_request = RunRequest {
+        run_directories: arguments.run_directories,
+        program_launch,
+        guest_arguments: arguments.guest_arguments,
+        build_snapshot: crate::arguments::build_snapshot(
+            arguments.profile_name,
+            arguments.build_arguments,
+            arguments.build_inputs,
+            arguments.build_directories,
+        ),
+        root_path: arguments.main_path,
+        target_name: arguments.target_name,
+        psi_work_budget: arguments.psi_work_budget,
+        keep_artifacts: keep,
+        stream_output: outputs_directory.is_none() && !keep,
+        test_selection: arguments.test_selection,
+    };
+    // Prepare on the compiler worker budget, then interpret on the process main
+    // thread so platform GUI hosts (such as macOS AppKit) run on the OS main thread.
+    let prepared = match budget.run(move || {
+        if worker_budget::current_workers() > 1 {
+            worker_budget::spawn(compiler::warm_integer_proof_prefix);
+        }
+        prepare_project(artifact, run_request, |row| eprintln!("{row}"))
+    }) {
+        Ok(prepared) => prepared,
+        Err(error) => exit_run_error(error, output, "Psi compile FAILED:"),
+    };
+    let outcome = match execute_prepared_project(prepared) {
         Ok(outcome) => outcome,
         Err(error) => exit_run_error(error, output, "Psi compile FAILED:"),
     };
-    if let Some(directory) = arguments.outputs {
-        if arguments.keep {
+    package_compilation::flush_pending_core_store_writes();
+    if let Some(directory) = outputs_directory {
+        if keep {
             eprintln!("build dir kept: {}", outcome.build_dir.display());
         }
         match observation::write(&directory, &outcome.execution) {
@@ -88,7 +109,7 @@ pub(crate) fn run(mut arguments: RunArguments, output: DiagnosticOutput) -> ! {
         }
     }
     let status = present_terminal(outcome.execution);
-    if arguments.keep {
+    if keep {
         eprintln!("build dir kept: {}", outcome.build_dir.display());
     }
     std::process::exit(status);
