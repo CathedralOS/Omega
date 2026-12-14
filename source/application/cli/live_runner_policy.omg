@@ -1668,7 +1668,7 @@ public machine os_handle_check_loaded(
         match ok {
             true -> 0,
             _ -> {
-                let status: i32 = |lr_hlp|::report_project_failure("--check", path, "check", pool, prog, @ir, @cs);
+                let status: i32 = |lr_hlp|::report_project_failure("--check", path, "check", |lr_hlp|::project_failure(prog, @ir, @cs), pool, prog, @ir, @cs);
                 match pol.dump_psi {
                     true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
                     _ -> {}
@@ -2125,7 +2125,7 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
             1
         },
-        !ok -> |lr_hlp|::report_project_failure(command, path, "psi", pool, prog, @ir, @cs),
+        !ok -> |lr_hlp|::report_project_failure(command, path, "psi", |lr_hlp|::project_failure(prog, @ir, @cs), pool, prog, @ir, @cs),
         has_max_out && publication.bytes.len > max_out -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
@@ -2405,7 +2405,17 @@ public machine os_handle_build_loaded_deferred(
             |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
             1
         },
-        _ -> |lr_hlp|::report_project_failure("build", path, "emit", pool, prog, @ir, @cs)
+        _ ->
+            |lr_hlp|::report_project_failure(
+                "build",
+                path,
+                "emit",
+                |lr_hlp|::emission_failure(|lr_hlp|::project_failure(prog, @ir, @cs), out.failure, src.length),
+                pool,
+                prog,
+                @ir,
+                @cs
+            )
     }
     machine bind_linux_syscalls(
         policy: @|lr_hlp|::BuildPolicyState,

@@ -430,11 +430,8 @@ machine emit_machine(
                 true -> out.failure,
                 _ -> |obuf|::EmissionFailure { .. }
             };
-            let position: u64 = match failure.operation != 0 && failure.position > 0 && failure.position < src.length {
-                true -> failure.position,
-                _ -> ed.name_start
-            };
-            |lr_pol|::fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, |loader|::STREAM_FAIL_EMIT, failure.operation, position)
+            let site: |lr_hlp|::CompilerFailure = |lr_hlp|::emission_failure(|lr_hlp|::CompilerFailure { position: ed.name_start,.. }, failure, src.length);
+            |lr_pol|::fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, |loader|::STREAM_FAIL_EMIT, site.code, site.position)
         }
     }
 }
