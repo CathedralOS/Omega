@@ -9,6 +9,7 @@ fn call_receivers_and_test_facet_owners_share_the_callee_path() {
         ("owner::tests::group()", 2, false),
         ("owner::tests::service::<Checks>()", 2, false),
         ("owner::tests::group::<Checks::run>()", 1, true),
+        ("suite::owner::tests::group::<Checks::run>()", 2, true),
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(source)
             .tokenize()
@@ -41,6 +42,8 @@ fn call_receivers_and_test_facet_owners_share_the_callee_path() {
             continue;
         }
         let owner = if projection {
+            // Only the callee, owner, member projection and call are live.
+            assert_eq!(expressions.iter_expressions().count(), 4, "{source}");
             let ExpressionNode::Member(member) = expressions.expression(call.receiver) else {
                 panic!("expected tests projection");
             };
