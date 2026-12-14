@@ -19,7 +19,6 @@ use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_indexing.
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_casts_borrow.omg as lcst;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_data_init.omg as ldin;
-use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_pratt.omg as lprt;
 
 // A match joins descriptors, so its result must use the same element
