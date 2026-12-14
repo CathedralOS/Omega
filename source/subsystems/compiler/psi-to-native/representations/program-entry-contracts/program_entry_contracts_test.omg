@@ -147,6 +147,14 @@ public machine test_entry_signature_and_v4_identity()
     require_true(|es|::validate_entry_signature(header_a, @exp_params[..], @swapped_params[..], @text[..]) == |es|::SIG_ARGUMENTS_MISMATCH);
     require_true(|es|::validate_entry_signature(header_a, @exp_params[..], @good_params[0..1], @text[..]) == |es|::SIG_ARGUMENTS_MISMATCH);
 
+    mutable bad_schema_header: |es|::EntrySignatureHeader = header_a;
+    bad_schema_header.slot.schema = 99u8;
+    require_true(|es|::validate_entry_signature(bad_schema_header, @exp_params[..], @good_params[..], @text[..]) == |es|::SIG_INVALID_CONTRACT);
+
+    mutable bad_slot_span_header: |es|::EntrySignatureHeader = header_a;
+    bad_slot_span_header.slot.slot_name = |es|::TextSpan { start: 80, len: 50 };
+    require_true(|es|::validate_entry_signature(bad_slot_span_header, @exp_params[..], @good_params[..], @text[..]) == |es|::SIG_INVALID_CONTRACT);
+
     let d1: [u8; 32] = |es|::compute_signature_identity(header_a, @exp_params[..], @good_params[..], @text[..]);
     let d1_again: [u8; 32] = |es|::compute_signature_identity(header_a, @exp_params[..], @good_params[..], @text[..]);
     let d2: [u8; 32] = |es|::compute_signature_identity(header_b, @exp_params[..], @good_params[..], @text[..]);

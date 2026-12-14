@@ -127,8 +127,21 @@ public machine test_allocator_availability_identity_binds_every_domain(
     crashes? Trap
 {
     let base_plan: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
-    let baseline: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @base_plan, @bufs.view_pool[..], @bufs.class_pool[..]);
-    let repeat: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @base_plan, @bufs.view_pool[..], @bufs.class_pool[..]);
+    let baseline_res: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(
+        @mutable bufs.enc,
+        @base_plan,
+        @bufs.view_pool[..],
+        @bufs.class_pool[..]
+    );
+    let repeat_res: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(
+        @mutable bufs.enc,
+        @base_plan,
+        @bufs.view_pool[..],
+        @bufs.class_pool[..]
+    );
+    require_true(baseline_res.ok && repeat_res.ok);
+    let baseline: [u8; 32] = baseline_res.digest;
+    let repeat: [u8; 32] = repeat_res.digest;
     require_true(|man|::digest32_eq(@baseline, @repeat));
 
     // Cross-check byte-for-byte framing against raw BLAKE3 of the canonical byte layout.
@@ -155,32 +168,45 @@ public machine test_allocator_availability_identity_binds_every_domain(
     // 1. Mutate register_environment.
     mutable p1: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     p1.register_environment = filled32(3u8);
-    let h1: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p1, @bufs.view_pool[..], @bufs.class_pool[..]);
-    require_true(!|man|::digest32_eq(@baseline, @h1));
+    let h1: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @p1, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(h1.ok && !|man|::digest32_eq(@baseline, @h1.digest));
 
     // 2. Mutate physical.
     mutable p2: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     p2.physical = filled32(4u8);
-    let h2: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p2, @bufs.view_pool[..], @bufs.class_pool[..]);
-    require_true(!|man|::digest32_eq(@baseline, @h2));
+    let h2: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @p2, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(h2.ok && !|man|::digest32_eq(@baseline, @h2.digest));
 
     // 3. Mutate policy_kind.
     mutable p3: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     p3.policy_kind = |con|::AVAILABILITY_POLICY_ALL_ENV_V1;
-    let h3: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p3, @bufs.view_pool[..], @bufs.class_pool[..]);
-    require_true(!|man|::digest32_eq(@baseline, @h3));
+    let h3: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @p3, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(h3.ok && !|man|::digest32_eq(@baseline, @h3.digest));
 
     // 4. Mutate class_id.
     let p4: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     bufs.class_pool[0].class_id = 1u16;
-    let h4: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p4, @bufs.view_pool[..], @bufs.class_pool[..]);
-    require_true(!|man|::digest32_eq(@baseline, @h4));
+    let h4: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @p4, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(h4.ok && !|man|::digest32_eq(@baseline, @h4.digest));
 
     // 5. Mutate unconstrained_views[0].
     let p5: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     bufs.view_pool[1] = 2u16;
-    let h5: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p5, @bufs.view_pool[..], @bufs.class_pool[..]);
-    require_true(!|man|::digest32_eq(@baseline, @h5));
+    let h5: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @p5, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(h5.ok && !|man|::digest32_eq(@baseline, @h5.digest));
+
+    // 6. Negative twins: unknown policy_kind and out-of-bounds allowlist/class ranges fail closed.
+    mutable p_bad_policy: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    p_bad_policy.policy_kind = 99u8;
+    require_true(!|con|::allocator_availability_identity(@mutable bufs.enc, @p_bad_policy, @bufs.view_pool[..], @bufs.class_pool[..]).ok);
+
+    mutable p_bad_allow: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    p_bad_allow.allowlist_views = |rv|::SliceRange { start: 0u64, end: 999u64 };
+    require_true(!|con|::allocator_availability_identity(@mutable bufs.enc, @p_bad_allow, @bufs.view_pool[..], @bufs.class_pool[..]).ok);
+
+    mutable p_bad_classes: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    p_bad_classes.classes = |rv|::SliceRange { start: 2u64, end: 1u64 };
+    require_true(!|con|::allocator_availability_identity(@mutable bufs.enc, @p_bad_classes, @bufs.view_pool[..], @bufs.class_pool[..]).ok);
 }
 
 public machine test_literal_fold_policy_bitmask_operations(

@@ -82,7 +82,9 @@ public machine test_request_parsing_and_stages_not_produced()
     // 1. Exact name resolution, deduplication, canonical roster ordering, and unknown rejection.
     require_true(|sv|::VALIDATOR_ROSTER_COUNT == 3u64);
     require_true(|sv|::roster_validator_at(2u64) == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    require_true(|sv|::roster_validator_at(99u64) == |sv|::VALIDATOR_INVALID);
     require_true(|sv|::validator_stage(|sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING) == |sv|::STAGE_SEMANTIC_FACT_TRANSPORT);
+    require_true(|sv|::validator_stage(99u8) == |sv|::STAGE_INVALID);
     let names_dup: [|sv|::NameSpan; 4] = [p_fact.span, p_fixed.span, p_target_op.span, p_fact.span];
     let parsed: |sv|::RequestParseOutcome = |sv|::request_from_exact_names(@pool[..], @names_dup[..], 4u64, false);
     require_true(parsed.status == |sv|::ERR_NONE && !|sv|::request_is_empty(parsed.request));

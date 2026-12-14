@@ -53,22 +53,40 @@ machine u64_le_bytes(
                 buf[idx] = ((value >> shift) & 255u64) as u8;
                 step(buf, value, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
+}
+
+public data IdentityDigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+public machine domain_id_is_valid(
+    domain_id: u8
+) -> bool
+    reaches none
+{
+    domain_id <= DOMAIN_NATIVE_OPTIMIZATION_PROJECTION
 }
 
 public machine identity_encoder_init(
     enc: @mutable CanonicalIdentityEncoder,
     domain_id: u8,
     canonical_len: u64
-) {
-    |blake3|::reset(@mutable enc.hasher);
-    |blake3|::update_slice(@mutable enc.hasher, domain_label(domain_id));
-    |blake3|::update_byte(@mutable enc.hasher, 0u8);
-    let len_bytes: [u8; 8] = u64_le_bytes(canonical_len);
-    |blake3|::update_slice(@mutable enc.hasher, @len_bytes[..]);
+) -> bool {
+    transition domain_id_is_valid(domain_id) {
+        false -> false,
+        true -> {
+            |blake3|::reset(@mutable enc.hasher);
+            |blake3|::update_slice(@mutable enc.hasher, domain_label(domain_id));
+            |blake3|::update_byte(@mutable enc.hasher, 0u8);
+            let len_bytes: [u8; 8] = u64_le_bytes(canonical_len);
+            |blake3|::update_slice(@mutable enc.hasher, @len_bytes[..]);
+            true
+        }
+    }
 }
 
 public machine identity_encoder_update(
@@ -87,11 +105,18 @@ public machine identity_encoder_finish(
 public machine identity_from_canonical_bytes(
     domain_id: u8,
     canonical: @[u8]
-) -> [u8; 32] {
+) -> IdentityDigestResult {
     mutable enc: CanonicalIdentityEncoder;
-    identity_encoder_init(@mutable enc, domain_id, canonical.length);
-    identity_encoder_update(@mutable enc, canonical);
-    identity_encoder_finish(@enc)
+    transition identity_encoder_init(@mutable enc, domain_id, canonical.length) {
+        false -> {
+            mutable zero: [u8; 32];
+            IdentityDigestResult { ok: false, digest: zero }
+        },
+        true -> {
+            identity_encoder_update(@mutable enc, canonical);
+            IdentityDigestResult { ok: true, digest: identity_encoder_finish(@enc) }
+        }
+    }
 }
 
 public machine digest_equals(

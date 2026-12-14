@@ -10,11 +10,13 @@
 public const VALIDATOR_TARGET_OPERATION_CORRESPONDENCE: u8 = 0u8;
 public const VALIDATOR_FIXED_FRAME_CORRESPONDENCE: u8 = 1u8;
 public const VALIDATOR_FACT_TRANSPORT_ACCOUNTING: u8 = 2u8;
+public const VALIDATOR_INVALID: u8 = 255u8;
 public const VALIDATOR_ROSTER_COUNT: u64 = 3u64;
 
 public const STAGE_TARGET_OPERATIONS: u8 = 0u8;
 public const STAGE_FIXED_FRAME_MACHINE_CODE: u8 = 1u8;
 public const STAGE_SEMANTIC_FACT_TRANSPORT: u8 = 2u8;
+public const STAGE_INVALID: u8 = 255u8;
 
 public const ARTIFACT_DIRECT: u8 = 0u8;
 public const ARTIFACT_DYNAMIC_ELF: u8 = 1u8;
@@ -110,7 +112,11 @@ public machine validator_stage(
         false ->
             match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
                 true -> STAGE_FIXED_FRAME_MACHINE_CODE,
-                _ -> STAGE_SEMANTIC_FACT_TRANSPORT
+                _ ->
+                    match validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
+                        true -> STAGE_SEMANTIC_FACT_TRANSPORT,
+                        _ -> STAGE_INVALID
+                    }
             }
     }
 }
@@ -123,7 +129,11 @@ public machine roster_validator_at(
         _ ->
             match roster_index == 1u64 {
                 true -> VALIDATOR_FIXED_FRAME_CORRESPONDENCE,
-                _ -> VALIDATOR_FACT_TRANSPORT_ACCOUNTING
+                _ ->
+                    match roster_index == 2u64 {
+                        true -> VALIDATOR_FACT_TRANSPORT_ACCOUNTING,
+                        _ -> VALIDATOR_INVALID
+                    }
             }
     }
 }

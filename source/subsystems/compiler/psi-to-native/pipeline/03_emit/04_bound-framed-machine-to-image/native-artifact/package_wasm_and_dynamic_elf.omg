@@ -199,6 +199,31 @@ public machine package_component_digest(
     |de|::dde_content(encoder, @domain[..], component_bytes)
 }
 
+public data EvidenceDigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+machine all_component_paths_valid(
+    pool_len: u64,
+    entries: @[PackageComponentEntry],
+    entry_index: u64
+) -> bool
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+{
+    transition entry_index < entries.length {
+        false -> true,
+        true -> {
+            let entry: PackageComponentEntry = entries[entry_index];
+            match entry.path_start <= pool_len && entry.path_length <= pool_len - entry.path_start {
+                true -> all_component_paths_valid(pool_len, entries, entry_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine native_package_evidence_digest(
     encoder: @mutable |de|::DomainDigestEncoder,
     package_root: @[u8],
@@ -207,16 +232,24 @@ public machine native_package_evidence_digest(
     executable_container_digest: [u8; 32],
     path_pool: @[u8],
     components: @[PackageComponentEntry]
-) -> [u8; 32] {
-    let domain: [u8; 40] = "omega.native-package-evidence.blake3.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_bytes(encoder, package_root);
-    |de|::dde_bytes(encoder, application_name);
-    |de|::dde_bytes(encoder, application_identifier);
-    |de|::dde_raw(encoder, @executable_container_digest[..]);
-    |de|::dde_u64(encoder, components.length);
-    feed_components(encoder, path_pool, components, 0u64);
-    |de|::dde_finish(encoder)
+) -> EvidenceDigestResult {
+    match all_component_paths_valid(path_pool.length, components, 0u64) {
+        false -> {
+            mutable zero: [u8; 32];
+            EvidenceDigestResult { ok: false, digest: zero }
+        },
+        true -> {
+            let domain: [u8; 40] = "omega.native-package-evidence.blake3.v1\0";
+            |de|::dde_init(encoder, @domain[..]);
+            |de|::dde_bytes(encoder, package_root);
+            |de|::dde_bytes(encoder, application_name);
+            |de|::dde_bytes(encoder, application_identifier);
+            |de|::dde_raw(encoder, @executable_container_digest[..]);
+            |de|::dde_u64(encoder, components.length);
+            feed_components(encoder, path_pool, components, 0u64);
+            EvidenceDigestResult { ok: true, digest: |de|::dde_finish(encoder) }
+        }
+    }
 
     machine feed_path(
         enc: @mutable |de|::DomainDigestEncoder,
@@ -240,8 +273,7 @@ public machine native_package_evidence_digest(
         terminates by entries.length - entry_index
     {
         transition entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let entry: PackageComponentEntry = entries[entry_index];
                 feed_path(enc, pool, entry.path_start, entry.path_length);
@@ -392,8 +424,7 @@ machine write_decimal_u64(
         terminates by count - digit_index
     {
         transition digit_index < count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let src_idx: u64 = (count - 1u64) - digit_index;
                 dst[dst_off + digit_index] = src[src_idx];
@@ -429,8 +460,7 @@ machine append_literal(
         terminates by src.length - byte_index
     {
         transition byte_index < src.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 dst[dst_off + byte_index] = src[byte_index];
                 copy_lit(src, dst, dst_off, byte_index + 1u64)

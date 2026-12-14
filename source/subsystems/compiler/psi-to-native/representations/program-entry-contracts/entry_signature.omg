@@ -152,7 +152,10 @@ public machine validate_entry_signature(
                 scalar8
             )
     };
-    let slot_valid: bool = |tp|::profile_is_valid(header.slot.owner_profile);
+    let slot_spans_ok: bool = span_in_bounds(header.slot.slot_name, text.length) && span_in_bounds(header.slot.semantic_arrival_requirement, text.length)
+        && (!header.slot.has_physical_arrival_requirement || span_in_bounds(header.slot.physical_arrival_requirement, text.length)) && (!header.slot.has_boundary_schema
+        || span_in_bounds(header.slot.boundary_schema, text.length));
+    let slot_valid: bool = |tp|::profile_is_valid(header.slot.owner_profile) && header.slot.schema <= |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && slot_spans_ok;
     match !slot_valid || header.machine_name.len == 0 || header.state_name.len == 0 || header.normalized_callable_identity.len == 0 || !span_in_bounds(
             header.declaration,
             text.length
@@ -389,8 +392,7 @@ public machine compute_signature_identity(
                 |de|::dde_u64(e, exp[i].requirement_parameter);
                 hash_expected_ordinals(e, exp, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -422,13 +424,11 @@ public machine compute_signature_identity(
                         |de|::dde_u16(e, p.extent.length.byte_offset);
                         dde_shape(e, p.extent.length.shape);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 hash_params(e, ps, t, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
