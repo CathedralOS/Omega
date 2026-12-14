@@ -126,6 +126,7 @@ public data ExpressionQualifier [copy] {
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; 128];
     patterns: [MatchPattern; 128];
+    match_fields: [TableMatchField; 128];
     arms: [TableMatchArm; 128];
     qualifiers: [ExpressionQualifier; 128];
     qualifier_count: u64;
@@ -139,6 +140,7 @@ public data ExpressionTable {
     path_text: |identifiers|::IdentifierTextArena;
     fields: [TableStructLiteralField; 128];
     field_count: u32;
+    match_field_count: u32;
     evidence: [|identifiers|::Identifier; 128];
     static_arguments: [StaticMachineArgument; 128];
     lifetimes: [|identifiers|::Identifier; 128];
@@ -173,6 +175,7 @@ public data ExpressionCheckpoint [copy] {
     handle_count: u32;
     path_count: u32;
     field_count: u32;
+    match_field_count: u32;
     evidence_count: u32;
     static_count: u32;
     subject_count: u32;
@@ -191,6 +194,7 @@ public machine checkpoint(
         handle_count: table.handle_count,
         path_count: table.path_count,
         field_count: table.field_count,
+        match_field_count: table.match_field_count,
         evidence_count: table.evidence_count,
         static_count: table.static_count,
         subject_count: table.subject_count,
@@ -210,6 +214,7 @@ public machine rewind(
     table.handle_count = saved.handle_count;
     table.path_count = saved.path_count;
     table.field_count = saved.field_count;
+    table.match_field_count = saved.match_field_count;
     table.evidence_count = saved.evidence_count;
     table.static_count = saved.static_count;
     table.subject_count = saved.subject_count;
@@ -458,6 +463,8 @@ public machine insert_transition_subjects(
 // The access spans the dot through the final name. The expression itself
 // points at the member name, even when a qualifier was written.
 public data TableMemberExpression [copy] {
+    // Named reads use the default selector. Positional projections keep their zero-based field.
+    selector: |semantics|::PatternSelector;
     receiver: |rel|::PageHandle;
     access_source_span: |rel|::SyntaxSourceSpan;
     // Keep |file|::Type as source-backed parts so trivia is excluded.

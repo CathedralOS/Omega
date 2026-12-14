@@ -24,6 +24,7 @@ const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
 public data TypePosition [copy] {
     case Ordinary;
     case BindingAnnotation;
+    case WithoutDomainSuffix;
 }
 
 public data TypeError [copy] {
@@ -715,6 +716,7 @@ machine emit_array(
 // use this one loop. The suspended cursor occupies a frame, never a
 // recursive machine call or a second copy of the file tables.
 public data Stack {
+    without_domain_suffix: bool;
     pending: |args|::Pending;
     frames: [TypeFrame; 128];
     depth: u64;
@@ -774,6 +776,7 @@ public machine initialize(
     fields: u32
 ) {
     stack.depth = 0;
+    stack.without_domain_suffix = false;
     stack.pending.argument_count = 0;
     stack.pending.constraint_count = 0;
     stack.expressions.base = 0;
@@ -813,6 +816,10 @@ machine parse(
 ) -> TypeResult {
     mutable stack: Stack;
     initialize(@mutable stack, tables.expressions.field_count);
+    stack.without_domain_suffix = match start {
+        Start::Type { position } -> position in TypePosition::WithoutDomainSuffix,
+        _ -> false
+    };
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
     let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
     let first: Step = match start {
@@ -1086,7 +1093,7 @@ machine advance_type(
                     tables.type_references.count = slot + 1;
                     let current: |spans|::PageHandle = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
                     // WithoutDomainSuffix applies only to the outer target.
-                    let target: bool = depth > 0 && depth <= stack.frames.length && (stack.frames[depth - 1] in TypeFrame::CastTarget);
+                    let target: bool = (depth == 0 && stack.without_domain_suffix) || (depth > 0 && depth <= stack.frames.length && (stack.frames[depth - 1] in TypeFrame::CastTarget));
                     transition {
                         !target && at_domain_suffix(source, stream, node, rest) ->
                             Step::Domain {
