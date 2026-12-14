@@ -36,9 +36,111 @@ public machine value_pattern(
     }
 }
 
+public data ParsedRow [copy] {
+    case Parsed(patterns: |relocation|::PageHandleSpan, guard: |relocation|::PageHandle);
+    case ExpectedTransitionPattern;
+    case SubjectlessTuple;
+    case ExcessComponent;
+    case ArityMismatch;
+    case TupleProofSelector;
+    case DuplicateBinding(name: |cm|::TokenSpan);
+    case Full;
+}
+
+// Complete parse_dispatch_row after parsing the component expressions and
+// rewriting the optional guard. Accept only the pending suffix belonging to
+// this arm. Nothing enters the syntax page until the whole row is valid.
+public machine finish_match_row(
+    source: @[u8],
+    kinds: @[u8],
+    subject_count: u64,
+    components: @[|control_flow|::DispatchPattern],
+    bindings: @[BindingSubjectEntry],
+    guard: |relocation|::PageHandle,
+    page: @mutable [|values|::MatchPattern],
+    used: u32,
+    generation: u32
+) -> ParsedRow
+    requires (used as u64) <= page.length
+{
+    let count: u64 = components.length;
+    let first: |values|::MatchPattern = match count > 0u64 {
+        true -> {
+            let component: |control_flow|::DispatchPattern = components[0u64];
+            component.pattern
+        },
+        false -> |values|::MatchPattern::Wildcard
+    };
+    let path: u8 = classify_dispatch_row_path(subject_count, kinds, first);
+    let tuple: bool = path == ROW_PATH_TUPLE_PATTERN;
+    transition {
+        subject_count == 0u64 && guard.arena_index != 0u32 -> ParsedRow::ExpectedTransitionPattern,
+        subject_count == 0u64 && count != 1u64 -> ParsedRow::SubjectlessTuple,
+        subject_count == 0u64 ->
+            match first {
+                |values|::MatchPattern::Value { value } -> guard_only(value),
+                |values|::MatchPattern::Wildcard -> guard_only(|relocation|::PageHandle { .. }),
+                _ -> ParsedRow::ExpectedTransitionPattern
+            },
+        !tuple && count == 1u64 && (first in |values|::MatchPattern::Wildcard) -> guard_only(guard),
+        tuple && has_selector(components, subject_count, 0u64) -> ParsedRow::TupleProofSelector,
+        tuple && count > subject_count -> ParsedRow::ExcessComponent,
+        count != subject_count -> ParsedRow::ArityMismatch,
+        _ -> {
+            let check: BindingCheck = match tuple {
+                true -> validate_tuple_destructure_bindings(source, bindings),
+                false -> BindingCheck::Valid
+            };
+            match check {
+                BindingCheck::DuplicateAcrossTupleSubjects { name } -> ParsedRow::DuplicateBinding { name: name },
+                _ ->
+                    match count <= page.length - (used as u64) && count <= 4294967295u64 - (used as u64) {
+                        true -> ParsedRow::Parsed {
+                                patterns: insert_match_patterns(page, used, generation, components),
+                                guard: guard
+                            },
+                        false -> ParsedRow::Full
+                    }
+            }
+        }
+    }
+
+    machine guard_only(
+        guard: |relocation|::PageHandle
+    ) -> ParsedRow {
+        ParsedRow::Parsed { patterns: |relocation|::PageHandleSpan { .. }, guard: guard }
+    }
+
+    // Rust stops before parsing an excess component, so its selectors
+    // cannot take precedence over the excess-component diagnostic.
+    machine has_selector(
+        components: @[|control_flow|::DispatchPattern],
+        subjects: u64,
+        index: u64
+    ) -> bool
+        requires index <= components.length
+        terminates by components.length - index
+    {
+        transition index < subjects && index < components.length {
+            false -> false,
+            true -> {
+                let component: |control_flow|::DispatchPattern = components[index];
+                let selected: bool = match component.pattern {
+                    |values|::MatchPattern::Destructure { pattern } -> pattern.proof_selectors.count != 0u32,
+                    _ -> false
+                };
+                transition selected {
+                    true -> true,
+                    false -> has_selector(components, subjects, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 // The caller passes the pending suffix for this arm. Match subjects already
 // carry their captures, so only the component patterns enter the page.
-public machine insert_match_patterns(
+machine insert_match_patterns(
     page: @mutable [|values|::MatchPattern],
     used: u32,
     generation: u32,
