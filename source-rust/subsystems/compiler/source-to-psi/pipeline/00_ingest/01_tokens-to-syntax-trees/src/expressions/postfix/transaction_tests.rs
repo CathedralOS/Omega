@@ -139,8 +139,19 @@ fn static_addition_keeps_both_operands_and_the_operator() {
     else {
         panic!("expected a constant expression");
     };
-    let span = parsed.expressions.source_span(*expression).span;
-    assert_eq!(&source[span.start..span.end], "42 + 1");
+    let ExpressionNode::Binary(addition) = parsed.expressions.expression(*expression) else {
+        panic!("expected the entire addition");
+    };
+    assert_eq!(
+        addition.operator,
+        syntax_trees::expression::BinaryOperator::Add
+    );
+    for (operand, expected_value) in [(addition.left, 42), (addition.right, 1)] {
+        let ExpressionNode::Integer(literal) = parsed.expressions.expression(operand) else {
+            panic!("expected an integer operand");
+        };
+        assert_eq!(literal.value_i64(), Some(expected_value));
+    }
 }
 
 #[test]
@@ -347,7 +358,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<T, 'late>()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
-        "::<42, 0xffu33>()",
+        "::<42, 0xffu0>()",
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(spelling)
             .tokenize()
