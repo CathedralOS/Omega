@@ -81,11 +81,7 @@ pub(super) fn prepare(
     let selected: BTreeSet<_> = projects
         .iter()
         .map(|project| &project.host_fixtures)
-        .filter(|kinds| {
-            !kinds.is_empty()
-                && (matches!(target, "linux_x86_64" | "macos_arm64" | "windows_x86_64")
-                    || !kinds.contains(&HostFixture::HostAudioPlayback))
-        })
+        .filter(|kinds| !kinds.is_empty())
         .collect();
     if selected.is_empty() {
         return Ok(fixtures);
@@ -98,7 +94,9 @@ pub(super) fn prepare(
     for kinds in selected {
         let mut group = Vec::with_capacity(kinds.len());
         for &kind in kinds {
-            if kind == HostFixture::HostAudioPlayback && target != "linux_x86_64" {
+            if kind == HostFixture::HostAudioPlayback
+                && !matches!(target, "linux_x86_64" | "linux_arm64")
+            {
                 continue;
             }
             let Some(family) = kind.family() else {
@@ -111,7 +109,9 @@ pub(super) fn prepare(
                     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
                     let fixture = root.join("samples/spec").join(family).join("fixture");
                     entry.insert(match kind {
-                        HostFixture::HostAudioPlayback => Library::locate_linux_alsa(&output)?,
+                        HostFixture::HostAudioPlayback => {
+                            Library::locate_linux_alsa(&output, target)?
+                        }
                         HostFixture::ZeroLeafArrayStorage => {
                             Library::compile_c(&fixture, &output, "omega_zeroleaf_fixture")?
                         }
@@ -127,7 +127,7 @@ pub(super) fn prepare(
             scratch_filesystem: kinds.contains(&HostFixture::HostAudioPlayback),
             allows_memset: kinds.contains(&HostFixture::Memset),
             allows_host_audio: kinds.contains(&HostFixture::HostAudioPlayback)
-                && target != "linux_x86_64",
+                && !matches!(target, "linux_x86_64" | "linux_arm64"),
             retained_native_image: kinds.contains(&HostFixture::RetainedNativeImage),
             libraries: group,
         };
@@ -138,7 +138,16 @@ pub(super) fn prepare(
 }
 
 impl Library {
-    fn locate_linux_alsa(directory: &Path) -> Result<Self, String> {
+    fn locate_linux_alsa(directory: &Path, target: &str) -> Result<Self, String> {
+        let (expected_entry, architecture_label) = match target {
+            "linux_x86_64" => ("libasound.so.2 (libc6,x86-64)", "x86-64"),
+            "linux_arm64" => ("libasound.so.2 (libc6,AArch64)", "AArch64"),
+            _ => {
+                return Err(format!(
+                    "Linux audio sample fixture does not support target `{target}`"
+                ));
+            }
+        };
         let output = execution::output(
             Command::new("ldconfig")
                 .arg("-p")
@@ -154,7 +163,7 @@ impl Library {
         let path = cache
             .lines()
             .filter_map(|line| line.trim_start().split_once(" => "))
-            .find(|(entry, _)| *entry == "libasound.so.2 (libc6,x86-64)")
+            .find(|(entry, _)| *entry == expected_entry)
             .map(|(_, path)| PathBuf::from(path))
             .filter(|path| {
                 path.is_absolute()
@@ -162,7 +171,11 @@ impl Library {
                         .file_name()
                         .is_some_and(|name| name == "libasound.so.2")
             })
-            .ok_or("Linux audio sample fixture requires the system x86-64 libasound.so.2")?;
+            .ok_or_else(|| {
+                format!(
+                    "Linux audio sample fixture requires the system {architecture_label} libasound.so.2"
+                )
+            })?;
         // Keep the loader name used by the Build import and verify the file it resolves to.
         let digest = execution::digest(&path)?;
         Ok(Self { path, digest })

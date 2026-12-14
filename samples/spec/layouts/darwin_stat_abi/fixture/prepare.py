@@ -23,8 +23,8 @@ def main():
     host=platform.system()
     if host not in ('Darwin','Linux','Windows'):
         parser.error('matching-host fixture requires a hosted platform')
-    if host=='Darwin' and platform.machine().lower() not in ('arm64','aarch64'):
-        parser.error('Darwin SDK observation requires ARM64')
+    if host=='Darwin' and platform.machine().lower() not in ('arm64','aarch64','x86_64'):
+        parser.error('Darwin SDK observation requires ARM64 or x86_64')
     library=out/({'Darwin':'libomega_darwin_stat_fixture.dylib','Linux':'libomega_darwin_stat_fixture.so','Windows':'omega_darwin_stat_fixture.dll'}[host])
     test=out/('provider-test.exe' if host=='Windows' else 'provider-test')
     common=[args.cc,'-std=c11','-Wall','-Wextra','-Werror','-O2']
