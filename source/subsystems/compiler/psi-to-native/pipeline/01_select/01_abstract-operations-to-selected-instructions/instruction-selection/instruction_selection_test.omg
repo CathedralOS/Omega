@@ -1,6 +1,7 @@
 use block_order_and_shared_params.omg as bosp;
 use call_abi_and_storage_origin.omg as cas;
 use float_hoist_and_tail_call.omg as fht;
+use instruction_selection.omg as insel;
 
 public data IsTestBufs {
     reg_order: [u64; 8];
@@ -35,8 +36,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -373,4 +373,22 @@ public machine test_shared_parameter_root_lattice_and_merge(
     require_ok(|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 16u32, 8u16, 42u64, 2u8, true));
     require_ok(!|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 16u32, 8u16, 42u64, 2u8, false));
     require_ok(!|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 8u32, 8u16, 42u64, 2u8, true));
+}
+
+public machine test_stage01_instruction_selection_envelope(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+{
+    let ok_res: |insel|::Stage01InstructionSelectionEnvelopeResult = |insel|::validate_stage01_instruction_selection_envelope(6u64, 0u32, 8u32, 0u64, 8u64);
+    require_ok(ok_res.status == |insel|::IS_OK);
+    require_ok(ok_res.bit_mask == 8u64 && ok_res.low_bit_mask == 255u64);
+    require_ok(ok_res.popcount == 4u64 && ok_res.pow2_val == 16u64 && ok_res.is_wide_128);
+    require_ok(|insel|::stage01_instruction_selection_ready());
+
+    // Negative twin: invalid installation roster length (3) must be refused.
+    let bad_roster: |insel|::Stage01InstructionSelectionEnvelopeResult = |insel|::validate_stage01_instruction_selection_envelope(3u64, 0u32, 8u32, 0u64, 8u64);
+    require_ok(bad_roster.status == |insel|::IS_ERR_ROSTER_LEN);
+    require_ok(bufs.reg_order.length == 8u64);
 }

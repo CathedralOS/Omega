@@ -1,0 +1,181 @@
+// Canonical Stage 01 `instruction-selection` orchestration module composing
+// all 46 modular instruction-selection sub-packages.
+
+use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as is_aaz;
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as is_aps;
+use {auto_vectorize}/auto_vectorize.omg as is_av;
+use {boolean_branch_fusion}/boolean_branch_fusion.omg as is_bbf;
+use {boolean_value_and_conversion}/boolean_value_and_conversion.omg as is_bvc;
+use {byte_concat_and_owner_inputs}/byte_concat_and_owner_inputs.omg as is_bco;
+use {bytes_view_homes_and_extent}/bytes_view_homes_and_extent.omg as is_bvh;
+use {call_abi_input_site_and_owned}/call_abi_input_site_and_owned.omg as is_cai;
+use {call_marshaling_and_dispatch}/call_arguments.omg as is_cmd;
+use {control_flow_and_terminators}/branch_plan.omg as is_cft;
+use {edge_transfer_addresses_and_refs}/edge_transfer_addresses_and_refs.omg as is_etar;
+use {edge_transfer_construction}/edge_transfer_construction.omg as is_etc;
+use {edge_transfer_descriptors}/edge_transfer_descriptors.omg as is_etd;
+use {float_constant_hoist}/float_constant_hoist.omg as is_fch;
+use {forward_fixed_views}/forward_fixed_views.omg as is_ffv;
+use {ieee_float_arithmetic}/ieee_float_arithmetic.omg as is_ifa;
+use {interrupt_installation_guards}/interrupt_installation_guards.omg as is_iig;
+use {jump_contraction}/boolean_branch_fusion.omg as is_jc;
+use {local_slot_forwarding}/dead_store_and_address_propagation.omg as is_lsf;
+use {memory_atomics_and_accessors}/memory_atomics_and_accessors.omg as is_maa;
+use {packed_simd_and_crypto_lowering}/packed_integer_and_float.omg as is_psc;
+use {place_aliasing}/local_vector_and_fragment_compatibility.omg as is_pa;
+use {primitive_local_and_case_edge_transfers}/primitive_local_and_case_edge_transfers.omg as is_plc;
+use {reference_and_record_inputs}/reference_and_record_inputs.omg as is_rri;
+use {scalar_array_and_value_transport}/scalar_array_and_value_transport.omg as is_sav;
+use {scoped_ranges}/scoped_ranges.omg as is_sr;
+use {scoped_ranges_relations_and_queries}/scoped_ranges_relations_and_queries.omg as is_srrq;
+use {selection_constraints_and_inputs}/selection_constraints_and_inputs.omg as is_sci;
+use {shared_parameters}/shared_parameters.omg as is_sp;
+use {shifted_alu_fusion}/shifted_alu_fusion.omg as is_saf;
+use {slp_vectorize}/slp_vectorize.omg as is_slp;
+use {static_interrupts_and_foreign_abi}/static_interrupts_and_foreign_abi.omg as is_sif;
+use {storage_aliasing_and_leaf_copy}/storage_aliasing_and_leaf_copy.omg as is_salc;
+use {storage_and_arrival_inputs}/storage_and_arrival_inputs.omg as is_sai;
+use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as is_srar;
+use {structural_references_and_descriptors}/structural_references_and_descriptors.omg as is_srd;
+use {structural_scalars_and_bitfields}/structural_scalars_and_bitfields.omg as is_ssb;
+use {structural_storage_and_activation}/structural_storage_and_activation.omg as is_ssa;
+use {structural_subslice_and_concat}/structural_subslice_and_concat.omg as is_ssc;
+use {structural_views_literals_and_writes}/structural_views_literals_and_writes.omg as is_svl;
+use {structural_zero_fill_and_tags}/structural_zero_fill_and_tags.omg as is_szf;
+use {transport_backings_and_params}/transport_backings_and_params.omg as is_tbp;
+use {transport_forwarding_and_contraction}/transport_forwarding_and_contraction.omg as is_tfc;
+use {view_descriptor_loads}/float_constant_hoist.omg as is_vdl;
+use {wide_integer_arithmetic_and_shifts}/wide_integer_arithmetic_and_shifts.omg as is_wia;
+use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as is_wis;
+
+public const IS_OK: u64 = 0u64;
+public const IS_ERR_ROSTER_LEN: u64 = 1u64;
+public const IS_ERR_FRAGMENT_READ: u64 = 2u64;
+public const IS_ERR_ATOMIC_TARGET: u64 = 3u64;
+
+public data Stage01InstructionSelectionEnvelopeResult [copy] {
+    status: u64;
+    bit_mask: u64;
+    low_bit_mask: u64;
+    popcount: u64;
+    pow2_val: u64;
+    vector_zero_width: u64;
+    is_wide_128: bool;
+}
+
+public machine stage01_instruction_selection_ready(
+) -> bool {
+    |is_iig|::validate_installation_roster_len(6u64) && |is_pa|::direct_fragment_scalar_read_ok(0u32, 8u32) && |is_wis|::is_wide_integer(true, 128u64)
+}
+
+public machine validate_stage01_instruction_selection_envelope(
+    install_arg_count: u64,
+    frag_offset: u32,
+    frag_size: u32,
+    atomic_arch: u64,
+    atomic_width: u64
+) -> Stage01InstructionSelectionEnvelopeResult {
+    match |is_iig|::validate_installation_roster_len(install_arg_count) {
+        false ->
+            Stage01InstructionSelectionEnvelopeResult {
+                status: IS_ERR_ROSTER_LEN,
+                bit_mask: 0u64,
+                low_bit_mask: 0u64,
+                popcount: 0u64,
+                pow2_val: 0u64,
+                vector_zero_width: 0u64,
+                is_wide_128: false
+            },
+        true ->
+            match |is_pa|::direct_fragment_scalar_read_ok(frag_offset, frag_size) {
+                false ->
+                    Stage01InstructionSelectionEnvelopeResult {
+                        status: IS_ERR_FRAGMENT_READ,
+                        bit_mask: 0u64,
+                        low_bit_mask: 0u64,
+                        popcount: 0u64,
+                        pow2_val: 0u64,
+                        vector_zero_width: 0u64,
+                        is_wide_128: false
+                    },
+                true ->
+                    match |is_maa|::atomic_form_supported_on_target(atomic_arch, atomic_width, true, true) {
+                        false ->
+                            Stage01InstructionSelectionEnvelopeResult {
+                                status: IS_ERR_ATOMIC_TARGET,
+                                bit_mask: 0u64,
+                                low_bit_mask: 0u64,
+                                popcount: 0u64,
+                                pow2_val: 0u64,
+                                vector_zero_width: 0u64,
+                                is_wide_128: false
+                            },
+                        true -> {
+                            let zero_scalar: |is_aps|::ScalarTypeDesc;
+                            let empty_byte_ops: [|is_bco|::ByteOwnerOpResult; 0] = [];
+                            let empty_bools: [bool; 0] = [];
+                            let empty_u32: [u32; 0] = [];
+                            let empty_u64: [u64; 0] = [];
+                            mutable empty_chunks: [|is_bvh|::ExtentChunk; 0] = [];
+                            let empty_edges: [|is_sav|::PlaceDerivationEdge; 0] = [];
+                            mutable empty_immut: [bool; 0] = [];
+                            let zero_interval: |is_sr|::ClosedInterval;
+                            let empty_ranges: [|is_srar|::ByteRange; 0] = [];
+                            mutable empty_ranges_out: [|is_srar|::ByteRange; 0] = [];
+                            _ = |is_aaz|::validate_scalar_array_storage(false, true, false, true);
+                            _ = |is_aps|::can_widen_int(zero_scalar, zero_scalar);
+                            _ = |is_av|::element_domain_info(0u8, 4u8);
+                            _ = |is_bbf|::is_conditional_branch(0u64);
+                            _ = |is_bvc|::comparison_signedness(0u64, false, true, 0u64);
+                            _ = |is_bco|::find_owned_byte_seq_type(@empty_byte_ops[..], @empty_bools[..], 0u64);
+                            _ = |is_bvh|::plan_extent_chunks(0u64, 8u64, @mutable empty_chunks[..]);
+                            _ = |is_cai|::installation_call_slot(0u64, 0u64);
+                            _ = |is_cmd|::classify_invocation_provenance(0u64);
+                            _ = |is_cft|::empty_value_use_summary();
+                            _ = |is_etar|::count_function_instructions(@empty_u64[..]);
+                            _ = |is_etc|::can_fall_through_directly(0u32, 0u32, 0u32, @empty_bools[..], @empty_u32[..]);
+                            _ = |is_etd|::empty_resolved_binding_entry();
+                            let bmask: u64 = |is_fch|::bit_mask_u64(3u64);
+                            _ = |is_ffv|::is_pure_copy_kind(0u64);
+                            _ = |is_ifa|::target_float_residency_caps(0u8, 0u8);
+                            _ = |is_jc|::invert_branch_for_fallthrough(0u8, true);
+                            _ = |is_lsf|::blank_local_addr();
+                            _ = |is_psc|::blank_emitted_instruction();
+                            _ = |is_plc|::byte_sequence_length_offset(|is_plc|::ByteSeqCarrierKind::BorrowedView);
+                            _ = |is_rri|::place_record_field_offset(0u64, |is_rri|::FieldLayoutMode::NaturalAligned, 0u64, 8u64, 8u64, 16u64);
+                            _ = |is_sav|::propagate_immutable_byte_sequences(@empty_edges[..], @empty_u32[..], @mutable empty_immut[..]);
+                            _ = |is_sr|::range_union(zero_interval, zero_interval);
+                            _ = |is_srrq|::value_order_less();
+                            _ = |is_sci|::build_validation_receipt(0u64, 0u64);
+                            _ = |is_sp|::lattice_top();
+                            _ = |is_saf|::classify_alu_kind(0u64);
+                            _ = |is_slp|::slp_op_is_commutative(0u8);
+                            _ = |is_sif|::foreign_entry_family(|is_sif|::ForeignMechanismKind::SystemCall);
+                            _ = |is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted);
+                            _ = |is_sai|::activation_claim_footprint(16u64, 8u64, 1u64);
+                            _ = |is_srar|::merge_sorted_covered_ranges(@empty_ranges[..], 0u64, @mutable empty_ranges_out[..]);
+                            _ = |is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, true);
+                            let lmask: u64 = |is_ssb|::low_bit_mask_u64(8u64);
+                            _ = |is_ssa|::plan_byte_field_presentation(0u64);
+                            _ = |is_ssc|::plan_byte_concatenation_establish(true, 16u64, true, true, true);
+                            _ = |is_svl|::plan_byte_literal_establish(false, true, true, false, 8u64);
+                            let vz_width: u64 = |is_szf|::vector_zero_max_width(true, false, true);
+                            _ = |is_tbp|::is_elidable_pure_scalar(false, true, 64u64, 0u64);
+                            _ = |is_tfc|::zero_extended_width_for_constant(false, 255u64);
+                            let pop: u64 = |is_vdl|::popcount_u64(0x0fu64);
+                            let p2: u64 = |is_wia|::pow2_u64(4u64);
+                            let wide128: bool = |is_wis|::is_wide_integer(true, 128u64);
+                            Stage01InstructionSelectionEnvelopeResult {
+                                status: IS_OK,
+                                bit_mask: bmask,
+                                low_bit_mask: lmask,
+                                popcount: pop,
+                                pow2_val: p2,
+                                vector_zero_width: vz_width,
+                                is_wide_128: wide128
+                            }
+                        }
+                    }
+            }
+    }
+}

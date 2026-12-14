@@ -17,6 +17,7 @@ use {encoding_and_layout}/resolve_layout.omg as stage04_layout;
 use {selected_instructions_to_bound_framed_machine}/allocate_registers.omg as stage03_alloc;
 use {selected_instructions_to_selected_instructions}/selected_rewrites.omg as stage02_opt;
 use {backend_target_lowering}/target_lowering.omg as stage01_tl;
+use {backend_instruction_selection}/instruction_selection.omg as stage01_is;
 use {selected_slp_vectorize}/slp_vectorize.omg as stage01_slp;
 use {admitted_native_inputs_to_abstract_operations}/admit_lowering.omg as stage00_admit;
 use {backend_image_emission}/final_image_validation.omg as final_img;
@@ -166,11 +167,9 @@ public machine run_native_driver_preflight(
                                             },
                                         true -> {
                                             let bound_route_accepted: bool = |stage00_admit|::stage00_scope_target_admitted(0u8, 0u8) && |stage01_tl|::stage01_target_lowering_ready()
-                                                && |stage01_slp|::encodable_offset(16u32) && |stage02_opt|::stage02_address_mode_admitted(1u8, 16u32, 8u32)
-                                                && |stage03_alloc|::stage03_frame_protocol_admitted(1u8) && |stage04_layout|::admit_sealed_bound_form_accepted(
-                                                stage04_form_kind,
-                                                stage04_sealed_by_binder
-                                            );
+                                                && |stage01_is|::stage01_instruction_selection_ready() && |stage01_slp|::encodable_offset(16u32)
+                                                && |stage02_opt|::stage02_address_mode_admitted(1u8, 16u32, 8u32) && |stage03_alloc|::stage03_frame_protocol_admitted(1u8)
+                                                && |stage04_layout|::admit_sealed_bound_form_accepted(stage04_form_kind, stage04_sealed_by_binder);
                                             match bound_route_accepted {
                                                 false ->
                                                     NativeDriverPreflightResult {

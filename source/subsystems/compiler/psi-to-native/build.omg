@@ -14,6 +14,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations" }));
     _ = Build::dependency(
         builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection" })
+    );
+    _ = Build::dependency(
+        builder,
         |dependency|::from_source(Source::Path { location: "pipeline/01_select/01_abstract-operations-to-selected-instructions/slp_vectorize" })
     );
     _ = Build::dependency(
