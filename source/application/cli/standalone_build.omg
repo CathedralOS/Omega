@@ -1597,8 +1597,12 @@ machine parse_build_file_ex(
     {
         let nt: |lex|::Token = ts.tokens[i];
         let eidx: u64 = st.edge_count;
-        transition eidx < 512 {
-            true -> {
+        // This graph resolves unqualified names against machines in this
+        // Build file. A qualified call or member belongs to a different scope.
+        let qualified: bool = i > 1 && (ts.tokens[i - 1].kind == |lex|::TOK_COLON2 || ts.tokens[i - 1].kind == |lex|::TOK_DOT);
+        transition {
+            qualified -> i + 1,
+            eidx < |sa_cor|::MAX_BUILD_MCALLS -> {
                 write_edge(st, eidx, nt);
                 i + 1
             },
