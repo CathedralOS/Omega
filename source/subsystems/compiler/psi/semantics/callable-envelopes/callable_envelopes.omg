@@ -831,69 +831,64 @@ machine service_reach_valid(
     }
 }
 
+// A malformed span has no ordering and cannot witness path equality.
+data PathOrder [copy] {
+    case Invalid;
+    case Less;
+    case Equal;
+    case Greater;
+}
+
 machine step_cmp(
     left: PathStep,
     right: PathStep
-) -> i32 {
+) -> PathOrder {
     let named: bool = left.kind == STEP_FIELD || left.kind == STEP_CASE;
     match {
-        left.kind < right.kind -> -1i32,
-        left.kind > right.kind -> 1i32,
-        named && left.id_or_name < right.id_or_name -> -1i32,
-        named && left.id_or_name > right.id_or_name -> 1i32,
-        left.kind == STEP_FIXED_INDEX && left.index < right.index -> -1i32,
-        left.kind == STEP_FIXED_INDEX && left.index > right.index -> 1i32,
-        _ -> 0i32
+        left.kind > STEP_ELEMENT || right.kind > STEP_ELEMENT -> PathOrder::Invalid,
+        left.kind < right.kind -> PathOrder::Less,
+        left.kind > right.kind -> PathOrder::Greater,
+        named && left.id_or_name < right.id_or_name -> PathOrder::Less,
+        named && left.id_or_name > right.id_or_name -> PathOrder::Greater,
+        left.kind == STEP_FIXED_INDEX && left.index < right.index -> PathOrder::Less,
+        left.kind == STEP_FIXED_INDEX && left.index > right.index -> PathOrder::Greater,
+        _ -> PathOrder::Equal
     }
 }
 
 machine path_slice_cmp(
-    pool_a: @[PathStep],
-    start_a: u64,
-    len_a: u64,
-    pool_b: @[PathStep],
-    start_b: u64,
-    len_b: u64
-) -> i32 {
-    match start_a > pool_a.length || len_a > pool_a.length - start_a || start_b > pool_b.length || len_b > pool_b.length - start_b {
-        true -> 0i32,
-        _ -> cmp_loop(pool_a, start_a, len_a, pool_b, start_b, len_b, 0u64)
+    left_pool: @[PathStep],
+    left_start: u64,
+    left_length: u64,
+    right_pool: @[PathStep],
+    right_start: u64,
+    right_length: u64
+) -> PathOrder {
+    transition {
+        left_start > left_pool.length || left_length > left_pool.length - left_start -> PathOrder::Invalid,
+        right_start > right_pool.length || right_length > right_pool.length - right_start -> PathOrder::Invalid,
+        _ -> compare_steps(@left_pool[left_start..left_start + left_length], @right_pool[right_start..right_start + right_length], 0u64)
     }
 
-    machine cmp_loop(
-        pool_a: @[PathStep],
-        start_a: u64,
-        len_a: u64,
-        pool_b: @[PathStep],
-        start_b: u64,
-        len_b: u64,
-        idx: u64
-    ) -> i32
-        requires start_a <= pool_a.length
-            && len_a <= pool_a.length - start_a
-            && start_b <= pool_b.length
-            && len_b <= pool_b.length - start_b
-            && idx <= len_a
-            && idx <= len_b
-        terminates by len_a - idx
+    machine compare_steps(
+        left: @[PathStep],
+        right: @[PathStep],
+        index: u64
+    ) -> PathOrder
+        requires index <= left.length && index <= right.length
+        terminates by left.length - index
     {
-        transition idx < len_a && idx < len_b {
-            true -> {
-                let c: i32 = step_cmp(pool_a[start_a + idx], pool_b[start_b + idx]);
-                match c == 0i32 {
-                    true -> cmp_loop(pool_a, start_a, len_a, pool_b, start_b, len_b, idx + 1u64),
-                    _ -> c
+        transition {
+            index == left.length && index == right.length -> PathOrder::Equal,
+            index == left.length -> PathOrder::Less,
+            index == right.length -> PathOrder::Greater,
+            _ -> {
+                let order: PathOrder = step_cmp(left[index], right[index]);
+                transition order {
+                    PathOrder::Equal -> compare_steps(left, right, index + 1u64),
+                    _ -> order
                 }
-            },
-            _ ->
-                match len_a < len_b {
-                    true -> -1i32,
-                    _ ->
-                        match len_a > len_b {
-                            true -> 1i32,
-                            _ -> 0i32
-                        }
-                }
+            }
         }
     }
 }
@@ -905,39 +900,39 @@ machine invocation_cmp(
     right: TerminalCallableInvocation,
     left_pool: @[PathStep],
     right_pool: @[PathStep]
-) -> i32 {
+) -> PathOrder {
     match left {
         TerminalCallableInvocation::Parameter { position } ->
             match right {
                 TerminalCallableInvocation::Parameter { position as other } -> compare(position as u64, other as u64),
-                _ -> -1i32
+                _ -> PathOrder::Less
             },
         TerminalCallableInvocation::Service { service } ->
             match right {
-                TerminalCallableInvocation::Parameter { position as _position } -> 1i32,
+                TerminalCallableInvocation::Parameter { position as _position } -> PathOrder::Greater,
                 TerminalCallableInvocation::Service { service as other } -> compare(service, other),
-                _ -> -1i32
+                _ -> PathOrder::Less
             },
         TerminalCallableInvocation::ProjectedParameter { parameter, path_start, path_len } ->
             match right {
                 TerminalCallableInvocation::ProjectedParameter { parameter as other, path_start as other_start, path_len as other_len } ->
                     match {
-                        parameter < other -> -1i32,
-                        parameter > other -> 1i32,
+                        parameter < other -> PathOrder::Less,
+                        parameter > other -> PathOrder::Greater,
                         _ -> path_slice_cmp(left_pool, path_start, path_len, right_pool, other_start, other_len)
                     },
-                _ -> 1i32
+                _ -> PathOrder::Greater
             }
     }
 
     machine compare(
         left_id: u64,
         right_id: u64
-    ) -> i32 {
+    ) -> PathOrder {
         match {
-            left_id < right_id -> -1i32,
-            left_id > right_id -> 1i32,
-            _ -> 0i32
+            left_id < right_id -> PathOrder::Less,
+            left_id > right_id -> PathOrder::Greater,
+            _ -> PathOrder::Equal
         }
     }
 }
@@ -1045,8 +1040,8 @@ machine invocations_strictly_sorted(
     {
         transition idx + 1u64 < invocations.length {
             true ->
-                match invocation_cmp(invocations[idx], invocations[idx + 1u64], pool, pool) < 0i32 {
-                    true -> scan(invocations, pool, idx + 1u64),
+                match invocation_cmp(invocations[idx], invocations[idx + 1u64], pool, pool) {
+                    PathOrder::Less -> scan(invocations, pool, idx + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -1145,42 +1140,36 @@ machine find_domain_carrier(
     }
 }
 
-machine premise_eq(
-    a: TerminalCallableTerminationPremise,
-    b: TerminalCallableTerminationPremise,
-    pool_a: @[PathStep],
-    pool_b: @[PathStep]
-) -> bool {
-    a.parameter == b.parameter && a.domain == b.domain && path_slice_cmp(pool_a, a.path_start, a.path_len, pool_b, b.path_start, b.path_len) == 0i32
-}
-
-machine premise_seen_before(
+machine contains_premise(
     premises: @[TerminalCallableTerminationPremise],
-    ordinal: u64,
+    paths: @[PathStep],
     target: TerminalCallableTerminationPremise,
-    pool: @[PathStep]
+    target_paths: @[PathStep],
+    index: u64
 ) -> bool
-    requires ordinal <= premises.length
+    requires index <= premises.length
+    terminates by premises.length - index
 {
-    scan(premises, ordinal, target, pool, 0u64)
+    transition {
+        index == premises.length -> false,
+        matches_premise(premises[index], paths, target, target_paths) -> true,
+        _ -> contains_premise(premises, paths, target, target_paths, index + 1u64)
+    }
 
-    machine scan(
-        premises: @[TerminalCallableTerminationPremise],
-        ordinal: u64,
+    machine matches_premise(
+        candidate: TerminalCallableTerminationPremise,
+        paths: @[PathStep],
         target: TerminalCallableTerminationPremise,
-        pool: @[PathStep],
-        idx: u64
-    ) -> bool
-        requires ordinal <= premises.length && idx <= ordinal
-        terminates by ordinal - idx
-    {
-        transition idx < ordinal {
-            true ->
-                match premise_eq(premises[idx], target, pool, pool) {
-                    true -> true,
-                    _ -> scan(premises, ordinal, target, pool, idx + 1u64)
-                },
-            _ -> false
+        target_paths: @[PathStep]
+    ) -> bool {
+        match {
+            target.domain == 0u64 || candidate.parameter != target.parameter || candidate.domain != target.domain -> false,
+            candidate.path_len != target.path_len -> false,
+            _ ->
+                match path_slice_cmp(paths, candidate.path_start, candidate.path_len, target_paths, target.path_start, target.path_len) {
+                    PathOrder::Equal -> true,
+                    _ -> false
+                }
         }
     }
 }
@@ -1232,7 +1221,7 @@ public machine contract_progress_premises(
                                     path_len: path_len
                                 };
                                 transition {
-                                    premise_seen_before(@output[..count], count, premise, paths) ->
+                                    contains_premise(@output[..count], paths, premise, paths, 0u64) ->
                                         convert(order, places, memberships, paths, output, index + 1u64, count),
                                     count == output.length -> ContractProgressPremises::OutputFull,
                                     _ -> {
@@ -1448,7 +1437,7 @@ public machine validate_envelope(
                 let premise: TerminalCallableTerminationPremise = premises[index];
                 let position: u64 = premise.parameter as u64;
                 transition {
-                    premise_seen_before(premises, index, premise, paths) -> ENV_ERR_DUPLICATE_PREMISE,
+                    contains_premise(@premises[..index], paths, premise, paths, 0u64) -> ENV_ERR_DUPLICATE_PREMISE,
                     position >= order.length -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
                     order[position] != PARAM_STRUCTURAL -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
                     _ -> {
@@ -1634,9 +1623,10 @@ public machine callable_envelope_refines(
         match entry_cursor == items.length {
             true -> true,
             false ->
-                match invocation_cmp(items[entry_cursor - 1u64], items[entry_cursor], item_pool, item_pool) <= 0i32 {
-                    false -> false,
-                    true -> check_invocation_order(items, item_pool, entry_cursor + 1u64)
+                match invocation_cmp(items[entry_cursor - 1u64], items[entry_cursor], item_pool, item_pool) {
+                    PathOrder::Invalid -> false,
+                    PathOrder::Greater -> false,
+                    _ -> check_invocation_order(items, item_pool, entry_cursor + 1u64)
                 }
         }
     }
@@ -1651,7 +1641,7 @@ public machine callable_envelope_refines(
         }
     }
 
-    machine advance_required_invocation(
+    machine find_required_invocation(
         required_items: @[TerminalCallableInvocation],
         required_pool: @[PathStep],
         required_cursor: u64,
@@ -1665,9 +1655,10 @@ public machine callable_envelope_refines(
         match required_cursor == required_items.length {
             true -> required_cursor,
             false ->
-                match invocation_cmp(required_items[required_cursor], target_item, required_pool, selected_pool) < 0i32 {
-                    true -> advance_required_invocation(required_items, required_pool, required_cursor + 1u64, target_item, selected_pool),
-                    false -> required_cursor
+                match invocation_cmp(required_items[required_cursor], target_item, required_pool, selected_pool) {
+                    PathOrder::Less -> find_required_invocation(required_items, required_pool, required_cursor + 1u64, target_item, selected_pool),
+                    PathOrder::Equal -> required_cursor,
+                    _ -> required_items.length
                 }
         }
     }
@@ -1696,117 +1687,82 @@ public machine callable_envelope_refines(
             true -> true,
             false -> {
                 let target_item: TerminalCallableInvocation = selected_items[selected_cursor];
-                let matched_cursor: u64 = advance_required_invocation(required_items, required_pool, required_cursor, target_item, selected_pool);
-                match valid_invocation_target(target_item) && matched_cursor < required_items.length {
+                let matched_cursor: u64 = find_required_invocation(required_items, required_pool, required_cursor, target_item, selected_pool);
+                transition valid_invocation_target(target_item) && matched_cursor < required_items.length {
                     false -> false,
-                    true ->
-                        match invocation_cmp(required_items[matched_cursor], target_item, required_pool, selected_pool) == 0i32 {
-                            false -> false,
-                            true ->
-                                invocations_subset_sorted(required_items, required_pool, matched_cursor, selected_items, selected_pool, selected_cursor + 1u64)
-                        }
+                    true -> invocations_subset_sorted(required_items, required_pool, matched_cursor, selected_items, selected_pool, selected_cursor + 1u64)
                 }
             }
         }
     }
 
-    machine invocations_contains(
-        req: @[TerminalCallableInvocation],
-        req_pool: @[PathStep],
+    machine contains_invocation(
+        required: @[TerminalCallableInvocation],
+        required_paths: @[PathStep],
         target: TerminalCallableInvocation,
-        sel_pool: @[PathStep],
-        idx: u64
+        selected_paths: @[PathStep],
+        index: u64
     ) -> bool
-        requires idx <= req.length
-        terminates by req.length - idx
+        requires index <= required.length
+        terminates by required.length - index
     {
-        transition idx < req.length {
+        transition index < required.length {
             true ->
-                match invocation_cmp(req[idx], target, req_pool, sel_pool) == 0i32 {
-                    true -> true,
-                    _ -> invocations_contains(req, req_pool, target, sel_pool, idx + 1u64)
+                match invocation_cmp(required[index], target, required_paths, selected_paths) {
+                    PathOrder::Equal -> true,
+                    _ -> contains_invocation(required, required_paths, target, selected_paths, index + 1u64)
                 },
             _ -> false
         }
     }
 
     machine invocations_subset_fallback(
-        req: @[TerminalCallableInvocation],
-        req_pool: @[PathStep],
-        sel: @[TerminalCallableInvocation],
-        sel_pool: @[PathStep],
-        idx: u64
+        required: @[TerminalCallableInvocation],
+        required_paths: @[PathStep],
+        selected: @[TerminalCallableInvocation],
+        selected_paths: @[PathStep],
+        index: u64
     ) -> bool
-        requires idx <= sel.length
-        terminates by sel.length - idx
+        requires index <= selected.length
+        terminates by selected.length - index
     {
-        transition idx < sel.length {
-            true ->
-                match valid_invocation_target(sel[idx]) && invocations_contains(req, req_pool, sel[idx], sel_pool, 0u64) {
-                    true -> invocations_subset_fallback(req, req_pool, sel, sel_pool, idx + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition {
+            index == selected.length -> true,
+            !valid_invocation_target(selected[index]) -> false,
+            !contains_invocation(required, required_paths, selected[index], selected_paths, 0u64) -> false,
+            _ -> invocations_subset_fallback(required, required_paths, selected, selected_paths, index + 1u64)
         }
     }
 
     machine invocations_subset(
-        req: @[TerminalCallableInvocation],
-        req_pool: @[PathStep],
-        sel: @[TerminalCallableInvocation],
-        sel_pool: @[PathStep]
+        required: @[TerminalCallableInvocation],
+        required_paths: @[PathStep],
+        selected: @[TerminalCallableInvocation],
+        selected_paths: @[PathStep]
     ) -> bool {
-        match sel.length == 0u64 {
-            true -> true,
-            false ->
-                match req.length == 0u64 {
-                    true -> false,
-                    false ->
-                        match invocations_are_sorted(req, req_pool) && invocations_are_sorted(sel, sel_pool) {
-                            true -> invocations_subset_sorted(req, req_pool, 0u64, sel, sel_pool, 0u64),
-                            false -> invocations_subset_fallback(req, req_pool, sel, sel_pool, 0u64)
-                        }
-                }
-        }
-    }
-
-    machine premises_contains(
-        req: @[TerminalCallableTerminationPremise],
-        req_pool: @[PathStep],
-        target: TerminalCallableTerminationPremise,
-        sel_pool: @[PathStep],
-        idx: u64
-    ) -> bool
-        requires idx <= req.length
-        terminates by req.length - idx
-    {
-        transition idx < req.length {
-            true ->
-                match premise_eq(req[idx], target, req_pool, sel_pool) {
-                    true -> true,
-                    _ -> premises_contains(req, req_pool, target, sel_pool, idx + 1u64)
-                },
-            _ -> false
+        transition {
+            selected.length == 0u64 -> true,
+            required.length == 0u64 -> false,
+            invocations_are_sorted(required, required_paths) && invocations_are_sorted(selected, selected_paths) ->
+                invocations_subset_sorted(required, required_paths, 0u64, selected, selected_paths, 0u64),
+            _ -> invocations_subset_fallback(required, required_paths, selected, selected_paths, 0u64)
         }
     }
 
     machine premises_subset(
-        req: @[TerminalCallableTerminationPremise],
-        req_pool: @[PathStep],
-        sel: @[TerminalCallableTerminationPremise],
-        sel_pool: @[PathStep],
-        idx: u64
+        required: @[TerminalCallableTerminationPremise],
+        required_paths: @[PathStep],
+        selected: @[TerminalCallableTerminationPremise],
+        selected_paths: @[PathStep],
+        index: u64
     ) -> bool
-        requires idx <= sel.length
-        terminates by sel.length - idx
+        requires index <= selected.length
+        terminates by selected.length - index
     {
-        transition idx < sel.length {
-            true ->
-                match premises_contains(req, req_pool, sel[idx], sel_pool, 0u64) {
-                    true -> premises_subset(req, req_pool, sel, sel_pool, idx + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition {
+            index == selected.length -> true,
+            !contains_premise(required, required_paths, selected[index], selected_paths, 0u64) -> false,
+            _ -> premises_subset(required, required_paths, selected, selected_paths, index + 1u64)
         }
     }
 }
