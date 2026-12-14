@@ -44,7 +44,12 @@ def select_source(source, support, *, compact_ropes=False):
         for member, prior in ((b"0", b"marker"), (b"1", b"runtime")):
             call = b"(emit_support_member " + member + b" publish " + prior + b")"
             source = replace_member(source, call, b"(if (eq profile 2) " + prior + b" " + call + b")")
-    final = adapter + (DELTA / "literal-words/support.gamma").read_bytes()
+    decoder = (DELTA / "literal-words/support.gamma").read_bytes()
+    if compact_ropes:
+        # The compact runtime supplies $dw directly. Both variants use
+        # the same fixed-width groups of four and sixteen words.
+        decoder = decoder[decoder.index(b"(def $dw4 "):]
+    final = adapter + decoder
     trailer = support[:-len(tail)] + final
     table = (DELTA / "implementation/emission/support.gamma").read_bytes()
     selected = table
@@ -115,7 +120,10 @@ def rope_controls(directory, gamma, compiler, support):
     code, tape = execute(producer, lowered)
     if code or not tape:
         raise ValueError("Gamma did not publish the rope control as Alpha")
-    for payload in (b"", b"\\0", b"\\xff", b"AB", bytes(range(256))):
+    # Test both sides of the seven-byte leaf boundary for the input,
+    # the joined value and the two one-byte reads appended to the result.
+    mixed = b"\0\xff\x80\0\x7f\xfe\0\x80\x01"
+    for payload in [b"\xff", bytes(range(256))] + [mixed[:n] for n in range(len(mixed) + 1)]:
         expected = (0, payload + b"!" + payload + payload[-1:] + payload[:1])
         if (execute(native, payload) != expected or execute(wide, payload) != expected
                 or observe(tape, payload) != expected):
