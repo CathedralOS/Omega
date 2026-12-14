@@ -7,6 +7,61 @@ use syntax_trees::item::ProofFact;
 use syntax_trees::types::TypeReferenceNode;
 
 #[test]
+fn nested_domains_and_generics_keep_their_own_arguments() {
+    use syntax_trees::item::Item;
+    use syntax_trees::types::TypeConstraintNode::Domain;
+
+    let parsed =
+        crate::tests::parse_source("data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;");
+    let Item::TypeAlias(alias) = parsed.root_items().next().unwrap() else {
+        panic!("type alias");
+    };
+    let types = &parsed.type_references;
+    let named = |handle| {
+        types
+            .type_reference(handle)
+            .as_named()
+            .unwrap()
+            .as_str(&parsed)
+    };
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(alias.expansion) else {
+        panic!("outer generic");
+    };
+    let [left, outer, right] = types.type_reference_handles(*arguments) else {
+        panic!("outer arguments");
+    };
+    assert_eq!((named(*left), named(*right)), ("L", "R"));
+    let TypeReferenceNode::Constrained { constraints, .. } = types.type_reference(*outer) else {
+        panic!("outer domain chain");
+    };
+    let [Domain(first), Domain(middle), Domain(last)] = types.constraints(*constraints) else {
+        panic!("outer constraints");
+    };
+    assert_eq!(
+        [first, middle, last].map(|domain| domain.name.as_str(&parsed)),
+        ["D", "E", "G"]
+    );
+    let [before, inner, after] = types.type_reference_handles(middle.arguments) else {
+        panic!("domain arguments");
+    };
+    assert_eq!((named(*before), named(*after)), ("B", "V"));
+    let TypeReferenceNode::Constrained { constraints, .. } = types.type_reference(*inner) else {
+        panic!("inner domain");
+    };
+    let [Domain(domain)] = types.constraints(*constraints) else {
+        panic!("inner constraint");
+    };
+    assert_eq!(domain.name.as_str(&parsed), "F");
+    let [slice] = types.type_reference_handles(domain.arguments) else {
+        panic!("one slice argument");
+    };
+    let TypeReferenceNode::Slice { element_type } = types.type_reference(*slice) else {
+        panic!("slice");
+    };
+    assert_eq!(named(*element_type), "C");
+}
+
+#[test]
 fn unary_const_arguments_retain_their_typed_evaluation_obligation() {
     use syntax_trees::item::{DataMember, Item};
 

@@ -123,6 +123,31 @@ public machine test_nested_domains_share_argument_storage()
     };
 }
 
+public machine test_nested_domains_and_generics_keep_their_own_arguments()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|types|::TypeReferenceTable = @file.roots.tables.type_references;
+    check(table.argument_count == 7 && table.constraint_count == 4);
+    // F keeps just the slice. E keeps B, the inner constrained type and V.
+    check(table.constraints[0].arguments.start.arena_index == 1 && table.constraints[0].arguments.count == 1);
+    check(table.arguments[0].arena_index == 6 && table.nodes[5] in |types|::TypeReferenceNode::Slice);
+    check(table.constraints[2].arguments.start.arena_index == 2 && table.constraints[2].arguments.count == 3);
+    check(table.arguments[1].arena_index == 3 && table.arguments[2].arena_index == 7 && table.arguments[3].arena_index == 8);
+    match table.nodes[10] {
+        |types|::TypeReferenceNode::Generic { arguments,.. } -> {
+            check(arguments.start.arena_index == 5 && arguments.count == 3);
+            check(table.arguments[4].arena_index == 1 && table.arguments[5].arena_index == 9 && table.arguments[6].arena_index == 10);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_argument_positions_and_failed_parse_reuse()
     satisfies GenericTypeTests::run
     crashes? Trap

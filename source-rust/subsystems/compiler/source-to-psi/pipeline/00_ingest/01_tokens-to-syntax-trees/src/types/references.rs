@@ -47,7 +47,7 @@ pub(crate) fn parse_binding_type_reference<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::BindingAnnotation,
         },
-        take_type_frames(input),
+        take_type_parser(input),
     )
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn parse_type_reference_handle<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::Ordinary,
         },
-        take_type_frames(input),
+        take_type_parser(input),
     )
 }
 
@@ -75,7 +75,7 @@ pub(crate) fn parse_cast_target_type_reference_handle<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::WithoutDomainSuffix,
         },
-        take_type_frames(input),
+        take_type_parser(input),
     )
 }
 
@@ -92,7 +92,7 @@ pub(crate) fn parse_named_type_reference<'tokens, 'source>(
             base_name,
             position,
         },
-        take_type_frames(input),
+        take_type_parser(input),
     )
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn parse_static_argument_reference<'tokens, 'source>(
         syntax_trees,
         input,
         Step::StaticArg,
-        take_type_frames(input),
+        take_type_parser(input),
     )
 }
 
@@ -140,10 +140,10 @@ pub(crate) fn parse_type_reference_handle_allowing_borrow<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
-    let mut frames = take_type_frames(input);
+    let mut parser = take_type_parser(input);
     let input = if input.at_punctuation(PunctuationKind::At) {
         let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
-        frames.push(TypeFrame::Borrow { lifetime, access });
+        parser.frames.push(TypeFrame::Borrow { lifetime, access });
         rest
     } else {
         input
@@ -154,7 +154,7 @@ pub(crate) fn parse_type_reference_handle_allowing_borrow<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::Ordinary,
         },
-        frames,
+        parser,
     )
 }
 
@@ -181,7 +181,7 @@ enum Step {
         base_name: Identifier,
         position: TypePosition,
         lifetime_arguments: Vec<Identifier>,
-        arguments: Vec<TypeReferenceHandle>,
+        argument_start: usize,
     },
     StaticArg,
     DomainSuffix {
@@ -189,18 +189,27 @@ enum Step {
     },
     NextDomainConstraint {
         base_type: TypeReferenceHandle,
-        constraints: Vec<TypeConstraintNode>,
+        constraint_start: usize,
     },
     Unwind(TypeReferenceHandle),
 }
 
-fn take_type_frames<'tokens, 'source>(
+// A frame owns the suffix starting at its saved offset. Completing a
+// nested list drains only that suffix into the corresponding syntax arena.
+#[derive(Default)]
+pub(crate) struct TypeParser<'tokens, 'source> {
+    frames: Vec<TypeFrame<'tokens, 'source>>,
+    pending_arguments: Vec<TypeReferenceHandle>,
+    pending_constraints: Vec<TypeConstraintNode>,
+}
+
+fn take_type_parser<'tokens, 'source>(
     input: Input<'tokens, 'source>,
-) -> Vec<TypeFrame<'tokens, 'source>> {
+) -> TypeParser<'tokens, 'source> {
     input.file.map(|file| file.types.take()).unwrap_or_default()
 }
 
-pub(crate) enum TypeFrame<'tokens, 'source> {
+enum TypeFrame<'tokens, 'source> {
     RestoreDepth {
         outer_depth: u16,
         outer_constant: bool,
@@ -221,13 +230,13 @@ pub(crate) enum TypeFrame<'tokens, 'source> {
         base_name: Identifier,
         position: TypePosition,
         lifetime_arguments: Vec<Identifier>,
-        arguments: Vec<TypeReferenceHandle>,
+        argument_start: usize,
     },
     DomainArg {
         base_type: TypeReferenceHandle,
-        constraints: Vec<TypeConstraintNode>,
+        constraint_start: usize,
         domain_name: Identifier,
-        arguments: Vec<TypeReferenceHandle>,
+        argument_start: usize,
     },
 }
 
@@ -271,7 +280,7 @@ fn finish_generic_arguments<'tokens, 'source>(
     base_name: Identifier,
     position: TypePosition,
     lifetime_arguments: Vec<Identifier>,
-    arguments: Vec<TypeReferenceHandle>,
+    arguments: std::vec::Drain<'_, TypeReferenceHandle>,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Step> {
     let input = input.take_punctuation(PunctuationKind::Greater, ">")?;
@@ -285,10 +294,10 @@ fn finish_generic_arguments<'tokens, 'source>(
         "Slice" if lifetime_arguments.is_empty() && arguments.len() == 1 => syntax_trees
             .type_references
             .insert(TypeReferenceNode::Slice {
-                element_type: arguments[0],
+                element_type: arguments.as_slice()[0],
             }),
         _ => {
-            let arguments = if arguments.is_empty() {
+            let arguments = if arguments.as_slice().is_empty() {
                 HandleSpan::empty()
             } else {
                 syntax_trees
@@ -305,6 +314,35 @@ fn finish_generic_arguments<'tokens, 'source>(
         }
     };
     finish_named_type(type_reference, input, position)
+}
+
+// Name resolution decides whether `in Wrapping` names the package's own
+// declaration or core's arithmetic policy. Both use the same domain chain.
+fn finish_domain<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    base_type: TypeReferenceHandle,
+    pending_constraints: &mut Vec<TypeConstraintNode>,
+    constraint_start: usize,
+    domain: DomainConstraint,
+) -> ParseResult<'tokens, 'source, Step> {
+    pending_constraints.push(TypeConstraintNode::Domain(domain));
+    if input.at_punctuation(PunctuationKind::Ampersand) {
+        let rest = input.take_punctuation(PunctuationKind::Ampersand, "&")?;
+        return Ok((
+            Step::NextDomainConstraint {
+                base_type,
+                constraint_start,
+            },
+            rest,
+        ));
+    }
+    let types = &mut syntax_trees.type_references;
+    let constraints = types.insert_constraints(pending_constraints.drain(constraint_start..));
+    Ok((
+        Step::Unwind(types.insert_constrained(base_type, constraints)),
+        input,
+    ))
 }
 
 fn fixed_array_length(trees: &mut SyntaxTrees, expression: ExpressionHandle) -> FixedArrayLength {
@@ -342,8 +380,13 @@ fn run_type_parser<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
     mut step: Step,
-    mut frames: Vec<TypeFrame<'tokens, 'source>>,
+    mut parser: TypeParser<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
+    let TypeParser {
+        frames,
+        pending_arguments,
+        pending_constraints,
+    } = &mut parser;
     loop {
         match step {
             Step::EnterType { position } => {
@@ -412,7 +455,7 @@ fn run_type_parser<'tokens, 'source>(
                         base_name,
                         position,
                         lifetime_arguments: Vec::new(),
-                        arguments: Vec::new(),
+                        argument_start: pending_arguments.len(),
                     };
                 } else {
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
@@ -431,7 +474,7 @@ fn run_type_parser<'tokens, 'source>(
                         base_name,
                         position,
                         lifetime_arguments: Vec::new(),
-                        arguments: Vec::new(),
+                        argument_start: pending_arguments.len(),
                     };
                 } else {
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
@@ -444,10 +487,10 @@ fn run_type_parser<'tokens, 'source>(
                 base_name,
                 position,
                 mut lifetime_arguments,
-                mut arguments,
+                argument_start,
             } => loop {
                 if input.at_punctuation(PunctuationKind::Apostrophe) {
-                    if !arguments.is_empty() {
+                    if pending_arguments.len() != argument_start {
                         return Err(input.error_here(
                             "lifetime arguments precede type, const, and machine arguments",
                         ));
@@ -463,7 +506,7 @@ fn run_type_parser<'tokens, 'source>(
                             base_name,
                             position,
                             lifetime_arguments,
-                            arguments,
+                            pending_arguments.drain(argument_start..),
                             input,
                         )?;
                         input = rest;
@@ -481,7 +524,7 @@ fn run_type_parser<'tokens, 'source>(
                         ));
                     }
                     let (name, rest) = input.take_contextual("some")?.take_identifier()?;
-                    arguments.push(
+                    pending_arguments.push(
                         syntax_trees
                             .type_references
                             .insert(TypeReferenceNode::SomeOpening(name)),
@@ -493,7 +536,7 @@ fn run_type_parser<'tokens, 'source>(
                             base_name,
                             position,
                             lifetime_arguments,
-                            arguments,
+                            pending_arguments.drain(argument_start..),
                             input,
                         )?;
                         input = rest;
@@ -508,7 +551,7 @@ fn run_type_parser<'tokens, 'source>(
                     base_name,
                     position,
                     lifetime_arguments,
-                    arguments,
+                    argument_start,
                 });
                 step = Step::StaticArg;
                 break;
@@ -608,51 +651,44 @@ fn run_type_parser<'tokens, 'source>(
                 input = input.take_contextual("in")?;
                 step = Step::NextDomainConstraint {
                     base_type,
-                    constraints: Vec::new(),
+                    constraint_start: pending_constraints.len(),
                 };
             }
             Step::NextDomainConstraint {
                 base_type,
-                mut constraints,
-            } => loop {
+                constraint_start,
+            } => {
                 let (domain_name, rest) = parse_static_name(input)?;
                 if rest.at_punctuation(PunctuationKind::Less) {
                     input = rest.take_punctuation(PunctuationKind::Less, "<")?;
                     frames.push(TypeFrame::DomainArg {
                         base_type,
-                        constraints,
+                        constraint_start,
                         domain_name,
-                        arguments: Vec::new(),
+                        argument_start: pending_arguments.len(),
                     });
                     step = Step::StaticArg;
-                    break;
+                    continue;
                 }
-                // Parsing never consults name lookup: `in Wrapping` names a domain
-                // like any other. Name resolution decides whether it is the package's
-                // own declaration or core's arithmetic policy.
-                constraints.push(TypeConstraintNode::Domain(DomainConstraint {
-                    name: domain_name,
-                    arguments: HandleSpan::empty(),
-                }));
-                if !rest.at_punctuation(PunctuationKind::Ampersand) {
-                    let constraints = syntax_trees.type_references.insert_constraints(constraints);
-                    let constrained =
-                        syntax_trees
-                            .type_references
-                            .insert(TypeReferenceNode::Constrained {
-                                base_type,
-                                constraints,
-                            });
-                    input = rest;
-                    step = Step::Unwind(constrained);
-                    break;
-                }
-                input = rest.take_punctuation(PunctuationKind::Ampersand, "&")?;
-            },
+                (step, input) = finish_domain(
+                    syntax_trees,
+                    rest,
+                    base_type,
+                    pending_constraints,
+                    constraint_start,
+                    DomainConstraint {
+                        name: domain_name,
+                        arguments: HandleSpan::empty(),
+                    },
+                )?;
+            }
             Step::Unwind(mut current) => {
                 let Some(frame) = frames.pop() else {
                     if let Some(file) = input.file {
-                        file.types.set(frames);
+                        debug_assert!(
+                            pending_arguments.is_empty() && pending_constraints.is_empty()
+                        );
+                        file.types.set(parser);
                     }
                     return Ok((current, input));
                 };
@@ -752,16 +788,16 @@ fn run_type_parser<'tokens, 'source>(
                         base_name,
                         position,
                         lifetime_arguments,
-                        mut arguments,
+                        argument_start,
                     } => {
-                        arguments.push(current);
+                        pending_arguments.push(current);
                         if let Some(next) = input.take_comma()? {
                             input = next;
                             step = Step::NextGenericArg {
                                 base_name,
                                 position,
                                 lifetime_arguments,
-                                arguments,
+                                argument_start,
                             };
                         } else {
                             let (next_step, rest) = finish_generic_arguments(
@@ -769,7 +805,7 @@ fn run_type_parser<'tokens, 'source>(
                                 base_name,
                                 position,
                                 lifetime_arguments,
-                                arguments,
+                                pending_arguments.drain(argument_start..),
                                 input,
                             )?;
                             input = rest;
@@ -778,46 +814,37 @@ fn run_type_parser<'tokens, 'source>(
                     }
                     TypeFrame::DomainArg {
                         base_type,
-                        mut constraints,
+                        constraint_start,
                         domain_name,
-                        mut arguments,
+                        argument_start,
                     } => {
-                        arguments.push(current);
+                        pending_arguments.push(current);
                         if input.at_punctuation(PunctuationKind::Comma) {
                             input = input.take_punctuation(PunctuationKind::Comma, ",")?;
                             frames.push(TypeFrame::DomainArg {
                                 base_type,
-                                constraints,
+                                constraint_start,
                                 domain_name,
-                                arguments,
+                                argument_start,
                             });
                             step = Step::StaticArg;
                         } else {
                             input = input.take_punctuation(PunctuationKind::Greater, ">")?;
-                            let arguments = syntax_trees
-                                .type_references
-                                .insert_type_reference_handles(arguments);
-                            constraints.push(TypeConstraintNode::Domain(DomainConstraint {
-                                name: domain_name,
-                                arguments,
-                            }));
-                            if input.at_punctuation(PunctuationKind::Ampersand) {
-                                input = input.take_punctuation(PunctuationKind::Ampersand, "&")?;
-                                step = Step::NextDomainConstraint {
-                                    base_type,
-                                    constraints,
-                                };
-                            } else {
-                                let constraints =
-                                    syntax_trees.type_references.insert_constraints(constraints);
-                                let constrained = syntax_trees.type_references.insert(
-                                    TypeReferenceNode::Constrained {
-                                        base_type,
-                                        constraints,
-                                    },
+                            let arguments =
+                                syntax_trees.type_references.insert_type_reference_handles(
+                                    pending_arguments.drain(argument_start..),
                                 );
-                                step = Step::Unwind(constrained);
-                            }
+                            (step, input) = finish_domain(
+                                syntax_trees,
+                                input,
+                                base_type,
+                                pending_constraints,
+                                constraint_start,
+                                DomainConstraint {
+                                    name: domain_name,
+                                    arguments,
+                                },
+                            )?;
                         }
                     }
                 }
