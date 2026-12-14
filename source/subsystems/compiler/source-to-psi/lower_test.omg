@@ -3981,11 +3981,11 @@ machine lower_system_result_match(
     terminates?
 {
     // Neither the caller's result nor the match supplies the subject type.
-    let source: @[u8] = "systemfilesystem.omgmain.omgpublic data Reply { case Ok(file:u64); case Error; } public boundary trait Filesystem { machine create(path:@[u8]) -> Reply blocks?; }use {system}/filesystem.omg as disk; machine probe(path:@[u8]) -> bool blocks? { match blocks? |disk|::Filesystem::create(path) { |disk|::Reply::Ok { file } -> { true }, _ -> false } } machine wrong(path:@[u8]) -> u64 blocks? { blocks? |disk|::Filesystem::create(path) }";
+    let source: @[u8] = "systemfilesystem.omgmain.omgpublic data Reply { case Ok(file:u64); case Error; } public boundary trait Filesystem { machine create(path:@[u8]) -> Reply blocks? reaches none; }use {system}/filesystem.omg as disk; machine probe(path:@[u8]) -> bool blocks? { match blocks? |disk|::Filesystem::create(path) { |disk|::Reply::Ok { file } -> { true }, _ -> false } } machine wrong(path:@[u8]) -> u64 blocks? { blocks? |disk|::Filesystem::create(path) }";
     |arena|::reset_program(prog);
     require_true(|arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 6, 0));
-    require_true(|index|::scan_file_in_pkg(source, 1, 0, 6, 14, 28, 134, ts, prog));
-    require_true(|index|::scan_file_append(source, 20, 8, 162, 270, ts, prog));
+    require_true(|index|::scan_file_in_pkg(source, 1, 0, 6, 14, 28, 147, ts, prog));
+    require_true(|index|::scan_file_append(source, 20, 8, 175, 270, ts, prog));
     require_true(|index|::resolve_layouts(source, prog));
     require_true(lower_plain(source, prog, mono, 4, ts, ir) && ir.ok && result_before_tag(ir, 1, false));
     require_true(!lower_plain(source, prog, mono, 5, ts, ir));
@@ -4008,8 +4008,9 @@ machine lower_system_result_match(
                 let ins: |psi|::Inst = ir.insts[i];
                 transition {
                     ins.op == |psi|::OP_GET_TAG -> saw_result,
-                    ins.op == |psi|::OP_IO_CALL ->
-                        ins.imm == |psi|::IO_FS_CREATE && ins.type_id == |psi|::TY_DATA_BASE + 1 && result_before_tag(ir, i + 1, true),
+                    ins.op == |psi|::OP_IO_CALL && ins.imm == |psi|::IO_FS_CREATE && ins.type_id == |psi|::TY_DATA_BASE + 1 ->
+                        result_before_tag(ir, i + 1, true),
+                    ins.op == |psi|::OP_IO_CALL -> false,
                     _ -> result_before_tag(ir, i + 1, saw_result)
                 }
             },
