@@ -5446,6 +5446,27 @@ machine check_qualified_byte_array(
     require_true(!compile_and_check_mono(wrong_call, tokens, program, mono, ir, state));
 }
 
+machine check_translated_call_bounds(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let walk: @[u8] = "machine printable( src: @[u8], start: u64, remaining: u64 ) -> bool requires start <= src.length, remaining <= src.length - start terminates by remaining { transition { remaining == 0 -> true, start >= src.length || src[start] < 32 || src[start] == 127 -> false, _ -> printable(src, start + 1, remaining - 1) } }";
+    require_true(compile_and_check_mono(walk, tokens, program, mono, ir, state) && state.ok);
+    let advance: @[u8] = "machine accept(start:u64, size:u64, limit:u64) requires start <= limit requires size <= limit - start { } machine shift(start:u64, size:u64, limit:u64, other:u64) requires start <= limit requires size <= limit - start requires start <= 120 requires size >= 4 requires limit >= 128 requires size <= 120 { accept(start + 3, size - 3, limit); }";
+    require_true(compile_and_check_mono(advance, tokens, program, mono, ir, state) && state.ok);
+    let too_far: @[u8] = "machine accept(start:u64, size:u64, limit:u64) requires start <= limit requires size <= limit - start { } machine shift(start:u64, size:u64, limit:u64, other:u64) requires start <= limit requires size <= limit - start requires start <= 120 requires size >= 4 requires limit >= 128 requires size <= 120 { accept(start + 2, size - 1, limit); }";
+    require_true(!compile_and_check_mono(too_far, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let different: @[u8] = "machine accept(start:u64, size:u64, limit:u64) requires start <= limit requires size <= limit - start { } machine shift(start:u64, size:u64, limit:@[u8], other:@[u8]) requires start <= limit.length requires size <= limit.length - start requires start <= 120 requires size >= 4 requires other.length >= 128 requires size <= 120 { accept(start + 1, size - 1, other.length); }";
+    require_true(!compile_and_check_mono(different, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_scaled_call_bound(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
