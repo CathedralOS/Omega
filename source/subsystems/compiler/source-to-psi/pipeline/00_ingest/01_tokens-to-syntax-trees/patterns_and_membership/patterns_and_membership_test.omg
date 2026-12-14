@@ -106,14 +106,14 @@ machine test_rewrite_expression_fast_path_classification()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, true, false, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(2u64, 0u64, |binding_rewrite|::REWRITE_NODE_LEAF_LITERAL, false, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, true, false, false, false) == |binding_rewrite|::REWRITE_ACTION_REMAP_CAPTURE);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, false, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, false, true, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, false, false, true, true) == |binding_rewrite|::REWRITE_ACTION_TO_MEMBER_FIELD);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, false, false, true, false) == |binding_rewrite|::REWRITE_ACTION_TO_SAVED_SUBJECT);
-    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, false, false, false, false) == |binding_rewrite|::REWRITE_ACTION_DESCEND_COPY_ON_CHANGE);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, 30u32, false, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(2u64, 0u64, |binding_rewrite|::REWRITE_NODE_LEAF_LITERAL, 0u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, 30u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_REMAP_CAPTURE);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, 0u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, 0u32, true, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, 0u32, false, true, true) == |binding_rewrite|::REWRITE_ACTION_TO_MEMBER_FIELD);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_NAME, 0u32, false, true, false) == |binding_rewrite|::REWRITE_ACTION_TO_SAVED_SUBJECT);
+    assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, 0u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_DESCEND_COPY_ON_CHANGE);
 }
 
 machine test_call_copy_on_change_allocation_gate()

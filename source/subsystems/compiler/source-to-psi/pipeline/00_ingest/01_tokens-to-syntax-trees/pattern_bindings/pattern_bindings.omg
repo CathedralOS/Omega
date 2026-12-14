@@ -21,11 +21,6 @@ public data CaptureCopyEntry [copy] {
     copied_capture: u32;
 }
 
-public data CaptureLookupResult [copy] {
-    found: bool;
-    copied_capture: u32;
-}
-
 public data FieldRewriteResult [copy] {
     kind: u8;
     subject_expression: u32;
@@ -40,36 +35,37 @@ public data ShadowFilterResult [copy] {
     end: u64;
 }
 
-machine lookup_copied_capture_loop(
+// Search the active span from the innermost match out. A zero source is a
+// pending mapping while subjects are rewritten. Zero also denotes a miss.
+public machine lookup_copied_capture(
     captures: @[CaptureCopyEntry],
-    remaining_count: u64,
     target_capture: u32
-) -> CaptureLookupResult
-    requires remaining_count <= captures.length
-    terminates by remaining_count
-{
-    transition remaining_count > 0u64 {
-        false -> CaptureLookupResult { found: false, copied_capture: 0u32 },
-        true -> {
-            let check_index: u64 = remaining_count - 1u64;
-            let entry: CaptureCopyEntry = captures[check_index];
-            match entry.source_capture == target_capture {
-                true -> CaptureLookupResult { found: true, copied_capture: entry.copied_capture },
-                false -> lookup_copied_capture_loop(captures, check_index, target_capture)
+) -> u32 {
+    match target_capture == 0u32 {
+        true -> 0u32,
+        false -> lookup(captures, captures.length, target_capture)
+    }
+
+    machine lookup(
+        captures: @[CaptureCopyEntry],
+        remaining: u64,
+        target_capture: u32
+    ) -> u32
+        requires remaining <= captures.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 0u32,
+            true -> {
+                let index: u64 = remaining - 1u64;
+                let entry: CaptureCopyEntry = captures[index];
+                match entry.source_capture == target_capture {
+                    true -> entry.copied_capture,
+                    false -> lookup(captures, index, target_capture)
+                }
             }
         }
     }
-}
-
-// Mirrors `captures.iter().rev().find_map(...)`: innermost capture copy wins.
-public machine lookup_copied_capture(
-    captures: @[CaptureCopyEntry],
-    capture_count: u64,
-    target_capture: u32
-) -> CaptureLookupResult
-    requires capture_count <= captures.length
-{
-    lookup_copied_capture_loop(captures, capture_count, target_capture)
 }
 
 machine find_destructured_field_loop(
