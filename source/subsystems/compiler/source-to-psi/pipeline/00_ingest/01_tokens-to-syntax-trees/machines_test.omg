@@ -1,6 +1,9 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/identifiers.omg as ids;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
+use {stage01_contracts}/effects_and_clauses.omg as effects;
 
 public trait MachineTests {
     machine run()
@@ -67,4 +70,90 @@ public machine test_machine_sequence_and_unparsed_input()
     check(|syntax|::parse_text("machine f() { bad; }", @mutable text) in |syntax|::ParseResult::Incomplete);
     check(|syntax|::parse_text("machine f() {", @mutable text) in |syntax|::ParseResult::Incomplete);
     check(|syntax|::parse_text("machine f() {} use a.omg; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
+}
+
+public machine test_operational_clause_sites_and_defaults()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let source: @[u8] = "machine a() terminates? reaches none suspends? blocks crashes? Trap; machine b() crashes Abort {} machine c {}";
+    check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 3 && text.roots.clauses.used == 6);
+    match text.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(!declaration.terminates_guarantee && !declaration.declares_no_crash_route && declaration.bodyless);
+            check(declaration.suspend_modality == |semantics|::MODALITY_MAY && declaration.block_modality == |semantics|::MODALITY_MUST);
+            check(declaration.clauses.start.arena_index == 1 && declaration.clauses.start.generation == 1 && declaration.clauses.count == 5);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.clauses.items[1].kind in |declarations|::ClauseKind::ReachesNone);
+    check(text.roots.clauses.items[1].keyword.span.start == 24 && text.roots.clauses.items[1].keyword.span.end == 31);
+    check(text.roots.clauses.items[2].keyword.span.start == 37 && text.roots.clauses.items[2].keyword.span.end == 45);
+    match text.roots.clauses.items[4].kind {
+        |declarations|::ClauseKind::Crashes { cause, modality } -> {
+            check(cause == |effects|::CRASH_CAUSE_TRAP && modality == |semantics|::MODALITY_MAY);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.terminates_guarantee && !declaration.bodyless);
+            check(declaration.clauses.start.arena_index == 6 && declaration.clauses.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.clauses.items[5].kind {
+        |declarations|::ClauseKind::Crashes { cause, modality } -> {
+            check(cause == |effects|::CRASH_CAUSE_ABORT && modality == |semantics|::MODALITY_MUST);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[2] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.terminates_guarantee && declaration.declares_no_crash_route && declaration.clauses.count == 0);
+            check(declaration.suspend_modality == |semantics|::MODALITY_NEVER && declaration.block_modality == |semantics|::MODALITY_NEVER);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_operational_clause_refusal_and_reset()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine b() blocks; machine a() blocks blocks;", @mutable text) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 39 && error.end == 45);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.count == 0 && text.roots.used == 0 && text.roots.clauses.used == 0);
+    match |syntax|::parse_text("machine f() terminates? terminates? {}", @mutable text) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 34 && error.end == 35);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() reaches none + Foo {}", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() suspends? requires x {}", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(text.roots.clauses.used == 0);
+    check(|syntax|::parse_text("machine f() reaches none reaches none {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.clauses.used == 2);
 }

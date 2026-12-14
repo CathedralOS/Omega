@@ -1,0 +1,243 @@
+// contracts/clauses.rs and contracts/effects.rs. Keep keyword sites in the
+// file page and dispatch only on the token at the current cursor.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {stage01_contracts}/effects_and_clauses.omg as effects;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/machine_declarations.omg as syntax;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case DuplicateTermination;
+    case DuplicateSuspend;
+    case DuplicateBlock;
+    case BareTermination;
+    case ConflictingRank;
+    case MissingService;
+    case TrailingService;
+    case RetiredEffects;
+    case RetiredVia;
+    case RetiredCrashNone;
+    case UnknownCause(name: |tokens|::TokenSpan);
+    case MissingBody;
+}
+
+public data Result [copy] {
+    case Parsed(declaration: |syntax|::Machine, rest: |input|::ParserCursor);
+    case Identifier(refusal: |input|::ParseRefusal);
+    case Invalid(issue: Issue, site: |input|::SourceSpan);
+    case Incomplete;
+}
+
+data Step [copy] {
+    case Taken(kind: |syntax|::ClauseKind, rest: |input|::ParserCursor);
+    case Invalid(issue: Issue, at: |input|::ParserCursor);
+    case Identifier(refusal: |input|::ParseRefusal);
+    case Incomplete;
+}
+
+public machine parse_machine_clauses(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage
+) -> Result
+    crashes? Trap
+{
+    mutable item: |syntax|::Machine = declaration;
+    item.terminates_guarantee = true;
+    item.declares_no_crash_route = true;
+    item.suspend_modality = |semantics|::MODALITY_NEVER;
+    item.block_modality = |semantics|::MODALITY_NEVER;
+    let first: u32 = page.used;
+    scan(source, stream, cursor, item, page, first, first)
+}
+
+machine scan(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    first: u32,
+    index: u32
+) -> Result
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        first > index || (index as u64) > page.items.length -> Result::Incomplete,
+        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> {
+            mutable item: |syntax|::Machine = declaration;
+            match index > first && first < 4294967295u32 {
+                true -> {
+                    item.clauses = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle {
+                            arena_index: first + 1u32,
+                            generation: declaration.path.start.generation
+                        },
+                        count: index - first
+                    };
+                },
+                false -> {}
+            };
+            Result::Parsed { declaration: item, rest: cursor }
+        },
+        cursor.pos == cursor.end -> Result::Invalid {
+                issue: Issue::MissingBody,
+                site: |input|::expected_one_of_here(stream, cursor, 12u8).source_span
+            },
+        (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
+        _ -> {
+            mutable item: |syntax|::Machine = declaration;
+            let step: Step = take_clause(source, stream, cursor, @mutable item, index == first);
+            transition step {
+                Step::Incomplete -> Result::Incomplete,
+                Step::Identifier { refusal } -> Result::Identifier { refusal: refusal },
+                Step::Invalid { issue, at } -> Result::Invalid {
+                        issue: issue,
+                        site: |input|::expected_one_of_here(stream, at, 0u8).source_span
+                    },
+                Step::Taken { kind, rest } -> {
+                    transition rest.pos > cursor.pos && index < 4294967295u32 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            page.items[index as u64] = |syntax|::OperationalClause {
+                                kind: kind,
+                                keyword: |spans|::SyntaxSourceSpan {
+                                    source_id: cursor.source_id as u64,
+                                    span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                                }
+                            };
+                            page.used = index + 1u32;
+                            scan(source, stream, rest, item, page, first, index + 1u32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine take_clause(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    item: @mutable |syntax|::Machine,
+    first: bool
+) -> Step
+    crashes? Trap
+{
+    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: u32 = |effects|::classify_machine_clause_word(spelling);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let question: bool = |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
+    let mode: u8 = match question {
+        true -> |semantics|::MODALITY_MAY,
+        false -> |semantics|::MODALITY_MUST
+    };
+    let rest: |input|::ParserCursor = match question {
+        true -> |input|::cursor_advance(stream, after),
+        false -> after
+    };
+    transition {
+        first && |keywords|::lexeme_equals(spelling, "via") -> Step::Invalid { issue: Issue::RetiredVia, at: cursor },
+        word == |effects|::CLAUSE_WORD_RETIRED_EFFECTS -> Step::Invalid { issue: Issue::RetiredEffects, at: cursor },
+        word == |effects|::CLAUSE_WORD_TERMINATES -> {
+            let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
+            transition {
+                question && !item.terminates_guarantee -> Step::Invalid { issue: Issue::DuplicateTermination, at: after },
+                question -> {
+                    item.terminates_guarantee = false;
+                    Step::Taken { kind: |syntax|::ClauseKind::TerminatesQuestion, rest: rest }
+                },
+                |keywords|::lexeme_equals(next, "by") -> {
+                    transition item.terminates_guarantee {
+                        false -> Step::Invalid { issue: Issue::ConflictingRank, at: after },
+                        true -> Step::Incomplete
+                    }
+                },
+                _ -> Step::Invalid { issue: Issue::BareTermination, at: after }
+            }
+        },
+        word == |effects|::CLAUSE_WORD_SUSPENDS -> {
+            transition item.suspend_modality == |semantics|::MODALITY_NEVER {
+                false -> Step::Invalid { issue: Issue::DuplicateSuspend, at: cursor },
+                true -> {
+                    item.suspend_modality = mode;
+                    Step::Taken { kind: |syntax|::ClauseKind::Suspends, rest: rest }
+                }
+            }
+        },
+        word == |effects|::CLAUSE_WORD_BLOCKS -> {
+            transition item.block_modality == |semantics|::MODALITY_NEVER {
+                false -> Step::Invalid { issue: Issue::DuplicateBlock, at: cursor },
+                true -> {
+                    item.block_modality = mode;
+                    Step::Taken { kind: |syntax|::ClauseKind::Blocks, rest: rest }
+                }
+            }
+        },
+        word == |effects|::CLAUSE_WORD_REACHES -> take_reaches(source, stream, after),
+        word == |effects|::CLAUSE_WORD_CRASHES -> {
+            item.declares_no_crash_route = false;
+            take_crash(source, stream, rest, mode, item.path.start.generation)
+        },
+        _ -> Step::Incomplete
+    }
+}
+
+machine take_crash(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    mode: u8,
+    generation: u32
+) -> Step {
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
+        |input|::IdentifierResult::Taken { rest,.. } -> {
+            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let spelling: @[u8] = |text|::spelling(source, name);
+            let cause: u32 = |effects|::classify_crash_cause(spelling);
+            transition {
+                |keywords|::lexeme_equals(spelling, "none") -> Step::Invalid { issue: Issue::RetiredCrashNone, at: cursor },
+                cause == |effects|::CRASH_CAUSE_UNKNOWN -> Step::Invalid { issue: Issue::UnknownCause { name: name }, at: rest },
+                _ -> Step::Taken {
+                        kind: |syntax|::ClauseKind::Crashes { cause: cause, modality: mode },
+                        rest: rest
+                    }
+            }
+        }
+    }
+}
+
+machine take_reaches(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> Step {
+    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let none: bool = |keywords|::lexeme_equals(spelling, "none");
+    let rest: |input|::ParserCursor = match none {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    };
+    let code: u8 = |input|::cursor_code(stream, rest);
+    let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)));
+    // Nonempty service lists and installation bounds need type references.
+    let boundary: bool = code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (word != |effects|::CLAUSE_WORD_OTHER && word != |effects|::CLAUSE_WORD_RETIRED_INCREASES);
+    let status: u32 = |effects|::validate_reaches_clause_transition(false, 0u32, false, none, boundary, boundary);
+    transition {
+        status == |effects|::REACHES_CHECK_NONE_WITH_TRAILING -> Step::Invalid { issue: Issue::TrailingService, at: rest },
+        status == |effects|::REACHES_CHECK_EMPTY_CLAUSE -> Step::Invalid { issue: Issue::MissingService, at: cursor },
+        none && status == |effects|::REACHES_CHECK_OK -> Step::Taken { kind: |syntax|::ClauseKind::ReachesNone, rest: rest },
+        _ -> Step::Incomplete
+    }
+}
