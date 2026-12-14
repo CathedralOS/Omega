@@ -412,3 +412,51 @@ public machine test_named_arm_rewinds_rejected_bindings_and_preserves_value_path
     check(file.roots.tables.expressions.patterns[2] in |values|::MatchPattern::Value);
     check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
 }
+
+public machine test_match_field_values_precede_arm_bindings()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { match x { T { a, b: a + 1, c as _, .. } if a -> a } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 3);
+    // The equality expression reads the outer a. Only the guard and arm
+    // result project a from the saved subject.
+    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.spans[2].span.start == 34);
+    match file.roots.tables.expressions.match_fields[1].action {
+        |values|::MatchFieldAction::Equal { value } -> {
+            check(value.arena_index == 5 && value.generation == 1);
+            check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Binary);
+        },
+        _ -> check(false)
+    };
+    projection(file.roots.tables.expressions.nodes[6], 6, 28);
+    projection(file.roots.tables.expressions.nodes[7], 6, 28);
+    check(|syntax|::parse_text("machine f() { match x { T { a, b: } -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine f() { match x { T { key: 1 } -> key } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 1);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+}
+
+public machine test_nested_match_in_field_keeps_each_list_contiguous()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { match x { T { a, b: match y { U { n } -> n }, c } -> c } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 4);
+    check(file.roots.tables.expressions.match_fields[0].member.source_span.span.start == 48);
+    check(file.roots.tables.expressions.match_fields[1].member.source_span.span.start == 28);
+    check(file.roots.tables.expressions.match_fields[2].action in |values|::MatchFieldAction::Equal);
+    check(file.roots.tables.expressions.match_fields[3].member.source_span.span.start == 60);
+    match file.roots.tables.expressions.patterns[1] {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(pattern.fields.start.arena_index == 2 && pattern.fields.count == 3);
+        },
+        _ -> check(false)
+    }
+}

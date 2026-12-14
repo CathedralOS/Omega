@@ -150,6 +150,7 @@ public data ExpressionStack {
     base: u64;
     goal: Goal;
     matches: |arms|::Pending;
+    match_fields: |named_fields|::Pending;
     // A suffix chain starts at the operand, including a possible grouping
     // parenthesis. Member nodes carry only the member spelling.
     starts: [u64; 129];
@@ -167,6 +168,7 @@ data ArgumentsPurpose [copy] {
 
 data Frame [copy] {
     case Match(state: |arms|::Frame);
+    case FieldValue(state: |arms|::Frame, field: |named_fields|::TestField);
     case Arguments(purpose: ArgumentsPurpose, items: |generic|::StaticCallArguments, value_base: u64);
     case StructLiteral(literal_frame: StructLiteralFrame);
     case Group;
@@ -493,6 +495,15 @@ machine chain_operand(
                                         result: ExpressionResult::Parsed { handle: handle, rest: rest },
                                         depth: depth - 1
                                     }
+                            }
+                        },
+                        Frame::FieldValue { state, field } -> {
+                            transition {
+                                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, field.site.pos)), "case") ->
+                                    refuse(ExpressionError::RetiredCaseSelector, field.site),
+                                !|named_fields|::append(@mutable stack.match_fields, field.member, |values|::MatchFieldAction::Equal { value: right }) ->
+                                    Step::Stop { result: ExpressionResult::Incomplete },
+                                _ -> named_pattern(source, stream, rest, table, stack, depth - 1, state, field.first, true)
                             }
                         },
                         Frame::Match { state } -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest),
@@ -1329,7 +1340,12 @@ machine primary_name_value(
             transition stack.frames[depth - 1] {
                 Frame::Match { state } -> {
                     transition (state.phase in |arms|::Phase::Condition) && state.subjects.count == 1 && cursor.pos == state.head_pos {
-                        true -> named_pattern(source, stream, rest, table, stack, depth - 1, state, handle),
+                        true -> {
+                            mutable next: |arms|::Frame = state;
+                            next.decomposition.head = handle;
+                            let first: u64 = stack.match_fields.used;
+                            named_pattern(source, stream, |input|::cursor_advance(stream, rest), table, stack, depth - 1, next, first, false)
+                        },
                         false -> ordinary
                     }
                 },
@@ -1467,6 +1483,7 @@ machine allows_constructor(
             transition stack.frames[depth - 1] {
                 Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
                 Frame::Prefix { .. } -> allows_constructor(stack, depth - 1),
+                Frame::FieldValue { .. } -> false,
                 Frame::Match { state } -> state.phase in |arms|::Phase::Value,
                 _ -> true
             }
@@ -1580,16 +1597,23 @@ machine match_arms(
 machine named_pattern(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    opening: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
     frame: |arms|::Frame,
-    head: |rel|::PageHandle
+    first: u64,
+    after_field: bool
 ) -> Step {
     mutable next: |arms|::Frame = frame;
-    transition |named_fields|::parse(source, stream, opening, table, @mutable stack.matches, @mutable next, head) {
-        |named_fields|::Result::Parsed { rest } -> match_after_pattern(stream, stack, depth, next, rest),
+    transition |named_fields|::parse(source, stream, cursor, @mutable stack.match_fields, @mutable next, first, after_field) {
+        |named_fields|::Result::Test { field, start } -> descend(stack, depth, Frame::FieldValue { state: next, field: field }, start),
+        |named_fields|::Result::Parsed { rest } -> {
+            transition |named_fields|::publish(source, table, @mutable stack.matches, @mutable next, @mutable stack.match_fields, first) {
+                true -> match_after_pattern(stream, stack, depth, next, rest),
+                false -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
+        },
         |named_fields|::Result::Expected { code, site } -> Step::Stop {
                 result: ExpressionResult::Expected { code: code, site: site }
             },

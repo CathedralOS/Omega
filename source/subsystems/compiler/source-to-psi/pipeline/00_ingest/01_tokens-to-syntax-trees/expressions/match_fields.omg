@@ -11,8 +11,22 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as rel;
 
+// A field test may itself contain a match. Keep each unfinished list on
+// the expression stack until its closing brace, then publish its suffix.
+public data Pending {
+    items: [|values|::TableMatchField; 128];
+    used: u64;
+}
+
+public data TestField [copy] {
+    first: u64;
+    member: |ids|::Identifier;
+    site: |input|::ParserCursor;
+}
+
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
+    case Test(field: TestField, start: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
     case RetiredCase(site: |input|::ParserCursor);
     case Incomplete;
@@ -21,40 +35,23 @@ public data Result [copy] {
 public machine parse(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    opening: |input|::ParserCursor,
-    table: @mutable |values|::ExpressionTable,
-    pending: @mutable |arms|::Pending,
+    cursor: |input|::ParserCursor,
+    pending: @mutable Pending,
     frame: @mutable |arms|::Frame,
-    head: |rel|::PageHandle
+    first: u64,
+    after_field: bool
 ) -> Result {
-    let saved: |rel|::PageHandle = |arms|::save_subject(table, frame.subjects.start, head);
-    let first: u32 = table.match_field_count;
-    transition head.arena_index != 0 && saved.arena_index != 0 {
-        false -> Result::Incomplete,
-        true -> {
-            frame.decomposition.head = head;
-            let result: Result = fields(source, stream, |input|::cursor_advance(stream, opening), table, pending, frame, saved, |tokens|::COMPACT_MAX_TOKENS);
-            let end: u64 = table.match_field_count as u64;
-            let base: u64 = first as u64;
-            transition base <= end && end - base <= 4294967295u64 - base {
-                false -> Result::Incomplete,
-                true -> {
-                    frame.decomposition.fields = |values|::appended_span(first, head.generation, end - base);
-                    result
-                }
-            }
-        }
-    }
+    fields(source, stream, cursor, pending, frame, first, after_field, |tokens|::COMPACT_MAX_TOKENS)
 }
 
 machine fields(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    table: @mutable |values|::ExpressionTable,
-    pending: @mutable |arms|::Pending,
+    pending: @mutable Pending,
     frame: @mutable |arms|::Frame,
-    saved: |rel|::PageHandle,
+    first: u64,
+    after_field: bool,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -63,23 +60,18 @@ machine fields(
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
         code == |input|::PUNCT_SEMICOLON || remaining == 0 -> Result::Incomplete,
+        after_field && code != |input|::PUNCT_COMMA -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: cursor },
+        after_field -> fields(source, stream, |input|::cursor_advance(stream, cursor), pending, frame, first, false, remaining - 1),
         _ -> {
             let result: Result = match code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
                 true -> {
                     frame.decomposition.has_rest = true;
                     Result::Parsed { rest: |input|::cursor_advance(stream, cursor) }
                 },
-                false -> field(source, stream, cursor, table, pending, frame, saved)
+                false -> field(source, stream, cursor, pending, first, frame.decomposition.head.generation)
             };
             transition result {
-                Result::Parsed { rest } -> {
-                    transition |input|::cursor_code(stream, rest) {
-                        |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
-                        |input|::PUNCT_COMMA -> fields(source, stream, |input|::cursor_advance(stream, rest), table, pending, frame, saved, remaining - 1),
-                        |input|::PUNCT_SEMICOLON -> Result::Incomplete,
-                        _ -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: rest }
-                    }
-                },
+                Result::Parsed { rest } -> fields(source, stream, rest, pending, frame, first, true, remaining - 1),
                 _ -> result
             }
         }
@@ -90,12 +82,11 @@ machine field(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    table: @mutable |values|::ExpressionTable,
-    pending: @mutable |arms|::Pending,
-    frame: @mutable |arms|::Frame,
-    saved: |rel|::PageHandle
+    pending: @mutable Pending,
+    first: u64,
+    generation: u32
 ) -> Result {
-    transition |input|::take_identifier(stream, cursor, saved.generation) {
+    transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
@@ -105,10 +96,14 @@ machine field(
                 false -> cursor
             };
             transition {
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Incomplete,
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON ->
+                    Result::Test {
+                        field: TestField { first: first, member: member, site: cursor },
+                        start: |input|::cursor_advance(stream, rest)
+                    },
                 |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "case") -> Result::RetiredCase { site: cursor },
                 _ -> {
-                    transition |input|::take_identifier(stream, target, saved.generation) {
+                    transition |input|::take_identifier(stream, target, generation) {
                         |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
                         |input|::IdentifierResult::Taken { member as binding, rest as after } -> {
                             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
@@ -117,12 +112,9 @@ machine field(
                                 true -> |values|::MatchFieldAction::Waive,
                                 false -> |values|::MatchFieldAction::Bind { binding: binding }
                             };
-                            let id: u32 = append(table, member, action);
-                            transition {
-                                id == 0 -> Result::Incomplete,
-                                waive -> Result::Parsed { rest: after },
-                                !bind(source, pending, frame, saved, id, name) -> Result::Incomplete,
-                                _ -> Result::Parsed { rest: after }
+                            match append(pending, member, action) {
+                                true -> Result::Parsed { rest: after },
+                                false -> Result::Incomplete
                             }
                         }
                     }
@@ -132,18 +124,82 @@ machine field(
     }
 }
 
-machine append(
-    table: @mutable |values|::ExpressionTable,
+public machine append(
+    pending: @mutable Pending,
     member: |ids|::Identifier,
     action: |values|::MatchFieldAction
-) -> u32 {
-    let slot: u32 = table.match_field_count;
-    transition slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
-        false -> 0,
+) -> bool {
+    let index: u64 = pending.used;
+    transition index < pending.items.length {
+        false -> false,
         true -> {
-            table.match_fields[slot as u64] = |values|::TableMatchField { member: member, action: action, .. };
-            table.match_field_count = slot + 1u32;
-            slot + 1u32
+            pending.items[index] = |values|::TableMatchField { member: member, action: action, .. };
+            pending.used = index + 1;
+            true
+        }
+    }
+}
+
+// A value test sees the enclosing bindings only. Introduce this row's
+// names together once its expressions have finished.
+public machine publish(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    pending: @mutable Pending,
+    first: u64
+) -> bool {
+    let head: |rel|::PageHandle = frame.decomposition.head;
+    let end: u64 = pending.used;
+    let base: u32 = table.match_field_count;
+    transition first <= end && end <= pending.items.length && end - first <= 4294967295u64 - (base as u64) {
+        false -> false,
+        true -> {
+            let saved: |rel|::PageHandle = |arms|::save_subject(table, frame.subjects.start, head);
+            frame.decomposition.fields = |values|::appended_span(base, head.generation, end - first);
+            pending.used = first;
+            saved.arena_index != 0 && copy_fields(source, table, bindings, frame, saved, @pending.items[first..end])
+        }
+    }
+}
+
+machine copy_fields(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    items: @[|values|::TableMatchField]
+) -> bool
+    terminates by items.length
+{
+    let index: u32 = table.match_field_count;
+    transition {
+        items.length == 0 -> true,
+        (index as u64) >= table.match_fields.length || index == 4294967295u32 -> false,
+        _ -> {
+            table.match_fields[index as u64] = items[0];
+            table.match_field_count = index + 1u32;
+            let action: |values|::MatchFieldAction = items[0].action;
+            let ok: bool = match action {
+                |values|::MatchFieldAction::Bind { binding } -> {
+                    let span: |rel|::SyntaxSpan = binding.source_span.span;
+                    span.end <= 4294967295 && span.start <= span.end && bind(
+                        source,
+                        bindings,
+                        frame,
+                        saved,
+                        index + 1u32,
+                        |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
+                    )
+                },
+                _ -> true
+            };
+            transition ok {
+                true -> copy_fields(source, table, bindings, frame, saved, @items[1..]),
+                false -> false
+            }
         }
     }
 }
