@@ -1,0 +1,762 @@
+/*
+Mechanism
+
+Soundness regression tests for Stage-06 lowered-program checker
+(`06_lowered-program-to-checked-program/`):
+  1. Forged `OP_ASSUME` with zero provenance must be rejected (`F-01`).
+  2. Forged `OP_PROOF_ASSUME` and forged `OP_ASSUME` before `OP_DOMAIN_ASSERT`
+     must be rejected (`F-01`).
+  3. Omitted `OP_ASSERT_REQ` at `OP_CALL` and omitted `OP_ASSERT_ENS` at
+     `OP_RETURN` for declared contracts must be rejected (`F-02`).
+  4. Uncontracted alias machines must not authorize foreign `OP_ASSUME`
+     contract slots (`F-14`).
+  5. Compound `OP_LOG_AND` domain assumptions must not smuggle facts onto
+     unconstrained operands lacking the domain (`F-15`).
+  6. Tautological `0 == 0` equality + `OP_ASSERT_ENS` must not authorize
+     `OP_ADMIT_DOMAIN` via `counted_transfer_obligation` (`F-16`).
+  7. Untagged carrier tautologies (`0 <= x` for `u64`) must not satisfy
+     declared `CONTRACT_ENSURES` clauses (`F-17`).
+  8. Omitted `OP_ASSERT_REQ` across `OP_CALL_INDIRECT` must be rejected (`F-18`).
+  9. Aliased `OP_DEREF_FIELD_WRITE` must invalidate stale root field bounds,
+     and nested `OP_DEREF_FIELD_READ` must resolve nested leaf bases rather
+     than reading sibling fields (`F-04`, `F-20`).
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
+use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;
+
+public trait Stage06SoundnessTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_test_place(
+    body: @mutable |psi|::TerminalMachine,
+    place_kind: u8,
+    type_id: u16,
+    elem_type: u16,
+    mutable_flag: u8,
+    check_slot: u64,
+    field_count: u64
+) -> u64 {
+    |psi|::push_place(
+        body,
+        |psi|::Place {
+            kind: place_kind,
+            mutable_flag: mutable_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: type_id,
+            elem_type: elem_type,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: check_slot,
+            field_count: field_count
+        },
+        0
+    )
+}
+
+machine emit_value_inst(
+    body: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    let next_index: u64 = match body.inst_count < |psi|::MAX_INSTS {
+        true -> body.inst_count + 1,
+        _ -> 0
+    };
+    let value_id: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: type_id, def_inst: next_index, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: opcode, type_id: type_id, dst: value_id, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0);
+    value_id
+}
+
+machine emit_void_inst(
+    body: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    destination: u64,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    |psi|::push_inst(body, |psi|::Inst { op: opcode, type_id: type_id, dst: destination, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0)
+}
+
+machine setup_pair_data(
+    program: @mutable |pops|::ProgramArena
+) -> u16 {
+    program.members[1] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 0
+    };
+    program.members[2] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 8
+    };
+    program.member_count = 2;
+    program.decls[2].kind = |ptab|::DECL_DATA;
+    program.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    program.decls[2].copy_kind = |ptab|::COPY_COPY;
+    program.decls[2].first_member = 1;
+    program.decls[2].member_count = 2;
+    program.decls[2].byte_size = 16;
+    program.decls[2].align = 8;
+    program.decl_count = 2;
+    |psi|::TY_DATA_BASE + 2u16
+}
+
+// 1. Forged OP_ASSUME with zero contract/domain/branch provenance must be rejected.
+public machine test_forged_assume_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    // Positive control: genuine OP_BRANCH guard `index < 4` allows indexing `[u64; 4]`.
+    |arena|::reset_program(@mutable program);
+    |psi|::reset_terminal_machine(@mutable body);
+    program.decl_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let array_ok: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U64, 0u8, 1, 4);
+    let index_ok: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let index_val: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, index_ok, 0, 0);
+    let four_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let guard_cond: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, index_val, four_val, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, guard_cond, 2, 3);
+    let elem_ok: u64 = emit_value_inst(@mutable body, |psi|::OP_INDEX_READ, |psi|::TY_U64, array_ok, index_val, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, elem_ok, 0, 0);
+    let zero_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, zero_val, 0, 0);
+    body.block_count = 3;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    body.blocks[2] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    body.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 2, term_inst: 8 };
+    require_true(|chk|::check_machine(@mutable program, @body, @mutable state));
+
+    // Counterexample: unconstrained `index` with forged OP_ASSUME (`index < 4`) and zero contracts.
+    |arena|::reset_program(@mutable program);
+    |psi|::reset_terminal_machine(@mutable body);
+    program.decl_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let array_bad: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U64, 0u8, 1, 4);
+    let index_bad: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let index_val2: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, index_bad, 0, 0);
+    let four_val2: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp_val2: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, index_val2, four_val2, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, cmp_val2, 0, 0);
+    let elem_bad: u64 = emit_value_inst(@mutable body, |psi|::OP_INDEX_READ, |psi|::TY_U64, array_bad, index_val2, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, elem_bad, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 2. Forged OP_PROOF_ASSUME and forged OP_ASSUME before OP_DOMAIN_ASSERT must be rejected.
+public machine test_proof_and_domain_assume_bypass_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    |arena|::reset_program(@mutable program);
+    program.decl_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+
+    // Counterexample A: forged OP_PROOF_ASSUME with zero contract provenance before OP_PROOF_ASSERT.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_proof: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let val_proof: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_proof, 0, 0);
+    let four_proof: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp_proof: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, val_proof, four_proof, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_PROOF_ASSUME, |psi|::TY_NONE, 0, 1, cmp_proof, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, cmp_proof, cmp_proof, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, val_proof, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+
+    // Counterexample B: forged OP_ASSUME before OP_DOMAIN_ASSERT.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_dom: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let val_dom: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_dom, 0, 0);
+    let four_dom: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp_dom: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, val_dom, four_dom, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, cmp_dom, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_DOMAIN_ASSERT, |psi|::TY_NONE, 0, cmp_dom, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, val_dom, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 3. Omitted OP_ASSERT_REQ and omitted OP_ASSERT_ENS must be caught.
+public machine test_omitted_assert_req_and_ens_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    // Callee (decl 2) declares 1 CONTRACT_REQUIRES with req_count == 0.
+    |arena|::reset_program(@mutable program);
+    program.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 0, len: 7 };
+    program.contract_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[2].kind = |ptab|::DECL_MACHINE;
+    program.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    program.decls[2].param_count = 1;
+    program.decls[2].first_contract = 1;
+    program.decls[2].contract_count = 1;
+    program.decl_count = 2;
+
+    // Positive control: caller emits OP_ASSERT_REQ (`99 < 100`) and calls decl 2.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let const99: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 99);
+    let const100: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 100);
+    let ok_cmp: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, const99, const100, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, ok_cmp, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = |psi|::push_call_arg(@mutable body, const99, 0);
+    let call_ok: u64 = emit_value_inst(@mutable body, |psi|::OP_CALL, |psi|::TY_U64, 2, 1, 1);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, call_ok, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    require_true(|chk|::check_machine(@mutable program, @body, @mutable state));
+
+    // Counterexample A: omitted OP_ASSERT_REQ when calling decl 2 (`contract_count == 1`).
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let arg_bad: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 100);
+    _ = |psi|::push_call_arg(@mutable body, arg_bad, 0);
+    let call_bad: u64 = emit_value_inst(@mutable body, |psi|::OP_CALL, |psi|::TY_U64, 2, 1, 1);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, call_bad, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+
+    // Counterexample B: omitted OP_ASSERT_ENS when decl 1 declares CONTRACT_ENSURES.
+    |arena|::reset_program(@mutable program);
+    program.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 0, len: 10 };
+    program.contract_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].param_count = 1;
+    program.decls[1].first_contract = 1;
+    program.decls[1].contract_count = 1;
+    program.decl_count = 1;
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_x: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let val_x: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_x, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, val_x, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 4. Uncontracted alias machine must NOT authorize OP_ASSUME via foreign contract slot (F-14).
+public machine test_uncontracted_alias_assume_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+    |arena|::reset_program(@mutable program);
+    program.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 10, len: 5 };
+    program.contract_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].contract_count = 0;
+    program.decls[1].alias_type_len = 8;
+    program.decls[1].param_count = 1;
+    program.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_x: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let val_x: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_x, 0, 0);
+    let zero_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let ten_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 10);
+    let gt_zero: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, zero_val, val_x, 0);
+    let assume_index: u64 = emit_void_inst(@mutable body, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, gt_zero, 0, 0);
+    match assume_index > 0 && assume_index < 1024 {
+        true -> {
+            body.inst_contract[assume_index] = 1;
+        },
+        _ -> {}
+    };
+    let quotient: u64 = emit_value_inst(@mutable body, |psi|::OP_DIV_TRAP, |psi|::TY_U64, ten_val, val_x, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, quotient, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 5. Compound OP_LOG_AND domain smuggling into OP_ASSUME must be rejected (F-15).
+public machine test_compound_domain_assume_smuggling_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    |arena|::reset_program(@mutable program);
+    program.domains[4] = |ptab|::DomainEntry {
+        decl_id: 2,
+        carrier_ty: |psi|::TY_U64,
+        parent_bit: 0u8,
+        is_alias: 0u8,
+        ancestor_mask: 1u64 << 4,
+        pred_start: 10,
+        pred_len: 5,
+        cleanup_decl: 0,
+        carrier_start: 0,
+        carrier_len: 3,
+        parent_start: 0,
+        parent_len: 0,
+        cleanup_start: 0,
+        cleanup_len: 0,
+        alias_start: 0,
+        alias_len: 0
+    };
+    program.domain_count = 5;
+    program.qual_types[1] = |ptab|::QualTypeEntry {
+        base_ty: |psi|::TY_U64,
+        domain_mask: 1u64 << 4,
+        cleanup_decl: 0
+    };
+    let domain_ty: u16 = |psi|::TY_QUAL_BASE + 1u16;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].param_count = 2;
+    program.decls[2].kind = |ptab|::DECL_DOMAIN;
+    program.decl_count = 2;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let dom_param: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, domain_ty, |psi|::TY_NONE, 0u8, 1, 1);
+    let idx_param: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let dom_val: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, domain_ty, dom_param, 0, 0);
+    let idx_val: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, idx_param, 0, 0);
+    let idx_cast: u64 = emit_value_inst(@mutable body, |psi|::OP_CAST, |psi|::TY_U64, idx_val, 0, 0);
+    let zero_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let ten_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 10);
+    let idx_gt0: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LT, |psi|::TY_BOOL, zero_val, idx_cast, 0);
+    let dom_eq: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, dom_val, dom_val, 0);
+    let combined: u64 = emit_value_inst(@mutable body, |psi|::OP_LOG_AND, |psi|::TY_BOOL, idx_gt0, dom_eq, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, combined, 0, 4);
+    let quotient: u64 = emit_value_inst(@mutable body, |psi|::OP_DIV_TRAP, |psi|::TY_U64, ten_val, idx_cast, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, quotient, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 11, term_inst: 11 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 6. Tautological 0 == 0 equality + OP_ASSERT_ENS must NOT authorize OP_ADMIT_DOMAIN (F-16).
+public machine test_admit_domain_tautology_bypass_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    |arena|::reset_program(@mutable program);
+    program.domains[4] = |ptab|::DomainEntry {
+        decl_id: 1,
+        carrier_ty: |psi|::TY_U64,
+        parent_bit: 0u8,
+        is_alias: 0u8,
+        ancestor_mask: 1u64 << 4,
+        pred_start: 10,
+        pred_len: 5,
+        cleanup_decl: 0,
+        carrier_start: 0,
+        carrier_len: 3,
+        parent_start: 0,
+        parent_len: 0,
+        cleanup_start: 0,
+        cleanup_len: 0,
+        alias_start: 0,
+        alias_len: 0
+    };
+    program.domain_count = 5;
+    program.qual_types[1] = |ptab|::QualTypeEntry {
+        base_ty: |psi|::TY_U64,
+        domain_mask: 1u64 << 4,
+        cleanup_decl: 0
+    };
+    program.decls[1].kind = |ptab|::DECL_DOMAIN;
+    program.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 0;
+    body.ret_type = |psi|::TY_U64;
+    let raw_param: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let raw_val: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, raw_param, 0, 0);
+    let zero_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let taut_eq: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, zero_val, zero_val, 0);
+    let admitted: u64 = emit_value_inst(@mutable body, |psi|::OP_ADMIT_DOMAIN, |psi|::TY_QUAL_BASE + 1u16, raw_val, taut_eq, 1u64 << 4);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, taut_eq, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, admitted, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 7. Untagged carrier tautology `0 <= x` must NOT satisfy CONTRACT_ENSURES (F-17).
+public machine test_untagged_tautology_ensures_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    |arena|::reset_program(@mutable program);
+    program.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 0, len: 11 };
+    program.contract_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].param_count = 1;
+    program.decls[1].first_contract = 1;
+    program.decls[1].contract_count = 1;
+    program.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_x: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let val_x: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_x, 0, 0);
+    let zero_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let taut_le: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_LE, |psi|::TY_BOOL, zero_val, val_x, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, taut_le, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, val_x, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 8. Omitted OP_ASSERT_REQ across OP_CALL_INDIRECT must be rejected with CHK_CALL_PRECOND (F-18).
+public machine test_indirect_call_omitted_requires_rejected()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    |arena|::reset_program(@mutable program);
+    program.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 0, len: 10 };
+    program.contract_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].first_contract = 1;
+    program.decls[1].contract_count = 1;
+    program.decls[2].kind = |ptab|::DECL_MACHINE;
+    program.decls[3].kind = |ptab|::DECL_CALLABLE_ALIAS;
+    program.decls[3].param_count = 0;
+    program.callables.ret_ty[3] = |psi|::TY_U64;
+    program.decl_count = 3;
+
+    // Positive control: OP_ASSERT_REQ satisfies decl 1's contract before OP_CALL_INDIRECT.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 2;
+    body.ret_type = |psi|::TY_U64;
+    let one_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let ok_eq: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, one_val, one_val, 0);
+    let req_idx: u64 = emit_void_inst(@mutable body, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, ok_eq, 0, |psi|::ASSERT_REQ_FATAL);
+    match req_idx > 0 && req_idx < 1024 {
+        true -> {
+            body.inst_contract[req_idx] = 1;
+        },
+        _ -> {}
+    };
+    let callee_ok: u64 = emit_value_inst(@mutable body, |psi|::OP_SELECT_MACHINE, |psi|::TY_CALLABLE_BASE + 3u16, 1, 0, 0);
+    let result_ok: u64 = emit_value_inst(@mutable body, |psi|::OP_CALL_INDIRECT, |psi|::TY_U64, callee_ok, 0, 3u64 << 8);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, result_ok, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    require_true(|chk|::check_machine(@mutable program, @body, @mutable state));
+
+    // Counterexample: omitting OP_ASSERT_REQ across OP_CALL_INDIRECT rejects with CHK_CALL_PRECOND.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 2;
+    body.ret_type = |psi|::TY_U64;
+    let callee_val: u64 = emit_value_inst(@mutable body, |psi|::OP_SELECT_MACHINE, |psi|::TY_CALLABLE_BASE + 3u16, 1, 0, 0);
+    let result_val: u64 = emit_value_inst(@mutable body, |psi|::OP_CALL_INDIRECT, |psi|::TY_U64, callee_val, 0, 3u64 << 8);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, result_val, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+    require_true(state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+// 9. Aliased OP_DEREF_FIELD_WRITE invalidation (F-04) and nested OP_DEREF_FIELD_READ leaf base (F-20).
+public machine test_alias_write_and_nested_deref_field_bounds()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    // Part A (F-04): aliased write through @mutable a invalidates stale `a.x == 5`.
+    |arena|::reset_program(@mutable program);
+    let pair_ty: u16 = setup_pair_data(@mutable program);
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].param_count = 0;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let pair_place: u64 = push_test_place(@mutable body, |psi|::PLACE_LOCAL, pair_ty, |psi|::TY_NONE, 1u8, 1, 2);
+    let ref_place: u64 = push_test_place(@mutable body, |psi|::PLACE_LOCAL, |psi|::TY_BORROW_MUT, pair_ty, 1u8, 3, 1);
+    let const5: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 5);
+    let const7: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 7);
+    _ = emit_void_inst(@mutable body, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, pair_place, const5, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, pair_place, const7, 1, 8);
+    let borrow_val: u64 = emit_value_inst(@mutable body, |psi|::OP_BORROW, |psi|::TY_BORROW_MUT, pair_place, 0, 1);
+    match borrow_val > 0 && borrow_val < |psi|::MAX_VALS {
+        true -> {
+            body.val_elem_types[borrow_val] = pair_ty;
+        },
+        _ -> {}
+    };
+    _ = emit_void_inst(@mutable body, |psi|::OP_STORE, |psi|::TY_BORROW_MUT, ref_place, borrow_val, 0, 0);
+    let const99: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 99);
+    _ = emit_void_inst(@mutable body, |psi|::OP_DEREF_FIELD_WRITE, |psi|::TY_U64, ref_place, const99, 0, 0);
+    let after_x: u64 = emit_value_inst(@mutable body, |psi|::OP_FIELD_READ, |psi|::TY_U64, pair_place, 0, 0);
+    let check5: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 5);
+    let stale_eq: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, after_x, check5, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, stale_eq, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, after_x, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 13, term_inst: 13 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+
+    // Part B (F-20): nested Outer { hdr: Pair, inner: Inner } must not steal hdr.q == 1 when reading *rinn.x.
+    |arena|::reset_program(@mutable program);
+    let nested_pair_ty: u16 = setup_pair_data(@mutable program);
+    program.members[3] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 0
+    };
+    program.members[4] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 8
+    };
+    program.decls[3].kind = |ptab|::DECL_DATA;
+    program.decls[3].flags = |ptab|::FLAG_PUBLIC;
+    program.decls[3].copy_kind = |ptab|::COPY_COPY;
+    program.decls[3].first_member = 3;
+    program.decls[3].member_count = 2;
+    program.decls[3].byte_size = 16;
+    program.decls[3].align = 8;
+    let inner_ty: u16 = |psi|::TY_DATA_BASE + 3u16;
+    program.members[5] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: nested_pair_ty,
+        name_start: 0,
+        name_len: 3,
+        type_start: 0,
+        type_len: 4,
+        byte_offset: 0
+    };
+    program.members[6] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: inner_ty,
+        name_start: 0,
+        name_len: 5,
+        type_start: 0,
+        type_len: 5,
+        byte_offset: 16
+    };
+    program.member_count = 6;
+    program.decls[4].kind = |ptab|::DECL_DATA;
+    program.decls[4].flags = |ptab|::FLAG_PUBLIC;
+    program.decls[4].copy_kind = |ptab|::COPY_COPY;
+    program.decls[4].first_member = 5;
+    program.decls[4].member_count = 2;
+    program.decls[4].byte_size = 32;
+    program.decls[4].align = 8;
+    let outer_ty: u16 = |psi|::TY_DATA_BASE + 4u16;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+    program.decls[1].param_count = 1;
+    program.decl_count = 4;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let outer_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, outer_ty, |psi|::TY_NONE, 1u8, 1, 4);
+    let hdr_ref: u64 = push_test_place(@mutable body, |psi|::PLACE_LOCAL, |psi|::TY_BORROW_MUT, nested_pair_ty, 1u8, 5, 2);
+    let inner_ref: u64 = push_test_place(@mutable body, |psi|::PLACE_LOCAL, |psi|::TY_BORROW, inner_ty, 1u8, 6, 2);
+
+    let const1: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let hdr_val: u64 = emit_value_inst(@mutable body, |psi|::OP_BORROW_FIELD, |psi|::TY_BORROW_MUT, outer_place, 0, |psi|::ACCESS_MUT << 32);
+    match hdr_val > 0 && hdr_val < 1024 {
+        true -> {
+            body.val_elem_types[hdr_val] = nested_pair_ty;
+        },
+        _ -> {}
+    };
+    _ = emit_void_inst(@mutable body, |psi|::OP_STORE, |psi|::TY_BORROW_MUT, hdr_ref, hdr_val, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_DEREF_FIELD_WRITE, |psi|::TY_U64, hdr_ref, const1, 1, 8);
+    let inner_val: u64 = emit_value_inst(@mutable body, |psi|::OP_BORROW_FIELD, |psi|::TY_BORROW, outer_place, 1, |psi|::ACCESS_SHARED << 32);
+    match inner_val > 0 && inner_val < 1024 {
+        true -> {
+            body.val_elem_types[inner_val] = inner_ty;
+        },
+        _ -> {}
+    };
+    _ = emit_void_inst(@mutable body, |psi|::OP_STORE, |psi|::TY_BORROW, inner_ref, inner_val, 0, 0);
+    let inner_x: u64 = emit_value_inst(@mutable body, |psi|::OP_DEREF_FIELD_READ, |psi|::TY_U64, inner_ref, 0, 0);
+    let div_res: u64 = emit_value_inst(@mutable body, |psi|::OP_DIV_TRAP, |psi|::TY_U64, const1, inner_x, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, div_res, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 9, term_inst: 9 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+}
+
+// 10. Verdict taxonomy (Incomplete vs Rejected) and --floor-only enforcement (F-11, F-23).
+public machine test_verdict_taxonomy_and_floor_only_enforcement()
+    satisfies Stage06SoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |cst|::CheckState;
+
+    |arena|::reset_program(@mutable program);
+    program.decl_count = 1;
+    program.decls[1].kind = |ptab|::DECL_MACHINE;
+
+    // Budget ceiling exhaustion -> VERDICT_INCOMPLETE (not VERDICT_REJECTED), cs.ok == false.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_UNIT;
+    _ = emit_void_inst(@mutable body, |psi|::OP_KERNEL_CONVERT, |psi|::TY_NONE, 0, 2000, 1024, 1);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    require_true(!|chk|::check_machine(@mutable program, @body, @mutable state));
+    require_true(state.err_kind == |cst|::CHK_KERNEL_STEP_CEILING);
+    require_true(|chk|::is_incomplete_verdict(@state));
+
+    // --floor-only rejects multi-term linear identity (`a +% b == b +% a`) with CHK_PROOF_FLOOR_ONLY.
+    program.decls[1].param_count = 2;
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_a: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let param_b: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let val_a: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_a, 0, 0);
+    let val_b: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_b, 0, 0);
+    let sum_ab: u64 = emit_value_inst(@mutable body, |psi|::OP_ADD_WRAP, |psi|::TY_U64, val_a, val_b, |psi|::ARITH_WRAP);
+    let sum_ba: u64 = emit_value_inst(@mutable body, |psi|::OP_ADD_WRAP, |psi|::TY_U64, val_b, val_a, |psi|::ARITH_WRAP);
+    let eq_comm: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, sum_ab, sum_ba, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, eq_comm, eq_comm, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, sum_ab, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+    |chk|::reset_check_state(@mutable state);
+    |chk|::apply_floor_only_flag(@mutable state, true);
+    require_true(!|chk|::check_floor_only_machine(@body, @mutable state));
+    require_true(state.err_kind == |cst|::CHK_PROOF_FLOOR_ONLY);
+    require_true(|chk|::is_incomplete_verdict(@state));
+
+    // Positive control: --floor-only allows trivial identity `a == a`.
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_U64;
+    let param_a2: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let val_a2: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_a2, 0, 0);
+    let triv_eq: u64 = emit_value_inst(@mutable body, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, val_a2, val_a2, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, triv_eq, triv_eq, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, val_a2, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    |chk|::reset_check_state(@mutable state);
+    |chk|::apply_floor_only_flag(@mutable state, true);
+    require_true(|chk|::check_floor_only_machine(@body, @mutable state));
+}

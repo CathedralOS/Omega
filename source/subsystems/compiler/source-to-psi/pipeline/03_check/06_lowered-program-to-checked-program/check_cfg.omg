@@ -47,6 +47,20 @@ public machine store_cfg_state(
     cs.cfg.math_app_active[slot] = cs.math_app_active;
     cs.cfg.nonzero_active[slot] = cs.nonzero_active;
     cs.cfg.bobs_active[slot] = cs.bobs_active;
+    cs.cfg.req_assert_since_call[slot] = cs.req_assert_since_call;
+    cs.cfg.ens_assert_count[slot] = cs.ens_assert_count;
+    cs.cfg.proof_req_assert_since_call[slot] = cs.proof_req_assert_since_call;
+    cs.cfg.proof_ens_assert_count[slot] = cs.proof_ens_assert_count;
+    let slot_base: u64 = slot * 64;
+    let ut_base: u64 = slot * 16;
+    cs.cfg.req_slot_count[slot] = cs.req_slot_count;
+    cs.cfg.ens_slot_count[slot] = cs.ens_slot_count;
+    cs.cfg.proof_req_slot_count[slot] = cs.proof_req_slot_count;
+    cs.cfg.proof_ens_slot_count[slot] = cs.proof_ens_slot_count;
+    cs.cfg.req_untagged_count[slot] = cs.req_untagged_count;
+    cs.cfg.ens_untagged_count[slot] = cs.ens_untagged_count;
+    st_contract_slots(cs, slot_base, 0);
+    st_untagged_vals(cs, ut_base, 0);
     cs.cfg.rel_count[slot] = cs.rel_count;
     cs.cfg.rel_le_count[slot] = cs.rel_le_count;
     cs.cfg.sum_count[slot] = sc;
@@ -92,6 +106,46 @@ public machine store_cfg_state(
         true -> st_s(cs, bs, sc, 0),
         _ -> {}
     };
+
+    machine st_contract_slots(
+        cs: @mutable |cst|::CheckState,
+        slot_base: u64,
+        entry_idx: u64
+    )
+        requires slot_base <= 960, entry_idx <= 64
+        terminates by 64u64 - entry_idx
+    {
+        transition entry_idx < 64 {
+            true -> {
+                let dst_idx: u64 = slot_base + entry_idx;
+                cs.cfg.req_slots[dst_idx] = cs.req_slots[entry_idx];
+                cs.cfg.ens_slots[dst_idx] = cs.ens_slots[entry_idx];
+                cs.cfg.proof_req_slots[dst_idx] = cs.proof_req_slots[entry_idx];
+                cs.cfg.proof_ens_slots[dst_idx] = cs.proof_ens_slots[entry_idx];
+                st_contract_slots(cs, slot_base, entry_idx + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine st_untagged_vals(
+        cs: @mutable |cst|::CheckState,
+        ut_base: u64,
+        entry_idx: u64
+    )
+        requires ut_base <= 240, entry_idx <= 16
+        terminates by 16u64 - entry_idx
+    {
+        transition entry_idx < 16 {
+            true -> {
+                let dst_idx: u64 = ut_base + entry_idx;
+                cs.cfg.req_untagged_vals[dst_idx] = cs.req_untagged_vals[entry_idx];
+                cs.cfg.ens_untagged_vals[dst_idx] = cs.ens_untagged_vals[entry_idx];
+                st_untagged_vals(cs, ut_base, entry_idx + 1)
+            },
+            _ -> {}
+        }
+    }
 
     machine st_cg(
         cs: @mutable |cst|::CheckState,
@@ -349,6 +403,20 @@ public machine load_cfg_state(
     cs.math_app_active = cs.cfg.math_app_active[slot];
     cs.nonzero_active = cs.cfg.nonzero_active[slot];
     cs.bobs_active = cs.cfg.bobs_active[slot];
+    cs.req_assert_since_call = cs.cfg.req_assert_since_call[slot];
+    cs.ens_assert_count = cs.cfg.ens_assert_count[slot];
+    cs.proof_req_assert_since_call = cs.cfg.proof_req_assert_since_call[slot];
+    cs.proof_ens_assert_count = cs.cfg.proof_ens_assert_count[slot];
+    cs.req_slot_count = cs.cfg.req_slot_count[slot];
+    cs.ens_slot_count = cs.cfg.ens_slot_count[slot];
+    cs.proof_req_slot_count = cs.cfg.proof_req_slot_count[slot];
+    cs.proof_ens_slot_count = cs.cfg.proof_ens_slot_count[slot];
+    cs.req_untagged_count = cs.cfg.req_untagged_count[slot];
+    cs.ens_untagged_count = cs.cfg.ens_untagged_count[slot];
+    let slot_base: u64 = slot * 64;
+    let ut_base: u64 = slot * 16;
+    ld_contract_slots(cs, slot_base, 0);
+    ld_untagged_vals(cs, ut_base, 0);
     let cmv_raw: u64 = cs.cfg.val_max[slot] as u64;
     let cmv: u64 = match cmv_raw < ir.val_count {
         true -> cmv_raw,
@@ -421,6 +489,46 @@ public machine load_cfg_state(
         true -> ld_s(cs, bs, sc, 0),
         _ -> {}
     };
+
+    machine ld_contract_slots(
+        cs: @mutable |cst|::CheckState,
+        slot_base: u64,
+        entry_idx: u64
+    )
+        requires slot_base <= 960, entry_idx <= 64
+        terminates by 64u64 - entry_idx
+    {
+        transition entry_idx < 64 {
+            true -> {
+                let src_idx: u64 = slot_base + entry_idx;
+                cs.req_slots[entry_idx] = cs.cfg.req_slots[src_idx];
+                cs.ens_slots[entry_idx] = cs.cfg.ens_slots[src_idx];
+                cs.proof_req_slots[entry_idx] = cs.cfg.proof_req_slots[src_idx];
+                cs.proof_ens_slots[entry_idx] = cs.cfg.proof_ens_slots[src_idx];
+                ld_contract_slots(cs, slot_base, entry_idx + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine ld_untagged_vals(
+        cs: @mutable |cst|::CheckState,
+        ut_base: u64,
+        entry_idx: u64
+    )
+        requires ut_base <= 240, entry_idx <= 16
+        terminates by 16u64 - entry_idx
+    {
+        transition entry_idx < 16 {
+            true -> {
+                let src_idx: u64 = ut_base + entry_idx;
+                cs.req_untagged_vals[entry_idx] = cs.cfg.req_untagged_vals[src_idx];
+                cs.ens_untagged_vals[entry_idx] = cs.cfg.ens_untagged_vals[src_idx];
+                ld_untagged_vals(cs, ut_base, entry_idx + 1)
+            },
+            _ -> {}
+        }
+    }
 
     machine clr_tail_v(
         cs: @mutable |cst|::CheckState,
@@ -821,6 +929,30 @@ machine merge_cfg_state(
     cs.cfg.math_app_active[slot] = cs.cfg.math_app_active[slot] & cs.math_app_active;
     cs.cfg.nonzero_active[slot] = cs.cfg.nonzero_active[slot] & cs.nonzero_active;
     cs.cfg.bobs_active[slot] = cs.cfg.bobs_active[slot] & cs.bobs_active;
+    cs.cfg.req_assert_since_call[slot] = match cs.cfg.req_assert_since_call[slot] < cs.req_assert_since_call {
+        true -> cs.cfg.req_assert_since_call[slot],
+        _ -> cs.req_assert_since_call
+    };
+    cs.cfg.ens_assert_count[slot] = match cs.cfg.ens_assert_count[slot] < cs.ens_assert_count {
+        true -> cs.cfg.ens_assert_count[slot],
+        _ -> cs.ens_assert_count
+    };
+    cs.cfg.proof_req_assert_since_call[slot] = match cs.cfg.proof_req_assert_since_call[slot] < cs.proof_req_assert_since_call {
+        true -> cs.cfg.proof_req_assert_since_call[slot],
+        _ -> cs.proof_req_assert_since_call
+    };
+    cs.cfg.proof_ens_assert_count[slot] = match cs.cfg.proof_ens_assert_count[slot] < cs.proof_ens_assert_count {
+        true -> cs.cfg.proof_ens_assert_count[slot],
+        _ -> cs.proof_ens_assert_count
+    };
+    let slot_base: u64 = slot * 64;
+    let ut_base: u64 = slot * 16;
+    cs.cfg.req_slot_count[slot] = merge_req_slots(slot_base, cs.cfg.req_slot_count[slot] as u64, cs.req_slot_count as u64, cs) as u8;
+    cs.cfg.ens_slot_count[slot] = merge_ens_slots(slot_base, cs.cfg.ens_slot_count[slot] as u64, cs.ens_slot_count as u64, cs) as u8;
+    cs.cfg.proof_req_slot_count[slot] = merge_preq_slots(slot_base, cs.cfg.proof_req_slot_count[slot] as u64, cs.proof_req_slot_count as u64, cs) as u8;
+    cs.cfg.proof_ens_slot_count[slot] = merge_pens_slots(slot_base, cs.cfg.proof_ens_slot_count[slot] as u64, cs.proof_ens_slot_count as u64, cs) as u8;
+    cs.cfg.req_untagged_count[slot] = merge_req_untagged(ut_base, cs.cfg.req_untagged_count[slot] as u64, cs.req_untagged_count as u64, cs) as u8;
+    cs.cfg.ens_untagged_count[slot] = merge_ens_untagged(ut_base, cs.cfg.ens_untagged_count[slot] as u64, cs.ens_untagged_count as u64, cs) as u8;
     let rcnt: u64 = cs.cfg.rel_count[slot];
     let rle_cnt: u64 = cs.cfg.rel_le_count[slot];
     let old_lc: u64 = cs.cfg.loan_count[slot];
@@ -839,6 +971,354 @@ machine merge_cfg_state(
     transition ok_p {
         true -> finish_merge(ir, bv, br, rcnt, rle_cnt, new_lc, max_v, cs),
         _ -> false
+    }
+
+    machine merge_req_slots(
+        slot_base: u64,
+        len_cfg: u64,
+        len_cur: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> u64
+        requires slot_base <= 960
+        ensures result <= 64
+    {
+        step(slot_base, len_cfg, len_cur, 0, 0, cs)
+        machine step(
+            slot_base: u64,
+            len_cfg: u64,
+            len_cur: u64,
+            scan_idx: u64,
+            keep_idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> u64
+            requires slot_base <= 960, scan_idx <= 64, keep_idx <= 64
+            ensures result <= 64
+            terminates by 64u64 - scan_idx
+        {
+            transition scan_idx < len_cfg && scan_idx < 64 {
+                true -> {
+                    let cand: u32 = cs.cfg.req_slots[slot_base + scan_idx];
+                    let has_cur: bool = has_req_slot(cs, cand, len_cur, 0);
+                    let nxt_keep: u64 = match has_cur && keep_idx < 64 {
+                        true -> {
+                            cs.cfg.req_slots[slot_base + keep_idx] = cand;
+                            keep_idx + 1
+                        },
+                        _ -> keep_idx
+                    };
+                    step(slot_base, len_cfg, len_cur, scan_idx + 1, nxt_keep, cs)
+                },
+                _ -> keep_idx
+            }
+        }
+        machine has_req_slot(
+            cs: @mutable |cst|::CheckState,
+            target: u32,
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= 64
+            terminates by 64u64 - idx
+        {
+            transition idx < len && idx < 64 {
+                true ->
+                    match cs.req_slots[idx] == target {
+                        true -> true,
+                        _ -> has_req_slot(cs, target, len, idx + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine merge_ens_slots(
+        slot_base: u64,
+        len_cfg: u64,
+        len_cur: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> u64
+        requires slot_base <= 960
+        ensures result <= 64
+    {
+        step(slot_base, len_cfg, len_cur, 0, 0, cs)
+        machine step(
+            slot_base: u64,
+            len_cfg: u64,
+            len_cur: u64,
+            scan_idx: u64,
+            keep_idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> u64
+            requires slot_base <= 960, scan_idx <= 64, keep_idx <= 64
+            ensures result <= 64
+            terminates by 64u64 - scan_idx
+        {
+            transition scan_idx < len_cfg && scan_idx < 64 {
+                true -> {
+                    let cand: u32 = cs.cfg.ens_slots[slot_base + scan_idx];
+                    let has_cur: bool = has_ens_slot(cs, cand, len_cur, 0);
+                    let nxt_keep: u64 = match has_cur && keep_idx < 64 {
+                        true -> {
+                            cs.cfg.ens_slots[slot_base + keep_idx] = cand;
+                            keep_idx + 1
+                        },
+                        _ -> keep_idx
+                    };
+                    step(slot_base, len_cfg, len_cur, scan_idx + 1, nxt_keep, cs)
+                },
+                _ -> keep_idx
+            }
+        }
+        machine has_ens_slot(
+            cs: @mutable |cst|::CheckState,
+            target: u32,
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= 64
+            terminates by 64u64 - idx
+        {
+            transition idx < len && idx < 64 {
+                true ->
+                    match cs.ens_slots[idx] == target {
+                        true -> true,
+                        _ -> has_ens_slot(cs, target, len, idx + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine merge_preq_slots(
+        slot_base: u64,
+        len_cfg: u64,
+        len_cur: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> u64
+        requires slot_base <= 960
+        ensures result <= 64
+    {
+        step(slot_base, len_cfg, len_cur, 0, 0, cs)
+        machine step(
+            slot_base: u64,
+            len_cfg: u64,
+            len_cur: u64,
+            scan_idx: u64,
+            keep_idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> u64
+            requires slot_base <= 960, scan_idx <= 64, keep_idx <= 64
+            ensures result <= 64
+            terminates by 64u64 - scan_idx
+        {
+            transition scan_idx < len_cfg && scan_idx < 64 {
+                true -> {
+                    let cand: u32 = cs.cfg.proof_req_slots[slot_base + scan_idx];
+                    let has_cur: bool = has_preq_slot(cs, cand, len_cur, 0);
+                    let nxt_keep: u64 = match has_cur && keep_idx < 64 {
+                        true -> {
+                            cs.cfg.proof_req_slots[slot_base + keep_idx] = cand;
+                            keep_idx + 1
+                        },
+                        _ -> keep_idx
+                    };
+                    step(slot_base, len_cfg, len_cur, scan_idx + 1, nxt_keep, cs)
+                },
+                _ -> keep_idx
+            }
+        }
+        machine has_preq_slot(
+            cs: @mutable |cst|::CheckState,
+            target: u32,
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= 64
+            terminates by 64u64 - idx
+        {
+            transition idx < len && idx < 64 {
+                true ->
+                    match cs.proof_req_slots[idx] == target {
+                        true -> true,
+                        _ -> has_preq_slot(cs, target, len, idx + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine merge_pens_slots(
+        slot_base: u64,
+        len_cfg: u64,
+        len_cur: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> u64
+        requires slot_base <= 960
+        ensures result <= 64
+    {
+        step(slot_base, len_cfg, len_cur, 0, 0, cs)
+        machine step(
+            slot_base: u64,
+            len_cfg: u64,
+            len_cur: u64,
+            scan_idx: u64,
+            keep_idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> u64
+            requires slot_base <= 960, scan_idx <= 64, keep_idx <= 64
+            ensures result <= 64
+            terminates by 64u64 - scan_idx
+        {
+            transition scan_idx < len_cfg && scan_idx < 64 {
+                true -> {
+                    let cand: u32 = cs.cfg.proof_ens_slots[slot_base + scan_idx];
+                    let has_cur: bool = has_pens_slot(cs, cand, len_cur, 0);
+                    let nxt_keep: u64 = match has_cur && keep_idx < 64 {
+                        true -> {
+                            cs.cfg.proof_ens_slots[slot_base + keep_idx] = cand;
+                            keep_idx + 1
+                        },
+                        _ -> keep_idx
+                    };
+                    step(slot_base, len_cfg, len_cur, scan_idx + 1, nxt_keep, cs)
+                },
+                _ -> keep_idx
+            }
+        }
+        machine has_pens_slot(
+            cs: @mutable |cst|::CheckState,
+            target: u32,
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= 64
+            terminates by 64u64 - idx
+        {
+            transition idx < len && idx < 64 {
+                true ->
+                    match cs.proof_ens_slots[idx] == target {
+                        true -> true,
+                        _ -> has_pens_slot(cs, target, len, idx + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine merge_req_untagged(
+        ut_base: u64,
+        len_cfg: u64,
+        len_cur: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> u64
+        requires ut_base <= 240
+        ensures result <= 16
+    {
+        step(ut_base, len_cfg, len_cur, 0, 0, cs)
+        machine step(
+            ut_base: u64,
+            len_cfg: u64,
+            len_cur: u64,
+            scan_idx: u64,
+            keep_idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> u64
+            requires ut_base <= 240, scan_idx <= 16, keep_idx <= 16
+            ensures result <= 16
+            terminates by 16u64 - scan_idx
+        {
+            transition scan_idx < len_cfg && scan_idx < 16 {
+                true -> {
+                    let cand: u16 = cs.cfg.req_untagged_vals[ut_base + scan_idx];
+                    let has_cur: bool = has_req_ut(cs, cand, len_cur, 0);
+                    let nxt_keep: u64 = match has_cur && keep_idx < 16 {
+                        true -> {
+                            cs.cfg.req_untagged_vals[ut_base + keep_idx] = cand;
+                            keep_idx + 1
+                        },
+                        _ -> keep_idx
+                    };
+                    step(ut_base, len_cfg, len_cur, scan_idx + 1, nxt_keep, cs)
+                },
+                _ -> keep_idx
+            }
+        }
+        machine has_req_ut(
+            cs: @mutable |cst|::CheckState,
+            target: u16,
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= 16
+            terminates by 16u64 - idx
+        {
+            transition idx < len && idx < 16 {
+                true ->
+                    match cs.req_untagged_vals[idx] == target {
+                        true -> true,
+                        _ -> has_req_ut(cs, target, len, idx + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine merge_ens_untagged(
+        ut_base: u64,
+        len_cfg: u64,
+        len_cur: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> u64
+        requires ut_base <= 240
+        ensures result <= 16
+    {
+        step(ut_base, len_cfg, len_cur, 0, 0, cs)
+        machine step(
+            ut_base: u64,
+            len_cfg: u64,
+            len_cur: u64,
+            scan_idx: u64,
+            keep_idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> u64
+            requires ut_base <= 240, scan_idx <= 16, keep_idx <= 16
+            ensures result <= 16
+            terminates by 16u64 - scan_idx
+        {
+            transition scan_idx < len_cfg && scan_idx < 16 {
+                true -> {
+                    let cand: u16 = cs.cfg.ens_untagged_vals[ut_base + scan_idx];
+                    let has_cur: bool = has_ens_ut(cs, cand, len_cur, 0);
+                    let nxt_keep: u64 = match has_cur && keep_idx < 16 {
+                        true -> {
+                            cs.cfg.ens_untagged_vals[ut_base + keep_idx] = cand;
+                            keep_idx + 1
+                        },
+                        _ -> keep_idx
+                    };
+                    step(ut_base, len_cfg, len_cur, scan_idx + 1, nxt_keep, cs)
+                },
+                _ -> keep_idx
+            }
+        }
+        machine has_ens_ut(
+            cs: @mutable |cst|::CheckState,
+            target: u16,
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= 16
+            terminates by 16u64 - idx
+        {
+            transition idx < len && idx < 16 {
+                true ->
+                    match cs.ens_untagged_vals[idx] == target {
+                        true -> true,
+                        _ -> has_ens_ut(cs, target, len, idx + 1)
+                    },
+                _ -> false
+            }
+        }
     }
 
     machine merge_cg_guards(
