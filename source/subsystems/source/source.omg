@@ -1,11 +1,7 @@
-// Public source-subsystem entry facade for authored Omega files.
-// Mirrors `source-rust/subsystems/source/source.rs` 1:1 while tying together
-// syntax checking, formatting, rewrite contracts, complexity algebra, and
-// analysis model/timing contracts inside `omega_source`.
-
+// Authored source operations and diagnostics. The hosted parse command
+// validates the bytes here before calling source_syntax::parse_text.
 use {wire}/codec_bytes.omg as cb;
 use utf8.omg;
-use lexer.omg as lex;
 use format/format.omg as fmt;
 use format/rules.omg as fmt_rules;
 use rewrite/rules.omg as rw_rules;
@@ -15,582 +11,43 @@ use complexity/work_algebra.omg as cx_work;
 use analysis/model.omg as an_model;
 use analysis/timings.omg as an_timings;
 
-// Matches `source-rust/.../01_tokens-to-syntax-trees/src/token_input/cursor.rs::MAX_NESTING_DEPTH`.
-public const MAX_NESTING_DEPTH: u64 = 1024u64;
+public data SourceWorkspace {
+    format_workspace: |fmt|::FormatWorkspace;
+    rewrite_tokens: |rw_tokens|::CodeTokenTable;
+}
 
-public const PARSE_OK: u8 = 0u8;
-public const PARSE_ERR_INVALID_UTF8: u8 = 1u8;
-public const PARSE_ERR_LEX: u8 = 2u8;
-public const PARSE_ERR_NESTING_TOO_DEEP: u8 = 3u8;
-public const PARSE_ERR_UNMATCHED_CLOSER: u8 = 4u8;
-public const PARSE_ERR_MISMATCHED_DELIMITER: u8 = 5u8;
-public const PARSE_ERR_UNCLOSED_DELIMITER: u8 = 6u8;
-public const PARSE_ERR_UNTERMINATED_STRING: u8 = 7u8;
-public const PARSE_ERR_UNTERMINATED_COMMENT: u8 = 8u8;
-public const PARSE_ERR_STACK_CAPACITY: u8 = 9u8;
-
-const DELIM_PAREN: u8 = 1u8;
-const DELIM_BRACKET: u8 = 2u8;
-const DELIM_BRACE: u8 = 3u8;
-
-const MSG_INVALID_UTF8: [u8; 13] = "invalid UTF-8";
-const MSG_LEX_ERROR: [u8; 13] = "lexical error";
-const MSG_NESTING_TOO_DEEP: [u8; 75] = "expression or type nesting is too deep (exceeds the maximum of 1024 levels)";
-const MSG_UNMATCHED_CLOSER: [u8; 27] = "unmatched closing delimiter";
-const MSG_MISMATCHED_DELIMITER: [u8; 20] = "mismatched delimiter";
-const MSG_UNCLOSED_DELIMITER: [u8; 18] = "unclosed delimiter";
-const MSG_UNTERMINATED_STRING: [u8; 27] = "unterminated string literal";
-const MSG_UNTERMINATED_COMMENT: [u8; 26] = "unterminated block comment";
-const MSG_STACK_CAPACITY: [u8; 32] = "delimiter stack capacity too low";
-
-public data ParseSourceOutcome [copy] {
-    ok: bool;
-    status: u8;
+public data EncodingError [copy] {
     span_start: u64;
     span_end: u64;
     line: u64;
     column: u64;
-    max_depth: u64;
-    token_count: u64;
 }
 
-public data SourceWorkspace {
-    token_stream: |lex|::TokenStream;
-    format_workspace: |fmt|::FormatWorkspace;
-    rewrite_tokens: |rw_tokens|::CodeTokenTable;
-    delimiter_stack: [u8; 1024];
-    diagnostic_buffer: [u8; 256];
-}
-
-machine fail_parse(
-    bytes: @[u8],
-    status: u8,
-    span_start: u64,
-    span_end: u64,
-    max_depth: u64,
-    token_count: u64
-) -> ParseSourceOutcome {
-    let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, span_start);
-    ParseSourceOutcome {
-        ok: false,
-        status: status,
-        span_start: span_start,
-        span_end: span_end,
-        line: position.line,
-        column: position.column,
-        max_depth: max_depth,
-        token_count: token_count
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 3. Streaming UTF-8 + lexical + delimiter-depth check (`source.rs::parse_file`)
-// ---------------------------------------------------------------------------
-
-data CommentScanOutcome [copy] {
-    ok: bool;
-    next_offset: u64;
-}
-
-machine skip_line_comment(
-    bytes: @[u8],
-    offset: u64
-) -> u64
-    requires offset <= bytes.length
-    ensures result <= bytes.length
-    ensures result >= offset
-    terminates by bytes.length - offset
-{
-    match offset >= bytes.length {
-        true -> offset,
-        false ->
-            match bytes[offset] == 10u8 {
-                true -> offset + 1u64,
-                false -> skip_line_comment(bytes, offset + 1u64)
-            }
-    }
-}
-
-machine skip_block_comment(
-    bytes: @[u8],
-    offset: u64,
-    nesting: u64
-) -> CommentScanOutcome
-    requires offset <= bytes.length
-    requires nesting > 0u64
-    ensures result.next_offset <= bytes.length
-    ensures result.next_offset >= offset
-    terminates by bytes.length - offset
-{
-    match offset >= bytes.length {
-        true -> CommentScanOutcome { ok: false, next_offset: bytes.length },
-        false ->
-            match offset + 1u64 < bytes.length && bytes[offset] == 47u8 && bytes[offset + 1u64] == 42u8 {
-                true ->
-                    match nesting < 1000000u64 {
-                        true -> skip_block_comment(bytes, offset + 2u64, nesting + 1u64),
-                        false -> CommentScanOutcome { ok: false, next_offset: offset }
-                    },
-                false ->
-                    match offset + 1u64 < bytes.length && bytes[offset] == 42u8 && bytes[offset + 1u64] == 47u8 {
-                        true ->
-                            match nesting == 1u64 {
-                                true -> CommentScanOutcome { ok: true, next_offset: offset + 2u64 },
-                                false -> skip_block_comment(bytes, offset + 2u64, nesting - 1u64)
-                            },
-                        false -> skip_block_comment(bytes, offset + 1u64, nesting)
-                    }
-            }
-    }
-}
-
-machine skip_string_literal(
-    bytes: @[u8],
-    offset: u64
-) -> CommentScanOutcome
-    requires offset <= bytes.length
-    ensures result.next_offset <= bytes.length
-    ensures result.next_offset >= offset
-    terminates by bytes.length - offset
-{
-    match offset >= bytes.length {
-        true -> CommentScanOutcome { ok: false, next_offset: bytes.length },
-        false -> {
-            let current_byte: u8 = bytes[offset];
-            match current_byte == 34u8 {
-                true -> CommentScanOutcome { ok: true, next_offset: offset + 1u64 },
-                false ->
-                    match current_byte == 92u8 {
-                        true ->
-                            match offset + 1u64 >= bytes.length {
-                                true -> CommentScanOutcome { ok: false, next_offset: bytes.length },
-                                false -> skip_string_literal(bytes, offset + 2u64)
-                            },
-                        false ->
-                            match current_byte == 10u8 {
-                                true -> CommentScanOutcome { ok: false, next_offset: offset },
-                                false -> skip_string_literal(bytes, offset + 1u64)
-                            }
-                    }
-            }
-        }
-    }
-}
-
-machine is_ascii_whitespace(
-    byte_value: u8
-) -> bool {
-    byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
-}
-
-machine is_word_byte(
-    byte_value: u8
-) -> bool {
-    (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 48u8 && byte_value <= 57u8) || byte_value == 95u8
-}
-
-machine skip_word_token(
-    bytes: @[u8],
-    offset: u64
-) -> u64
-    requires offset <= bytes.length
-    ensures result <= bytes.length
-    ensures result >= offset
-    terminates by bytes.length - offset
-{
-    match offset < bytes.length && is_word_byte(bytes[offset]) {
-        true -> skip_word_token(bytes, offset + 1u64),
-        false -> offset
-    }
-}
-
-machine open_delimiter_kind(
-    byte_value: u8
-) -> u8 {
-    match byte_value == 40u8 {
-        true -> DELIM_PAREN,
-        false ->
-            match byte_value == 91u8 {
-                true -> DELIM_BRACKET,
-                false ->
-                    match byte_value == 123u8 {
-                        true -> DELIM_BRACE,
-                        false -> 0u8
-                    }
-            }
-    }
-}
-
-machine close_delimiter_kind(
-    byte_value: u8
-) -> u8 {
-    match byte_value == 41u8 {
-        true -> DELIM_PAREN,
-        false ->
-            match byte_value == 93u8 {
-                true -> DELIM_BRACKET,
-                false ->
-                    match byte_value == 125u8 {
-                        true -> DELIM_BRACE,
-                        false -> 0u8
-                    }
-            }
-    }
-}
-
-data SyntaxStepResult [copy] {
-    ok: bool;
-    status: u8;
-    next_offset: u64;
-    error_start: u64;
-    error_end: u64;
-    next_depth: u64;
-    next_peak: u64;
-    next_tokens: u64;
-}
-
-machine step_streaming_syntax(
-    bytes: @[u8],
-    offset: u64,
-    delimiter_stack: @mutable [u8],
-    stack_depth: u64,
-    max_depth: u64,
-    token_count: u64
-) -> SyntaxStepResult
-    requires offset < bytes.length
-    requires stack_depth <= delimiter_stack.length
-    requires stack_depth <= MAX_NESTING_DEPTH
-    requires max_depth <= MAX_NESTING_DEPTH
-    requires token_count <= offset
-    ensures !result.ok
-        || (result.next_offset > offset && result.next_offset <= bytes.length && result.next_depth <= delimiter_stack.length && result.next_depth <= MAX_NESTING_DEPTH && result.next_peak <= MAX_NESTING_DEPTH && result.next_tokens <= result.next_offset)
-{
-    let current_byte: u8 = bytes[offset];
-    match is_ascii_whitespace(current_byte) {
-        true ->
-            SyntaxStepResult {
-                ok: true,
-                status: PARSE_OK,
-                next_offset: offset + 1u64,
-                error_start: 0u64,
-                error_end: 0u64,
-                next_depth: stack_depth,
-                next_peak: max_depth,
-                next_tokens: token_count
-            },
-        false ->
-            match offset + 1u64 < bytes.length && current_byte == 47u8 && bytes[offset + 1u64] == 47u8 {
-                true ->
-                    SyntaxStepResult {
-                        ok: true,
-                        status: PARSE_OK,
-                        next_offset: skip_line_comment(bytes, offset + 2u64),
-                        error_start: 0u64,
-                        error_end: 0u64,
-                        next_depth: stack_depth,
-                        next_peak: max_depth,
-                        next_tokens: token_count
-                    },
-                false ->
-                    match offset + 1u64 < bytes.length && current_byte == 47u8 && bytes[offset + 1u64] == 42u8 {
-                        true -> {
-                            let comment_outcome: CommentScanOutcome = skip_block_comment(bytes, offset + 2u64, 1u64);
-                            match !comment_outcome.ok {
-                                true ->
-                                    SyntaxStepResult {
-                                        ok: false,
-                                        status: PARSE_ERR_UNTERMINATED_COMMENT,
-                                        next_offset: comment_outcome.next_offset,
-                                        error_start: offset,
-                                        error_end: comment_outcome.next_offset,
-                                        next_depth: stack_depth,
-                                        next_peak: max_depth,
-                                        next_tokens: token_count
-                                    },
-                                false ->
-                                    SyntaxStepResult {
-                                        ok: true,
-                                        status: PARSE_OK,
-                                        next_offset: comment_outcome.next_offset,
-                                        error_start: 0u64,
-                                        error_end: 0u64,
-                                        next_depth: stack_depth,
-                                        next_peak: max_depth,
-                                        next_tokens: token_count
-                                    }
-                            }
-                        },
-                        false ->
-                            match current_byte == 34u8 {
-                                true -> {
-                                    let string_outcome: CommentScanOutcome = skip_string_literal(bytes, offset + 1u64);
-                                    match !string_outcome.ok {
-                                        true ->
-                                            SyntaxStepResult {
-                                                ok: false,
-                                                status: PARSE_ERR_UNTERMINATED_STRING,
-                                                next_offset: string_outcome.next_offset,
-                                                error_start: offset,
-                                                error_end: string_outcome.next_offset,
-                                                next_depth: stack_depth,
-                                                next_peak: max_depth,
-                                                next_tokens: token_count
-                                            },
-                                        false ->
-                                            SyntaxStepResult {
-                                                ok: true,
-                                                status: PARSE_OK,
-                                                next_offset: string_outcome.next_offset,
-                                                error_start: 0u64,
-                                                error_end: 0u64,
-                                                next_depth: stack_depth,
-                                                next_peak: max_depth,
-                                                next_tokens: token_count + 1u64
-                                            }
-                                    }
-                                },
-                                false -> {
-                                    let open_kind: u8 = open_delimiter_kind(current_byte);
-                                    match open_kind != 0u8 {
-                                        true ->
-                                            match stack_depth >= MAX_NESTING_DEPTH {
-                                                true ->
-                                                    SyntaxStepResult {
-                                                        ok: false,
-                                                        status: PARSE_ERR_NESTING_TOO_DEEP,
-                                                        next_offset: offset + 1u64,
-                                                        error_start: offset,
-                                                        error_end: offset + 1u64,
-                                                        next_depth: stack_depth,
-                                                        next_peak: max_depth,
-                                                        next_tokens: token_count
-                                                    },
-                                                false ->
-                                                    match stack_depth >= delimiter_stack.length {
-                                                        true ->
-                                                            SyntaxStepResult {
-                                                                ok: false,
-                                                                status: PARSE_ERR_STACK_CAPACITY,
-                                                                next_offset: offset + 1u64,
-                                                                error_start: offset,
-                                                                error_end: offset + 1u64,
-                                                                next_depth: stack_depth,
-                                                                next_peak: max_depth,
-                                                                next_tokens: token_count
-                                                            },
-                                                        false -> {
-                                                            delimiter_stack[stack_depth] = open_kind;
-                                                            let next_depth: u64 = stack_depth + 1u64;
-                                                            let next_peak: u64 = match next_depth > max_depth {
-                                                                true -> next_depth,
-                                                                false -> max_depth
-                                                            };
-                                                            SyntaxStepResult {
-                                                                ok: true,
-                                                                status: PARSE_OK,
-                                                                next_offset: offset + 1u64,
-                                                                error_start: 0u64,
-                                                                error_end: 0u64,
-                                                                next_depth: next_depth,
-                                                                next_peak: next_peak,
-                                                                next_tokens: token_count + 1u64
-                                                            }
-                                                        }
-                                                    }
-                                            },
-                                        false -> {
-                                            let close_kind: u8 = close_delimiter_kind(current_byte);
-                                            match close_kind != 0u8 {
-                                                true ->
-                                                    match stack_depth == 0u64 {
-                                                        true ->
-                                                            SyntaxStepResult {
-                                                                ok: false,
-                                                                status: PARSE_ERR_UNMATCHED_CLOSER,
-                                                                next_offset: offset + 1u64,
-                                                                error_start: offset,
-                                                                error_end: offset + 1u64,
-                                                                next_depth: stack_depth,
-                                                                next_peak: max_depth,
-                                                                next_tokens: token_count
-                                                            },
-                                                        false ->
-                                                            match delimiter_stack[stack_depth - 1u64] != close_kind {
-                                                                true ->
-                                                                    SyntaxStepResult {
-                                                                        ok: false,
-                                                                        status: PARSE_ERR_MISMATCHED_DELIMITER,
-                                                                        next_offset: offset + 1u64,
-                                                                        error_start: offset,
-                                                                        error_end: offset + 1u64,
-                                                                        next_depth: stack_depth,
-                                                                        next_peak: max_depth,
-                                                                        next_tokens: token_count
-                                                                    },
-                                                                false ->
-                                                                    SyntaxStepResult {
-                                                                        ok: true,
-                                                                        status: PARSE_OK,
-                                                                        next_offset: offset + 1u64,
-                                                                        error_start: 0u64,
-                                                                        error_end: 0u64,
-                                                                        next_depth: stack_depth - 1u64,
-                                                                        next_peak: max_depth,
-                                                                        next_tokens: token_count + 1u64
-                                                                    }
-                                                            }
-                                                    },
-                                                false ->
-                                                    match is_word_byte(current_byte) {
-                                                        true ->
-                                                            SyntaxStepResult {
-                                                                ok: true,
-                                                                status: PARSE_OK,
-                                                                next_offset: skip_word_token(bytes, offset + 1u64),
-                                                                error_start: 0u64,
-                                                                error_end: 0u64,
-                                                                next_depth: stack_depth,
-                                                                next_peak: max_depth,
-                                                                next_tokens: token_count + 1u64
-                                                            },
-                                                        false ->
-                                                            SyntaxStepResult {
-                                                                ok: true,
-                                                                status: PARSE_OK,
-                                                                next_offset: offset + 1u64,
-                                                                error_start: 0u64,
-                                                                error_end: 0u64,
-                                                                next_depth: stack_depth,
-                                                                next_peak: max_depth,
-                                                                next_tokens: token_count + 1u64
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-machine scan_streaming_syntax_loop(
-    bytes: @[u8],
-    offset: u64,
-    delimiter_stack: @mutable [u8],
-    stack_depth: u64,
-    max_depth: u64,
-    token_count: u64
-) -> ParseSourceOutcome
-    requires offset <= bytes.length
-    requires stack_depth <= delimiter_stack.length
-    requires stack_depth <= MAX_NESTING_DEPTH
-    requires max_depth <= MAX_NESTING_DEPTH
-    requires token_count <= offset
-    terminates by bytes.length - offset
-{
-    match offset >= bytes.length {
-        true ->
-            match stack_depth > 0u64 {
-                true -> fail_parse(bytes, PARSE_ERR_UNCLOSED_DELIMITER, bytes.length, bytes.length, max_depth, token_count),
-                false ->
-                    ParseSourceOutcome {
-                        ok: true,
-                        status: PARSE_OK,
-                        span_start: 0u64,
-                        span_end: 0u64,
-                        line: 1u64,
-                        column: 1u64,
-                        max_depth: max_depth,
-                        token_count: token_count
-                    }
-            },
-        false -> {
-            let step: SyntaxStepResult = step_streaming_syntax(bytes, offset, delimiter_stack, stack_depth, max_depth, token_count);
-            match step.ok && step.next_offset <= bytes.length && bytes.length - step.next_offset < bytes.length - offset {
-                true -> scan_streaming_syntax_loop(bytes, step.next_offset, delimiter_stack, step.next_depth, step.next_peak, step.next_tokens),
-                false -> fail_parse(bytes, step.status, step.error_start, step.error_end, step.next_peak, step.next_tokens)
-            }
-        }
-    }
-}
-
-// Rust parse_file validates the entire input before lexing. A decoded
-// byte slice alone carries no claim about grammar or delimiter balance.
 public data SourceEncoding [copy] {
     case Valid;
-    case Invalid(diagnostic: ParseSourceOutcome);
+    case Invalid(diagnostic: EncodingError);
 }
 
+// Like source.rs::parse_file, validate the entire input before lexing.
 public machine validate_source_encoding(
     bytes: @[u8]
 ) -> SourceEncoding {
-    let utf8: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
-    match utf8.ok {
+    let validation: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
+    transition validation.ok {
         true -> SourceEncoding::Valid,
-        false -> SourceEncoding::Invalid {
-                diagnostic: fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8.valid_up_to, utf8.span_end, 0, 0)
+        false -> {
+            let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, validation.valid_up_to);
+            SourceEncoding::Invalid {
+                diagnostic: EncodingError {
+                    span_start: validation.valid_up_to,
+                    span_end: validation.span_end,
+                    line: position.line,
+                    column: position.column
+                }
             }
+        }
     }
 }
-
-// Delimiter and nesting check on the same validated source bytes.
-public machine parse_source_bytes_streaming(
-    bytes: @[u8],
-    delimiter_stack: @mutable [u8]
-) -> ParseSourceOutcome {
-    match validate_source_encoding(bytes) {
-        SourceEncoding::Invalid { diagnostic } -> diagnostic,
-        SourceEncoding::Valid -> scan_streaming_syntax_loop(bytes, 0u64, delimiter_stack, 0u64, 0u64, 0u64)
-    }
-}
-
-// Full source check combining exact UTF-8 validation, `omega_source` lexical
-// validation via `lexer.omg` (when within `TOK_CAP`), and iterative delimiter
-// nesting enforcement up to `MAX_NESTING_DEPTH = 1024`.
-public machine parse_source_bytes(
-    bytes: @[u8],
-    workspace: @mutable SourceWorkspace
-) -> ParseSourceOutcome {
-    let streaming_outcome: ParseSourceOutcome = parse_source_bytes_streaming(bytes, @mutable workspace.delimiter_stack[..]);
-    match !streaming_outcome.ok {
-        true -> streaming_outcome,
-        false ->
-            match streaming_outcome.token_count < |lex|::TOK_LAST {
-                true -> {
-                    |lex|::reset_tokens(@mutable workspace.token_stream);
-                    let lexed_ok: bool = |lex|::lex_slice(bytes, @mutable workspace.token_stream);
-                    match !lexed_ok {
-                        true -> {
-                            let error_start: u64 = workspace.token_stream.err_pos;
-                            let error_end: u64 = match error_start < bytes.length {
-                                true -> error_start + 1u64,
-                                false -> bytes.length
-                            };
-                            fail_parse(bytes, PARSE_ERR_LEX, error_start, error_end, streaming_outcome.max_depth, workspace.token_stream.count)
-                        },
-                        false ->
-                            ParseSourceOutcome {
-                                ok: true,
-                                status: PARSE_OK,
-                                span_start: 0u64,
-                                span_end: 0u64,
-                                line: 1u64,
-                                column: 1u64,
-                                max_depth: streaming_outcome.max_depth,
-                                token_count: workspace.token_stream.count
-                            }
-                    }
-                },
-                false -> streaming_outcome
-            }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 4. Diagnostic formatting (`{path}:{line}:{column}: {message} (bytes {s}..{e})`)
-// ---------------------------------------------------------------------------
 
 public machine append_bytes(
     output: @mutable [u8],
@@ -670,37 +127,14 @@ public machine append_u64_decimal(
     }
 }
 
-machine append_status_message(
-    output: @mutable [u8],
-    cursor: u64,
-    status: u8
-) -> u64
-    requires cursor <= output.length
-    ensures result <= output.length
-{
-    match status {
-        1u8 -> append_bytes(output, cursor, @MSG_INVALID_UTF8[..]),
-        2u8 -> append_bytes(output, cursor, @MSG_LEX_ERROR[..]),
-        3u8 -> append_bytes(output, cursor, @MSG_NESTING_TOO_DEEP[..]),
-        4u8 -> append_bytes(output, cursor, @MSG_UNMATCHED_CLOSER[..]),
-        5u8 -> append_bytes(output, cursor, @MSG_MISMATCHED_DELIMITER[..]),
-        6u8 -> append_bytes(output, cursor, @MSG_UNCLOSED_DELIMITER[..]),
-        7u8 -> append_bytes(output, cursor, @MSG_UNTERMINATED_STRING[..]),
-        8u8 -> append_bytes(output, cursor, @MSG_UNTERMINATED_COMMENT[..]),
-        _ -> append_bytes(output, cursor, @MSG_STACK_CAPACITY[..])
-    }
-}
-
 public machine format_parse_diagnostic(
     file_path: @[u8],
-    outcome: ParseSourceOutcome,
+    outcome: EncodingError,
     output: @mutable [u8]
 ) -> u64
     ensures result <= output.length
 {
-    mutable message: [u8; 128];
-    let len: u64 = append_status_message(@mutable message[..], 0, outcome.status);
-    format_at(file_path, outcome.line, outcome.column, outcome.span_start, outcome.span_end, @message[0..len], output)
+    format_at(file_path, outcome.line, outcome.column, outcome.span_start, outcome.span_end, "invalid UTF-8", output)
 }
 
 public machine format_source_diagnostic(
@@ -749,7 +183,7 @@ machine format_at(
 }
 
 // ---------------------------------------------------------------------------
-// 5. Subsystem entry facade tying format, rewrite, complexity, and analysis
+// Subsystem entry facade tying format, rewrite, complexity, and analysis
 // ---------------------------------------------------------------------------
 
 public machine format_source_text(

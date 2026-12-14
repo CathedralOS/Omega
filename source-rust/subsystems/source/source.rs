@@ -75,6 +75,36 @@ mod tests {
     }
 
     #[test]
+    fn parse_file_reports_the_first_grammar_error_in_source_order() {
+        let path = temp_source_path("grammar");
+        for (source, diagnostic) in [
+            (
+                "machine m(a: u64] {}\n",
+                "expected `)`, found punctuation `]` (bytes 16..17)",
+            ),
+            (
+                "data Foo { a: u8",
+                "expected token, found EOF (bytes 16..16)",
+            ),
+            ("const X = 1)", "constant needs a type annotation"),
+            (
+                "machine ok() { let a = 1; }",
+                "a named local must declare its type (bytes 21..22)",
+            ),
+        ] {
+            std::fs::write(&path, source).expect("write invalid source");
+            let result = parse_file(&path);
+            let _ = std::fs::remove_file(&path);
+            let error = result.expect_err("invalid declaration must be rejected");
+            assert!(error.contains(diagnostic), "{source:?}: {error}");
+        }
+        std::fs::write(&path, "machine ok() { let a: u8 = 1; }").expect("write typed local");
+        let result = parse_file(&path);
+        let _ = std::fs::remove_file(&path);
+        result.expect("typed local must parse");
+    }
+
+    #[test]
     fn parse_file_handles_deep_types_expressions_and_diagnostics_on_one_mib_stack() {
         std::thread::Builder::new()
             .stack_size(ONE_MIB_STACK)

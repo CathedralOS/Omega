@@ -14,7 +14,6 @@ use analysis/model.omg as an_model;
 
 public data SourceConsolidationWorkspace {
     format_workspace: |fmt|::FormatWorkspace;
-    delimiter_stack: [u8; 64];
     text_pool: [u8; 128];
     out_buf: [u8; 256];
     rewrite_tokens: |rw_tokens|::CodeTokenTable;
@@ -114,21 +113,21 @@ public machine test_format_spans_and_emitter_consolidation(
     require_true(ob.overflow && ob.len == 5u64);
 }
 
-public machine test_streaming_parse_and_diagnostic_truncation(
+public machine test_encoding_error_and_diagnostic_truncation(
     workspace: @mutable SourceConsolidationWorkspace
 )
     satisfies SourceConsolidationTests::run
     crashes? Trap
 {
-    // Positive streaming parse twin.
-    let good_src: [u8; 27] = "machine ok() { let a = 1; }";
-    let good_res: |src|::ParseSourceOutcome = |src|::parse_source_bytes_streaming(@good_src[..], @mutable workspace.delimiter_stack[..]);
-    require_true(good_res.ok && good_res.status == |src|::PARSE_OK && good_res.max_depth == 1u64);
-
-    // Negative streaming parse + truncated diagnostic buffer twin (tests consolidated `append_bytes`).
+    require_true(|src|::validate_source_encoding("use a.omg;") in |src|::SourceEncoding::Valid);
     let bad_src: [u8; 5] = [97u8, 10u8, 98u8, 255u8, 99u8];
-    let bad_res: |src|::ParseSourceOutcome = |src|::parse_source_bytes_streaming(@bad_src[..], @mutable workspace.delimiter_stack[..]);
-    require_true(!bad_res.ok && bad_res.status == |src|::PARSE_ERR_INVALID_UTF8 && bad_res.line == 2u64 && bad_res.column == 2u64);
+    let bad_res: |src|::EncodingError = match |src|::validate_source_encoding(@bad_src[..]) {
+        |src|::SourceEncoding::Invalid { diagnostic } -> diagnostic,
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(bad_res.line == 2u64 && bad_res.column == 2u64);
 
     let full_len: u64 = |src|::format_parse_diagnostic("f.omg", bad_res, @mutable workspace.out_buf[..]);
     require_true(|strm|::spans_eq(@workspace.out_buf[..], 0u64, full_len, "f.omg:2:2: invalid UTF-8 (bytes 3..4)", 0u64, 37u64));
