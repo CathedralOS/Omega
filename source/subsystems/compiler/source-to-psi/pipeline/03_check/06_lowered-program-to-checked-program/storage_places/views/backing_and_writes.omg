@@ -392,9 +392,7 @@ public data PayloadBackingResolutionResult [copy] {
 }
 
 public data ViewWriteOperationInput [copy] {
-    is_indexed_view_access: bool;
-    has_stored_value: bool;
-    operation_kind: u64;
+    operation: |view_cells|::IndexedViewOperation;
     obligation_is_operation_safety: bool;
     has_captured_access_cell: bool;
     is_call_operation: bool;
@@ -3246,9 +3244,10 @@ public machine resolve_payload_backings(
 public machine classify_view_write_operation(
     input: ViewWriteOperationInput
 ) -> u64 {
-    match input.is_indexed_view_access && input.has_stored_value {
+    let access: |view_cells|::ViewAccess = |view_cells|::indexed_view_access(input.operation);
+    match access.stored_value != 0 {
         true -> {
-            let is_wide_byte_write: bool = input.operation_kind == |view_cells|::OP_BYTE_SEQ_WRITE && input.obligation_is_operation_safety;
+            let is_wide_byte_write: bool = input.operation.kind == |view_cells|::OP_BYTE_SEQ_WRITE && input.obligation_is_operation_safety;
             match !is_wide_byte_write && input.has_captured_access_cell {
                 true -> WRITE_ROUTE_CAPTURED_CELL_DIRECT,
                 false -> WRITE_ROUTE_PAYLOAD_INVALIDATION
