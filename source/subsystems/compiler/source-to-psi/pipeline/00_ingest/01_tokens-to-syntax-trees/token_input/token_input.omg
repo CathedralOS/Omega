@@ -236,8 +236,12 @@ public machine cursor_source_span_until(
     }
 }
 
+data ScanScope [copy] {
+    case Input;
+    case LeadingGroup;
+}
+
 // Return the raw token offset from the cursor, including intervening trivia.
-// Check for a match before consuming a delimiter at the current depth.
 public machine find_top_level_punctuation(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
@@ -245,9 +249,33 @@ public machine find_top_level_punctuation(
 ) -> OptionalTokenOffset {
     let limit: u64 = token_limit(stream, cursor.end);
     match cursor.pos < limit && |cm|::compact_is_punctuation(delimiter_code) {
-        true -> scan(stream, cursor.pos, cursor.pos, limit, delimiter_code, 0u64, 0u64, 0u64),
+        true -> scan_top_level(stream, cursor.pos, limit, delimiter_code, ScanScope::Input),
         false -> OptionalTokenOffset { found: false, offset: 0u64 }
     }
+}
+
+// A comma in a call such as ready(a, b) cannot start a tuple pattern.
+public machine leading_paren_group_has_top_level_comma(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> bool {
+    let limit: u64 = token_limit(stream, cursor.end);
+    match cursor.pos < limit && stream.kinds[cursor.pos] == PUNCT_LEFT_PAREN {
+        true -> scan_top_level(stream, cursor.pos + 1u64, limit, PUNCT_COMMA, ScanScope::LeadingGroup).found,
+        false -> false
+    }
+}
+
+machine scan_top_level(
+    stream: @|cm|::CompactTokenStream,
+    start: u64,
+    limit: u64,
+    delimiter_code: u8,
+    scope: ScanScope
+) -> OptionalTokenOffset
+    requires start <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+{
+    scan(stream, start, start, limit, delimiter_code, scope, 0u64, 0u64, 0u64)
 
     machine scan(
         stream: @|cm|::CompactTokenStream,
@@ -255,6 +283,7 @@ public machine find_top_level_punctuation(
         token_index: u64,
         limit: u64,
         delimiter_code: u8,
+        scope: ScanScope,
         paren_depth: u64,
         bracket_depth: u64,
         brace_depth: u64
@@ -267,17 +296,21 @@ public machine find_top_level_punctuation(
             true -> {
                 let code: u8 = stream.kinds[token_index];
                 transition |cm|::compact_is_punctuation(code) {
-                    false -> scan(stream, start, token_index + 1u64, limit, delimiter_code, paren_depth, bracket_depth, brace_depth),
+                    false -> scan(stream, start, token_index + 1u64, limit, delimiter_code, scope, paren_depth, bracket_depth, brace_depth),
                     true -> {
-                        transition code == delimiter_code && (paren_depth | bracket_depth | brace_depth) == 0u64 {
-                            true -> OptionalTokenOffset { found: true, offset: token_index - start },
-                            false ->
+                        transition {
+                            code == delimiter_code && (paren_depth | bracket_depth | brace_depth) == 0u64 ->
+                                OptionalTokenOffset { found: true, offset: token_index - start },
+                            code == PUNCT_RIGHT_PAREN && paren_depth == 0u64 && (scope in ScanScope::LeadingGroup) ->
+                                OptionalTokenOffset { found: false, offset: 0u64 },
+                            _ ->
                                 scan(
                                     stream,
                                     start,
                                     token_index + 1u64,
                                     limit,
                                     delimiter_code,
+                                    scope,
                                     next_depth(paren_depth, code, PUNCT_LEFT_PAREN, PUNCT_RIGHT_PAREN),
                                     next_depth(bracket_depth, code, PUNCT_LEFT_BRACKET, PUNCT_RIGHT_BRACKET),
                                     next_depth(brace_depth, code, PUNCT_LEFT_BRACE, PUNCT_RIGHT_BRACE)

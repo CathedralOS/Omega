@@ -358,9 +358,12 @@ fn parse_components<'tokens, 'source, T>(
 where
     T: FromDispatchComponent,
 {
-    if input.at_punctuation(PunctuationKind::LeftParen)
-        && (allow_wildcard || input.leading_paren_group_has_top_level_comma())
-    {
+    let parenthesized = if allow_wildcard {
+        input.at_punctuation(PunctuationKind::LeftParen)
+    } else {
+        input.leading_paren_group_has_top_level_comma()
+    };
+    if parenthesized {
         let input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
         let (values, input) =
             parse_components_after_open_paren(syntax_trees, input, allow_wildcard)?;

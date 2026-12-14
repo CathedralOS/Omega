@@ -1172,8 +1172,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     let start = input;
                     let input = input.take_keyword(KeywordKind::Match, "match")?;
                     let subjectless = input.at_punctuation(PunctuationKind::LeftBrace);
-                    let tuple = input.at_punctuation(PunctuationKind::LeftParen)
-                        && input.leading_paren_group_has_top_level_comma();
+                    let tuple = input.leading_paren_group_has_top_level_comma();
                     let state = Box::new(MatchFrame {
                         start,
                         subjects: Vec::new(),

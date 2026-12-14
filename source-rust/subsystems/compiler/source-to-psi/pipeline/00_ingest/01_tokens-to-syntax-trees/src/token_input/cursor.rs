@@ -392,31 +392,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn leading_paren_group_has_top_level_comma(&self) -> bool {
-        const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
-
-        let mut paren_depth = 0usize;
-        let mut bracket_depth = 0usize;
-        let mut brace_depth = 0usize;
-        for &code in self.compact_kinds() {
-            match code {
-                LEFT_PAREN => paren_depth += 1,
-                RIGHT_PAREN => {
-                    paren_depth = paren_depth.saturating_sub(1);
-                    if paren_depth == 0 {
-                        return false;
-                    }
-                }
-                LEFT_BRACKET => bracket_depth += 1,
-                RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
-                LEFT_BRACE => brace_depth += 1,
-                RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
-                COMMA if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 => {
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        false
+        crate::token_input::delimiters::leading_paren_group_has_top_level_comma(
+            self.compact_kinds(),
+        )
     }
 
     pub(crate) fn take_contextual(self, name: &str) -> Result<Self, ParseError> {

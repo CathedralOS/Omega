@@ -31,8 +31,8 @@ public machine classify_dispatch_row_path(
     match {
         subject_count == 1u64 && is_decomposition -> ROW_PATH_DECOMPOSITION,
         subject_count >= 2u64 && starts_with_lparen -> ROW_PATH_TUPLE_PATTERN,
-        subject_count == 0u64 && !leading_paren_has_comma -> ROW_PATH_SUBJECTLESS_SINGLE,
-        subject_count == 0u64 -> ROW_PATH_SUBJECTLESS_TUPLE,
+        subject_count == 0u64 && starts_with_lparen && leading_paren_has_comma -> ROW_PATH_SUBJECTLESS_TUPLE,
+        subject_count == 0u64 -> ROW_PATH_SUBJECTLESS_SINGLE,
         subject_count == 1u64 && !starts_with_lparen -> ROW_PATH_SINGLE_VALUE,
         _ -> ROW_PATH_MULTI_VALUE
     }
