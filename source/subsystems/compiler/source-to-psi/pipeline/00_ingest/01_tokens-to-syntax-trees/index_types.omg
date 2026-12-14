@@ -1271,7 +1271,7 @@ public machine scan_const(
     ) -> u64
         requires start_i < |lex|::TOK_LAST
     {
-        let semi_i: u64 = |icor|::const_initializer_end(src, ts, start_i, t_l > 0, prog);
+        let semi_i: u64 = |icor|::const_initializer_end(src, ts, start_i, t_l > 0, syntax_only, prog);
         transition {
             semi_i <= start_i || semi_i >= |lex|::TOK_LAST -> 0,
             syntax_only -> {

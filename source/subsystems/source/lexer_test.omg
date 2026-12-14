@@ -154,7 +154,7 @@ machine test_lex_neg_bad_int_literals(
     let s1: [u8; 2] = "0x";
     let s2: [u8; 3] = "0b2";
     let s3: [u8; 3] = "0o8";
-    let s4: [u8; 5] = "42u65";
+    let s4: [u8; 5] = "42u09";
     let s5: [u8; 5] = "0x_u8";
     let s6: [u8; 3] = "0u0";
     let s7: [u8; 4] = "0u08";
@@ -391,6 +391,60 @@ machine lex_int_radix_and_suffixes(
     crashes? Trap
 {
     require_true(test_lex_int_radix_and_suffixes(ts));
+}
+
+machine lex_literal_carriers(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    compact("7u8", 7, |lex|::INT_SUF_U8, ts);
+    compact("0xffu32", 255, |lex|::INT_SUF_U32, ts);
+    compact("0b101i64", 5, |lex|::INT_SUF_I64, ts);
+    compact("0XDEADi32", 57005, |lex|::INT_SUF_I32, ts);
+    compact("0O77u", 63, |lex|::INT_SUF_U, ts);
+    compact("0B101i", 5, |lex|::INT_SUF_I, ts);
+    compact("7u", 7, |lex|::INT_SUF_U, ts);
+    compact("7i", 7, |lex|::INT_SUF_I, ts);
+    compact("7i63", 7, |lex|::INT_SUF_IW_BASE + 63, ts);
+    wide("42u65", 2, 65, false, ts);
+    wide("7u257", 1, 257, false, ts);
+    wide("0x_01i18446744073709551615", 5, 18446744073709551615, true, ts);
+    require_true(!|lex|::lex_slice("7u18446744073709551616", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
+    require_true(!|lex|::lex_slice("7u0", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
+    require_true(!|lex|::lex_slice("7u08", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
+    require_true(!|lex|::lex_slice("7usize", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
+    require_true(!|lex|::lex_slice("7q8", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
+    require_true(|lex|::lex_slice("3.0 3.0f32 3.0f64", ts) && ts.count == 3);
+
+    machine compact(
+        src: @[u8],
+        value: u64,
+        tag: u8,
+        ts: @mutable |lex|::TokenStream
+    )
+        crashes? Trap
+    {
+        require_true(|lex|::lex_slice(src, ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_INT);
+        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, 0, src.length);
+        require_true(parsed.ok && parsed.val == value && parsed.suf_kind == tag);
+    }
+    machine wide(
+        src: @[u8],
+        digits: u64,
+        width: u64,
+        negative_allowed: bool,
+        ts: @mutable |lex|::TokenStream
+    )
+        crashes? Trap
+    {
+        require_true(|lex|::lex_slice(src, ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_INT);
+        let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(src, ts.tokens[1]);
+        require_true(suffix.length <= src.length && src.length - suffix.length == digits && suffix.width == width && suffix.is_signed == negative_allowed);
+        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, 0, src.length);
+        require_true(!parsed.ok && parsed.suf_kind == |lex|::INT_SUF_NONE);
+    }
 }
 
 machine lex_neg_bad_int_literals(

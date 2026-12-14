@@ -176,6 +176,9 @@ public data Token [copy] {
 public const ERR_INTEGER: u16 = 1;
 public const ERR_INTEGER_SUFFIX: u16 = 2;
 public const ERR_QUOTED_TICK: u16 = 3;
+public const ERR_FLOAT: u16 = 4;
+public const ERR_FLOAT_SUFFIX: u16 = 5;
+public const ERR_RETIRED_REAL: u16 = 6;
 
 public data TokenStream {
     // Caller-read output (valid only when ok == true):
@@ -530,166 +533,165 @@ public machine hex_digit_val(
     }
 }
 
-machine parse_suffix_kind(
+// The source spelling can name any positive u64 width. Length zero means
+// no valid suffix. With a suffix, width zero denotes bare u or i.
+public data IntegerSuffix [copy] {
+    length: u64;
+    width: u64;
+    is_signed: bool;
+}
+
+machine no_suffix(
+) -> IntegerSuffix {
+    IntegerSuffix { length: 0, width: 0, is_signed: false }
+}
+
+machine suffix_at(
     src: @[u8],
     start: u64,
-    len: u64
-) -> u8 {
-    transition {
-        start >= 1000000000 -> INT_SUF_NONE,
-        len == 1 && start + 1 <= src.length -> suf1(src, start),
-        len == 2 && start + 2 <= src.length -> suf2(src, start),
-        len == 3 && start + 3 <= src.length -> suf3(src, start),
-        _ -> INT_SUF_NONE
+    end: u64
+) -> IntegerSuffix {
+    transition start < end && end <= src.length && end - start <= 21 && (src[start] == 117 || src[start] == 105) {
+        true -> {
+            let signed: bool = src[start] == 105;
+            transition {
+                start + 1 == end -> IntegerSuffix { length: 1, width: 0, is_signed: signed },
+                start + 1 < end && src[start + 1] != 48 -> {
+                    let width: u64 = width_digits(src, start + 1, end, 0);
+                    transition width != 0 {
+                        true -> IntegerSuffix { length: end - start, width: width, is_signed: signed },
+                        _ -> no_suffix()
+                    }
+                },
+                _ -> no_suffix()
+            }
+        },
+        _ -> no_suffix()
     }
-    machine suf1(
+
+    machine width_digits(
         src: @[u8],
-        s: u64
-    ) -> u8
-        requires s < 1000000000, s + 1 <= src.length
+        i: u64,
+        end: u64,
+        acc: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        terminates by end - i
     {
-        let b0: u8 = src[s];
-        transition {
-            b0 == 117 -> INT_SUF_U,
-            b0 == 105 -> INT_SUF_I,
-            _ -> INT_SUF_NONE
-        }
-    }
-    machine suf2(
-        src: @[u8],
-        s: u64
-    ) -> u8
-        requires s < 1000000000, s + 2 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let ok_d: bool = b1 >= 49 && b1 <= 57; // '1'..'9' (reject u0/i0)
-        let w: u8 = match ok_d {
-            true -> b1 - 48,
-            _ -> 0
-        };
-        transition {
-            b0 == 117 && b1 == 56 -> INT_SUF_U8,
-            b0 == 105 && b1 == 56 -> INT_SUF_I8,
-            b0 == 117 && ok_d -> (INT_SUF_UW_BASE + w),
-            b0 == 105 && ok_d -> (INT_SUF_IW_BASE + w),
-            _ -> INT_SUF_NONE
-        }
-    }
-    machine suf3(
-        src: @[u8],
-        s: u64
-    ) -> u8
-        requires s < 1000000000, s + 3 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let b2: u8 = src[s + 2];
-        let ok_d: bool = b1 >= 49 && b1 <= 54 && b2 >= 48 && b2 <= 57; // '10'..'69' (no leading 0)
-        let w: u8 = match ok_d {
-            true -> (b1 - 48) * 10 + (b2 - 48),
-            _ -> 0
-        };
-        transition {
-            b0 == 117 && b1 == 49 && b2 == 54 -> INT_SUF_U16,
-            b0 == 117 && b1 == 51 && b2 == 50 -> INT_SUF_U32,
-            b0 == 117 && b1 == 54 && b2 == 52 -> INT_SUF_U64,
-            b0 == 105 && b1 == 49 && b2 == 54 -> INT_SUF_I16,
-            b0 == 105 && b1 == 51 && b2 == 50 -> INT_SUF_I32,
-            b0 == 105 && b1 == 54 && b2 == 52 -> INT_SUF_I64,
-            b0 == 117 && ok_d && w >= 10 && w <= 64 -> (INT_SUF_UW_BASE + w),
-            b0 == 105 && ok_d && w >= 10 && w <= 64 -> (INT_SUF_IW_BASE + w),
-            _ -> INT_SUF_NONE
+        transition i < end {
+            true -> {
+                let next: ParsedInt = acc_radix_byte(acc, 10, src[i]);
+                transition next.ok {
+                    true -> width_digits(src, i + 1, end, next.val),
+                    _ -> 0
+                }
+            },
+            _ -> acc
         }
     }
 }
-// Syntax needs the validated suffix even when the magnitude is wider
-// than parse_int_span can represent. Reuse the lexer's width rules.
+
+// Only compact evaluation depends on the byte-sized tags.
+machine compact_suffix(
+    suffix: IntegerSuffix
+) -> u8 {
+    let w: u64 = suffix.width;
+    transition {
+        suffix.length == 0 || w > 64 -> INT_SUF_NONE,
+        suffix.is_signed ->
+            match w {
+                0 -> INT_SUF_I,
+                8 -> INT_SUF_I8,
+                16 -> INT_SUF_I16,
+                32 -> INT_SUF_I32,
+                64 -> INT_SUF_I64,
+                _ -> INT_SUF_IW_BASE + (w as u8)
+            },
+        _ ->
+            match w {
+                0 -> INT_SUF_U,
+                8 -> INT_SUF_U8,
+                16 -> INT_SUF_U16,
+                32 -> INT_SUF_U32,
+                64 -> INT_SUF_U64,
+                _ -> INT_SUF_UW_BASE + (w as u8)
+            }
+    }
+}
+
+// On a validated token, look back at most one sign and 20 digits.
+// This is independent of the magnitude and does not copy the spelling.
+public machine integer_suffix(
+    src: @[u8],
+    token: Token
+) -> IntegerSuffix {
+    transition token.kind == TOK_INT && token.start <= src.length && token.len <= src.length - token.start {
+        true -> find(src, token.start, token.start + token.len, token.start + token.len),
+        _ -> no_suffix()
+    }
+
+    machine find(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> IntegerSuffix
+        requires i <= end, end <= src.length
+        terminates by i
+    {
+        transition i > 0 && i - 1 > start && end - i < 21 {
+            true ->
+                match is_digit(src[i - 1]) {
+                    true -> find(src, start, i - 1, end),
+                    _ -> suffix_at(src, i - 1, end)
+                },
+            _ -> no_suffix()
+        }
+    }
+}
+
 public machine integer_suffix_length(
     src: @[u8],
     token: Token
 ) -> u64 {
-    transition token.kind == TOK_INT && token.start <= src.length && token.len <= src.length - token.start {
-        true -> {
-            let end: u64 = token.start + token.len;
-            match {
-                token.len > 1 && end >= 1 && parse_suffix_kind(src, end - 1, 1) != INT_SUF_NONE -> 1,
-                token.len > 2 && end >= 2 && parse_suffix_kind(src, end - 2, 2) != INT_SUF_NONE -> 2,
-                token.len > 3 && end >= 3 && parse_suffix_kind(src, end - 3, 3) != INT_SUF_NONE -> 3,
-                _ -> 0
-            }
-        },
-        _ -> 0
+    let suffix: IntegerSuffix = integer_suffix(src, token);
+    suffix.length
+}
+
+machine prefix_radix(
+    p: u8
+) -> u64 {
+    transition {
+        p == 120 || p == 88 -> 16,
+        p == 98 || p == 66 -> 2,
+        p == 111 || p == 79 -> 8,
+        _ -> 10
     }
 }
 
-// Validate decimal, 0x, 0b, 0o integer spellings with `_` separators and optional u8/u16/u32/u64 suffix.
-machine validate_int_token(
+machine integer_error(
     src: @[u8],
     start: u64,
-    len: u64
-) -> bool {
+    end: u64
+) -> u16
+    requires start < end, end <= src.length
+{
+    let radix: u64 = match start + 1 < end && src[start] == 48 {
+        true -> prefix_radix(src[start + 1]),
+        _ -> 10
+    };
     transition {
-        len == 1 && start < src.length -> val1(src, start),
-        len == 2 && start < 1000000000 && start + 2 <= src.length -> val2(src, start),
-        len > 0 && start <= src.length && len <= src.length - start -> check_prefix(src, start, start + len),
-        _ -> false
+        radix != 10 && start + 1 < end -> walk(src, start + 2, end, radix, false),
+        _ -> walk(src, start, end, 10, false)
     }
-    machine val1(
-        src: @[u8],
-        s: u64
-    ) -> bool
-        requires s < src.length
-    {
-        src[s] >= 48 && src[s] <= 57
-    }
-    machine val2(
-        src: @[u8],
-        s: u64
-    ) -> bool
-        requires s < 1000000000, s + 2 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        transition b0 >= 48 && b0 <= 57 && b1 >= 48 && b1 <= 57 {
-            true -> true,
-            _ -> check_prefix(src, s, s + 2)
-        }
-    }
-    machine check_prefix(
-        src: @[u8],
-        start: u64,
-        end: u64
-    ) -> bool
-        requires start < end, end <= src.length
-    {
-        transition start + 1 < end && src[start] == 48 {
-            true -> pick_radix(src, start, end),
-            _ -> walk(src, start, end, 10, false)
-        }
-    }
-    machine pick_radix(
-        src: @[u8],
-        start: u64,
-        end: u64
-    ) -> bool
-        requires start < end, start + 1 < end, end <= src.length
-    {
-        let p: u8 = src[start + 1];
-        transition {
-            p == 120 -> walk(src, start + 2, end, 16, false), // '0x'
-            p == 98 -> walk(src, start + 2, end, 2, false), // '0b'
-            p == 111 -> walk(src, start + 2, end, 8, false), // '0o'
-            _ -> walk(src, start, end, 10, false)
-        }
-    }
+
     machine walk(
         src: @[u8],
         i: u64,
         end: u64,
         radix: u64,
         has_digit: bool
-    ) -> bool
+    ) -> u16
         requires i <= end, end <= src.length
         terminates by end - i
     {
@@ -699,11 +701,22 @@ machine validate_int_token(
                 transition {
                     b == 95 -> walk(src, i + 1, end, radix, has_digit),
                     is_radix_digit(b, radix) -> walk(src, i + 1, end, radix, true),
-                    b == 117 || b == 105 -> (has_digit && parse_suffix_kind(src, i, end - i) != INT_SUF_NONE),
-                    _ -> false
+                    !has_digit || is_digit(b) -> ERR_INTEGER,
+                    b == 117 || b == 105 -> {
+                        let suffix: IntegerSuffix = suffix_at(src, i, end);
+                        transition suffix.length > 0 {
+                            true -> 0,
+                            _ -> ERR_INTEGER_SUFFIX
+                        }
+                    },
+                    _ -> ERR_INTEGER_SUFFIX
                 }
             },
-            _ -> has_digit
+            _ ->
+                match has_digit {
+                    true -> 0,
+                    _ -> ERR_INTEGER
+                }
         }
     }
 }
@@ -784,12 +797,10 @@ public machine parse_int_span(
     ) -> ParsedInt
         requires start < end, start + 1 < end, end <= src.length
     {
-        let p: u8 = src[start + 1];
-        transition {
-            p == 120 -> walk(src, start + 2, end, 16, 0, false),
-            p == 98 -> walk(src, start + 2, end, 2, 0, false),
-            p == 111 -> walk(src, start + 2, end, 8, 0, false),
-            _ -> walk(src, start, end, 10, 0, false)
+        let radix: u64 = prefix_radix(src[start + 1]);
+        transition radix == 10 {
+            true -> walk(src, start, end, 10, 0, false),
+            _ -> walk(src, start + 2, end, radix, 0, false)
         }
     }
     machine walk(
@@ -826,7 +837,7 @@ public machine parse_int_span(
     ) -> ParsedInt
         requires i < end, end <= src.length
     {
-        let sk: u8 = parse_suffix_kind(src, i, end - i);
+        let sk: u8 = compact_suffix(suffix_at(src, i, end));
         transition has_digit && sk != INT_SUF_NONE {
             true -> ParsedInt { val: acc, suf_kind: sk, ok: true },
             _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
@@ -862,27 +873,6 @@ public machine parse_float_suffix_kind(
     }
 }
 
-machine is_non_decimal_prefix(
-    src: @[u8],
-    start: u64,
-    end: u64
-) -> bool {
-    transition start < 1000000000 && start + 1 < end && end <= src.length {
-        true -> chk(src, start),
-        _ -> false
-    }
-    machine chk(
-        src: @[u8],
-        start: u64
-    ) -> bool
-        requires start < 1000000000, start + 1 < src.length
-    {
-        let b0: u8 = src[start];
-        let b1: u8 = src[start + 1];
-        b0 == 48 && (b1 == 120 || b1 == 98 || b1 == 111) // 0x, 0b, 0o
-    }
-}
-
 machine shl_w(
     x: u64,
     k: u64
@@ -904,21 +894,21 @@ machine add_w(
 }
 
 // Validate a decimal/scientific float token with optional `f32`/`f64` suffix.
-machine validate_float_token(
+machine float_error(
     src: @[u8],
     start: u64,
     len: u64
-) -> bool {
+) -> u16 {
     transition len > 0 && start <= src.length && len <= src.length - start {
         true -> walk_int(src, start, start + len, false),
-        _ -> false
+        _ -> ERR_FLOAT
     }
     machine walk_int(
         src: @[u8],
         i: u64,
         end: u64,
         has_d: bool
-    ) -> bool
+    ) -> u16
         requires i <= end, end <= src.length
         terminates by end - i
     {
@@ -930,10 +920,10 @@ machine validate_float_token(
                     b >= 48 && b <= 57 -> walk_int(src, i + 1, end, true),
                     b == 46 && has_d -> walk_frac(src, i + 1, end, false),
                     (b == 101 || b == 69) && has_d -> start_exp(src, i + 1, end),
-                    _ -> false
+                    _ -> ERR_FLOAT
                 }
             },
-            _ -> false
+            _ -> ERR_FLOAT
         }
     }
     machine walk_frac(
@@ -941,7 +931,7 @@ machine validate_float_token(
         i: u64,
         end: u64,
         has_fd: bool
-    ) -> bool
+    ) -> u16
         requires i <= end, end <= src.length
         terminates by end - i
     {
@@ -952,30 +942,34 @@ machine validate_float_token(
                     b == 95 -> walk_frac(src, i + 1, end, has_fd),
                     b >= 48 && b <= 57 -> walk_frac(src, i + 1, end, true),
                     (b == 101 || b == 69) && has_fd -> start_exp(src, i + 1, end),
-                    b == 102 && has_fd -> (parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE),
-                    _ -> false
+                    has_fd -> suffix_error(src, i, end),
+                    _ -> ERR_FLOAT
                 }
             },
-            _ -> has_fd
+            _ ->
+                match has_fd {
+                    true -> 0,
+                    _ -> ERR_FLOAT
+                }
         }
     }
     machine start_exp(
         src: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> u16
         requires i <= end, end <= src.length
     {
         transition i < end {
             true -> check_sign(src, i, end),
-            _ -> false
+            _ -> ERR_FLOAT
         }
     }
     machine check_sign(
         src: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> u16
         requires i < end, end <= src.length
     {
         let b: u8 = src[i];
@@ -989,7 +983,7 @@ machine validate_float_token(
         i: u64,
         end: u64,
         has_ed: bool
-    ) -> bool
+    ) -> u16
         requires i <= end, end <= src.length
         terminates by end - i
     {
@@ -999,11 +993,28 @@ machine validate_float_token(
                 transition {
                     b == 95 -> walk_exp(src, i + 1, end, has_ed),
                     b >= 48 && b <= 57 -> walk_exp(src, i + 1, end, true),
-                    b == 102 && has_ed -> (parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE),
-                    _ -> false
+                    has_ed -> suffix_error(src, i, end),
+                    _ -> ERR_FLOAT
                 }
             },
-            _ -> has_ed
+            _ ->
+                match has_ed {
+                    true -> 0,
+                    _ -> ERR_FLOAT
+                }
+        }
+    }
+    machine suffix_error(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u16
+        requires i < end, end <= src.length
+    {
+        transition {
+            parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE -> 0,
+            end >= 4 && end - i == 4 && (src[i] == 114 || src[i] == 82) && src[end - 3] == 101 && src[end - 2] == 97 && src[end - 1] == 108 -> ERR_RETIRED_REAL,
+            _ -> ERR_FLOAT_SUFFIX
         }
     }
 }
@@ -2383,12 +2394,11 @@ machine scan(
         transition {
             c >= 48 && c <= 57 && idx + 1 < src.length -> check_int(src, start, idx + 1),
             c >= 48 && c <= 57 -> emit_int(src, start, idx + 1),
-            c == 46 && !is_non_decimal_prefix(src, start, idx) && idx + 1 < src.length && is_digit(src[idx + 1]) -> check_float_frac(src, start, idx + 1),
-            (c == 101 || c == 69) && !is_non_decimal_prefix(src, start, idx) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) ->
-                check_float_exp_start(src, start, idx + 2),
-            (c == 101 || c == 69) && !is_non_decimal_prefix(src, start, idx) -> check_float_exp_start(src, start, idx + 1),
-            is_alpha_u && idx + 1 < src.length -> check_int(src, start, idx + 1),
-            is_alpha_u -> emit_int(src, start, idx + 1),
+            c == 46 && idx + 1 < src.length && is_digit(src[idx + 1]) -> check_float_frac(src, start, idx + 1),
+            (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> check_float_exp_start(src, start, idx + 2),
+            (c == 101 || c == 69) -> check_float_exp_start(src, start, idx + 1),
+            c == 95 && idx + 1 < src.length -> check_int(src, start, idx + 1),
+            is_alpha_u -> emit_int(src, start, ident_end(src, idx + 1)),
             _ -> emit_int(src, start, idx)
         }
     }
@@ -2444,9 +2454,10 @@ machine scan(
         requires start <= end, end <= src.length
     {
         let len: u64 = end - start;
-        transition validate_float_token(src, start, len) {
+        let issue: u16 = float_error(src, start, len);
+        transition issue == 0 {
             true -> emit_step(start, end, TOK_FLOAT),
-            _ -> fail_step(start)
+            _ -> LexStep { status: STEP_FAIL, kind: issue, start: start, end: end }
         }
     }
     machine emit_int(
@@ -2456,16 +2467,13 @@ machine scan(
     ) -> LexStep
         requires start <= end, end <= src.length
     {
-        let len: u64 = end - start;
-        transition {
-            len == 1 || validate_int_token(src, start, len) -> emit_step(start, end, TOK_INT),
-            is_non_decimal_prefix(src, start, end) -> LexStep { status: STEP_FAIL, kind: ERR_INTEGER, start: start, end: end },
-            _ -> LexStep {
-                    status: STEP_FAIL,
-                    kind: ERR_INTEGER_SUFFIX,
-                    start: start,
-                    end: end
-                }
+        let issue: u16 = match start < end && end - start > 1 {
+            true -> integer_error(src, start, end),
+            _ -> 0
+        };
+        transition issue == 0 {
+            true -> emit_step(start, end, TOK_INT),
+            _ -> LexStep { status: STEP_FAIL, kind: issue, start: start, end: end }
         }
     }
 

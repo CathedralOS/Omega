@@ -1001,6 +1001,24 @@ machine index_contextual_import_names(
     require_true(!|index|::scan_file("use {self}/a.omg;", ts, prog) && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 }
 
+machine index_wide_integer_syntax(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::parse_file("const X = 42u65;", ts, prog) && prog.decl_count == 1);
+    require_true(prog.decls[1].ret_type_start == 12 && prog.decls[1].ret_type_len == 3);
+    require_true(prog.decls[1].alias_type_start == 10 && prog.decls[1].alias_type_len == 5);
+    require_true(|index|::parse_file("const X = 18446744073709551616i18446744073709551615;", ts, prog));
+    require_true(prog.decls[1].ret_type_start == 30 && prog.decls[1].ret_type_len == 21 && prog.decls[1].alias_type_len == 41);
+    require_true(|index|::parse_file("const X = (1 + 0XFEu257); machine f() { 1i128 }", ts, prog));
+    require_true(!|index|::scan_file("const X = 42u65;", ts, prog) && prog.err_kind == |tables|::CHK_WIDTH_OVER_LIMIT && prog.err_pos == 10 && prog.err_len == 5);
+    require_true(!|index|::scan_file("const X: u8 = 1u8 + 1u257;", ts, prog) && prog.err_kind == |tables|::CHK_WIDTH_OVER_LIMIT);
+}
+
 machine index_constant_diagnostics(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1023,6 +1041,11 @@ machine index_constant_diagnostics(
     reject("const X = a[1 as u8<2,3];", |tables|::PARSE_STATIC_ARGUMENT, |lex|::TOK_EOF, 22, 1, ts, prog);
     reject("const X = 1f32;", |tables|::PARSE_INTEGER_SUFFIX, |lex|::TOK_EOF, 10, 4, ts, prog);
     reject("const X = 0x;", |tables|::PARSE_INTEGER_LITERAL, |lex|::TOK_EOF, 10, 2, ts, prog);
+    reject("const X = 0x80u08;", |tables|::PARSE_INTEGER_SUFFIX, |lex|::TOK_EOF, 10, 7, ts, prog);
+    reject("const X = 3.0e;", |tables|::PARSE_FLOAT_LITERAL, |lex|::TOK_EOF, 10, 4, ts, prog);
+    reject("const X = 3.0f16;", |tables|::PARSE_FLOAT_SUFFIX, |lex|::TOK_EOF, 10, 6, ts, prog);
+    reject("const X = 3.0real;", |tables|::PARSE_RETIRED_REAL, |lex|::TOK_EOF, 10, 7, ts, prog);
+    reject("const X = 3.0Real;", |tables|::PARSE_RETIRED_REAL, |lex|::TOK_EOF, 10, 7, ts, prog);
     require_true(!|index|::parse_file("const X = 1u8 +", ts, prog) && prog.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && prog.err_pos == 15
         && prog.err_len == 0);
     require_true(|index|::parse_file("const X = 1u8;", ts, prog) && prog.err_parse == 0 && prog.err_token == 0 && prog.err_len == 0);

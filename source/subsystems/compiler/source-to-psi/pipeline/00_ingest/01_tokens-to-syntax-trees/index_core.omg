@@ -1009,6 +1009,7 @@ public machine const_initializer_end(
     ts: @|lex|::TokenStream,
     first: u64,
     annotated: bool,
+    syntax_only: bool,
     prog: @mutable |pops|::ProgramArena
 ) -> u64
     requires first < |lex|::TOK_LAST
@@ -1016,7 +1017,7 @@ public machine const_initializer_end(
     mutable delimiters: BodyDelimiters;
     start_body(@mutable delimiters);
     delimiters.previous = |lex|::TOK_EQ;
-    walk(src, ts, first, first, !annotated, 0, @mutable delimiters, prog)
+    walk(src, ts, first, first, !annotated, syntax_only, 0, @mutable delimiters, prog)
 
     machine walk(
         src: @[u8],
@@ -1024,6 +1025,7 @@ public machine const_initializer_end(
         first: u64,
         cur: u64,
         anonymous: bool,
+        syntax_only: bool,
         angles: u16,
         delimiters: @mutable BodyDelimiters,
         prog: @mutable |pops|::ProgramArena
@@ -1065,6 +1067,7 @@ public machine const_initializer_end(
             cur >= |lex|::TOK_LAST -> fail_zero(prog, tok_start(ts, first)),
             _ -> {
                 let token: |lex|::Token = ts.tokens[cur];
+                let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(src, token);
                 let next_angles: u16 = match top {
                     true -> type_angles(delimiters, angles, k),
                     _ -> angles
@@ -1087,9 +1090,13 @@ public machine const_initializer_end(
                         0
                     },
                     finish -> cur,
+                    !syntax_only && suffix.width > 64 -> {
+                        _ = |pops|::fail_program_span(prog, |ptab|::CHK_WIDTH_OVER_LIMIT, token.start, token.len);
+                        0
+                    },
                     !check_initializer_token(ts, cur, src.length, delimiters, angles, prog) -> 0,
                     !accept_body_token(delimiters, k) -> fail_zero(prog, token.start),
-                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token), next_angles, delimiters, prog)
+                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token, suffix.length), syntax_only, next_angles, delimiters, prog)
                 }
             }
         }
@@ -1097,11 +1104,12 @@ public machine const_initializer_end(
 
     machine anonymous_part(
         src: @[u8],
-        token: |lex|::Token
+        token: |lex|::Token,
+        suffix_length: u64
     ) -> bool {
         let k: u16 = token.kind;
         transition {
-            k == |lex|::TOK_INT -> |lex|::integer_suffix_length(src, token) == 0,
+            k == |lex|::TOK_INT -> suffix_length == 0,
             k == |lex|::TOK_FLOAT && token.start <= src.length && token.len <= src.length - token.start && token.len >= 3 ->
                 |lex|::parse_float_suffix_kind(src, token.start + token.len - 3, 3) == |lex|::FLT_SUF_NONE,
             _ ->
@@ -4229,6 +4237,9 @@ public machine fail_lex_at(
     transition issue {
         |lex|::ERR_INTEGER_SUFFIX -> fail_parse(prog, |ptab|::PARSE_INTEGER_SUFFIX, token),
         |lex|::ERR_INTEGER -> fail_parse(prog, |ptab|::PARSE_INTEGER_LITERAL, token),
+        |lex|::ERR_FLOAT -> fail_parse(prog, |ptab|::PARSE_FLOAT_LITERAL, token),
+        |lex|::ERR_FLOAT_SUFFIX -> fail_parse(prog, |ptab|::PARSE_FLOAT_SUFFIX, token),
+        |lex|::ERR_RETIRED_REAL -> fail_parse(prog, |ptab|::PARSE_RETIRED_REAL, token),
         |lex|::ERR_QUOTED_TICK -> expected_expression(prog, token),
         _ -> |arena|::fail_program(prog, pos)
     }
