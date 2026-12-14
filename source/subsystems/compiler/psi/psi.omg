@@ -944,36 +944,7 @@ machine declared_domain_bit(
         alias_length: u64
     ) -> bool {
         let import_index: u64 = |program_arena|::find_file_import(source_bytes, program, owner_file, alias_start, alias_length);
-        transition import_index > 0 && import_index < |program_arena|::MAX_IMPORTS {
-            true -> check_numeric_policy_path(source_bytes, program, import_index),
-            _ -> false
-        }
-        machine check_numeric_policy_path(
-            source_bytes: @[u8],
-            program: @|program_ops|::ProgramArena,
-            import_index: u64
-        ) -> bool
-            requires import_index < |program_arena|::MAX_IMPORTS
-        {
-            let root_start: u64 = program.mods.imp_root_start[import_index];
-            let root_length: u64 = program.mods.imp_root_len[import_index];
-            let relative_start: u64 = match program.mods.imp_rel_len[import_index] > 0 {
-                true -> program.mods.imp_rel_start[import_index],
-                _ -> program.imports[import_index].path_start
-            };
-            let relative_length: u64 = match program.mods.imp_rel_len[import_index] > 0 {
-                true -> program.mods.imp_rel_len[import_index],
-                _ -> program.imports[import_index].path_len
-            };
-            let expected_root: [u8; 5] = "omega";
-            let expected_relative: [u8; 40] = "language/core/numeric/numeric_policy.omg";
-            span_equals_literal(source_bytes, root_start, root_length, @expected_root[..]) && span_equals_literal(
-                source_bytes,
-                relative_start,
-                relative_length,
-                @expected_relative[..]
-            )
-        }
+        |program_ops|::is_core_module_import(source_bytes, program, owner_file, import_index, "language/core/numeric/numeric_policy.omg")
     }
 }
 
@@ -2416,15 +2387,6 @@ machine spans_equal(
     right_length: u64
 ) -> bool {
     |psi_domains|::spans_equal(source_bytes, left_start, left_length, right_start, right_length)
-}
-
-machine span_equals_literal(
-    source_bytes: @[u8],
-    span_start: u64,
-    span_length: u64,
-    literal_bytes: @[u8]
-) -> bool {
-    |psi_domains|::span_equals_literal(source_bytes, span_start, span_length, literal_bytes)
 }
 
 public machine domain_carrier_matches(
