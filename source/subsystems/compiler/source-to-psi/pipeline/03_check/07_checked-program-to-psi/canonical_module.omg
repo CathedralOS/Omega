@@ -5225,10 +5225,57 @@ machine check_struct_index_read_elem_type(
     }
 }
 
+machine resolve_operand_fact(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    val_id: u64
+) -> |canon|::PublishedOperandFact {
+    transition val_id == 0u64 || val_id >= |psi|::MAX_VALS {
+        true -> |canon|::operand_fact_unknown(),
+        _ -> {
+            let di: u64 = ir.vals[val_id].def_inst;
+            let is_const_inst: bool = di > 0u64 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_CONST_INT;
+            transition {
+                is_const_inst -> {
+                    let mag: u64 = ir.insts[di].imm;
+                    let neg: u8 = match ir.insts[di].arg0 != 0u64 && mag != 0u64 {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    |canon|::PublishedOperandFact {
+                        is_const: true,
+                        has_bounds: true,
+                        lo_neg: neg,
+                        lo_mag: mag,
+                        hi_neg: neg,
+                        hi_mag: mag
+                    }
+                },
+                ir.block_count == 1u64 && cs.val_known[val_id] == 1u8 -> {
+                    let lo_neg: u8 = cs.val_lo_neg[val_id];
+                    let lo_mag: u64 = cs.val_lo[val_id];
+                    let hi_neg: u8 = cs.val_hi_neg[val_id];
+                    let hi_mag: u64 = cs.val_hi[val_id];
+                    |canon|::PublishedOperandFact {
+                        is_const: lo_neg == hi_neg && lo_mag == hi_mag,
+                        has_bounds: true,
+                        lo_neg: lo_neg,
+                        lo_mag: lo_mag,
+                        hi_neg: hi_neg,
+                        hi_mag: hi_mag
+                    }
+                },
+                _ -> |canon|::operand_fact_unknown()
+            }
+        }
+    }
+}
+
 machine lower_struct_index_read(
     module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
     frame: @mutable ScalarFrame,
     sframe: @mutable StructFrame,
     at: u64,
@@ -5244,6 +5291,7 @@ machine lower_struct_index_read(
         _ -> {
             let idx_pub: u64 = frame.values[idx_v];
             let idx_st: |scalar|::ScalarType = map_scalar_type(prog, ir.vals[idx_v].type_id);
+            let idx_fact: |canon|::PublishedOperandFact = resolve_operand_fact(ir, cs, idx_v);
             let is_owned_direct: bool = !sframe.place_is_ref[pid] && sframe.place_access[pid] == |sfield|::TAG_ACCESS_OWNED;
             let setup_ok: bool = idx_pub != 0u64 && is_fixed_int_scalar(idx_st) && match is_owned_direct {
                 true -> ensure_local_established(module, frame, sframe, ir, pid, true),
@@ -5283,13 +5331,14 @@ machine lower_struct_index_read(
                                                         count_a: path.seg_count,
                                                         ..
                                                     };
-                                                    transition emit_struct_op_scalar(module, frame, dst, st, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal(
+                                                    transition emit_struct_op_scalar(module, frame, dst, st, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal_with_facts(
                                                             @mutable module.input,
                                                             frame.machine_id,
                                                             ob_id,
                                                             idx_pub,
                                                             idx_st,
-                                                            tgt.array_length
+                                                            tgt.array_length,
+                                                            idx_fact
                                                         ) {
                                                         true -> {
                                                             frame.next_obligation = ob_id + 1u64;
@@ -5319,13 +5368,14 @@ machine lower_struct_index_read(
                                                         ..
                                                     };
                                                     let new_pid: u64 = emit_struct_op_result(module, frame, sframe, tgt.elem_stid, sop, 0u64, 0u64);
-                                                    transition new_pid != 0u64 && |canon|::canonical_push_runtime_index_seal(
+                                                    transition new_pid != 0u64 && |canon|::canonical_push_runtime_index_seal_with_facts(
                                                             @mutable module.input,
                                                             frame.machine_id,
                                                             ob_id,
                                                             idx_pub,
                                                             idx_st,
-                                                            tgt.array_length
+                                                            tgt.array_length,
+                                                            idx_fact
                                                         ) {
                                                         true -> {
                                                             sframe.val_struct_place[dst] = new_pid;
@@ -5355,6 +5405,7 @@ machine lower_struct_index_write(
     module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
     frame: @mutable ScalarFrame,
     sframe: @mutable StructFrame,
     at: u64,
@@ -5370,6 +5421,7 @@ machine lower_struct_index_write(
         _ -> {
             let idx_pub: u64 = frame.values[idx_v];
             let idx_st: |scalar|::ScalarType = map_scalar_type(prog, ir.vals[idx_v].type_id);
+            let idx_fact: |canon|::PublishedOperandFact = resolve_operand_fact(ir, cs, idx_v);
             let is_owned_direct: bool = !sframe.place_is_ref[pid] && sframe.place_access[pid] == |sfield|::TAG_ACCESS_OWNED;
             let setup_ok: bool = idx_pub != 0u64 && is_fixed_int_scalar(idx_st) && match is_owned_direct {
                 true -> ensure_local_established(module, frame, sframe, ir, pid, true),
@@ -5419,13 +5471,14 @@ machine lower_struct_index_write(
                                                         count_a: path.seg_count,
                                                         ..
                                                     };
-                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal(
+                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal_with_facts(
                                                             @mutable module.input,
                                                             frame.machine_id,
                                                             ob_id,
                                                             idx_pub,
                                                             idx_st,
-                                                            tgt.array_length
+                                                            tgt.array_length,
+                                                            idx_fact
                                                         ) {
                                                         true -> {
                                                             frame.next_obligation = ob_id + 1u64;
@@ -5464,13 +5517,14 @@ machine lower_struct_index_write(
                                                         count_b: 1u32,
                                                         ..
                                                     };
-                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal(
+                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal_with_facts(
                                                             @mutable module.input,
                                                             frame.machine_id,
                                                             ob_id,
                                                             idx_pub,
                                                             idx_st,
-                                                            tgt.array_length
+                                                            tgt.array_length,
+                                                            idx_fact
                                                         ) {
                                                         true -> {
                                                             frame.next_obligation = ob_id + 1u64;
@@ -6069,7 +6123,7 @@ public machine canonical_stage03_append_checked(
                 let track_ranks: bool = spec.promises.termination && flow.cyclic;
                 let first_rblk: u64 = module.input.ranked_block_count;
                 let first_redge: u64 = module.input.ranked_edge_count;
-                let ok: bool = lower_blocks(module, prog, ir, @flow, @mutable frame, reach_mask, track_ranks, 1);
+                let ok: bool = lower_blocks(module, prog, ir, cs, @flow, @mutable frame, reach_mask, track_ranks, 1);
                 let end: u64 = module.input.blocks.count;
                 let ranks_ok: bool = match ok && track_ranks {
                     true -> finalize_ranked_component(module, prog, ir, @flow, first_rblk, first_redge, @mutable spec),
@@ -6243,7 +6297,7 @@ public machine canonical_stage03_append_checked(
                         let track_ranks: bool = spec.promises.termination && flow.cyclic;
                         let first_rblk: u64 = module.input.ranked_block_count;
                         let first_redge: u64 = module.input.ranked_edge_count;
-                        let ok: bool = lower_structural_blocks(module, prog, ir, @flow, @mutable frame, @mutable sframe, reach_mask, track_ranks, 1u64);
+                        let ok: bool = lower_structural_blocks(module, prog, ir, cs, @flow, @mutable frame, @mutable sframe, reach_mask, track_ranks, 1u64);
                         let end_blk: u64 = module.input.blocks.count;
                         let end_pl: u64 = module.input.structural_place_count;
                         let end_be: u64 = module.input.block_ext_count;
@@ -6945,6 +6999,7 @@ public machine canonical_stage03_append_checked(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
         sframe: @mutable StructFrame,
@@ -6959,7 +7014,7 @@ public machine canonical_stage03_append_checked(
         transition {
             id > ir.block_count -> true,
             id >= |psi|::MAX_BLOCKS -> false,
-            !flow.reached[id] -> lower_structural_blocks(module, prog, ir, flow, frame, sframe, reach_mask, track_ranks, id + 1u64),
+            !flow.reached[id] -> lower_structural_blocks(module, prog, ir, cs, flow, frame, sframe, reach_mask, track_ranks, id + 1u64),
             index >= |scalar|::MAX_BLOCKS || index > 4294967295u64 -> false,
             _ -> {
                 let block: |psi|::Block = ir.blocks[id];
@@ -7035,6 +7090,7 @@ public machine canonical_stage03_append_checked(
                     module,
                     prog,
                     ir,
+                    cs,
                     flow,
                     frame,
                     sframe,
@@ -7098,7 +7154,7 @@ public machine canonical_stage03_append_checked(
                                 row.op_count = ocnt;
                                 module.input.blocks.rows[index] = row;
                                 module.input.blocks.count = index + 1u64;
-                                lower_structural_blocks(module, prog, ir, flow, frame, sframe, reach_mask, track_ranks, id + 1u64)
+                                lower_structural_blocks(module, prog, ir, cs, flow, frame, sframe, reach_mask, track_ranks, id + 1u64)
                             },
                             _ -> false
                         }
@@ -7112,6 +7168,7 @@ public machine canonical_stage03_append_checked(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
         sframe: @mutable StructFrame,
@@ -7215,8 +7272,8 @@ public machine canonical_stage03_append_checked(
                     ins.op == |psi|::OP_DEREF_FIELD_READ -> lower_struct_field_read(module, prog, ir, frame, sframe, at, ins, true),
                     ins.op == |psi|::OP_FIELD_WRITE -> lower_struct_field_write(module, prog, ir, frame, sframe, at, end, ins, false),
                     ins.op == |psi|::OP_DEREF_FIELD_WRITE -> lower_struct_field_write(module, prog, ir, frame, sframe, at, end, ins, true),
-                    ins.op == |psi|::OP_INDEX_READ -> lower_struct_index_read(module, prog, ir, frame, sframe, at, ins),
-                    ins.op == |psi|::OP_INDEX_WRITE -> lower_struct_index_write(module, prog, ir, frame, sframe, at, ins),
+                    ins.op == |psi|::OP_INDEX_READ -> lower_struct_index_read(module, prog, ir, cs, frame, sframe, at, ins),
+                    ins.op == |psi|::OP_INDEX_WRITE -> lower_struct_index_write(module, prog, ir, cs, frame, sframe, at, ins),
                     ins.op == |psi|::OP_MAKE_CASE -> lower_struct_make_case(module, ir, frame, sframe, ins),
                     ins.op == |psi|::OP_CASE_PAYLOAD -> lower_struct_case_payload(module, prog, ir, frame, sframe, at, ins),
                     ins.op == |psi|::OP_MOVE -> lower_struct_move(module, prog, ir, frame, sframe, at, ins),
@@ -7226,10 +7283,10 @@ public machine canonical_stage03_append_checked(
                     ins.op == |psi|::OP_DEREF_WRITE -> lower_struct_deref_prim(module, prog, ir, frame, sframe, ins, true),
                     ins.op == |psi|::OP_CALL -> lower_struct_call(module, prog, ir, frame, sframe, at, ins),
                     ins.op == |psi|::OP_GET_TAG -> false,
-                    _ -> lower_op(module, prog, ir, frame, ins, flow.kinds[at])
+                    _ -> lower_op(module, prog, ir, cs, frame, ins, flow.kinds[at])
                 };
                 transition ok {
-                    true -> lower_structural_insts(module, prog, ir, flow, frame, sframe, blk_refs, blk_rank, want_rank, at + 1u64, end),
+                    true -> lower_structural_insts(module, prog, ir, cs, flow, frame, sframe, blk_refs, blk_rank, want_rank, at + 1u64, end),
                     _ -> false
                 }
             }
@@ -8653,6 +8710,7 @@ public machine canonical_stage03_append_checked(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
         reach_mask: u64,
@@ -8666,7 +8724,7 @@ public machine canonical_stage03_append_checked(
         transition {
             id > ir.block_count -> true,
             id >= |psi|::MAX_BLOCKS -> false,
-            !flow.reached[id] -> lower_blocks(module, prog, ir, flow, frame, reach_mask, track_ranks, id + 1),
+            !flow.reached[id] -> lower_blocks(module, prog, ir, cs, flow, frame, reach_mask, track_ranks, id + 1),
             index >= |scalar|::MAX_BLOCKS -> false,
             _ -> {
                 let block: |psi|::Block = ir.blocks[id];
@@ -8685,7 +8743,7 @@ public machine canonical_stage03_append_checked(
                 let want_rank: bool = track_ranks && flow.in_cycle[id];
                 mutable blk_rank: BlockRankState;
                 let ok: bool = (id == 1 || transfer(module, prog, ir, @flow.inputs[id], frame, true, 0)) && block.first_inst <= |psi|::MAX_INSTS
-                    && lower_insts(module, prog, ir, flow, frame, @mutable blk_rank, want_rank, block.first_inst, block.term_inst) && lower_exit(
+                    && lower_insts(module, prog, ir, cs, flow, frame, @mutable blk_rank, want_rank, block.first_inst, block.term_inst) && lower_exit(
                     module,
                     prog,
                     ir,
@@ -8708,7 +8766,7 @@ public machine canonical_stage03_append_checked(
                         row.op_count = ops - row.first_op;
                         module.input.blocks.rows[index] = row;
                         module.input.blocks.count = index + 1;
-                        lower_blocks(module, prog, ir, flow, frame, reach_mask, track_ranks, id + 1)
+                        lower_blocks(module, prog, ir, cs, flow, frame, reach_mask, track_ranks, id + 1)
                     },
                     _ -> false
                 }
@@ -8962,6 +9020,7 @@ public machine canonical_stage03_append_checked(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
         blk_rank: @mutable BlockRankState,
@@ -9020,10 +9079,10 @@ public machine canonical_stage03_append_checked(
                         frame.places[ins.dst] = frame.values[ins.arg0];
                         frame.places[ins.dst] != 0
                     },
-                    _ -> lower_op(module, prog, ir, frame, ins, flow.kinds[at])
+                    _ -> lower_op(module, prog, ir, cs, frame, ins, flow.kinds[at])
                 };
                 transition ok {
-                    true -> lower_insts(module, prog, ir, flow, frame, blk_rank, want_rank, at + 1, end),
+                    true -> lower_insts(module, prog, ir, cs, flow, frame, blk_rank, want_rank, at + 1, end),
                     _ -> false
                 }
             }
@@ -9053,6 +9112,7 @@ public machine canonical_stage03_append_checked(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
         frame: @mutable ScalarFrame,
         ins: |psi|::Inst,
         op_tag: u8
@@ -9074,11 +9134,13 @@ public machine canonical_stage03_append_checked(
             _ -> {
                 let lv: u64 = frame.values[ins.arg0];
                 let rv: u64 = frame.values[ins.arg1];
+                let l_fact: |canon|::PublishedOperandFact = resolve_operand_fact(ir, cs, ins.arg0);
+                let r_fact: |canon|::PublishedOperandFact = resolve_operand_fact(ir, cs, ins.arg1);
                 transition lv != 0u64 && rv != 0u64 {
                     false -> false,
                     _ -> {
                         let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp { op_tag: op_tag, id_a: lv, id_b: rv, id_c: ob_id, .. };
-                        transition emit_struct_op_scalar(module, frame, ins.dst, st, sop, 0u64, 0u64) && |canon|::canonical_push_safety_int_seal(
+                        transition emit_struct_op_scalar(module, frame, ins.dst, st, sop, 0u64, 0u64) && |canon|::canonical_push_safety_int_seal_with_facts(
                                 @mutable module.input,
                                 frame.machine_id,
                                 ob_id,
@@ -9086,7 +9148,9 @@ public machine canonical_stage03_append_checked(
                                 lv,
                                 rv,
                                 left_t,
-                                right_t
+                                right_t,
+                                l_fact,
+                                r_fact
                             ) {
                             true -> {
                                 frame.next_obligation = ob_id + 1u64;
@@ -9104,6 +9168,7 @@ public machine canonical_stage03_append_checked(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
         frame: @mutable ScalarFrame,
         ins: |psi|::Inst,
         kind: u8
@@ -9112,7 +9177,7 @@ public machine canonical_stage03_append_checked(
             true -> {
                 let op_tag: u8 = safety_binary_int_op_tag(ins);
                 transition op_tag != 0u8 {
-                    true -> lower_safety_binary_int_op(module, prog, ir, frame, ins, op_tag),
+                    true -> lower_safety_binary_int_op(module, prog, ir, cs, frame, ins, op_tag),
                     _ -> false
                 }
             },
