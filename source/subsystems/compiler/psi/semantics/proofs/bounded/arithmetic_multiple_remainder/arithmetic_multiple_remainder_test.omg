@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -72,6 +71,11 @@ public machine test_numeral_ring_fast_paths()
     assert_true(|mr|::numeral_add_route(9i64, 0i64) == |mr|::ADD_ROUTE_ZERO_RIGHT);
     assert_true(|mr|::numeral_add_route(9i64, -9i64) == |mr|::ADD_ROUTE_CANCEL_ZERO);
     assert_true(|mr|::numeral_add_route(9i64, 4i64) == |mr|::ADD_ROUTE_BINARY_EVAL);
+    assert_true(|mr|::numeral_add_route(2000000i64, 2000000i64) == |mr|::ADD_ROUTE_BINARY_EVAL);
+    assert_true(|mr|::numeral_add_route(2000000i64, -2000000i64) == |mr|::ADD_ROUTE_CANCEL_ZERO);
+    assert_true(|mr|::numeral_add_route((-9223372036854775807i64 - 1i64), (-9223372036854775807i64 - 1i64)) == |mr|::ADD_ROUTE_BINARY_EVAL);
+    assert_true(|mr|::coeff_divisible_by((-9223372036854775807i64 - 1i64), -1i64));
+    assert_true(|mr|::coeff_divisible_by(2000000i64, 1000000i64));
 
     assert_true(|mr|::numeral_mul_route(0i64, 9i64) == |mr|::MUL_ROUTE_ZERO_LEFT);
     assert_true(|mr|::numeral_mul_route(9i64, 0i64) == |mr|::MUL_ROUTE_ZERO_RIGHT);

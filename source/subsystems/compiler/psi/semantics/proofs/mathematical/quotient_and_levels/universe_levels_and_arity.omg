@@ -63,13 +63,18 @@ machine max_u64(
     }
 }
 
-machine add_u64_clamped(
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
     a: u64,
     b: u64
-) -> u64 {
-    match a > 4294967295u64 || b > 4294967295u64 {
-        true -> 4294967295u64,
-        false -> a + b
+) -> CheckedU64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> CheckedU64 { ok: true, value: a + b },
+        false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
@@ -124,8 +129,7 @@ machine record_param_sorted_at(
                         true -> {
                             entries[idx] = NormalLevelEntry { param: param, offset: offset };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     count
                 },
@@ -323,8 +327,17 @@ machine normal_form_step(
                             let node: LevelNode = nodes[node_idx64];
                             match node.tag {
                                 0u8 -> {
-                                    let val: u64 = add_u64_clamped(node.value as u64, item.offset);
-                                    normal_form_step(nodes, entries, stack, next_sp, max_u64(constant, val), max_param_offset, param_count, rem_w)
+                                    let val: CheckedU64 = checked_add_u64(node.value as u64, item.offset);
+                                    match val.ok {
+                                        true ->
+                                            normal_form_step(nodes, entries, stack, next_sp, max_u64(constant, val.value), max_param_offset, param_count, rem_w),
+                                        false -> NormalLevel {
+                                                ok: false,
+                                                constant: 0u64,
+                                                max_param_offset: 0u64,
+                                                param_count: 0u64
+                                            }
+                                    }
                                 },
                                 1u8 -> {
                                     let next_count: u64 = record_param_sorted_at(entries, param_count, 0u64, node.value, item.offset);
@@ -352,13 +365,11 @@ machine normal_form_step(
                                     match node.left < node_idx {
                                         true -> {
                                             let wl: u64 = dag_weight(node.left);
-                                            match wl < w {
+                                            let next_off: CheckedU64 = checked_add_u64(item.offset, 1u64);
+                                            match wl < w && next_off.ok {
                                                 true -> {
                                                     let diff: u64 = w - wl;
-                                                    stack[next_sp] = LevelWorkItem {
-                                                        node_idx: node.left,
-                                                        offset: add_u64_clamped(item.offset, 1u64)
-                                                    };
+                                                    stack[next_sp] = LevelWorkItem { node_idx: node.left, offset: next_off.value };
                                                     normal_form_step(
                                                         nodes,
                                                         entries,
@@ -694,8 +705,7 @@ machine clear_seen_words(
     terminates by seen.length - idx
 {
     match idx == seen.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             seen[idx] = 0u64;
             clear_seen_words(seen, idx + 1u64)

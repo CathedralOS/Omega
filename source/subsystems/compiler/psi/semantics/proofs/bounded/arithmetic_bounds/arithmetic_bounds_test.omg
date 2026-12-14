@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -75,4 +74,21 @@ public machine test_direct_saturating_and_wrapping_additive_gates()
     assert_true(!|ab|::direct_wrapping_additive_admissible(false, false, 0i64, 255i64, 10i64, 220i64, 20i64, 50i64, 270i64));
     assert_true(|ab|::direct_wrapping_additive_admissible(true, true, -128i64, 127i64, 10i64, 40i64, 5i64, 20i64, -10i64));
     assert_true(|ab|::direct_wrapping_additive_admissible(true, false, -128i64, 127i64, 10i64, 40i64, 5i64, 20i64, 35i64));
+
+    // Negative twins: large values and i64 overflow fail closed instead of clamping to 0.
+    assert_true(!|ab|::direct_wrapping_additive_admissible(false, false, -100i64, 100i64, 2000000i64, 2000000i64, 1i64, 1i64, 0i64));
+    assert_true(!|ab|::direct_wrapping_additive_admissible(
+        false,
+        false,
+        (-9223372036854775807i64 - 1i64),
+        9223372036854775807i64,
+        9223372036854775807i64,
+        9223372036854775807i64,
+        1i64,
+        1i64,
+        0i64
+    ));
+    assert_true(!|ab|::direct_saturating_binary_admissible(false, false, -100i64, 100i64, 9223372036854775807i64, 1i64, 0i64));
+    let wr_ov: |ab|::WrapOutcome = |ab|::wrap_range_numeral(9223372036854775807i64, 10i64, 0i64);
+    assert_true(wr_ov.path == |ab|::WRAP_PATH_REJECTED);
 }

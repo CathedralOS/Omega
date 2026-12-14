@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -70,6 +69,18 @@ public machine test_universe_levels_and_parameter_arity()
     require_true(!|ula|::level_leq(@nodes[..], 5u32, 4u32, @mutable lbuf[..], @mutable rbuf[..]));
     require_true(|ula|::level_leq(@nodes[..], 2u32, 6u32, @mutable lbuf[..], @mutable rbuf[..]));
     require_true(|ula|::level_leq(@nodes[..], 6u32, 9u32, @mutable lbuf[..], @mutable rbuf[..]));
+
+    // Universe monotonicity above u32::MAX: Succ(Succ(u32::MAX)) > Succ(u32::MAX) > u32::MAX.
+    let big_nodes: [|ula|::LevelNode; 3] = [
+        |ula|::LevelNode { tag: 0u8, value: 4294967295u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 1u32, right: 0u32 }
+    ];
+    require_true(!|ula|::levels_equal(@big_nodes[..], 2u32, 0u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|ula|::level_leq(@big_nodes[..], 0u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|ula|::level_leq(@big_nodes[..], 1u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::level_leq(@big_nodes[..], 2u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::level_leq(@big_nodes[..], 2u32, 0u32, @mutable lbuf[..], @mutable rbuf[..]));
 
     // Pruned universe_parameter_arity: closed root 0 returns 0 immediately,
     // polymorphic root 2 visits live polymorphic child 3 (arity 3) and skips closed child 1.

@@ -32,18 +32,6 @@ public data SortedPair [copy] {
     second: u64;
 }
 
-machine clamp_add_i64(
-    a: i64,
-    b: i64
-) -> i64 {
-    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
-        true -> {
-            a + b
-        },
-        false -> 0i64
-    }
-}
-
 machine var_bit(
     var_id: u64
 ) -> u64 {
@@ -83,11 +71,14 @@ public machine coeff_divisible_by(
     coeff: i64,
     divisor: i64
 ) -> bool {
-    transition divisor >= -1000000i64 && divisor <= 1000000i64 && divisor != 0i64 && coeff >= -1000000i64 && coeff <= 1000000i64 {
-        true -> {
-            (coeff % divisor) == 0i64
-        },
-        false -> false
+    transition divisor == 0i64 {
+        true -> false,
+        false -> {
+            transition divisor == -1i64 {
+                true -> true,
+                false -> (coeff % divisor) == 0i64
+            }
+        }
     }
 }
 
@@ -170,7 +161,7 @@ public machine numeral_add_route(
             transition b == 0i64 {
                 true -> ADD_ROUTE_ZERO_RIGHT,
                 false -> {
-                    transition clamp_add_i64(a, b) == 0i64 {
+                    transition a != (-9223372036854775807i64 - 1i64) && b == 0i64 - a {
                         true -> ADD_ROUTE_CANCEL_ZERO,
                         false -> ADD_ROUTE_BINARY_EVAL
                     }

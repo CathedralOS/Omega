@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -38,14 +37,21 @@ public machine test_direct_shift_and_four_corner_mul()
 
     // Four-corner multiply intervals & deduplication.
     let c4: |smq|::FourCornerMul = |smq|::eval_four_corner_mul(-3i64, 5i64, -2i64, 4i64);
-    assert_true(c4.min_val == -12i64 && c4.max_val == 20i64 && c4.unique_corners == 4u64);
+    assert_true(c4.valid && c4.min_val == -12i64 && c4.max_val == 20i64 && c4.unique_corners == 4u64);
     let c1: |smq|::FourCornerMul = |smq|::eval_four_corner_mul(7i64, 7i64, 3i64, 3i64);
-    assert_true(c1.min_val == 21i64 && c1.max_val == 21i64 && c1.unique_corners == 1u64);
+    assert_true(c1.valid && c1.min_val == 21i64 && c1.max_val == 21i64 && c1.unique_corners == 1u64);
+    let c_lg: |smq|::FourCornerMul = |smq|::eval_four_corner_mul(20000i64, 20000i64, 20000i64, 20000i64);
+    assert_true(c_lg.valid && c_lg.min_val == 400000000i64 && c_lg.max_val == 400000000i64);
+    let c_ov: |smq|::FourCornerMul = |smq|::eval_four_corner_mul(9223372036854775807i64, 9223372036854775807i64, 2i64, 2i64);
+    assert_true(!c_ov.valid);
 
     assert_true(|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_WRAPPING, true, -128i64, 127i64, c4, -12i64));
     assert_true(!|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_WRAPPING, true, -10i64, 127i64, c4, -12i64));
     assert_true(|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_SATURATING, true, -10i64, 127i64, c4, -10i64));
     assert_true(|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_EXACT, false, -128i64, 127i64, c4, 25i64));
+    assert_true(!|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_EXACT, false, -128i64, 127i64, c_ov, 0i64));
+    assert_true(!|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_WRAPPING, false, -128i64, 127i64, c_ov, 0i64));
+    assert_true(!|smq|::direct_mul_goal_admissible(99u64, false, -128i64, 127i64, c4, 25i64));
 }
 
 public machine test_direct_quotient_eight_way_dispatch()
@@ -66,8 +72,10 @@ public machine test_direct_quotient_eight_way_dispatch()
     assert_true(|smq|::classify_direct_quotient_bound(true, 2i64, -20i64, -8i64, -4i64, -2i64) == |smq|::QUOT_NEG_LOWER);
     assert_true(|smq|::classify_direct_quotient_bound(true, -4i64, -9i64, 0i64, -4i64, -2i64) == |smq|::QUOT_NEG_LOWER_STRICT);
 
-    // Zero-crossing divisor rejected.
+    // Zero-crossing divisor and large/overflowing quotient products rejected.
     assert_true(|smq|::classify_direct_quotient_bound(true, 0i64, 0i64, 10i64, -1i64, 2i64) == |smq|::QUOT_REJECTED);
+    assert_true(|smq|::classify_direct_quotient_bound(false, -20000i64, -100i64, -1i64, 2i64, 2i64) == |smq|::QUOT_REJECTED);
+    assert_true(|smq|::classify_direct_quotient_bound(false, (-9223372036854775807i64 - 1i64), -100i64, -1i64, 2i64, 2i64) == |smq|::QUOT_REJECTED);
 }
 
 public machine test_signed_eval_add_and_wrap_headroom()
@@ -82,10 +90,15 @@ public machine test_signed_eval_add_and_wrap_headroom()
     assert_true(|smq|::rem_eval_add_route(8i64, -5i64) == |smq|::EVAL_ADD_POS_NEG_GT);
     assert_true(|smq|::rem_eval_add_route(3i64, -5i64) == |smq|::EVAL_ADD_POS_NEG_LT);
     assert_true(|smq|::rem_eval_add_route(-5i64, 8i64) == |smq|::EVAL_ADD_NEG_POS_COMM);
+    assert_true(|smq|::rem_eval_add_route(5i64, -2000000i64) == |smq|::EVAL_ADD_POS_NEG_LT);
+    assert_true(|smq|::rem_eval_add_route(5i64, (-9223372036854775807i64 - 1i64)) == |smq|::EVAL_ADD_POS_NEG_LT);
 
     // Wrapping headroom: +10 on [0, 255] needs upper bound <= 245; -10 needs lower bound >= 10.
     assert_true(|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, false, false, 0i64, true, 245i64));
     assert_true(!|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, false, false, 0i64, true, 246i64));
     assert_true(|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, true, true, 10i64, false, 0i64));
     assert_true(!|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, true, true, 9i64, false, 0i64));
+    // Large/overflowing deltas fail closed instead of clamping delta to 0.
+    assert_true(!|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 2000000i64, true, true, 10i64, false, 0i64));
+    assert_true(!|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, (-9223372036854775807i64 - 1i64), true, true, 10i64, false, 0i64));
 }
