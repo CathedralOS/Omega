@@ -964,7 +964,7 @@ machine find_member_arr_stride(
         terminates?
     {
         let m: |ptab|::Member = prog.members[slot];
-        transition m.name_len == pat.length && span_matches(src, m.name_start, m.name_len, pat) {
+        transition plan_name_matches(src, m.name_start, m.name_len, pat) {
             true -> read_st(prog, m.type_id as u64, fb),
             _ -> walk_s(src, prog, fm, mc, pat, fb, k + 1)
         }
@@ -1046,40 +1046,9 @@ machine find_member_off(
         terminates?
     {
         let m: |ptab|::Member = prog.members[slot];
-        transition m.name_len == pat.length && span_eq_pat(src, m.name_start, m.name_len, pat) {
+        transition plan_name_matches(src, m.name_start, m.name_len, pat) {
             true -> m.byte_offset,
             _ -> walk(src, prog, fm, mc, pat, k + 1)
-        }
-    }
-    machine span_eq_pat(
-        src: @[u8],
-        s: u64,
-        l: u64,
-        pat: @[u8]
-    ) -> bool
-        terminates?
-    {
-        transition s <= src.length && l <= src.length - s && l == pat.length {
-            true -> eq_w(src, s, pat, 0),
-            _ -> false
-        }
-        machine eq_w(
-            src: @[u8],
-            s: u64,
-            pat: @[u8],
-            i: u64
-        ) -> bool
-            requires s <= src.length, pat.length <= src.length - s
-            terminates?
-        {
-            transition i < pat.length && s + i < src.length {
-                true ->
-                    match src[s + i] == pat[i] {
-                        true -> eq_w(src, s, pat, i + 1),
-                        _ -> false
-                    },
-                _ -> true
-            }
         }
     }
 }
@@ -1141,40 +1110,9 @@ machine find_variant_tag(
         terminates?
     {
         let v: |ptab|::Variant = prog.variants[slot];
-        transition v.name_len == pat.length && span_eq_pat_v(src, v.name_start, v.name_len, pat) {
+        transition plan_name_matches(src, v.name_start, v.name_len, pat) {
             true -> (v.tag as u64),
             _ -> walk(src, prog, fv, vc, pat, k + 1)
-        }
-    }
-    machine span_eq_pat_v(
-        src: @[u8],
-        s: u64,
-        l: u64,
-        pat: @[u8]
-    ) -> bool
-        terminates?
-    {
-        transition s <= src.length && l <= src.length - s && l == pat.length {
-            true -> eq_w(src, s, pat, 0),
-            _ -> false
-        }
-        machine eq_w(
-            src: @[u8],
-            s: u64,
-            pat: @[u8],
-            i: u64
-        ) -> bool
-            requires s <= src.length, pat.length <= src.length - s
-            terminates?
-        {
-            transition i < pat.length && s + i < src.length {
-                true ->
-                    match src[s + i] == pat[i] {
-                        true -> eq_w(src, s, pat, i + 1),
-                        _ -> false
-                    },
-                _ -> true
-            }
         }
     }
 }
@@ -1289,39 +1227,9 @@ machine find_variant_field_off(
         terminates?
     {
         let m: |ptab|::Member = prog.members[slot];
-        transition m.name_len == pat.length && eq_p(src, m.name_start, pat) {
+        transition plan_name_matches(src, m.name_start, m.name_len, pat) {
             true -> m.byte_offset,
             _ -> walk_f(src, prog, ff, fc, pat, k + 1)
-        }
-        machine eq_p(
-            src: @[u8],
-            s: u64,
-            pat: @[u8]
-        ) -> bool
-            terminates?
-        {
-            transition s <= src.length && pat.length <= src.length - s {
-                true -> walk_e(src, s, pat, 0),
-                _ -> false
-            }
-            machine walk_e(
-                src: @[u8],
-                s: u64,
-                pat: @[u8],
-                i: u64
-            ) -> bool
-                requires s <= src.length, pat.length <= src.length - s
-                terminates?
-            {
-                transition i < pat.length && s + i < src.length {
-                    true ->
-                        match src[s + i] == pat[i] {
-                            true -> walk_e(src, s, pat, i + 1),
-                            _ -> false
-                        },
-                    _ -> true
-                }
-            }
         }
     }
 }
@@ -1511,6 +1419,23 @@ machine vm_push_frame(
                 _ -> mem_write_u64(vm, addr, av, sz)
             }
         }
+    }
+}
+
+// The stream loader retains a member or case name as its FNV-1a hash
+// when the declaring file leaves the source window. Keep exact spans
+// for resident names, including any that share a hash.
+machine plan_name_matches(
+    src: @[u8],
+    start: u64,
+    length: u64,
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    match length == 0 {
+        true -> start != 0 && name.length > 0 && start == |arena|::fnv1a_span(name, 0, name.length),
+        _ -> span_matches(src, start, length, name)
     }
 }
 
