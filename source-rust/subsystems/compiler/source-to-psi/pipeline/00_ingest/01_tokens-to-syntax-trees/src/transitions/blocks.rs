@@ -1,8 +1,7 @@
-use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::{ExpressionHandle, MatchPattern};
+use syntax_trees::expression::MatchPattern;
 use syntax_trees::statement::{
     DispatchArm, StatementHandle, StatementNode, TableDispatch, TransitionGuardNode,
     TransitionTargetNode,
@@ -18,39 +17,20 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
     let transition_start_cursor = input;
     let input = input.take_keyword(KeywordKind::Transition, "transition")?;
-    let (subjects, after_subjects) = if input.at_punctuation(PunctuationKind::LeftBrace) {
-        (Vec::new(), input)
+    let (captures, after_subjects) = if input.at_punctuation(PunctuationKind::LeftBrace) {
+        (HandleSpan::empty(), input)
     } else {
-        let (expressions, rest) = parse_expression_list_until_punctuation(
-            syntax_trees,
-            input,
+        let (subject_input, rest) = input.split_at_top_level_punctuation(
             PunctuationKind::LeftBrace,
+            "expected transition block delimiter",
         )?;
-        (expressions, rest)
+        (parse_dispatch_subjects(syntax_trees, subject_input)?, rest)
     };
-
-    const INLINE_CAPTURE_CAPACITY: usize = 4;
-    type SubjectCapture = arena::Handle<syntax_trees::expression::MatchSubjectCapture>;
-    let subjects_span = (!subjects.is_empty()).then(|| input.source_span_until(after_subjects));
-    let mut inline_captures = [SubjectCapture::invalid(); INLINE_CAPTURE_CAPACITY];
-    let mut overflow_captures: Vec<SubjectCapture> = Vec::new();
-    let captures: &[SubjectCapture] = if subjects.len() <= INLINE_CAPTURE_CAPACITY {
-        for (slot_index, &subject) in subjects.iter().enumerate() {
-            inline_captures[slot_index] =
-                syntax_trees.expressions.insert_transition_subject(subject);
-        }
-        &inline_captures[..subjects.len()]
-    } else {
-        overflow_captures.reserve(subjects.len());
-        for &subject in &subjects {
-            overflow_captures.push(syntax_trees.expressions.insert_transition_subject(subject));
-        }
-        &overflow_captures
-    };
+    let subjects_span = (!captures.is_empty()).then(|| input.source_span_until(after_subjects));
     let mut input = after_subjects.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut arms = Vec::new();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, captures)?;
+        let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, captures.handles())?;
         let source_span = rest
             .first_source_span()
             .expect("recognized transition arrow has a source token");
@@ -118,10 +98,13 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         ));
     }
     let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    let subjects = if subjects.is_empty() {
+    let subjects = if captures.is_empty() {
         HandleSpan::empty()
     } else {
-        syntax_trees.statements.insert_expression_handles(subjects)
+        let tables = &mut syntax_trees.tables;
+        tables
+            .statements
+            .insert_expression_handles(tables.expressions.transition_subject_values(captures))
     };
     let dispatch = syntax_trees.statements.insert_dispatch(TableDispatch {
         subjects,
@@ -136,21 +119,4 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         HandleSpan::from_parts(syntax_trees.items.append_statement_handle(statement), 1),
         input,
     ))
-}
-
-fn parse_expression_list_until_punctuation<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-    delimiter: PunctuationKind,
-) -> Result<(Vec<ExpressionHandle>, Input<'tokens, 'source>), ParseError> {
-    let (expression_input, rest) =
-        input.split_at_top_level_punctuation(delimiter, "expected transition block delimiter")?;
-    let (expressions, rest_after_expression) =
-        parse_dispatch_subjects(syntax_trees, expression_input)?;
-
-    if !rest_after_expression.is_empty() {
-        return Err(rest_after_expression.error_here("expected transition subject expression"));
-    }
-
-    Ok((expressions, rest))
 }

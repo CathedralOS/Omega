@@ -12,6 +12,7 @@ use crate::declarations::items::{ParsedDeclaration, parse_item};
 use crate::token_input::cursor::Input;
 use source_text::SourceId;
 use std::sync::Arc;
+use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::{ParsedRootItems, SyntaxTrees, item::Item};
 use tokens::TokenStream;
 
@@ -22,6 +23,7 @@ use tokens::TokenStream;
 pub(crate) struct FileContext<'tokens, 'source> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>,
     expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>,
+    transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>,
     types: std::cell::Cell<Vec<types::references::TypeFrame<'tokens, 'source>>>,
     /// Whether the toolchain ships this file, when the caller knows. A
     /// file known to be authored may not declare even a compiler-known

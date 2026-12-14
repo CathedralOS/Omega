@@ -634,6 +634,57 @@ fn parses_trait_machine_contract_clauses() {
 }
 
 #[test]
+fn transition_arms_share_ordered_captures_after_nested_subjects() {
+    use syntax_trees::expression::SubjectCapturePurpose;
+
+    let parsed = crate::tests::parse_source(
+        "machine choose() {
+            transition (first(), match nested() { _ -> second() }, third(), fourth(), fifth()) {
+                (a, b, c, d, e) if ready() -> {},
+                (v, w, x, y, z) -> {}
+            }
+        }",
+    );
+    let machine = crate::tests::root_machine(&parsed, "machine root item");
+    let entry = crate::tests::entry_state_handle(&parsed, machine);
+    let state = parsed.items.state(entry);
+    let dispatch = crate::tests::dispatch(&parsed, parsed.items.statements(state.statements)[0]);
+    let subjects = parsed.statements.expression_handles(dispatch.subjects);
+    let [first, second] = dispatch.arms.as_ref() else {
+        panic!("expected two arms")
+    };
+    assert_eq!(subjects.len(), 5);
+    assert_eq!(first.patterns.len(), subjects.len());
+    assert_eq!(second.patterns.len(), subjects.len());
+    let start = first.patterns[0].capture;
+    for (index, &subject) in subjects.iter().enumerate() {
+        let capture = first.patterns[index].capture;
+        assert_eq!(capture, second.patterns[index].capture);
+        assert_eq!(capture.generation(), start.generation());
+        assert_eq!(capture.arena_index(), start.arena_index() + index as u32);
+        let saved = parsed.expressions.match_subject(capture);
+        assert_eq!(saved.purpose, SubjectCapturePurpose::Transition);
+        assert_eq!(saved.subject, subject);
+    }
+    for (index, name) in [(0, "first"), (2, "third"), (3, "fourth"), (4, "fifth")] {
+        let ExpressionNode::Call(call) = parsed.expressions.expression(subjects[index]) else {
+            panic!("expected call to {name}")
+        };
+        assert_eq!(call.target.as_str(&parsed), name);
+    }
+    let ExpressionNode::Match(nested) = parsed.expressions.expression(subjects[1]) else {
+        panic!("expected the match in the second position")
+    };
+    let [inner] = parsed.expressions.match_captures(*nested) else {
+        panic!("expected one nested capture")
+    };
+    assert_eq!(
+        parsed.expressions.match_subject(*inner).purpose,
+        SubjectCapturePurpose::Match
+    );
+}
+
+#[test]
 fn tuple_transition_keeps_its_guard_on_the_row() {
     use syntax_trees::expression::MatchPattern;
     use syntax_trees::statement::TransitionGuardNode;
