@@ -68,6 +68,41 @@ public machine test_number_flags_ranges_and_quotes()
     check(stream.decoded_bytes[39] == 48u8 && stream.decoded_bytes[40] == 0u8 && stream.decoded_bytes[41] == 10u8);
 }
 
+public machine test_string_cursor_reads_decoded_text_and_raw_bytes()
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens_ir|::CompactTokenStream;
+    let source: @[u8] = "\"\\xC3\\xA9\" \"\\xff\"";
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+    check(result.status == |lexer|::OK && stream.finished);
+    let first: |input|::ParserCursor = |input|::cursor_new(@stream, 7u32);
+    let raw: |input|::ParserCursor = match |input|::take_string(@stream, first) {
+        |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
+            check(byte_start == 0u32 && byte_end == 2u32);
+            check(stream.decoded_bytes[0] == 195u8 && stream.decoded_bytes[1] == 169u8);
+            rest
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |input|::take_string(@stream, raw) {
+        |input|::StringResult::Refused { refusal } -> {
+            check(refusal.kind == |input|::REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED);
+            check(refusal.source_span.source_id == 7u32 && refusal.source_span.start == 11u32 && refusal.source_span.end == 17u32);
+        },
+        _ -> check(false)
+    };
+    transition |input|::take_string_bytes(@stream, raw) {
+        |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
+            check(byte_start == 2u32 && byte_end == 3u32 && stream.decoded_bytes[2] == 255u8);
+            check(rest.pos == rest.end);
+        },
+        _ -> check(false)
+    }
+}
+
 machine refused(
     stream: @mutable |tokens_ir|::CompactTokenStream,
     source: @[u8],
