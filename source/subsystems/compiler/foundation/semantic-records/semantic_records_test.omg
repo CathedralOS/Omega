@@ -690,6 +690,76 @@ public machine test_float_meaning_clauses_validation_and_substitution(
     bufs.fm_src.len = 4u64;
     bufs.fm_src.values[3u64].format = |fm|::FM_FMT_BINARY32;
     require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_FORMAT_MISMATCH);
+
+    // Negative twin 5: invalid format tag, unknown value kind, unknown operand kind, and non-topological re-interning refused.
+    bufs.fm_src.values[3u64].format = 2u8;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_FORMAT_MISMATCH);
+    bufs.fm_src.values[3u64].format = |fm|::FM_FMT_BINARY64;
+    bufs.fm_src.values[3u64].kind = 2u8;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_INVALID_KIND);
+    bufs.fm_src.values[3u64].kind = |fm|::FM_VAL_PROJECTION;
+    bufs.fm_src.values[2u64].operands[1u64].kind = 3u8;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_INVALID_KIND);
+    bufs.fm_src.values[2u64].operands[1u64] = |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 3u32 };
+    require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_ERR_BAD_SLOT_ORDER);
+
+    // Positive twin 3: dense 16-node 4-ary DAG reaches all slots without overflowing pending worklist.
+    bufs.fm_src.values[0u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::FM_VAL_PROJECTION,
+        contract_id: 10u32,
+        format: |fm|::FM_FMT_BINARY64,
+        source_id: 1u32,
+        has_format_param: false,
+        operand_count: 0u8,
+        operands: zero_ops
+    };
+    fill_dense_fm_dag(@mutable bufs.fm_src, 1u64);
+    bufs.fm_src.len = 16u64;
+    bufs.fm_src.left = 14u32;
+    bufs.fm_src.right = 15u32;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_OK);
+
+    machine fill_dense_fm_dag(
+        clause: @mutable |fm|::FloatMeaningClause,
+        slot_index: u64
+    )
+        requires slot_index >= 1u64 && slot_index <= 16u64
+        terminates by 16u64 - slot_index
+    {
+        transition slot_index < 16u64 {
+            true -> {
+                let prev1: u32 = (slot_index - 1u64) as u32;
+                let prev2: u32 = match slot_index >= 2u64 {
+                    true -> (slot_index - 2u64) as u32,
+                    _ -> 0u32
+                };
+                let prev3: u32 = match slot_index >= 3u64 {
+                    true -> (slot_index - 3u64) as u32,
+                    _ -> 0u32
+                };
+                let prev4: u32 = match slot_index >= 4u64 {
+                    true -> (slot_index - 4u64) as u32,
+                    _ -> 0u32
+                };
+                clause.values[slot_index] = |fm|::FloatMeaningValue {
+                    kind: |fm|::FM_VAL_APPLICATION,
+                    contract_id: 20u32 + (slot_index as u32),
+                    format: |fm|::FM_FMT_BINARY64,
+                    source_id: 0u32,
+                    has_format_param: false,
+                    operand_count: 4u8,
+                    operands: [
+                        |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: prev1 },
+                        |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: prev2 },
+                        |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: prev3 },
+                        |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: prev4 }
+                    ]
+                };
+                fill_dense_fm_dag(clause, slot_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_proof_terms_and_clause_identity(
@@ -893,6 +963,21 @@ public machine test_proof_terms_and_clause_identity(
     require_true(|ci|::clause_validate(@bad_topo_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_ERR_NON_TOPOLOGICAL_ARG);
     require_true(|ci|::clause_validate(@case_clause[..], 3u64, 1u32, 2u32) == |ci|::CLAUSE_OK);
     require_true(!|ci|::clause_is_portable(@case_clause[..], 3u64));
+
+    // Negative twins: unknown operand kind, unknown carrier kind, unknown decl kind, and arg_count > 2 refused.
+    mutable bad_op_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_sel_app];
+    bad_op_clause[1u64].operand_kind = 9u8;
+    require_true(|ci|::clause_validate(@bad_op_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_ERR_INVALID);
+    mutable bad_carrier_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_sel_app];
+    bad_carrier_clause[0u64].carrier.kind = 7u8;
+    bad_carrier_clause[1u64].carrier.kind = 7u8;
+    require_true(|ci|::clause_validate(@bad_carrier_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_ERR_INVALID);
+    mutable bad_decl_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_sel_app];
+    bad_decl_clause[1u64].decl_kind = 3u8;
+    require_true(|ci|::clause_validate(@bad_decl_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_ERR_INVALID);
+    mutable bad_argc_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_sel_app];
+    bad_argc_clause[1u64].arg_count = 3u8;
+    require_true(|ci|::clause_validate(@bad_argc_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_ERR_NON_TOPOLOGICAL_ARG);
 
     // Integer subjects eligibility accepts matching non-address integer scalars and rejects addresses.
     let int_carrier: |ci|::ClauseCarrier = |ci|::ClauseCarrier { kind: |ci|::CARRIER_SCALAR_INT, id_or_format: 32u32 };
@@ -1354,6 +1439,32 @@ machine check_fic_validation(
     require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @wrong_proj) == |fic|::FIC_ERR_PROJECTION_MISMATCH);
     require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @wrong_sig) == |fic|::FIC_ERR_SIGNATURE_MISMATCH);
     require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @addr_res) == |fic|::FIC_ERR_ADDRESS_CARRIER);
+
+    // Negative twins: forged unknown semantic op tag (even with self-computed commitment), invalid fixed row,
+    // and invalid integer sign fail closed.
+    let bad_tag_op: |fs|::FloatSemanticOpIdentity = |fs|::FloatSemanticOpIdentity { tag: 4u8, fixed_row: |fs|::NO_FIXED_OP, carrier: i32_carrier };
+    let bad_fixed_op: |fs|::FloatSemanticOpIdentity = |fs|::FloatSemanticOpIdentity {
+        tag: |fs|::OP_ID_FIXED,
+        fixed_row: |fs|::FLOAT_SEMANTIC_FIXED_OP_COUNT,
+        carrier: i32_carrier
+    };
+    require_true(|fs|::float_semantic_op_is_valid(op_i32));
+    require_true(!|fs|::float_semantic_op_is_valid(bad_tag_op));
+    require_true(!|fs|::float_semantic_op_is_valid(bad_fixed_op));
+    require_true(|fs|::operation_signature(bad_tag_op).param_count == 0u8);
+    let forged_contract: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(@mutable bufs.dde, bad_tag_op);
+    let forged_rec: |fic|::FloatIntegerConversionRecord = |fic|::FloatIntegerConversionRecord {
+        source_valid: true,
+        source_scalar: f64_scalar,
+        result_valid: true,
+        result_scalar: i32_scalar,
+        projection: proj64,
+        operation: forged_contract
+    };
+    require_true(|fic|::validate_float_integer_conversion(@mutable bufs.dde, @forged_rec) == |fic|::FIC_ERR_CONTRACT_MISMATCH);
+    mutable bad_sign_scalar: |sc|::ScalarTypeDesc = i32_scalar;
+    bad_sign_scalar.int_sign = 2u8;
+    require_true(|fic|::fixed_integer_type(bad_sign_scalar).status == |fic|::FIC_ERR_RESULT_NOT_INTEGER);
 }
 
 machine check_fic_bounds_and_refinement()
@@ -1710,6 +1821,7 @@ machine check_prop_arena_and_context(
     require_true(|pr|::prop_is_atomic(|pr|::PROP_EQUAL));
     require_true(!|pr|::prop_is_atomic(|pr|::PROP_CONJUNCTION));
     require_true(!|pr|::prop_is_atomic(|pr|::PROP_UNIVERSAL));
+    require_true(!|pr|::prop_is_atomic(15u8));
     require_true(|pr|::prop_kind_rank(|pr|::PROP_TRUTH) == 0u8);
     require_true(|pr|::prop_kind_rank(|pr|::PROP_CONJUNCTION) == 12u8);
     require_true(|pr|::prop_kind_rank(|pr|::PROP_MSR_WRITTEN) == 25u8);
@@ -1726,6 +1838,37 @@ machine check_prop_arena_and_context(
     require_true(|pr|::prop_same_commutative(@bufs.props, 7u64, 4u64));
     require_true(!|pr|::prop_same_commutative(@bufs.props, 4u64, 8u64));
     require_true(!|pr|::prop_same_commutative(@bufs.props, 8u64, 4u64));
+
+    // Nested conjunctions compare children recursively; Universal compares binder_place; unknown kind fails closed.
+    // 9: Conjunction([4, 6]), 10: Conjunction([5, 6]) (equivalent to 9), 11: Conjunction([8, 6]) (distinct from 9).
+    bufs.props.children[9u64] = 4u16;
+    bufs.props.children[10u64] = 6u16;
+    bufs.props.children[11u64] = 5u16;
+    bufs.props.children[12u64] = 6u16;
+    bufs.props.children[13u64] = 8u16;
+    bufs.props.children[14u64] = 6u16;
+    bufs.props.child_len = 15u64;
+    bufs.props.nodes[9u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 9u16, 2u16);
+    bufs.props.nodes[10u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 11u16, 2u16);
+    bufs.props.nodes[11u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 13u16, 2u16);
+    mutable univ_a: |pr|::PropNode = zero_prop_node();
+    univ_a.kind = |pr|::PROP_UNIVERSAL;
+    univ_a.binder_place = 11u64;
+    univ_a.left = 0u16;
+    mutable univ_b: |pr|::PropNode = univ_a;
+    univ_b.binder_place = 12u64;
+    mutable unknown_node: |pr|::PropNode = zero_prop_node();
+    unknown_node.kind = 15u8;
+    bufs.props.nodes[12u64] = univ_a;
+    bufs.props.nodes[13u64] = univ_a;
+    bufs.props.nodes[14u64] = univ_b;
+    bufs.props.nodes[15u64] = unknown_node;
+    bufs.props.len = 16u64;
+    require_true(|pr|::prop_same_commutative(@bufs.props, 9u64, 10u64));
+    require_true(!|pr|::prop_same_commutative(@bufs.props, 9u64, 11u64));
+    require_true(|pr|::prop_same_commutative(@bufs.props, 12u64, 13u64));
+    require_true(!|pr|::prop_same_commutative(@bufs.props, 12u64, 14u64));
+    require_true(!|pr|::prop_same_commutative(@bufs.props, 15u64, 15u64));
 
     // Context insertion, duplicate-consistent acceptance, conflict refusal, and value check.
     bufs.prop_ctx.value_len = 0u64;

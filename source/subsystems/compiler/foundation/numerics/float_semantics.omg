@@ -467,32 +467,68 @@ public machine fixed_operation_signature(
     }
 }
 
+public machine float_semantic_op_is_valid(
+    op: FloatSemanticOpIdentity
+) -> bool {
+    match op.tag {
+        0u8 -> op.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT,
+        1u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,
+        2u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,
+        3u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,
+        _ -> false
+    }
+}
+
 public machine operation_signature(
     id: FloatSemanticOpIdentity
 ) -> FloatSemanticSignature {
     let fmt: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_FORMAT);
     let mean: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_MEANING);
     let int_k: FloatSemanticValueKind = value_kind_integer(id.carrier);
-    match id.tag == OP_ID_FIXED {
-        true -> fixed_operation_signature(id.fixed_row),
-        false ->
-            match id.tag == OP_ID_FROM_INTEGER {
-                true -> FloatSemanticSignature {
-                        param_count: 2u8,
-                        p0: fmt,
-                        p1: int_k,
-                        p2: mean,
-                        p3: mean,
-                        result: mean
-                    },
+    match id.tag {
+        0u8 ->
+            match id.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT {
+                true -> fixed_operation_signature(id.fixed_row),
                 false -> FloatSemanticSignature {
-                        param_count: 1u8,
+                        param_count: 0u8,
                         p0: mean,
                         p1: mean,
                         p2: mean,
                         p3: mean,
-                        result: int_k
+                        result: mean
                     }
+            },
+        1u8 -> FloatSemanticSignature {
+                param_count: 2u8,
+                p0: fmt,
+                p1: int_k,
+                p2: mean,
+                p3: mean,
+                result: mean
+            },
+        2u8 -> FloatSemanticSignature {
+                param_count: 1u8,
+                p0: mean,
+                p1: mean,
+                p2: mean,
+                p3: mean,
+                result: int_k
+            },
+        3u8 -> FloatSemanticSignature {
+                param_count: 1u8,
+                p0: mean,
+                p1: mean,
+                p2: mean,
+                p3: mean,
+                result: int_k
+            },
+        _ -> FloatSemanticSignature {
+                param_count: 0u8,
+                p0: mean,
+                p1: mean,
+                p2: mean,
+                p3: mean,
+                result: mean
             }
     }
 }
@@ -903,8 +939,7 @@ machine hash_value_kind(
             let wr: |cb|::WriteResult = |ic|::fixed_int_format(kind.carrier, @mutable num_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
                 true -> |dde|::dde_raw(enc, @num_buf[..wr.next_pos]),
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -962,8 +997,7 @@ public machine float_semantic_contract_identity(
             let wr: |cb|::WriteResult = fixed_op_write_name(op.fixed_row, @mutable name_buf[..], 0u64);
             match wr.ok && wr.next_pos <= 40u64 {
                 true -> |dde|::dde_raw(enc, @name_buf[..wr.next_pos]),
-                false -> {
-                }
+                false -> {}
             };
         },
         1u8 -> {
@@ -975,21 +1009,20 @@ public machine float_semantic_contract_identity(
             let wr: |cb|::WriteResult = |ic|::fixed_int_format(op.carrier, @mutable c_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
                 true -> |dde|::dde_raw(enc, @c_buf[..wr.next_pos]),
-                false -> {
-                }
+                false -> {}
             };
         },
-        _ -> {
+        3u8 -> {
             |dde|::dde_raw(enc, @to_pfx[..]);
             mutable c_buf: [u8; 32];
             let wr: |cb|::WriteResult = |ic|::fixed_int_format(op.carrier, @mutable c_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
                 true -> |dde|::dde_raw(enc, @c_buf[..wr.next_pos]),
-                false -> {
-                }
+                false -> {}
             };
             |dde|::dde_raw(enc, @sat_sfx[..]);
-        }
+        },
+        _ -> {}
     };
     |dde|::dde_byte(enc, 0u8);
 
@@ -999,32 +1032,28 @@ public machine float_semantic_contract_identity(
             hash_value_kind(enc, sig.p0);
             |dde|::dde_byte(enc, 0u8);
         },
-        false -> {
-        }
+        false -> {}
     };
     match sig.param_count >= 2u8 {
         true -> {
             hash_value_kind(enc, sig.p1);
             |dde|::dde_byte(enc, 0u8);
         },
-        false -> {
-        }
+        false -> {}
     };
     match sig.param_count >= 3u8 {
         true -> {
             hash_value_kind(enc, sig.p2);
             |dde|::dde_byte(enc, 0u8);
         },
-        false -> {
-        }
+        false -> {}
     };
     match sig.param_count >= 4u8 {
         true -> {
             hash_value_kind(enc, sig.p3);
             |dde|::dde_byte(enc, 0u8);
         },
-        false -> {
-        }
+        false -> {}
     };
     |dde|::dde_raw(enc, @arrow[..]);
     hash_value_kind(enc, sig.result);
