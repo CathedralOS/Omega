@@ -1214,6 +1214,56 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
 }
 
 #[test]
+fn value_equality_transport_preserves_raw_float_bits() {
+    use semantic_vocabulary::IeeeFloatValue::{Binary32, Binary64};
+    for (literal, different) in [
+        (Binary32(0x80000000), Binary32(0)),
+        (Binary32(0x7f800001), Binary32(0x7f800002)),
+        (Binary64(0xfff8000000000001), Binary64(0x7ff8000000000001)),
+        (Binary64(0x8000000000000000), Binary64(0)),
+    ] {
+        let id = ValueId::new(1).unwrap();
+        let format = literal.format();
+        let ty = ScalarType::IeeeFloat(format);
+        let context = PropositionContext::from_value_types([(id, ty)]).unwrap();
+        let source = ScalarTerm::value(id, ty);
+        let binding = Proposition::Equal(source.clone(), ScalarTerm::IeeeFloatLiteral(literal));
+        for expected in [literal, different] {
+            let goal = Proposition::Equal(
+                ScalarTerm::ieee_float_bits(format, source.clone()).unwrap(),
+                ScalarTerm::ieee_float_bits(format, ScalarTerm::IeeeFloatLiteral(expected))
+                    .unwrap(),
+            );
+            let proof = ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(ProofNode {
+                        conclusion: Proposition::Truth,
+                        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                    }),
+                    equalities: vec![Arc::new(ProofNode {
+                        conclusion: binding.clone(),
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    })],
+                },
+            };
+            let result = denote_bounded_proof_evidence(
+                &context,
+                &goal,
+                &[],
+                std::slice::from_ref(&binding),
+                &proof,
+            );
+            if expected == literal {
+                result.expect("a raw float identity determines all bits");
+            } else {
+                assert!(result.is_err(), "{literal:?} cannot establish {expected:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismatch() {
     use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
     use numerics::integer_carrier::FixedInteger;

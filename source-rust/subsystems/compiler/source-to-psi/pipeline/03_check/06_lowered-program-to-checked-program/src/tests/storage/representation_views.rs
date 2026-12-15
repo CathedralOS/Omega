@@ -242,6 +242,27 @@ machine entry() crashes? Trap {
 }
 
 #[test]
+fn a_known_float_read_through_an_integer_view_keeps_its_bits() {
+    for (float, integer, raw) in [
+        ("f32", "u32", "0x3f800000"),
+        ("f64", "u64", "0x3ff0000000000000"),
+    ] {
+        let source = format!(
+            r#"
+machine main() crashes? Trap {{
+    let value: {float} = 1.0{float};
+    match $(@value as @{integer}) == {raw}{integer} {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}
+"#
+        );
+        assert_eq!(verdict(&source), "accepted", "{source}");
+    }
+}
+
+#[test]
 fn signed_view_writes_preserve_the_unsigned_backing_bits() {
     let saved = r#"
 machine entry() crashes? Trap {
