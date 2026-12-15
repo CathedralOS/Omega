@@ -27,6 +27,7 @@ public data Plan [copy] {
     scope: u32;
     helper: u32;
     realization_index: u64;
+    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
     call: |rel|::PageHandle;
     machine_type: u32;
     helper_type: u32;
@@ -121,7 +122,7 @@ machine bind(
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
                     |types|::extend_typed_side_table(table, typed, first);
-                    let ready: bool = type_imports(imported, page, scope, false, table, typed);
+                    let ready: bool = type_fields(imported, page, scope, table, typed);
                     let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
@@ -129,9 +130,21 @@ machine bind(
                             |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
                         _ -> {}
                     };
-                    transition ready && |symbols|::is_ok(table) && index_helpers(source, roots, row.root_index, table, 0) {
+                    mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+                    transition ready && |symbols|::is_ok(table) && row.root_index < root_syms.length && index_helpers(
+                            source,
+                            roots,
+                            row.root_index,
+                            @mutable root_syms[..],
+                            table,
+                            0
+                        ) {
                         false -> missing,
-                        true -> forwarding_body(source, roots, row, next, scope, table, typed)
+                        true -> {
+                            root_syms[row.root_index] = row.
+                            machine;
+                            forwarding_body(source, roots, row, root_syms, next, scope, table, typed)
+                        }
                     }
                 }
             }
@@ -187,14 +200,13 @@ machine index_imports(
     }
 }
 
-// Imports and the provider reuse arena slots. Keep declaration
+// The calling module and provider reuse arena slots. Keep declaration
 // types in the shared symbol table and restore the provider's occurrence
-// bindings on every exit, including a refused field or body.
-machine type_imports(
+// bindings on every exit, including a refused field.
+machine type_fields(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     scope: u32,
-    shapes: bool,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
@@ -205,19 +217,7 @@ machine type_imports(
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@imported, table);
     |pages|::load_page(@blank, typed);
-    let ready: bool = match shapes {
-        true ->
-            visit_helpers(source, roots, roots.count, HelperPass::Headers, table, typed, 0) && visit_helpers(
-                source,
-                roots,
-                roots.count,
-                HelperPass::Bodies,
-                table,
-                typed,
-                0
-            ),
-        false -> fields(source, roots, scope, table, typed, 0)
-    };
+    let ready: bool = fields(source, roots, scope, table, typed, 0);
     |pages|::load_page(@saved, typed);
     |pages|::load_binding(@provider, table);
     ready
@@ -276,6 +276,7 @@ machine index_helpers(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     realization: u64,
+    root_syms: @mutable [u32],
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     index: u64
 ) -> bool
@@ -284,7 +285,7 @@ machine index_helpers(
 {
     transition {
         index == roots.count -> |symbols|::is_ok(table),
-        index >= roots.items.length || !|symbols|::is_ok(table) -> false,
+        index >= roots.items.length || index >= root_syms.length || !|symbols|::is_ok(table) -> false,
         _ -> {
             let item: |parser|::Root = roots.items[index];
             let owner: u32 = table.active_module;
@@ -292,13 +293,23 @@ machine index_helpers(
                 |parser|::Root::Machine { declaration } ->
                     match index != realization && declaration.path.count == 1 {
                         true -> {
-                            _ = |resolve|::index_machine_declaration(source, @roots.tables, @roots.members[..], owner, declaration, index as u32, false, table);
+                            let id: u32 = |resolve|::index_machine_declaration(
+                                source,
+                                @roots.tables,
+                                @roots.members[..],
+                                owner,
+                                declaration,
+                                index as u32,
+                                false,
+                                table
+                            );
+                            root_syms[index] = id;
                         },
                         false -> {}
                     },
                 _ -> {}
             };
-            index_helpers(source, roots, realization, table, index + 1)
+            index_helpers(source, roots, realization, root_syms, table, index + 1)
         }
     }
 }
@@ -309,6 +320,7 @@ machine forwarding_body(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     row: |realized|::Realization,
+    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY],
     first: u64,
     scope: u32,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -368,6 +380,7 @@ machine forwarding_body(
                                                 scope: scope,
                                                 helper: target,
                                                 realization_index: row.root_index,
+                                                root_syms: root_syms,
                                                 call: call,
                                                 machine_type: ty,
                                                 helper_type: other
@@ -469,18 +482,16 @@ machine callee(
 // Keep the selected helper page alive with its module. Nested declarations
 // use indices in this page, independent of the entry and calling pages.
 public data Shapes {
-    source_id: u32;
-    generation: u32;
-    scope: u32;
+    binding: |bindings|::ResolvedPage;
+    types: |pages|::TypedPage;
     parsed: |syntax|::ParsedText;
 }
 
 public machine clear_shapes(
     page: @mutable Shapes
 ) {
-    page.source_id = 0;
-    page.generation = 0;
-    page.scope = 0;
+    page.binding = |bindings|::ResolvedPage { .. };
+    page.types = |pages|::TypedPage { .. };
     |parser|::clear(@mutable page.parsed.roots);
 }
 
@@ -506,12 +517,16 @@ public machine bind_shapes(
         !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
             false,
         start > input.length || len > input.length - start || pos > input.length || size > input.length - pos -> false,
-        generation == 0 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 -> false,
+        generation == 0 || generation == 4294967295 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 ->
+            false,
         workspace.symbols.file_aliases[0].scope != scope || workspace.symbols.file_aliases[0].importer != entry.source_id -> false,
         _ -> {
             let source: @[u8] = @input[start..start + len];
             let id: u32 = shapes.source_id as u32;
-            transition |syntax|::parse_page(source, id, generation, true, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+            // prepare_with_entry visits additional sources in increasing
+            // generation order. The provider owns the first page.
+            let next: u32 = generation + 1;
+            transition |syntax|::parse_page(source, id, next, true, @mutable page.parsed) in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
                     let entry_source: @[u8] = @input[pos..pos + size];
@@ -529,7 +544,7 @@ public machine bind_shapes(
                                 shape_name,
                                 calling_name,
                                 id,
-                                generation,
+                                next,
                                 scope,
                                 @mutable workspace.symbols,
                                 page
@@ -538,7 +553,7 @@ public machine bind_shapes(
                                 false -> false,
                                 true -> {
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
-                                    let ready: bool = type_imports(source, @page.parsed.roots, page.scope, true, @mutable workspace.symbols, typed);
+                                    let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
                                 }
                             }
@@ -548,6 +563,45 @@ public machine bind_shapes(
             }
         }
     }
+}
+
+// The provider and the shared helpers can use the same occurrence indices.
+// Capture the helper occurrences under their own source identity before
+// returning to the provider. Only the symbol and type pools are shared.
+machine type_shapes(
+    source: @[u8],
+    page: @mutable Shapes,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> bool {
+    let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
+    mutable saved: |pages|::TypedPage;
+    |pages|::save_page(typed, @mutable saved);
+    |pages|::load_binding(@page.binding, table);
+    |pages|::load_page(@page.types, typed);
+    let count: u64 = page.parsed.roots.count;
+    let ready: bool = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+        source,
+        @page.parsed.roots,
+        count,
+        HelperPass::Bodies,
+        table,
+        typed,
+        0
+    );
+    match ready {
+        true -> {
+            |bindings|::save_binding(table, @mutable page.binding);
+            page.types.source_id = page.binding.source_id;
+            page.types.generation = page.binding.generation;
+            page.types.module_scope = page.binding.module_scope;
+            |pages|::save_page(typed, @mutable page.types);
+        },
+        false -> {}
+    };
+    |pages|::load_page(@saved, typed);
+    |pages|::load_binding(@provider, table);
+    ready
 }
 
 machine bind_imports(
@@ -569,7 +623,7 @@ machine bind_imports(
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
-            let indexed: bool = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, table, 0);
+            let indexed: bool = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
             table.active_module = owner;
             transition scope > |symbols|::ROOT_SYMBOL && indexed {
                 false -> false,
@@ -587,9 +641,9 @@ machine bind_imports(
                         same_instance: true
                     };
                     table.file_alias_count = 3;
-                    page.scope = scope;
-                    page.generation = generation;
-                    page.source_id = id;
+                    page.binding.module_scope = scope;
+                    page.binding.generation = generation;
+                    page.binding.source_id = id as u64;
                     true
                 }
             }
